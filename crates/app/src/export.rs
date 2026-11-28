@@ -1613,6 +1613,9 @@ pub(crate) fn keys(times: &[f64], [a, b]: [f64; 2]) -> (usize, usize, Vec<usize>
     (k0, k1, (k0..=k1).step_by(STEP).collect())
 }
 
+/// A searched frame's faces as `Ai::looked` gives them (for `Hide::looked`) and its plates.
+type Found = (Vec<(track::Region, Option<f32>)>, Vec<track::Region>);
+
 /// One searched frame's faces and plates on equirect `p` (as `[fa, pl]` asks; none of a kind not asked), under BURN
 /// (burn submits throughout). `still`: the pass's only frame, so its plates are a photo's (no track to judge them by).
 fn detect(
@@ -1621,10 +1624,10 @@ fn detect(
     tiles: &[track::Cam],
     [fa, pl]: [bool; 2],
     still: bool,
-) -> Result<[Vec<track::Region>; 2], String> {
+) -> Result<Found, String> {
     let _b = crate::BURN.lock();
     let f = if fa {
-        ai.faces(p, tiles, MIN)
+        ai.looked(p, tiles, MIN)
     } else {
         Ok(vec![])
     };
@@ -1633,16 +1636,17 @@ fn detect(
         (true, false) => ai.plates(p, PMIN),
         (true, true) => ai.plates_still(p),
     };
-    f.and_then(|f| Ok([f, q?]))
+    f.and_then(|f| Ok((f, q?)))
 }
 
 /// The faces and licence plates (`[fa, pl]`) of source span `ab` (s) of clip `f` every `STEP` frames, found on the
 /// clip stitched level (`ai::level`: with the poses the export stitches with when they are; `PLATES_W` wide with
-/// plates, else `FACES_W`), each linked into regions for every frame by a `Hide` of its own and turned into the
-/// export's frame, the models held as `hold` says. `stop` cancels it at the next
-/// searched frame (and a wait for the models, `Hold::Frame`); `say(i, n)`: i of n frames searched (0 before the models
-/// load); `ctx` repaints while they load. Returns the frame times, the regions per source frame (faces first) and its
-/// counts: face and plate detections, frames searched, face and plate tracks, frames blurred, frames.
+/// plates, else `FACES_W`), each linked into regions for every frame by a `Hide` of its own (faces: the second look
+/// per track, `Hide::looked`) and turned into the export's frame, the models held as `hold` says. `stop` cancels it at
+/// the next searched frame (and a wait for the models, `Hold::Frame`); `say(i, n)`: i of n frames searched (0 before
+/// the models load); `ctx` repaints while they load. Returns the frame times, the regions per source frame (faces
+/// first) and its counts: face (every one of the first pass) and plate detections, frames searched, face and plate
+/// tracks, frames blurred, frames.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn privacy_pass(
     g: &Arc<Gpu>,
@@ -1674,11 +1678,10 @@ pub(crate) fn privacy_pass(
     let (mut hide, mut i, mut found) = ([track::Hide::new(), plates], 0, [0; 2]);
     say(0, n);
     // a searched frame's regions
-    let mut keep = |k, r: [Vec<track::Region>; 2]| {
-        for (j, r) in r.into_iter().enumerate() {
-            found[j] += r.len();
-            hide[j].push(k, r);
-        }
+    let mut keep = |k, (f, q): Found| {
+        found = [found[0] + f.len(), found[1] + q.len()];
+        hide[0].looked(k, f);
+        hide[1].push(k, q);
         i += 1;
         say(i, n);
     };

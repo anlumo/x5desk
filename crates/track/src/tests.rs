@@ -998,6 +998,53 @@ fn hide_holder() {
     assert_eq!(tracks(0..300, once), 1, "7.5° once");
 }
 
+/// The second look per track (`Hide::looked`): a face found again on one searched frame of its 31 is hidden on all of
+/// them, one never found again nowhere, and the holder's face, 12° on every searched frame of the shot and found again
+/// on each, stays unblurred.
+#[test]
+fn hide_looked() {
+    use crate::{Hide, Region};
+    let (fps, n) = (30.0, 300);
+    let face = |yaw: f32, k: usize, w: f32| Region {
+        dir: dir(yaw + 10.0 * k as f32 / fps, -5.0),
+        size: Vec2::splat(w),
+        score: 0.6,
+        up: Vec3::Z,
+    };
+    let mut h = Hide::new();
+    for k in (0..n).step_by(3) {
+        let mut d = vec![(face(-120.0, k, 12.0), Some(0.9))];
+        if (60..=150).contains(&k) {
+            d.push((face(0.0, k, 3.0), (k == 102).then_some(0.5)));
+            d.push((face(90.0, k, 3.0), None));
+        }
+        h.looked(k, d);
+    }
+    let t = h.tracks(fps);
+    assert_eq!(t.len(), 1, "tracks: {}", t.len());
+    assert_eq!(t[0].len(), 31, "the kept track's detections");
+    for (k, r) in h.regions(n, fps).iter().enumerate() {
+        let on = |w: Vec3| {
+            r.iter().any(|x| {
+                let e = (x.size / 2.0).to_array().map(|a| a.to_radians().tan());
+                Cam::new(x.dir, Vec3::Z, Vec2::new(e[0], e[1]))
+                    .px(w)
+                    .is_some_and(|p| p.length() <= 1.0)
+            })
+        };
+        let seen = (60..=150).contains(&k);
+        assert!(
+            on(face(0.0, k, 3.0).dir) || !seen,
+            "frame {k}: the face found again once"
+        );
+        assert!(
+            !on(face(90.0, k, 3.0).dir),
+            "frame {k}: the face never found again"
+        );
+        assert!(!on(face(-120.0, k, 12.0).dir), "frame {k}: the holder's");
+    }
+}
+
 /// Plate decoding: per anchor x, y offsets and log width, height in grid cells, objectness and plate probability, the
 /// grids of strides 8, 16, 32 in turn; boxes whose product is over the threshold, non-maximum suppression at IoU 0.45
 /// (two boxes of one plate are one, a box beside it stays), and a box's place on the sphere through its crop.

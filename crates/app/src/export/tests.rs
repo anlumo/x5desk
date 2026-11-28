@@ -1665,7 +1665,8 @@ fn bits(r: &Regs) -> Vec<Vec<[u32; 6]>> {
 }
 
 /// The privacy pass before it was factored out of `Keep::privacy`: a verbatim copy of crates/app/src/export.rs
-/// 1338-1448 at 5660ea9, so `privacy_parity` judges the refactor against the code it replaced.
+/// 1338-1448 at 5660ea9, so `privacy_parity` judges the refactor against the code it replaced; but for the faces'
+/// second look per track (`Hide::looked`), which both passes take since.
 impl Keep {
     #[allow(clippy::too_many_arguments)]
     fn old_privacy(
@@ -1731,18 +1732,18 @@ impl Keep {
                     let r = {
                         let _b = crate::BURN.lock();
                         let f = if fa {
-                            ai.faces(p, &tiles, MIN)
+                            ai.looked(p, &tiles, MIN)
                         } else {
                             Ok(vec![])
                         };
                         let q = if pl { ai.plates(p, PMIN) } else { Ok(vec![]) };
-                        f.and_then(|f| Ok([f, q?]))
+                        f.and_then(|f| Ok((f, q?)))
                     };
                     gate = Some(crate::GATE.read());
-                    for (j, r) in r?.into_iter().enumerate() {
-                        found[j] += r.len();
-                        hide[j].push(k, r);
-                    }
+                    let (f, q) = r?;
+                    found = [found[0] + f.len(), found[1] + q.len()];
+                    hide[0].looked(k, f);
+                    hide[1].push(k, q);
                     i += 1;
                     it.set(St::Pass(i, n, what));
                     ctx.request_repaint();

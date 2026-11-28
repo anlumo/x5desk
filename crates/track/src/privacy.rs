@@ -19,16 +19,21 @@ pub(crate) mod yunet {
 /// Tile side (a multiple of 32), tiles per run.
 pub(crate) const FS: u32 = 640;
 const MAX: usize = 8;
-/// The second look (`faces`): a face found stands only if YuNet finds it again (`AGAIN` or more) on a tile of its own,
-/// centred on it and upright, `LOOK` times its size wide (`NEAR`° to 90°), within half its size of it and at half to
-/// twice its size. On the face tiles a face 1° wide is 7 px, under the 10 px YuNet finds, and what lies off a tile's
-/// centre is turned, stretched or cut at its edge: there YuNet took the rider's hands, legs and bag, the scooter,
-/// wheels, lamps and lit windows for faces five times as often as it found one. Against the review of 2026-11-24 (the
-/// face tracks of 29 rides at 7680, every 3rd frame, ≥ 0.5; `AGAIN` picked on the rides of other days than 04-16): of
-/// 23 strangers' faces none lost (04-16: 0 of 8), of 111 false ones 80 gone (04-16: 19 of 28); by the sample's strata
-/// 8,340 face tracks to about 3,200, an estimated 1,090 strangers' faces among them before and after. At 0.5 a blurred
-/// face 1° wide was lost (found again at 0.41). Faces on posters and the rider's own stay. On a 3072 equirect the
-/// second look scores these faces alike.
+/// The second look: YuNet finds a face again (`AGAIN` or more) on a tile of its own, centred on it and upright, `LOOK`
+/// times its size wide (`NEAR`° to 90°), within half its size of it and at half to twice its size. A clip's face track
+/// is hidden, every detection of it, if one of them is found again (`Hide::looked`); a single frame's face if it is
+/// (`faces`). On the face tiles a face 1° wide is 7 px, under the 10 px YuNet finds, and what lies off a tile's centre
+/// is turned, stretched or cut at its edge: there YuNet took the rider's hands, legs and bag, the scooter, wheels, lamps
+/// and lit windows for faces five times as often as it found one. Against the review of 2026-11-24 (the face tracks of
+/// 29 rides at 7680, every 3rd frame, ≥ 0.5; `AGAIN` picked on the rides of other days than 04-16), per track: of 23
+/// strangers' faces none lost (04-16: 0 of 8), of 111 false ones 80 gone (04-16: 19 of 28); 8,340 face tracks to 3,527,
+/// an estimated 1,090 strangers' faces among them before and after. At 0.5 a blurred face 1° wide was lost (found again
+/// at 0.41). Faces on posters and the rider's own stay. On a 3072 equirect the second look scores these faces alike.
+/// Per track against per face (only the faces found again linked, as before 2026-11-28), at the cards' frames: on the
+/// rides strangers' faces bare none of 23 either way (of their tracks' detections 0.1 % per face), false ones blurred 35
+/// of 111 (per face 21); on selfie-stick footage (`BIG`'s review) bystanders' faces bare 3 of 77 (per face 8; the faces
+/// they stand for 1,154 of 16,381, per face 3,225; held out 0 of 29, per face 2), false ones blurred 55 of 91 (46; held
+/// out 9 of 21, 6), the holder's own and printed ones 55 of 57 (53; held out 4 of 6, 5).
 const LOOK: f32 = 10.0;
 const NEAR: f32 = 20.0;
 const AGAIN: f32 = 0.4;
@@ -143,15 +148,16 @@ impl Ai {
 
     /// Faces with score ≥ `min` over `tiles` (`face_tiles()`; square), `MAX` tiles per run: per tile non-maximum
     /// suppression (IoU 0.3, as OpenCV's `FaceDetectorYN`), then across tiles as `detect`; each found again on a
-    /// second look (`LOOK`). YuNet's own threshold is 0.9; privacy wants the faces it is less sure of too (0.5 to 0.6).
+    /// second look (`LOOK`): a single frame's (a clip's frames take `looked`, for `Hide::looked`). YuNet's own threshold
+    /// is 0.9; privacy wants the faces it is less sure of too (0.5 to 0.6).
     pub fn faces(&mut self, p: &Pano, tiles: &[Cam], min: f32) -> Result<Vec<Region>, String> {
         Ok((self.looked(p, tiles, min)?.into_iter())
             .filter_map(|(r, a)| a.map(|_| r))
             .collect())
     }
 
-    /// Every face of `faces`' first pass, with the best score the second look found it again with (None: dropped).
-    /// Tooling: reviews of what the second look drops.
+    /// Every face of `faces`' first pass, with the best score the second look found it again with (None: not found
+    /// again): a clip's searched frame, for `Hide::looked`.
     pub fn looked(
         &mut self,
         p: &Pano,
@@ -354,7 +360,8 @@ const BRIDGE: f32 = 0.5;
 /// pose, say another stabilisation, moves the picture away from them).
 #[derive(Default)]
 pub struct Hide {
-    keys: Vec<(usize, Vec<Region>)>,
+    /// Per searched frame its detections, each with whether it stands (`looked`: found again).
+    keys: Vec<(usize, Vec<(Region, bool)>)>,
     /// Plates: the width of the pano they were found on (faces: 0).
     w: u32,
 }
@@ -369,15 +376,24 @@ impl Hide {
         Self { keys: vec![], w }
     }
 
-    /// The faces (or plates) of frame `k`, in frame order.
+    /// The plates (or faces, each standing) of frame `k`, in frame order.
     pub fn push(&mut self, k: usize, d: Vec<Region>) {
+        let d = d.into_iter().map(|r| (r, true)).collect();
+        self.keys.push((k, d));
+    }
+
+    /// The faces of frame `k` as `Ai::looked` gives them, in frame order: every one of the first pass, None where the
+    /// second look did not find it again.
+    pub fn looked(&mut self, k: usize, d: Vec<(Region, Option<f32>)>) {
+        let d = d.into_iter().map(|(r, a)| (r, a.is_some())).collect();
         self.keys.push((k, d));
     }
 
     /// Tracks: each detection joins the nearest track whose last detection is at most `GAP` old and
     /// within reach of where its last motion puts it (its size, `REACH` times for plates, at least 2°, more by the time
-    /// since; plates: `SWEEP` more from a track of one detection, within `SOON` s), the best scores first; of faces,
-    /// all but the tracks `BIG` or wider throughout the shot (the keys' span); of plates, those with `TWICE` sure
+    /// since; plates: `SWEEP` more from a track of one detection, within `SOON` s), the best scores first; those with a
+    /// detection that stands (`looked`: one found again; `push`: every one), every detection of them; of faces, all
+    /// but the tracks `BIG` or wider throughout the shot (the keys' span); of plates, those with `TWICE` sure
     /// detections or `MANY` very sure ones within a second.
     pub fn tracks(&self, fps: f32) -> Vec<Vec<(usize, Region)>> {
         let (reach, sweep) = if self.w > 0 {
@@ -385,12 +401,13 @@ impl Hide {
         } else {
             (1.0, 0.0)
         };
-        let mut tl: Vec<Vec<(usize, Region)>> = vec![];
+        // per track: whether a detection of it stands
+        let (mut tl, mut ok): (Vec<Vec<(usize, Region)>>, Vec<bool>) = (vec![], vec![]);
         for (k, ds) in &self.keys {
             let mut ds = ds.clone();
-            ds.sort_by(|a, b| b.score.total_cmp(&a.score));
+            ds.sort_by(|a, b| b.0.score.total_cmp(&a.0.score));
             let mut used = vec![false; tl.len()];
-            for d in ds {
+            for (d, s) in ds {
                 let best = tl
                     .iter()
                     .enumerate()
@@ -416,31 +433,35 @@ impl Hide {
                 match best {
                     Some((j, _)) => {
                         used[j] = true;
+                        ok[j] |= s;
                         tl[j].push((*k, d));
                     }
                     None => {
                         used.push(true);
+                        ok.push(s);
                         tl.push(vec![(*k, d)]);
                     }
                 }
             }
         }
+        let mut ok = ok.into_iter();
         tl.retain(|t| {
             let v: Vec<usize> = (t.iter().filter(|d| d.1.score >= VERY))
                 .map(|d| d.0)
                 .collect();
-            match self.w {
-                0 => {
-                    let (a, b) = (self.keys[0].0, self.keys[self.keys.len() - 1].0);
-                    t.iter().any(|d| d.1.size.max_element() < BIG)
-                        || (t[0].0 - a) as f32 / fps > GAP
-                        || (b - t[t.len() - 1].0) as f32 / fps > GAP
+            ok.next() == Some(true)
+                && match self.w {
+                    0 => {
+                        let (a, b) = (self.keys[0].0, self.keys[self.keys.len() - 1].0);
+                        t.iter().any(|d| d.1.size.max_element() < BIG)
+                            || (t[0].0 - a) as f32 / fps > GAP
+                            || (b - t[t.len() - 1].0) as f32 / fps > GAP
+                    }
+                    _ => {
+                        t.iter().filter(|d| sure(&d.1, self.w)).count() >= TWICE
+                            || v.windows(MANY).any(|w| (w[MANY - 1] - w[0]) as f32 <= fps)
+                    }
                 }
-                _ => {
-                    t.iter().filter(|d| sure(&d.1, self.w)).count() >= TWICE
-                        || v.windows(MANY).any(|w| (w[MANY - 1] - w[0]) as f32 <= fps)
-                }
-            }
         });
         tl
     }

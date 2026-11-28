@@ -1296,9 +1296,10 @@ fn covered(r: &[Region], x: &Region) -> bool {
 }
 
 /// Privacy blur on the sample clips (`X5_PRIVACY` = comma-separated clip names, default all three; `X5_FRAMES`
-/// caps the frames): faces on every frame (score ≥ 0.6, all of them in `<clip>_faces.txt`); the blur regions are
-/// built from the detections of every 3rd frame alone and checked against all frames: flicker = a face the detector
-/// saw on a frame that the regions do not cover (`covered`; its centre outside every region, counted too). The raw
+/// caps the frames): faces on every frame (score ≥ 0.6, every one of the first pass in `<clip>_faces.txt` with the
+/// score the second look found it again with, -1: not); the blur regions are built from the detections of every 3rd
+/// frame alone (`Hide::looked`) and checked against all frames: flicker = a face of the first pass in a track kept
+/// that the regions do not cover on its frame (`covered`; its centre outside every region, counted too). The raw
 /// detector's flicker, for comparison: frames inside a track of every-frame detections where the detector missed it.
 /// Fails if more than 1 % of the confident faces (≥ 0.8) are not covered.
 /// Writes blurred equirects of four frames per clip (`<clip>_blur_<k>.png`, and `_orig_`) with the regions outlined
@@ -1355,7 +1356,7 @@ fn privacy() {
             rig.stitch(&g, &c.poses[k]);
             let _ = g.dev.poll(wgpu::PollType::wait_indefinitely());
             let t = Instant::now();
-            all.push(ai.faces(&pano, &ft, 0.6).unwrap());
+            all.push(ai.looked(&pano, &ft, 0.6).unwrap());
             fms.push(t.elapsed().as_secs_f64() * 1e3);
             if k > 0 {
                 let ms = |d: std::time::Duration| d.as_secs_f64() * 1e3;
@@ -1376,27 +1377,32 @@ fn privacy() {
             std::fs::File::create(fixtures().join(format!("{name}_faces.txt"))).unwrap(),
         );
         for (k, v) in all.iter().enumerate() {
-            for x in v {
-                let (d, s) = (x.dir, x.size);
-                writeln!(f, "{k} {} {} {} {} {} {}", d.x, d.y, d.z, s.x, s.y, x.score).unwrap();
+            for (x, a) in v {
+                let (d, s, a) = (x.dir, x.size, a.unwrap_or(-1.0));
+                writeln!(
+                    f,
+                    "{k} {} {} {} {} {} {} {a}",
+                    d.x, d.y, d.z, s.x, s.y, x.score
+                )
+                .unwrap();
             }
         }
         drop(f);
         // regions from every 3rd frame's faces
         let mut h = Hide::new();
         for (k, f) in all.iter().enumerate().step_by(3) {
-            h.push(k, f.clone());
+            h.looked(k, f.clone());
         }
         let reg = h.regions(n, c.fps);
         // the raw detector: tracks over every frame's faces, frames inside one without its detection
         let mut raw = Hide::new();
         for (k, f) in all.iter().enumerate() {
-            raw.push(k, f.clone());
+            raw.looked(k, f.clone());
         }
         let tr = raw.tracks(c.fps);
         // faces of the raw tracks holding a detection of a track the regions come from: `Hide` drops a track as the
-        // searched frames show it (`BIG` or wider throughout the shot: the holder's own face stays unblurred), and a
-        // face near that width measures either side of it on the frames between
+        // searched frames show it (none found again, or `BIG` or wider throughout the shot: the holder's own face stays
+        // unblurred), and a face near that width or the second look's threshold falls either side on the frames between
         let ht = h.tracks(c.fps);
         let has = |t: &Vec<(usize, Region)>, k: usize, x: &Region| {
             t.iter().any(|(j, y)| *j == k && y.dir == x.dir)
@@ -1409,8 +1415,8 @@ fn privacy() {
             .flat_map(|k| {
                 all[k]
                     .iter()
-                    .filter(move |x| x.score >= 0.8 && kept(k, x))
-                    .map(move |x| (k, *x))
+                    .filter(move |(x, _)| x.score >= 0.8 && kept(k, x))
+                    .map(move |x| (k, x.0))
             })
             .collect();
         let off = conf.iter().filter(|(k, _)| k % 3 != 0).count();
@@ -1420,7 +1426,7 @@ fn privacy() {
         // every face the detector saw (≥ 0.6) in a track kept, off the frames the regions come from
         let mut w = [0; 3];
         for k in (0..n).filter(|k| k % 3 != 0) {
-            for x in all[k].iter().filter(|x| kept(k, x)) {
+            for (x, _) in all[k].iter().filter(|(x, _)| kept(k, x)) {
                 w[0] += 1;
                 w[1] += !covered(&reg[k], x) as usize;
                 w[2] += !centre(k, x) as usize;
@@ -1432,11 +1438,12 @@ fn privacy() {
             .map(|t| t[t.len() - 1].0 + 1 - t[0].0 - t.len())
             .sum();
         let nf: usize = all.iter().map(|v| v.len()).sum();
+        let na = all.iter().flatten().filter(|x| x.1.is_some()).count();
         let nr: usize = reg.iter().map(|v| v.len()).sum();
         let (f50, f95, fmx) = pct(&mut fms);
         eprintln!(
-            "{name}: {n} frames; faces (≥ 0.6) {nf} ({:.2} per frame, {} frames with one), {} tracks ({long} of 10 \
-             frames or more); blur regions {nr} ({:.2} per frame)",
+            "{name}: {n} frames; faces (≥ 0.6) {nf} ({na} found again; {:.2} per frame, {} frames with one), {} \
+             tracks ({long} of 10 frames or more); blur regions {nr} ({:.2} per frame)",
             nf as f64 / n as f64,
             all.iter().filter(|v| !v.is_empty()).count(),
             tr.len(),
@@ -2114,8 +2121,8 @@ fn plate_dump() {
 /// 7680 equirect (`X5_STAB=off`: level, as an export's pass with stabilisation off searches); of faces, every one of
 /// the first pass, the ones the second look drops too. `<clip>.txt`: the frame rate and count, then a line a
 /// detection: `p` or `f`, frame, the equirect's pose (`Pose::q` x y z w), direction, width and height (degrees), score,
-/// for faces the score the second look found it again with (-1: dropped, `Ai::faces` keeps the others); last `Hide`'s
-/// plate and face tracks. Written at the end: a clip with one is done.
+/// for faces the score the second look found it again with (-1: not, `Ai::faces` keeps the others); last `Hide`'s
+/// plate and face tracks (faces: `Hide::looked`). Written at the end: a clip with one is done.
 #[test]
 fn det_dump() {
     let Some(out) = std::env::var_os("X5_DET_DUMP").map(PathBuf::from) else {
@@ -2171,11 +2178,9 @@ fn det_dump() {
                 )
                 .unwrap();
             }
-            let fl: Vec<Region> = fl.into_iter().filter_map(|(x, a)| a.map(|_| x)).collect();
-            for (i, r) in [pl, fl].into_iter().enumerate() {
-                m[i] += r.len();
-                h[i].push(k, r);
-            }
+            m = [m[0] + pl.len(), m[1] + fl.len()];
+            h[0].push(k, pl);
+            h[1].looked(k, fl);
         }
         drop(dec);
         let tr = h.each_ref().map(|h| h.tracks(c.fps).len());
