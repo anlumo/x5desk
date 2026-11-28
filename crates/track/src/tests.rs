@@ -1043,6 +1043,14 @@ fn hide_looked() {
         );
         assert!(!on(face(-120.0, k, 12.0).dir), "frame {k}: the holder's");
     }
+    // a frame grab (one frame) or a shot of a second shows nobody staying: the same wide face is blurred
+    for keys in [vec![0], vec![0, 3, 6, 30]] {
+        let mut h = Hide::new();
+        for &k in &keys {
+            h.looked(k, vec![(face(-120.0, k, 12.0), Some(0.9))]);
+        }
+        assert_eq!(h.tracks(fps).len(), 1, "a shot of {keys:?}");
+    }
 }
 
 /// Plate decoding: per anchor x, y offsets and log width, height in grid cells, objectness and plate probability, the

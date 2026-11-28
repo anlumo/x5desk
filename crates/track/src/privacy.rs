@@ -49,7 +49,9 @@ const AGAIN: f32 = 0.4;
 /// breaks (the face turned away or missed for over `GAP`, a narrower detection joined, the linking split it), so the
 /// holder's face is blurred on 53 of 57 cards (by width alone 5; held out 5 of 6, 0): of 2,525 tracks 8° or wider
 /// throughout, one ran through its whole clip (58 s); of spans with the holder's face found every second, 58 % of 10 s
-/// ones leave it unblurred, 34 % of 30 s, 18 % of 60 s.
+/// ones leave it unblurred, 34 % of 30 s, 18 % of 60 s. A shot of `GAP` or less (a frame grab: one frame) shows nobody
+/// staying, so it leaves nothing unblurred: faces there are blurred as on a photo, and so are the plates a frame grab
+/// judges in a face `Hide`.
 const BIG: f32 = 8.0;
 /// BGR 0..255 (OpenCV's `blobFromImage` without scaling).
 pub(crate) const NORM: Norm = Norm {
@@ -453,7 +455,8 @@ impl Hide {
                 && match self.w {
                     0 => {
                         let (a, b) = (self.keys[0].0, self.keys[self.keys.len() - 1].0);
-                        t.iter().any(|d| d.1.size.max_element() < BIG)
+                        (b - a) as f32 / fps <= GAP
+                            || t.iter().any(|d| d.1.size.max_element() < BIG)
                             || (t[0].0 - a) as f32 / fps > GAP
                             || (b - t[t.len() - 1].0) as f32 / fps > GAP
                     }
