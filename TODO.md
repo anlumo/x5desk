@@ -133,7 +133,8 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
   no missed plate. Three more flags are regions the old rule draws too (720/803 a second one, 689/2141, 689/2999).
   The 80 % variant drops the car seat (15 of its second's 20 searched frames) and with it 86 of the 159, all at
   60 fps; 75 % keeps the seat and still drops 69. So the count rule stands unless the user says otherwise; the
-  car seat is the detector's mistake. The user kept the count rule (2026-11-13).
+  car seat is the detector's mistake. The user kept the count rule (2026-11-13), and `VERY` 0.8 within one second
+  (2026-11-29).
 - [x] **`flags_fx.py` and the fixtures.** Regions are labelled by the views that show them whole (wrong in all of
   them: 741; plate in none flagged: 572, of which 216 are 30 px or wider; the rest, 462, left out), with both
   galleries' flags and the 8 marks (`eval-fx/flags_regions.txt`, `flags_marks.txt`; the old set in `eval-fx/flags1`).
@@ -336,9 +337,10 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
   (0c67ef9) and of the first commit (495bbc4) write today's bytes; Mesa 26.2.6 lists no RADV encode change and 26.3.1
   (today) changes none of these bytes; the system update of 11-03 10:55 brought linux-firmware 20261019 (the VCN
   firmware runs the rate control) and OBS 33: the firmware is the likeliest cause, unconfirmed. App exports (CBR,
-  1000 ms) come out about 9 % over the rate asked, their first IDR worse. **Decide:** report upstream, a per-vendor
-  tolerance, or leave them failing. Kernel 7.3.5 (the reboot of 11-21, Mesa 26.3.1, the same firmware) changes
-  nothing: `cbr` +9.2 % (H.264, 1000 ms), `h265_lens0` +10.8 %, `segments` 32.59 dB. Fixed since, in crates obs and
+  1000 ms) come out about 9 % over the rate asked, their first IDR worse. Left failing for now (the user,
+  2026-11-29; the other choices were a report upstream or a per-vendor tolerance). Kernel 7.3.5 (the reboot of
+  11-21, Mesa 26.3.1, the same firmware) changes nothing: `cbr` +9.2 % (H.264, 1000 ms), `h265_lens0` +10.8 %,
+  `segments` 32.59 dB. Fixed since, in crates obs and
   media: obs's `tests::layout` wanted our declared libobs API (32.2.2) equal to the installed one (33.0.1 since
   11-03), but libobs refuses only a module whose major.minor is newer than its own (`obs_open_module`, 32.0.0 to
   33.0.1); the test now checks that, and the plugin keeps declaring 32.2 (libobs 33.0.1 loads it, refuses a module
@@ -385,8 +387,9 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
   fixture's own label of it (labelled under 0018c58's poses), covered by `plates_rides`.
 - [ ] **Wrap up.** `plates_flags`, `plates_rides`, `plates` and the still checks; `cargo fmt`; models/README
   (sha256, data, results), the About page and `PLAN.md`; commit, merge and push on the user's word.
-- [ ] **Decide:** remove the old yolo-v9 plate model files? They stay in the tree unbuilt, and
-  `scripts/score_tiles.py` still reads the old ONNX.
+- [x] **Remove the old yolo-v9 plate model files** (the user, 2026-11-29). `yolo-v9-t-256-license-plates.onnx` and
+  `LICENSE-yolov9-plates` are out of the tree, in git history up to ce2edd8; plates-train's `scripts/score_tiles.py`
+  reads its copy in `target/plates-wt`.
 
 ## Player
 
@@ -465,7 +468,8 @@ cuts on the music's beats), seam flow on exports and paused frames (RAFT-small),
   highlights fill what is left; marks that alone need more than asked keep 2 s each. `fit` ends a marked highlight no
   earlier than `AFTER` 0.5 s past its last mark; a start only moves earlier. Without marks: main's picks bit for bit
   (`track::tests::marks`), and the auto edit timelines of v635, v606 and v627 the same as ae78b0b's on the Radeon; the
-  two marked clips keep each mark (`ai::tests::auto_marked`, `X5_MARKED`). The MCP reports no highlights. Open: marks
+  two marked clips keep each mark (`ai::tests::auto_marked`, `X5_MARKED`). The MCP reports no highlights. The user
+  kept the 2 s core, `AFTER` and marks past the duration asked for (2026-11-29). Open: marks
   on footage with content (the marked clips are dark; growth around a mark is tested on synthetic scores only), other
   frame rates and modes, recordings split into several files. Record 10 confirmed on the X5 (2026-11-29, fw v1.13.21,
   two marked 8K30 clips; `target/cam-scratch/logs/marks.txt`): blocks of `u8 kind, u32 count, items`, kind 1 the marks (i64 µs on the clock of #24 `first_frame`), kinds 2–18
@@ -767,7 +771,8 @@ format the SD card.
 
 - [ ] **Wi-Fi tests in station mode** on the home network, which needs its credentials from the user. Never join the
   camera's own access point: it takes this machine offline.
-- [ ] **Activation.** How the firmware reacts to setting 19 = 0 or 100 (`WRITE_SETTINGS[19]`): does it lock features?
+- [x] **Activation.** Dropped (the user, 2026-11-29): x5desk does no camera activation. The question was how the
+  firmware reacts to setting 19 = 0 or 100 (`WRITE_SETTINGS[19]`).
 - [x] **Untried settings** (2026-11-29, fw v1.13.21; logs in `target/cam-scratch/logs`). The Insta360 app writes none
   of 14 (mute), 76 (flicker), 88 (language), 66 (video encoding), 17 (button press) for the X5 (mute and language have
   no callers; flicker and button mode are on no X5 page; the encode write is another lens type's dialog), so none was
@@ -790,8 +795,8 @@ format the SD card.
   - Audio mode: every X5 file on hand is 9 (AI wind reduction). `/CONF` has no audio key and the app writes no audio
     setting (it parses option 109, wind reduction, and never writes it). Open: 10 and 11, from the camera's own audio
     setting on its screen, a short clip per value (the user).
-- [ ] **Firmware file.** Format and signature checks of the X5 `.bin`; request 235 exists, but an upload goes to
-  `/upload_fw` with no control message before it. Only matters for firmware updates.
+- [x] **Firmware file.** Dropped (the user, 2026-11-29): x5desk does no firmware updates. Left unread: the X5 `.bin`'s
+  format and signature checks; request 235 exists, but an upload goes to `/upload_fw` with no control message before it.
 
 ## Host
 
