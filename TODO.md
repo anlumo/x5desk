@@ -465,7 +465,8 @@ cuts on the music's beats), seam flow on exports and paused frames (RAFT-small),
   −5…+10 dB: SI-SDR +4.4…+7.4 dB, PESQ kept; in front of RNNoise −0.5…−1.2 dB SI-SDR on gusty wind at strength 1,
   nothing at 0.5. Listening snippets in `target/windf-scratch/listen`. Open: a voice whose fundamental is under 100 Hz
   can feed the gust detector (not seen on the speech at hand); everything under 80 Hz goes (engines, music bass); a
-  filtered export re-encodes the AAC instead of copying it.
+  filtered export re-encodes the AAC instead of copying it. By ear (the user, 2026-11-29): RNNoise at strength 1
+  cuts away many words of the talking in 910 (background chatter, a hard case), alone and after the wind filter.
 - [ ] **Wind: cage-less rides, the default, option 2.** The user records rides without the cage (riding at several
   speeds with and without talking, standing still in wind somewhere quiet, a stretch with the cage for comparison);
   `target/windf-scratch/scripts/realeval.py <out> <folder>` scores the filter on them. Then: the default (on at
