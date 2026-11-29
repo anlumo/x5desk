@@ -789,7 +789,12 @@ format the SD card.
     group type 4 (PHOTO_HDR), index 0, 2, 4…, identify the first `.insp`; #74 0 (EXTERNAL) on the `.insp`, 3
     (EXTERNAL_V2) on the `.dng`. HDR on: stitched `.jpg` + `.dng`, #74 1 (INNER); off: `.jpg`, #74 2. The TAKE_PHOTO
     answer names the last bracket only, after 21.5 s (3) and 45.9 s (7) at 72 MP: the link's photo wait is 90 s now
-    (was 30). The listing's metadata carries #26; `album::group` still shows each bracket as an item of its own.
+    (was 30). The listing's metadata carries #26: `album::group` joins a shot's brackets into one item (kind 4, one
+    identify, one directory; bracket order; key, metadata and thumbnail of the first, the EV 0 one), cards and folders
+    alike from their trailers; `capture_photo` answers every bracket's files from a listing begun after its answer
+    (2026-11-29: AEB 3 on the X5, six files, listed, downloaded and deleted as one item; the user's choice, with
+    `capture_photo` returning the whole group). Not joined (the Insta360 app joins them): burst, interval, starlapse,
+    AEB night, star trails, loop and dash-cam recordings, split files.
   - Favourites: reading (201) works; setting (176) answers 400 on and off, with the album URI and with the camera's
     own path, so it stays behind `untested`. After deleting marked test files the camera kept their 7 entries.
   - Audio mode: every X5 file on hand is 9 (AI wind reduction). `/CONF` has no audio key and the app writes no audio
