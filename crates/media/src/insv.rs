@@ -1,6 +1,7 @@
 //! Insta360 trailer ("extra info" V3) of `.insv` / `.insp` / `.lrv` files: the metadata protobuf (record 1; the camera
-//! link reads part of it as `Metadata`), IMU samples (record 3), per-frame exposure (records 4 and 12) and raw access
-//! to every other record. The parsers also take record payloads fetched remotely (`READ_EXTRA`).
+//! link reads part of it as `Metadata`), IMU samples (record 3), per-frame exposure (records 4 and 12), highlight marks
+//! (record 10) and raw access to every other record. The parsers also take record payloads fetched remotely
+//! (`READ_EXTRA`).
 //!
 //! Verified on X5 footage (firmware 1.7.43): timestamps are µs on the camera clock; the IMU runs at ~1 kHz;
 //! time stamp type (#64) 2, exposure file: exposure item k with `t == first_frame` is video frame 0.
@@ -17,6 +18,8 @@ pub const EXPOSURE: u8 = 4;
 pub const EXT_THUMBNAIL: u8 = 5;
 pub const FRAME_PTS: u8 = 6;
 pub const GPS: u8 = 7;
+/// Highlight marks set while recording, among the camera's other anchors ([`marks`]).
+pub const HIGHLIGHT: u8 = 10;
 /// Exposure of the second sensor.
 pub const EXPOSURE1: u8 = 12;
 
@@ -224,6 +227,45 @@ impl Trailer {
         e.drain(..k);
         Ok(e)
     }
+
+    /// Highlight marks in s from video frame 0.
+    pub fn marks(&self) -> io::Result<Vec<f64>> {
+        let mut b = vec![];
+        self.get(HIGHLIGHT, &mut b)?;
+        let ff = self.meta.first_frame as f64;
+        Ok(marks(&b)
+            .into_iter()
+            .map(|t| (t as f64 - ff) * 1e-6)
+            .collect())
+    }
+}
+
+/// The highlight marks of a [`HIGHLIGHT`] record: µs on the camera clock (#24's), as written. The record is blocks of
+/// `u8 kind, u32 count, count items`: kind 1 the marks (i64 each), kinds 2 and 18 i64 pairs, 3, 4, 16 and 17 one i64
+/// (all empty on the X5's files, fw 1.7.43–1.13.21); another kind ends the walk (its item size is not known here). The
+/// X5 (fw v1.13.21) puts a mark on its frame grid, frame 0 + n × 33 333 µs at 30 fps, about 0.7 s before the request
+/// arrives, whatever time the request names.
+pub fn marks(b: &[u8]) -> Vec<u64> {
+    let (mut v, mut p) = (vec![], 0);
+    while let Some(h) = b.get(p..p + 5) {
+        let (k, n) = (h[0], u32le(&h[1..]) as usize);
+        let w = match k {
+            1 | 3 | 4 | 16 | 17 => 8,
+            2 | 18 => 16,
+            _ => break,
+        };
+        let Some(x) = n
+            .checked_mul(w)
+            .and_then(|l| b.get(p + 5..(p + 5).checked_add(l)?))
+        else {
+            break;
+        };
+        if k == 1 {
+            v.extend(x.as_chunks::<8>().0.iter().map(|c| u64le(c)));
+        }
+        p += 5 + x.len();
+    }
+    v
 }
 
 /// Exposure record (16-byte items: u64 µs, f64 shutter seconds).
@@ -435,6 +477,37 @@ mod tests {
     use super::*;
     use crate::{mp4::Mp4, tests::samples};
 
+    /// A HIGHLIGHT record in the X5's block order (kinds 1, 2, 3, 4, 16, 17, 18): two marks, a pair in kind 2 passed
+    /// over; an unknown kind or a short block ends the walk with what came before.
+    #[test]
+    fn highlight_marks() {
+        let block = |k: u8, items: &[i64]| {
+            let n = if matches!(k, 2 | 18) {
+                items.len() / 2
+            } else {
+                items.len()
+            };
+            let mut v = vec![k];
+            v.extend((n as u32).to_le_bytes());
+            v.extend(items.iter().flat_map(|x| x.to_le_bytes()));
+            v
+        };
+        let mut b = block(1, &[1_000_799_992, 1_005_299_947]);
+        b.extend(block(2, &[1_000_000_000, 1_001_000_000]));
+        for k in [3, 4, 16, 17, 18] {
+            b.extend(block(k, &[]));
+        }
+        assert_eq!(marks(&b), [1_000_799_992, 1_005_299_947]);
+        b.extend(block(30, &[7]));
+        b.extend(block(1, &[9]));
+        assert_eq!(marks(&b), [1_000_799_992, 1_005_299_947]);
+        assert_eq!(marks(&b[..12]), Vec::<u64>::new());
+        // a count larger than the record
+        let mut c = vec![1];
+        c.extend(u32::MAX.to_le_bytes());
+        assert_eq!(marks(&c), Vec::<u64>::new());
+    }
+
     #[test]
     fn x5_trailer() {
         let Some(d) = samples() else { return };
@@ -547,6 +620,8 @@ mod tests {
                 mt.acc_range,
                 mt.gyro_range,
             );
+            // the samples carry the record with every block empty: no marks
+            assert_eq!(t.marks().unwrap(), Vec::<f64>::new(), "{name}");
             ids.push((name, mt.group.identify.clone(), mt.group.index, movie));
         }
         // LRV pairing: the proxy carries its main file's identify, at index 1
