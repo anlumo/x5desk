@@ -391,6 +391,25 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
   `LICENSE-yolov9-plates` are out of the tree, in git history up to ce2edd8; plates-train's `scripts/score_tiles.py`
   reads its copy in `target/plates-wt`.
 
+## UI redesign
+
+- [ ] **Build the redesign** (mockup of 2026-11-07, the "x5desk Redesign" design canvas). Nine tabs become places
+  in a slim icon rail: Library (files and the camera's album in one browser), Viewer (one side panel), Export as a sheet
+  over it, Edit (inspector tabs; the Effects screen in one), Camera with Capture, Stream (a card per output); the
+  "Darkroom" look (graphite, one amber accent, Inter and JetBrains Mono); the X5's lens presets (Tiny Planet, MegaView,
+  Linear, Narrow) with Dewarp; following a person on Stream. Nothing of it is built yet (2026-11-29). Order:
+  1. the mockup brought up to date: Activity, Settings and Help drawn; highlight-mark ticks, AEB groups, the wind
+     filter, the library's picture search and the GPU choice added;
+  2. egui or GPUI (2026-11-29, the user asked): GPUI's Linux renderer is wgpu since Zed's PR #46758 (2026-02), but it
+     makes its own device, and ours carries the decode and encode queues: zero-copy needs GPUI patched to take our
+     device (a fork, its wgpu version ours) or each frame handed across as a DMA-BUF with a fence; macOS has no path
+     yet (its surface takes only a CVPixelBuffer); no crates.io release has the wgpu renderer (0.2.2, 2025-10, is
+     Blade); Zed's components are GPL, so the widgets are ours. Estimate: about twice the egui build. A spike first:
+     the rail and the player on GPUI from Zed's repository, our stitched video from our device without a copy at 4K
+     and 8K preview, a screenshot hook;
+  3. built in stages, one agent at a time, each reviewed on screenshots: the look and the rail; Library and Viewer
+     (lens presets, Dewarp) with the Export sheet; Edit; Camera with Capture; Stream.
+
 ## Player
 
 - [ ] **Wayland frame pacing with the display on.** Open since the plan; I found no measurement on a lit native
