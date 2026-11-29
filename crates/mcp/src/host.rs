@@ -199,9 +199,10 @@ pub struct State {
     pub outs: VecDeque<(u64, Out)>,
     /// the newest asked capture command: its number and tool
     pub asked: (u64, &'static str),
-    /// the note number the newest listing came after, and whether it listed the camera (not a card)
+    /// the note number the newest listing came after, whether it listed the camera (not a card), when it began
     pub album_seq: u64,
     pub album_cam: bool,
+    pub album_at: Option<Instant>,
     /// a delete runs: the note number before it (the delete's note ends it)
     pub deleting: Option<u64>,
     /// item keys this host deleted
@@ -782,9 +783,9 @@ impl Shared {
                 }
                 s.info = i
             }
-            Up::Album(v) => {
+            Up::Album(v, t) => {
                 (s.album_seq, s.album_cam) = (s.seq, s.info.src.is_none());
-                s.album = Some(v)
+                (s.album, s.album_at) = (Some(v), Some(t))
             }
             Up::Thumb(k, t) => {
                 s.thumbs.retain(|x| x.0 != k);

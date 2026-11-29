@@ -283,8 +283,9 @@ fn media(n: &str) -> bool {
 }
 
 /// The card's album: its media files as camera URIs (`/DCIM/…`, relative to `root`) grouped into items, with each
-/// item's metadata from the trailer of its first file and the card's favourites. Empty files are left out: an
-/// interrupted recording leaves a 0-byte main file beside a whole proxy, whose trailer then speaks for the item.
+/// item's metadata from the trailer of its first file (an AEB shot's: each bracket's, whose group joins them) and the
+/// card's favourites. Empty files are left out: an interrupted recording leaves a 0-byte main file beside a whole
+/// proxy, whose trailer then speaks for the item.
 pub fn list(root: &Path) -> io::Result<Vec<Item>> {
     let mut uris = vec![];
     let mut st = vec![root.join("DCIM")];
@@ -315,7 +316,8 @@ pub fn list(root: &Path) -> io::Result<Vec<Item>> {
         .ok()
         .and_then(|b| pb::FileMarks::decode(&b[..]).ok())
         .unwrap_or_default();
-    // one trailer per item: grouped first to know each item's first file, then again with their metadata
+    // one trailer per item: grouped first to know each item's first file (no metadata: an AEB shot's brackets apart),
+    // then again with their metadata
     let infos: Vec<(String, Option<pb::Metadata>)> = album::group(&uris, &[], &ed)
         .into_iter()
         .map(|it| {
@@ -326,7 +328,8 @@ pub fn list(root: &Path) -> io::Result<Vec<Item>> {
     Ok(album::group(&uris, &infos, &ed))
 }
 
-/// Date, length and size from a file's trailer (lenient: the camera's own fields), the size from the file system.
+/// Date, length, dimensions and group from a file's trailer (lenient: the camera's own fields), the size from the file
+/// system.
 fn meta(p: &Path) -> Option<pb::Metadata> {
     let n = fs::metadata(p).ok()?.len();
     let m = Trailer::open(p).map(|t| t.meta).unwrap_or_default();
@@ -336,6 +339,11 @@ fn meta(p: &Path) -> Option<pb::Metadata> {
         dims: (m.dimension[0] > 0).then(|| pb::metadata::Pair {
             x: m.dimension[0] as i32,
             y: m.dimension[1] as i32,
+        }),
+        group: Some(pb::metadata::Group {
+            kind: m.group.kind,
+            index: m.group.index,
+            identify: m.group.identify,
         }),
         size: n,
         ..Default::default()

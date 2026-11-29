@@ -311,18 +311,26 @@ impl Conn {
         }
     }
 
-    /// Waits up to `secs` for the camera's album to list item `key` (a new photo or clip), asking for a listing once
-    /// when it does not after 3 s.
-    async fn listed(&self, key: &str, secs: f64) -> bool {
+    /// Waits up to `secs` for a listing of the camera's album begun after this call to list file `u` (a new photo's or
+    /// clip's, as the camera named it) or its key: its item. One begun before may lack what the camera wrote since (an
+    /// AEB shot's later brackets, a raw). Asks for a listing once when none has listed it after 3 s.
+    async fn listed(&self, u: &str, secs: f64) -> Option<Item> {
         let sh = self.sh();
+        let (t, k) = (Instant::now(), album::key_of(u));
         let f = |s: &State| {
-            (s.album_cam && s.album.as_ref()?.iter().any(|i| i.key == key)).then_some(())
+            let v = s
+                .album
+                .as_ref()
+                .filter(|_| s.album_cam && s.album_at > Some(t))?;
+            (v.iter())
+                .find(|i| i.key == k || i.uris.iter().any(|x| x == u))
+                .cloned()
         };
-        if sh.until(3.0_f64.min(secs), f).await.is_some() {
-            return true;
+        if let Some(i) = sh.until(3.0_f64.min(secs), f).await {
+            return Some(i);
         }
         sh.cmd(Cmd::Refresh);
-        sh.until((secs - 3.0).max(0.0), f).await.is_some()
+        sh.until((secs - 3.0).max(0.0), f).await
     }
 
     pub(super) async fn capture_status(&self) -> Result<CallToolResult, String> {
@@ -650,12 +658,21 @@ impl Conn {
                 json!({ "uri": null, "note": "the camera took it but named no file: album_list lists it" }),
             );
         };
-        let key = album::key_of(&u);
-        let listed = self.listed(&key, 10.0).await;
+        // an AEB shot's answer names its last bracket: its item holds them all
+        let it = self.listed(&u, 10.0).await;
+        let listed = it.is_some();
+        let it = it.unwrap_or_else(|| Item {
+            key: album::key_of(&u),
+            uris: vec![u.clone()],
+            ..Default::default()
+        });
         ok(json!({
             "uri": u,
             "file": album::name(&u),
-            "key": key,
+            "key": it.key,
+            "files": it.uris.iter().map(|u| album::name(u)).collect::<Vec<_>>(),
+            "uris": it.uris,
+            "brackets": (it.brackets > 0).then_some(it.brackets),
             "in_album": listed,
             "self_timer_s": t,
             "next": "album_download downloads it by its key",
@@ -718,7 +735,7 @@ impl Conn {
         match u {
             Some(u) => {
                 let key = album::key_of(&u);
-                let listed = self.listed(&key, 10.0).await;
+                let listed = self.listed(&u, 10.0).await.is_some();
                 json!({
                     "uri": u,
                     "file": album::name(&u),

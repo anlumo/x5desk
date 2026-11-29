@@ -258,8 +258,9 @@ pub const TOOLS: &[Def] = &[
         name: "album_list",
         tier: Tier::Read,
         desc: "Items of the album (the connected camera's files, or an opened card's), newest first: key, files, \
-               kind, size, date, length, dimensions, favourite, and the local copy in the agent folder if there is \
-               one. Needs camera_connect or card_open first.",
+               kind, size, date, length, dimensions, favourite, an AEB shot's brackets (one item, the first \
+               bracket's size, date and dimensions), and the local copy in the agent folder if there is one. Needs \
+               camera_connect or card_open first.",
         schema: input::<ListArgs>,
         ann: None,
         gpu: false,
@@ -454,8 +455,9 @@ pub const TOOLS: &[Def] = &[
         name: "capture_photo",
         tier: Tier::Camera,
         desc: "Takes a photo in the current photo mode (counting its self-timer down first unless self_timer is \
-               false; a cancel before the shutter takes none). Answers the file, its album key (album_download \
-               downloads it) and whether the album lists it. Not idempotent: each call takes one.",
+               false; a cancel before the shutter takes none). Answers the file the camera named, its album item's \
+               key (album_download downloads it) and files (an AEB shot's: every bracket's, and their count), and \
+               whether the album lists it. Not idempotent: each call takes one.",
         schema: input::<PhotoArgs>,
         ann: Some((false, false)),
         gpu: false,
@@ -867,6 +869,7 @@ fn item(it: &Item, have: Option<Vec<String>>, card: Option<&Path>) -> Value {
         "width": it.dim[0],
         "height": it.dim[1],
         "favourite": it.fav,
+        "brackets": (it.brackets > 0).then_some(it.brackets),
         "local": have,
     })
 }

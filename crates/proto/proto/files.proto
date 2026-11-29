@@ -46,6 +46,7 @@ message Metadata {
   uint64 size       = 9;
   uint32 secs       = 10;
   Pair dims         = 19;
+  Group group       = 26;
   string calib_v3   = 54;
   uint32 ms         = 93;
   Category category = 129;
@@ -53,6 +54,14 @@ message Metadata {
   message Pair {
     int32 x = 1;
     int32 y = 2;
+  }
+
+  // X5: an AEB shot's brackets are kind 4 (HDR photo), index 0, 2, 4…, identify the first one's path; so is an HDR
+  // photo merged in the camera, alone in its group
+  message Group {
+    uint32 kind     = 1;
+    uint32 index    = 2;
+    string identify = 3;
   }
 
   enum Category {

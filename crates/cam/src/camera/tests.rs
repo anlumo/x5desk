@@ -253,7 +253,7 @@ fn connect_time() {
         wait(&w, 10.0, |u| {
             match u {
                 Up::Note(s, e) => notes.push((s, e)),
-                Up::Album(v) => n = Some(v.len()),
+                Up::Album(v, _) => n = Some(v.len()),
                 _ => {}
             }
             let clk = |x: &(String, bool)| x.0.contains("clock") || x.0.starts_with("time sync");

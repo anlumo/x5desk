@@ -33,6 +33,8 @@ pub struct Card {
     pub opens: HashMap<String, usize>,
     /// trailer thumbnails of videos and photos instead of a grey ramp
     pub th: Option<(Vec<u8>, Vec<u8>)>,
+    /// the metadata group of files that have one (an AEB shot's brackets)
+    pub groups: HashMap<String, pb::metadata::Group>,
     /// files DELETE_FILES has trouble with: 1 a request of several with it fails, 2 a request of several answers
     /// but leaves it, 3 every request with it fails
     pub stuck: HashMap<String, u8>,
@@ -61,8 +63,8 @@ pub type Fake = Arc<Mutex<Card>>;
 
 /// The fake camera's capture: sub-modes as the camera sends them (raw: VIDEO_NONE for a photo mode, values it may not
 /// know), its lens (`lens`), the params per profile (a write sets the fields its keys
-/// name), the next file number. A photo adds an `.insp`, a stop a clip and its proxy; a start and a stop send the
-/// capture state (8208), a photo 8311.
+/// name), the next file number. A photo adds an `.insp` (AEB in PHOTO_SINGLE's params: an `.insp` and a `.dng` a
+/// bracket, as the X5), a stop a clip and its proxy; a start and a stop send the capture state (8208), a photo 8311.
 pub struct Capt {
     pub video: i32,
     pub photo: i32,
@@ -148,13 +150,11 @@ impl Capt {
         }
     }
 
-    /// A new file's name: `<pre>_20261105_<hhmmss>_<part>_<nnn>.<ext>`, a second apart per number.
-    fn name(&self, pre: &str, part: &str, ext: &str) -> String {
+    /// A new file's name, `<pre>_20261105_<hhmmss>_<part>_<nnn>.<ext>`: number `n` at the next number's time (a second
+    /// apart per number; an AEB shot's brackets share one).
+    fn name(&self, n: u32, pre: &str, part: &str, ext: &str) -> String {
         let t = 120000 + self.n % 60 + self.n / 60 * 100;
-        format!(
-            "/DCIM/Camera01/{pre}_20261105_{t:06}_{part}_{:03}.{ext}",
-            self.n
-        )
+        format!("/DCIM/Camera01/{pre}_20261105_{t:06}_{part}_{n:03}.{ext}")
     }
 }
 
@@ -326,6 +326,7 @@ pub fn handler(f: Fake) -> impl FnMut(u16, &[u8]) -> (u16, Vec<u8>) + Send + 'st
                             size: c.data.get(u).map_or(1000, |d| d.len() as u64),
                             ms: if n.ends_with(".insv") { 61_000 } else { 0 },
                             dims: Some(pb::metadata::Pair { x: 7680, y: 3840 }),
+                            group: c.groups.get(u).cloned(),
                             ..Default::default()
                         };
                         pb::Entry {
@@ -464,15 +465,34 @@ fn capt(f: &Fake, c: &mut Card, code: u16, b: &[u8]) -> (u16, Vec<u8>) {
             (200, pb::WriteParamsReply::default().encode_to_vec())
         }
         TAKE_PHOTO => {
-            let u = k.name("IMG", "00", "insp");
-            k.n += 1;
+            let po = k.po.get(&(pb::Profile::PhotoSingle as i32));
+            let aeb = (po.filter(|p| p.photo_hdr == pb::params::PhotoHdr::Aeb as i32))
+                .map_or(0, |p| p.brackets);
+            let v: Vec<String> = (0..aeb.max(1))
+                .map(|i| k.name(k.n + i, "IMG", "00", "insp"))
+                .collect();
+            k.n += v.len() as u32;
+            for (i, u) in v.iter().enumerate() {
+                c.uris.push(u.clone());
+                c.data.insert(u.clone(), Arc::new(vec![7; 4096]));
+                if aeb > 0 {
+                    let g = pb::metadata::Group {
+                        kind: 4,
+                        index: 2 * i as u32,
+                        identify: v[0].clone(),
+                    };
+                    c.groups.insert(u.clone(), g);
+                    let r = u.replace(".insp", ".dng");
+                    c.uris.push(r.clone());
+                    c.data.insert(r, Arc::new(vec![8; 4096]));
+                }
+            }
+            // the X5 names an AEB shot's last bracket only
             let p = pb::PhotoFile {
-                uri: u.clone(),
+                uri: v[v.len() - 1].clone(),
                 size: 4096,
             };
             let r = pb::TakePhotoReply { photo: Some(p) };
-            c.uris.push(u.clone());
-            c.data.insert(u, Arc::new(vec![7; 4096]));
             note(c, 8311, &r.encode_to_vec());
             (200, r.encode_to_vec())
         }
@@ -499,7 +519,10 @@ fn capt(f: &Fake, c: &mut Card, code: u16, b: &[u8]) -> (u16, Vec<u8>) {
             (200, vec![])
         }
         STOP_RECORDING | STOP_LAPSE => {
-            let (v, l) = (k.name("VID", "00", "insv"), k.name("LRV", "01", "lrv"));
+            let (v, l) = (
+                k.name(k.n, "VID", "00", "insv"),
+                k.name(k.n, "LRV", "01", "lrv"),
+            );
             let named = !k.nameless;
             k.n += 1;
             c.cap = C::Idle as i32;
@@ -562,7 +585,7 @@ pub fn wait<T>(w: &Worker, secs: f64, mut f: impl FnMut(Up) -> Option<T>) -> T {
 
 pub fn album(w: &Worker) -> Vec<Item> {
     wait(w, 5.0, |u| match u {
-        Up::Album(v) => Some(v),
+        Up::Album(v, _) => Some(v),
         _ => None,
     })
 }

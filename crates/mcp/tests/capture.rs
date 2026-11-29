@@ -517,6 +517,65 @@ async fn self_timer() {
     h.shutdown().await;
 }
 
+/// An AEB shot (3 brackets): the camera names its last bracket, capture_photo answers every bracket's `.insp` and
+/// `.dng` under the shot's key; the album lists one item of 3 brackets, whose download gets all six files and whose
+/// delete takes them all. A plain photo after it is one file again.
+#[tokio::test(flavor = "multi_thread")]
+async fn aeb() {
+    let h = host("read,local,camera,delete").await;
+    let c = on(&h).await;
+    let set = |on: bool| {
+        let mut f = fake(&h).lock().unwrap();
+        let po = &mut f.capture.as_mut().unwrap().po;
+        let p = po.get_mut(&(pb::Profile::PhotoSingle as i32)).unwrap();
+        (p.photo_hdr, p.brackets) = match on {
+            true => (pb::params::PhotoHdr::Aeb as i32, 3),
+            false => (0, 0),
+        };
+    };
+    set(true);
+    let p = ok(&c, "capture_photo", json!({ "self_timer": false })).await;
+    println!("{p:#}");
+    let fs: Vec<String> = serde_json::from_value(p["files"].clone()).unwrap();
+    assert_eq!(
+        (fs.len(), &p["brackets"], &p["in_album"]),
+        (6, &json!(3), &json!(true))
+    );
+    for (i, f) in fs.iter().enumerate() {
+        assert!(f.ends_with([".insp", ".dng"][i % 2]), "{fs:?}");
+    }
+    assert_eq!(p["file"], fs[4], "the camera names the last bracket");
+    let k = p["key"].as_str().unwrap().to_string();
+    let l = ok(&c, "album_list", json!({ "limit": 500 })).await;
+    let it: Vec<&Value> = (l["items"].as_array().unwrap().iter())
+        .filter(|i| (i["files"].as_array().unwrap().iter()).any(|f| fs.iter().any(|x| f == x)))
+        .collect();
+    assert_eq!(it.len(), 1, "{l}");
+    assert_eq!((&it[0]["key"], &it[0]["brackets"]), (&json!(k), &json!(3)));
+    assert_eq!(it[0]["files"], json!(fs));
+    let j = ok(&c, "album_download", json!({ "keys": [k] })).await;
+    let w = ok(&c, "job_wait", json!({ "job": j["job"], "wait_s": 20 })).await;
+    assert_eq!(w["state"], "done", "{w}");
+    for f in &fs {
+        assert!(h.agent().join(f).is_file(), "{f}");
+    }
+    let r = ok(&c, "camera_delete", json!({ "keys": [k] })).await;
+    assert_eq!(r["deleted"][0]["key"], json!(k), "{r}");
+    let left = fake(&h).lock().unwrap().uris.clone();
+    assert!(
+        left.iter().all(|u| !fs.iter().any(|f| u.ends_with(f))),
+        "{left:?}"
+    );
+    set(false);
+    let p = ok(&c, "capture_photo", json!({ "self_timer": false })).await;
+    assert_eq!(
+        (&p["files"], &p["brackets"]),
+        (&json!([p["file"]]), &json!(null))
+    );
+    clockless(&h);
+    h.shutdown().await;
+}
+
 /// A command whose camera call hangs: its tool fails on its own outcome, and the next tool (waiting its turn) gets
 /// its own, not the earlier one's.
 #[tokio::test(flavor = "multi_thread")]

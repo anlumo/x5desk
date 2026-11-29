@@ -423,7 +423,7 @@ impl Cam {
                     }
                     self.info = i
                 }
-                Up::Album(v) => {
+                Up::Album(v, _) => {
                     self.items = v;
                     self.sel
                         .retain(|k| self.items.iter().any(|it| it.key == *k));
@@ -895,6 +895,14 @@ impl Cam {
                 img.left_bottom() + egui::vec2(pad.x, -pad.y),
                 egui::Align2::LEFT_BOTTOM,
                 &dur(it.ms),
+                egui::Color32::WHITE,
+            );
+        }
+        if it.brackets > 0 {
+            badge(
+                img.left_bottom() + egui::vec2(pad.x, -pad.y),
+                egui::Align2::LEFT_BOTTOM,
+                &format!("AEB · {} brackets", it.brackets),
                 egui::Color32::WHITE,
             );
         }

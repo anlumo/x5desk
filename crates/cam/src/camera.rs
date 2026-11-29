@@ -123,7 +123,8 @@ pub enum Cmd {
 
 pub enum Up {
     Info(Info),
-    Album(Vec<Item>),
+    /// The album, and when its listing began: one begun after a capture's answer holds all its files.
+    Album(Vec<Item>, Instant),
     Thumb(String, Option<(u32, u32, Vec<u8>)>),
     /// A download finished.
     Done(PathBuf),
@@ -797,7 +798,7 @@ impl W {
             return;
         }
         let Some(c) = self.cam.clone() else {
-            return self.send(Up::Album(vec![]));
+            return self.send(Up::Album(vec![], t));
         };
         let r = (|| {
             if rec(st.unwrap_or_else(|| c.capture_status().wait())?.state) {
@@ -872,7 +873,7 @@ impl W {
             .map(|it| it.key.clone())
             .collect();
         self.t0 = Some(Instant::now());
-        self.send(Up::Album(v));
+        self.send(Up::Album(v, t));
     }
 
     /// Cache hits (a batch per turn), then the camera with [`FLY`] requests in flight.

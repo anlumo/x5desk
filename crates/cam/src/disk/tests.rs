@@ -416,6 +416,90 @@ fn import() {
     fs::remove_dir_all(&d).unwrap();
 }
 
+/// A photo whose trailer holds one metadata record (#7, #26), without an index.
+fn photo(p: &Path, created: u64, kind: u32, index: u32, id: &str) {
+    let group = Some(pb::metadata::Group {
+        kind,
+        index,
+        identify: id.into(),
+    });
+    let m = pb::Metadata {
+        created,
+        group,
+        ..Default::default()
+    }
+    .encode_to_vec();
+    let mut f = [0; 72];
+    f[32..36].copy_from_slice(&(m.len() as u32 + 78).to_le_bytes());
+    f[36..40].copy_from_slice(&3u32.to_le_bytes());
+    f[40..].copy_from_slice(b"8db42d694ccc418790edff439fe026bf");
+    let n = (m.len() as u32).to_le_bytes();
+    fs::write(p, [&b"jpeg"[..], &m, &[1, insv::METADATA], &n, &f].concat()).unwrap();
+}
+
+/// An AEB shot on a card (three brackets, `.insp` and `.dng` each, their trailers' group joining them) is one item, as
+/// in the camera's listing; an HDR photo beside it (alone in its group) stays apart. With `X5_AEB` (a folder of the
+/// X5's files with an AEB shot, linked in as a card, on unix) the same for the camera's own trailers.
+#[test]
+fn aeb() {
+    let d = dir("aeb");
+    let c = d.join("DCIM/Camera01");
+    fs::create_dir_all(&c).unwrap();
+    let n = |i: u32, e: &str| format!("IMG_20261129_085554_00_{i}.{e}");
+    let id = format!("/DCIM/Camera01/{}", n(740, "insp"));
+    for i in 0..3 {
+        photo(&c.join(n(740 + i, "insp")), 20261129085554, 4, 2 * i, &id);
+        fs::write(c.join(n(740 + i, "dng")), b"raw").unwrap();
+    }
+    let h = "/DCIM/Camera01/IMG_20261129_085454_00_736.jpg";
+    photo(&d.join(&h[1..]), 20261129085454, 4, 0, h);
+    let v = list(&d).unwrap();
+    assert_eq!(v.len(), 2, "{v:#?}");
+    let a = v.iter().find(|i| i.uris[0] == id).unwrap();
+    assert_eq!(
+        (a.brackets, a.uris.len(), a.date, &a.key[..]),
+        (
+            3,
+            6,
+            20261129085554,
+            "/DCIM/Camera01/IMG_20261129_085554_740_"
+        )
+    );
+    assert!(a.uris[5].ends_with("_742.dng"));
+    let p = v.iter().find(|i| i.uris[0] == h).unwrap();
+    assert_eq!((p.brackets, p.uris.len()), (0, 1));
+    fs::remove_dir_all(&d).unwrap();
+    #[cfg(unix)]
+    if let Some(s) = std::env::var_os("X5_AEB").filter(|s| !s.is_empty()) {
+        let d = dir("aeb-x5");
+        let c = d.join("DCIM/Camera01");
+        fs::create_dir_all(&c).unwrap();
+        for e in fs::read_dir(&s).unwrap().flatten() {
+            symlink(e.path(), c.join(e.file_name())).unwrap();
+        }
+        let v = list(&d).unwrap();
+        for it in &v {
+            println!("{} brackets {}: {:?}", it.key, it.brackets, it.uris);
+        }
+        let a: Vec<&Item> = v.iter().filter(|i| i.brackets > 1).collect();
+        assert!(!a.is_empty(), "no AEB shot in {s:?}");
+        // the brackets share their name's time and are no items of their own
+        let t = |u: &str| {
+            album::name(u)
+                .split('_')
+                .take(3)
+                .collect::<Vec<_>>()
+                .join("_")
+        };
+        for it in a {
+            assert!(it.uris.iter().all(|u| t(u) == t(&it.uris[0])), "{it:?}");
+            let n = v.iter().filter(|i| t(&i.uris[0]) == t(&it.uris[0])).count();
+            assert_eq!(n, 1, "{}", it.key);
+        }
+        fs::remove_dir_all(&d).unwrap();
+    }
+}
+
 #[test]
 fn escapes() {
     assert_eq!(

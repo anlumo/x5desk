@@ -624,7 +624,7 @@ impl Real {
             self.c.tick();
             while let Ok(u) = self.w.rx.try_recv() {
                 match u {
-                    Up::Album(v) => (self.album, self.albums) = (v, self.albums + 1),
+                    Up::Album(v, _) => (self.album, self.albums) = (v, self.albums + 1),
                     Up::Note(s, e) => {
                         println!("  camera screen: {s}{}", if e { " (error)" } else { "" });
                         self.said.push((s, e))

@@ -1,6 +1,6 @@
 //! The camera's album: listed files grouped into items (a recording's lens files and proxy, a photo and its raw, by
-//! [`key`]), their metadata and favourite flags, and thumbnails: the trailer's NV12 picture scaled down and cached on
-//! disk.
+//! [`key`]; an AEB shot's brackets by their metadata's group), their metadata and favourite flags, and thumbnails: the
+//! trailer's NV12 picture scaled down and cached on disk.
 
 use crate::work::key;
 use link::pb;
@@ -24,8 +24,8 @@ pub struct Item {
     /// directory and name key
     pub key: String,
     pub kind: Kind,
-    /// every file in download order: main files in lens order (or the photo), proxy, raw, the rest; the first one
-    /// carries the metadata and the thumbnail
+    /// every file in download order: main files in lens order (or the photo), proxy, raw, the rest (an AEB shot's
+    /// bracket after bracket); the first one carries the metadata and the thumbnail
     pub uris: Vec<String>,
     /// camera local time as decimal YYYYMMDDhhmmss (metadata, else the name)
     pub date: u64,
@@ -34,6 +34,8 @@ pub struct Item {
     /// of the first file per its metadata, 0 if unknown: exact for a video's media data, approximate for a photo
     pub size: u64,
     pub fav: bool,
+    /// an AEB shot's brackets listed, 0 for anything else (also for a bracket listed alone)
+    pub brackets: u32,
 }
 
 impl Item {
@@ -128,8 +130,14 @@ pub fn key_of(u: &str) -> String {
     format!("{d}/{}", key(name(u)))
 }
 
+/// Metadata group kind of an HDR photo: on the X5 an AEB shot's brackets (one `identify`) and a photo merged in the
+/// camera (alone in its group).
+const HDR: u32 = 4;
+
 /// Items of the listed `uris` in listing order, with the metadata of `infos` and the favourite flags of `ed`
 /// (matched by directory and name, the edit list's paths need not carry the listing's prefix; else by name alone).
+/// An AEB shot's brackets in one directory are one item, in bracket order: key, metadata and thumbnail of the first
+/// (the X5's EV 0 one), a favourite if any bracket is.
 pub fn group(
     uris: &[String],
     infos: &[(String, Option<pb::Metadata>)],
@@ -193,7 +201,38 @@ pub fn group(
             .iter()
             .any(|u| fav.get(tail(u)).or_else(|| fav.get(name(u))) == Some(&true));
     }
-    v
+    let mut by = HashMap::new();
+    let mut o: Vec<Vec<(u32, Item)>> = vec![];
+    for it in v {
+        let u = &it.uris[0];
+        let g = (info.get(u.as_str()).and_then(|m| m.group.as_ref()))
+            .filter(|g| g.kind == HDR && !g.identify.is_empty());
+        let i = match g {
+            Some(g) => {
+                let d = u.rsplit_once('/').map_or("", |d| d.0).to_owned();
+                *by.entry((d, &g.identify[..])).or_insert(o.len())
+            }
+            None => o.len(),
+        };
+        if i == o.len() {
+            o.push(vec![])
+        }
+        o[i].push((g.map_or(0, |g| g.index), it));
+    }
+    o.into_iter()
+        .map(|mut b| {
+            b.sort_by_key(|x| x.0);
+            let n = b.len() as u32;
+            let mut b = b.into_iter().map(|x| x.1);
+            let mut it = b.next().unwrap();
+            for x in b {
+                it.uris.extend(x.uris);
+                it.fav |= x.fav
+            }
+            it.brackets = if n > 1 { n } else { 0 };
+            it
+        })
+        .collect()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -546,6 +585,141 @@ mod tests {
         w.apply(&v, &mut o);
         assert_eq!(o.len(), 1);
         assert_eq!(date(20260116152936), "2026-01-16 15:29:36");
+    }
+
+    /// An AEB shot's brackets (group kind 4, one identify) are one item in bracket order, with the first bracket's key
+    /// and metadata, a favourite if one bracket is; a shot whose listing lacks brackets keeps the rest; an HDR photo
+    /// (alone in its group), a plain photo, a video and a bracket copied to another directory stay as they were.
+    #[test]
+    fn aeb() {
+        let g = |m: Option<pb::Metadata>, kind, index, id: &str| {
+            let group = Some(pb::metadata::Group {
+                kind,
+                index,
+                identify: id.into(),
+            });
+            m.map(|m| pb::Metadata { group, ..m })
+        };
+        let at =
+            |d: &str, t: &str, n: u32, e: &str| format!("/DCIM/{d}/IMG_20261129_{t}_00_{n}.{e}");
+        let (mut u, mut infos) = (vec![], vec![]);
+        // AEB 3; AEB 7, listed newest first; an AEB 3 without its first bracket and the second one's raw
+        for (t, n, k, rev) in [
+            ("085554", 740, 3, false),
+            ("090356", 734, 7, true),
+            ("091000", 750, 3, false),
+        ] {
+            let mut b: Vec<u32> = (0..k).collect();
+            if rev {
+                b.reverse()
+            }
+            for i in b {
+                let p = at("Camera01", t, n + i, "insp");
+                let m = meta(
+                    format!("20261129{t}").parse().unwrap(),
+                    20_000_000 + i as u64,
+                    0,
+                    [11904, 5952],
+                );
+                infos.push((p.clone(), g(m, 4, 2 * i, &at("Camera01", t, n, "insp"))));
+                u.extend([p, at("Camera01", t, n + i, "dng")]);
+            }
+        }
+        u.retain(|x| !x.contains("_750.") && !x.ends_with("_751.dng"));
+        infos.retain(|x| !x.0.contains("_750."));
+        let (hdr, plain) = (
+            at("Camera01", "085454", 736, "jpg"),
+            at("Camera01", "085816", 743, "jpg"),
+        );
+        let (vid, copy) = (
+            "/DCIM/Camera01/VID_20261129_085417_00_734.insv".to_string(),
+            at("Camera02", "085554", 741, "insp"),
+        );
+        let m = || meta(20261129085454, 12_000_000, 0, [11904, 5952]);
+        infos.extend([
+            (hdr.clone(), g(m(), 4, 0, &hdr)),
+            (plain.clone(), g(m(), 3, 0, &plain)),
+            (vid.clone(), g(m(), 0, 0, &vid)),
+            (
+                copy.clone(),
+                g(m(), 4, 2, &at("Camera01", "085554", 740, "insp")),
+            ),
+        ]);
+        u.extend([
+            hdr.clone(),
+            hdr.replace(".jpg", ".dng"),
+            plain.clone(),
+            vid.clone(),
+            "/DCIM/Camera01/LRV_20261129_085417_01_734.lrv".into(),
+            copy.clone(),
+        ]);
+        let ed = pb::FileMarks {
+            marks: vec![pb::FileMark {
+                path: "/mnt/sd/DCIM/Camera01/IMG_20261129_085554_00_741.insp".into(),
+                favorite: Some(pb::Favorite {
+                    on: true,
+                    modified: 1,
+                }),
+            }],
+        };
+        let v = group(&u, &infos, &ed);
+        assert_eq!(v.len(), 7, "{v:#?}");
+        let f = |n: &str| v.iter().find(|i| i.uris[0].ends_with(n)).unwrap();
+        let names = |it: &Item| {
+            it.uris
+                .iter()
+                .map(|u| name(u).to_string())
+                .collect::<Vec<_>>()
+        };
+        let a3 = f("085554_00_740.insp");
+        assert_eq!(
+            names(a3),
+            [
+                "740.insp", "740.dng", "741.insp", "741.dng", "742.insp", "742.dng"
+            ]
+            .map(|n| format!("IMG_20261129_085554_00_{n}"))
+        );
+        assert_eq!(
+            (a3.kind, a3.brackets, &a3.key[..], a3.size, a3.dim),
+            (
+                Kind::Photo,
+                3,
+                "/DCIM/Camera01/IMG_20261129_085554_740_",
+                20_000_000,
+                [11904, 5952]
+            )
+        );
+        assert_eq!(
+            (a3.date, a3.fav, a3.flag()),
+            (20261129085554, true, &*a3.uris[0])
+        );
+        let a7 = f("090356_00_734.insp");
+        assert_eq!((a7.brackets, a7.uris.len(), a7.fav), (7, 14, false));
+        for (p, n) in a7.uris.chunks(2).zip(734..) {
+            assert!(p[0].ends_with(&format!("_{n}.insp")) && p[1].ends_with(&format!("_{n}.dng")));
+        }
+        let part = f("091000_00_751.insp");
+        assert_eq!(
+            (names(part), part.brackets, &part.key[..], part.size),
+            (
+                ["751.insp", "752.insp", "752.dng"]
+                    .map(|n| format!("IMG_20261129_091000_00_{n}"))
+                    .to_vec(),
+                2,
+                "/DCIM/Camera01/IMG_20261129_091000_751_",
+                20_000_001
+            )
+        );
+        let h = f("_736.jpg");
+        assert_eq!((h.kind, h.uris.len(), h.brackets), (Kind::Photo, 2, 0));
+        assert_eq!((f("_743.jpg").uris.len(), f("_743.jpg").brackets), (1, 0));
+        let r = f("_734.insv");
+        assert_eq!((r.kind, r.uris.len(), r.brackets), (Kind::Video, 2, 0));
+        let c = v.iter().find(|i| i.uris[0] == copy).unwrap();
+        assert_eq!(
+            (c.uris.len(), c.brackets, &c.key[..], c.fav),
+            (1, 0, "/DCIM/Camera02/IMG_20261129_085554_741_", false)
+        );
     }
 
     #[test]
