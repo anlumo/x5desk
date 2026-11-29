@@ -468,6 +468,14 @@ cuts on the music's beats), seam flow on exports and paused frames (RAFT-small),
   filtered export re-encodes the AAC instead of copying it. By ear (the user, 2026-11-29): RNNoise at strength 1
   cuts away many words of the talking in 910 (background chatter, a hard case; heard after the wind filter).
   The wind filter alone sounded right to the user on 693's windiest stretch (2026-04-29 ride, with the cage).
+- [x] **Remembered export settings** (the user, 2026-11-29: "default it to off, but remember the last setting the
+  user did"; `target/sticky-scratch`). The Export screen remembers every option the user sets there across starts
+  (`export.<key>` lines in `<config>/x5desk/settings`); each clip still brings its range, view, subject and the
+  player's stabilisation (the view is in that frame), and its blur preview adds to the user's blur. New editor projects
+  start with the wind filter and denoise last set in the sound settings (`editor.wind`, `editor.denoise`). The first
+  time, the built-in defaults: wind filter and denoise off. Picking Settings' default export preset applies its format
+  now and is remembered with the rest. The MCP export and test hooks are unaffected (hooks: `prefs=`, `xset=`). Not
+  remembered: the export's destination folder.
 - [ ] **Wind: cage-less rides, the default, option 2.** The user records rides without the cage (riding at several
   speeds with and without talking, standing still in wind somewhere quiet, a stretch with the cage for comparison);
   `target/windf-scratch/scripts/realeval.py <out> <folder>` scores the filter on them. Then: the default (on at

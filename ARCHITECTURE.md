@@ -335,9 +335,14 @@ code uses them.
 - One eframe window on `video::Gpu` (`WgpuSetup::Existing`). A side panel switches between Library (local files and
   player), Editor, Effects, Camera (panes Album, Downloads, Camera, Wireless), Capture (live preview, `/CONF`-driven
   controls, shutter), Live (RTMP, OBS, PipeWire camera), Export, Settings (download folder, default export preset, audio
-  output of the player and the editor's preview, thumbnail cache, GPU info, client id) and Help (keys, a guide per
-  screen, About with licences). A camera battery at 20 % or less and not charging shows as a warning on every screen
-  (`camera::low`).
+  output of the player and the editor's preview, thumbnail cache, GPU info, client id; `settings::Prefs` keeps them in
+  `<config>/x5desk/settings`, with the Export screen's settings as last left, `export.<key>` lines, absent until the
+  user changes one there (`Exp::kept`; one table, `settings::vals`, turns a `Set` into lines and back; a missing or
+  unreadable key keeps its default, a preset whose format the lines changed reads as custom, `Set::settle`), and the
+  editor's wind filter and denoise for new projects, `editor.<key>` (`Editor::last`), written at the end of the frame in
+  which one changes, once a slider is released; the range, view, subject and stabilisation come with each clip, and a
+  blur the player previews adds to the user's) and Help (keys, a guide per screen, About with licences). A camera
+  battery at 20 % or less and not charging shows as a warning on every screen (`camera::low`).
 - One module per screen: `library.rs` / `player.rs`; `editor.rs` (`deck.rs`, `sound.rs`, `thumbs.rs`, `doc.rs`);
   `lab.rs` (Effects on crate effects); `camera.rs` (its worker, `cam::camera`, connects in this order: identity,
   settings, capture status, then the clock's two WRITE_SETTINGS on every USB and Wi-Fi connect, not waited for: polled
@@ -535,12 +540,14 @@ code uses them.
   waited behind RAFT).
 - Test hooks: `X5DESK_SHOT=<file.png>` (plus `X5DESK_SHOT_AFTER=<s>`) saves a screenshot of the window through egui's
   `ViewportCommand::Screenshot` and exits; the Capture screen is ready for it once the capture worker reported on the
-  camera's session (after its `/CONF` attempt, which may fail). `X5DESK_TEST=<tokens>` drives the app; under it
-  nothing of the user's config or cache is read, written or trimmed (app and camera settings, the recent list; the
-  download queue is the run's own; no thumbnail cache: `settings::Prefs::thumbs`; burn's cache is the hook's shared
-  `x5desk-cubecl` dir, or memory only; macOS: Core ML keeps its Neural Engine cache in `~/Library/Caches/x5desk`
-  anyway, named after the process, and the face model's compiled form is the temp dir's shared one), and `dest=` is
-  also the download folder. Tokens:
+  camera's session (after its `/CONF` attempt, which may fail). `X5DESK_TEST=<tokens>` drives the app; under it nothing
+  of the user's config or cache is read, written or trimmed (app and camera settings, the recent list; the download
+  queue is the run's own; no thumbnail cache: `settings::Prefs::thumbs`; burn's cache is the hook's shared
+  `x5desk-cubecl` dir, or memory only; macOS: Core ML keeps its Neural Engine cache in `~/Library/Caches/x5desk` anyway,
+  named after the process, and the face model's compiled form is the temp dir's shared one), `prefs=<file>` gives a hook
+  run a settings file of its own (read and saved as the user's would be, still no thumbnail cache) and `xset=<export=
+  tokens>` sets the Export screen's settings at start as the user would, and `dest=` is also the download folder.
+  Tokens:
   - player: `play`, `loop`, `vol=`, `view=`, `seek=`, `proxy`, `stats=<s>`, `novsync`, `full`,
     `stab=off|free|horizon|direction`, `smooth=<s>`, `aim=<yaw>/<pitch>/<fov>`, `max` (`play`, `seek=` and `vol=`
     also drive the viewer of plain videos, `movie.rs`. `max` maximises the window, asked every 250 ms whenever it is
