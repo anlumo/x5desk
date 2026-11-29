@@ -434,8 +434,14 @@ cuts on the music's beats), seam flow on exports and paused frames (RAFT-small),
   does; the travel's elevation on roads could check the level.
 - [ ] **Highlight marks in auto edit.** Marks set while recording (Capture's highlight mark, the phone app's) in
   trailer record 10 become highlights auto edit always keeps, and show on the seek bar and the editor's timeline.
-  Needs a marked clip to confirm the record and its layout on X5 files (Camera: "Unconfirmed on X5 firmware"). If X5
-  files carry the camera's own framing (records 18 / 26), read it as a second framing source.
+  Record 10 confirmed on the X5 (2026-11-29, fw v1.13.21, two marked 8K30 clips; `target/cam-scratch/logs/marks.txt`):
+  blocks of `u8 kind, u32 count, items`, kind 1 the marks (i64 µs on the clock of #24 `first_frame`), kinds 2–18
+  empty; unmarked files carry the 35-byte empty record. A mark lands on the 30 fps grid (frame 0 + n × 33 333 µs),
+  about 0.7 s before its request arrives, whatever ms the request names; the app applies no trim to marks. Read:
+  `Trailer::marks` (s from frame 0) for local files, `GET_FILE_EXTRA` 10 (the record byte for byte; the LRV carries it
+  too) and `insv::marks` less #24 for files still on the camera. The app makes each mark a ±1-frame highlight that its
+  auto clip grows. Open: other frame rates and modes (LOOP, HDR, TimeShift). No X5 file holds records 18 / 26 yet
+  (Camera: "Unconfirmed on X5 firmware").
 - [x] **Overtakes.** Vehicles overtaking within metres (the vendor's Overtaker): `track::Framer::passes` on the
   detections of the one pass auto framing and auto edit share (`ai::scan`, no second detection loop), in the travel's
   frame (`Framer::fwd`: the forward view's level poses turned into the pass's stitch frame; `ahead` is its centre).
@@ -729,13 +735,28 @@ format the SD card.
 - [ ] **Wi-Fi tests in station mode** on the home network, which needs its credentials from the user. Never join the
   camera's own access point: it takes this machine offline.
 - [ ] **Activation.** How the firmware reacts to setting 19 = 0 or 100 (`WRITE_SETTINGS[19]`): does it lock features?
-- [ ] **Untried settings.** Does the X5 accept settings 14 (mute), 76 (flicker), 88 (language), 66 (video encoding)
-  and 17 (button press)?
-- [ ] **Self-timer.** x5desk counts down on the host and the camera stores the timer (param 26): does the camera wait
-  as well (a double delay)?
-- [ ] **Unconfirmed on X5 firmware.** Favourites sync (msg 176 / 201); AEB grouping and its HDR processing type (trailer
-  #74); the trailer records 18 (editing), 26 and 10 (highlights) on real files; which capture setting gives audio mode
-  9, 10 or 11.
+- [x] **Untried settings** (2026-11-29, fw v1.13.21; logs in `target/cam-scratch/logs`). The Insta360 app writes none
+  of 14 (mute), 76 (flicker), 88 (language), 66 (video encoding), 17 (button press) for the X5 (mute and language have
+  no callers; flicker and button mode are on no X5 page; the encode write is another lens type's dialog), so none was
+  written. Read only: 14 true while clips record audio (not the recording mute), 17 {0,0,0,0}, 66 0 (H.264) while the
+  clips are HEVC (not the codec), 76 0 (auto), 88 0.
+- [x] **Self-timer** (2026-11-29). No double delay: with the timer stored at 5 the camera takes the photo when the
+  shutter comes, as with 0 (shutter to capture 1.96 s against 1.40 / 1.50 s, at 1/4 s in the dark), and never reports
+  a self-timer state. The app counts down itself too and sends TAKE_PICTURE without the timer.
+- [ ] **Unconfirmed on X5 firmware** (checked 2026-11-29). Settled:
+  - Highlight marks (record 10): see "Highlight marks in auto edit"; `insv::marks`, `Trailer::marks`.
+  - Records 18 (editing) and 26 (APEI): absent on all 24 X5 videos on hand and the new clips; `GET_FILE_EXTRA` 26
+    answers 400. Guess: APEI comes only after the camera's idle analysis (option 181) ran on a file.
+  - AEB: the X5 merges nothing; AEB 3 / 7 gives 3 / 7 pairs of unstitched `.insp` + `.dng` under one timestamp, #26
+    group type 4 (PHOTO_HDR), index 0, 2, 4…, identify the first `.insp`; #74 0 (EXTERNAL) on the `.insp`, 3
+    (EXTERNAL_V2) on the `.dng`. HDR on: stitched `.jpg` + `.dng`, #74 1 (INNER); off: `.jpg`, #74 2. The TAKE_PHOTO
+    answer names the last bracket only, after 21.5 s (3) and 45.9 s (7) at 72 MP: the link's photo wait is 90 s now
+    (was 30). The listing's metadata carries #26; `album::group` still shows each bracket as an item of its own.
+  - Favourites: reading (201) works; setting (176) answers 400 on and off, with the album URI and with the camera's
+    own path, so it stays behind `untested`. After deleting marked test files the camera kept their 7 entries.
+  - Audio mode: every X5 file on hand is 9 (AI wind reduction). `/CONF` has no audio key and the app writes no audio
+    setting (it parses option 109, wind reduction, and never writes it). Open: 10 and 11, from the camera's own audio
+    setting on its screen, a short clip per value (the user).
 - [ ] **Firmware file.** Format and signature checks of the X5 `.bin`; request 235 exists, but an upload goes to
   `/upload_fw` with no control message before it. Only matters for firmware updates.
 
