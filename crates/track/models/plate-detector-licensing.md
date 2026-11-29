@@ -2,7 +2,8 @@
 
 **Superseded on 2026-11-09:** the "Blur license plates" option now uses `plates-yolox-nano-256.onnx` (see `README`).
 `yolo-v9-t-256-license-plates.onnx` is no longer compiled in or on the About page, so "the app uses it" below is the
-past. This note stays as the record of that model's open questions.
+past. Since 2026-11-29 the file and `LICENSE-yolov9-plates` are out of the tree (in git history up to ce2edd8). This
+note stays as the record of that model's open questions.
 
 `yolo-v9-t-256-license-plates.onnx` in this directory is the licence plate detector behind the "Blur license plates"
 option (`src/plates.rs`). It comes from [ankandrew/open-image-models][oim], release `assets`, as

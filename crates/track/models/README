@@ -224,7 +224,8 @@ plates-yolox-nano-256.onnx
 
 yolo-v9-t-256-license-plates.onnx
   Status: since 2026-11-09 not built into the app or on its About page (plates-yolox-nano-256.onnx replaced it). All
-        below is as it stood; the file and LICENSE-yolov9-plates stay in the tree for comparisons.
+        below is as it stood. The file and LICENSE-yolov9-plates left the tree on 2026-11-29 (in git history up to
+        ce2edd8).
   What: YOLOv9-t licence plate detector (one class, 1.9 M parameters), 1x3x256x256 RGB 0..1 -> 1x5x1344 (centre x, y,
         width, height in input pixels, score after sigmoid; anchors of strides 8 / 16 / 32, row-major). It is the
         published yolo-v9-t-256-license-plates-end2end.onnx cut before its NMS by onnx.utils.Extractor at
