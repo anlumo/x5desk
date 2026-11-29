@@ -105,12 +105,17 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
   takes 4,193 s on the 4090, 1,097 s on the Radeon (decoding each clip from its start). `plate_views` writes each
   view's pose (`q`) into `views.jsonl` for the next gallery; plates-train's `scripts/flags_fx.py` doesn't append it
   yet. Old fixtures in `eval-fx/flags-without-pose-2026-11-29`.
-- [ ] **722 frame 2829 uncovered on today's tree, either model** (`plates_flags` fails on main since it searches). The
-  van passing within metres: the plate goes undetected at 2829, the region there is carried back from the detection
-  at 2832 and lies 1° off, leaving the mark's top out (`target/flags-scratch/sheet-marks.png`, first row); today's box
-  at 2832 is 2.1 × 1.7° against 2.2 × 2.3° on the galleries' tree, and the mark keeps the old box's size. Both models
-  miss it, so it is today's search (guess: the levelling turned the van in the equirect and the crops box the plate
-  differently), and the backward carry doesn't follow a sweeping plate. Look at the export's blur there.
+- [x] **722 frame 2829 uncovered on today's tree, either model** (2026-11-29, `target/sweep-scratch`). Not a loss in
+  the export: 8K exports with plate blur (horizon and direction lock, frames 2799–2862, Radeon) blur the plate on every
+  frame from 2823, edge-on before that; 0018c58's export too. The search missed it at 2826 and 2829: the van passing
+  within metres is 40° wide, its plate 10 px in the van's 53° crop (nothing ≥ 0.01 today; 0.135 on 0018c58's stitch,
+  the van rolled 10° there), and `plate_crops` dropped YOLOX's box of the van's rear inside it (IoU 0.67), whose 37°
+  crop finds the plate at 0.60. `Hide`'s backward carry already follows the sweep at the track's speed (at 2829 0.36°
+  off the plate, covering it); the mark's top fell out because the mark sits 0.68° up-right of the plate with the
+  galleries' larger box. Fixed in `plates.rs`: `FINER` 0.75, a box inside a surer one keeps its own crop when that
+  crop is under 0.75 of the other's (15.04 → 15.07 crops a frame, estimated). `plates_flags` (RTX 4090 / Radeon):
+  27 / 28 of 741 still blurred, 203 / 203 of 216 kept, no mark uncovered (was 1 / 1); `plates_rides` and `plates`
+  unchanged (Radeon). 0.75 is set on this one van (its ratio 0.70): no labelled near-vehicle plates to check it on.
 - [ ] **The 669 false positive.** The gap between a scooter rider and the scooter (2026-03-04, held out): a real
   detector mistake, still open with the fine-tune shelved.
 - [x] **Re-pick `Hide`'s plate rule** (0018c58). A track is now also hidden
