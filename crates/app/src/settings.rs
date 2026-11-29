@@ -1,10 +1,16 @@
 //! Settings screen and the app's preferences, `key=value` lines in `<config>/x5desk/settings`: the default export
-//! preset, the audio output, the thumbnail cache's limit, and this installation's client id (the camera remembers it
-//! once its user allows the connection, over Bluetooth and Wi-Fi). The download folder and auto-connect stay in the
-//! camera screen's own file (`camera`); this page edits them through it. The UI is plain English, dates read
-//! YYYY-MM-DD, sizes in decimal units.
+//! preset, the audio output, the thumbnail cache's limit, this installation's client id (the camera remembers it
+//! once its user allows the connection, over Bluetooth and Wi-Fi), and the Export screen's settings and the editor's
+//! wind filter and denoise as the user last left them (`export.<key>`, `editor.<key>`: [`vals`]). The download folder
+//! and auto-connect stay in the camera screen's own file (`camera`); this page edits them through it. The UI is plain
+//! English, dates read YYYY-MM-DD, sizes in decimal units.
 
-use crate::{album, camera::Cam, export};
+use crate::{
+    album,
+    camera::Cam,
+    editor::doc,
+    export::{self, PRESETS, Set},
+};
 use cpal::traits::{DeviceTrait, HostTrait};
 use eframe::egui;
 use std::{
@@ -17,7 +23,7 @@ use std::{
     },
     thread,
 };
-use video::Gpu;
+use video::{Codec, Gpu};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Prefs {
@@ -28,7 +34,151 @@ pub struct Prefs {
     /// thumbnail cache limit, bytes
     pub cache: u64,
     pub id: String,
+    /// the Export screen's settings as the user last left them (`export::Exp::kept`); None: never set
+    pub exp: Option<Set>,
+    /// the editor's wind filter and denoise strengths the user set last (`editor::Editor::last`)
+    pub ed: (Option<f32>, Option<f32>),
     file: Option<PathBuf>,
+    /// a test hook's (`prefs=`): no thumbnail cache, as without a file
+    hook: bool,
+}
+
+/// A setting as a prefs value: `put` writes it, `get` reads it back (None: unreadable).
+trait Val: Sized {
+    fn put(&self) -> String;
+    fn get(s: &str) -> Option<Self>;
+}
+
+/// A [`Val`] in place ([`vals`]): `take` keeps the value there when `s` is unreadable.
+trait Field {
+    fn text(&self) -> String;
+    fn take(&mut self, s: &str);
+}
+
+impl<T: Val> Field for T {
+    fn text(&self) -> String {
+        self.put()
+    }
+
+    fn take(&mut self, s: &str) {
+        if let Some(v) = T::get(s) {
+            *self = v
+        }
+    }
+}
+
+macro_rules! val {
+    ($($t:ty),*) => {$(
+        impl Val for $t {
+            fn put(&self) -> String {
+                self.to_string()
+            }
+
+            fn get(s: &str) -> Option<$t> {
+                s.parse().ok()
+            }
+        }
+    )*};
+}
+val!(bool, u8, u32);
+
+impl Val for f32 {
+    /// the shortest text that reads back to the same bits
+    fn put(&self) -> String {
+        self.to_string()
+    }
+
+    /// finite only: a NaN never equals itself, and the settings would differ from the saved ones (and be saved) every
+    /// frame
+    fn get(s: &str) -> Option<f32> {
+        s.parse().ok().filter(|v: &f32| v.is_finite())
+    }
+}
+
+impl<T: Val> Val for Option<T> {
+    fn put(&self) -> String {
+        self.as_ref().map_or("none".into(), T::put)
+    }
+
+    fn get(s: &str) -> Option<Option<T>> {
+        match s {
+            "none" => Some(None),
+            s => T::get(s).map(Some),
+        }
+    }
+}
+
+/// A frame rate, `num/den`.
+impl Val for (u32, u32) {
+    fn put(&self) -> String {
+        format!("{}/{}", self.0, self.1)
+    }
+
+    fn get(s: &str) -> Option<(u32, u32)> {
+        let (a, b) = s.split_once('/')?;
+        Some((a.parse().ok()?, b.parse().ok()?)).filter(|r| r.0 > 0 && r.1 > 0)
+    }
+}
+
+impl Val for Codec {
+    fn put(&self) -> String {
+        format!("{self:?}")
+    }
+
+    fn get(s: &str) -> Option<Codec> {
+        [Codec::H264, Codec::H265]
+            .into_iter()
+            .find(|c| c.put() == s)
+    }
+}
+
+impl Val for fx::Look {
+    fn put(&self) -> String {
+        format!("{self:?}")
+    }
+
+    fn get(s: &str) -> Option<fx::Look> {
+        fx::Look::ALL.into_iter().find(|l| l.put() == s)
+    }
+}
+
+/// The Export screen's settings by prefs key (`export.<key>`), the adjustments by the project file's (`doc::ADJ`).
+/// Apart: the preset, by its key (`Prefs::save`); the stabilisation and its smoothing, which each clip brings
+/// (`export::Exp::source`).
+fn vals(x: &mut Set) -> impl Iterator<Item = (&'static str, &mut dyn Field)> {
+    let v: [(&str, &mut dyn Field); 18] = [
+        ("pano", &mut x.pano),
+        ("w", &mut x.w),
+        ("h", &mut x.h),
+        ("codec", &mut x.codec),
+        ("deep", &mut x.deep),
+        ("mbps", &mut x.mbps),
+        ("qp", &mut x.qp),
+        ("fps", &mut x.fps),
+        ("raft", &mut x.raft),
+        ("colour", &mut x.colour),
+        ("look", &mut x.look),
+        ("amt", &mut x.amt),
+        ("faces", &mut x.faces),
+        ("plates", &mut x.plates),
+        ("wind", &mut x.wind),
+        ("denoise", &mut x.denoise),
+        ("jq", &mut x.jq),
+        ("nr", &mut x.nr),
+    ];
+    let a = doc::ADJ.map(|a| a.0).into_iter();
+    v.into_iter()
+        .chain(a.zip(doc::adj(&mut x.adj).map(|p| p as &mut dyn Field)))
+}
+
+/// The editor's by prefs key (`editor.<key>`).
+fn eds(e: &mut (Option<f32>, Option<f32>)) -> [(&'static str, &mut dyn Field); 2] {
+    [("wind", &mut e.0), ("denoise", &mut e.1)]
+}
+
+/// The value of the last `<pre><k>=` line of `t`.
+fn line<'a>(t: &'a str, pre: &str, k: &str) -> Option<&'a str> {
+    (t.lines().rev()).find_map(|l| l.strip_prefix(pre)?.strip_prefix(k)?.strip_prefix('='))
 }
 
 /// The output the player, the live outputs and the editor's preview play on ([`output`]): [`Prefs::audio`], set by
@@ -142,14 +292,18 @@ fn uuid() -> String {
 }
 
 impl Prefs {
-    /// `None`: nothing persists (test hooks); a missing id is made and saved.
+    /// `None`: nothing persists (a test hook without `prefs=`); a missing id is made and saved. Each remembered
+    /// setting that reads is taken, the default for one missing or unreadable.
     pub fn load(file: Option<PathBuf>) -> Prefs {
         let mut p = Prefs {
             preset: None,
             audio: None,
             cache: album::CAP,
             id: String::new(),
+            exp: None,
+            ed: (None, None),
             file,
+            hook: false,
         };
         let t = p
             .file
@@ -165,11 +319,40 @@ impl Prefs {
                 _ => {}
             }
         }
+        if t.lines().any(|l| l.starts_with("export.")) {
+            let mut x = Set::default();
+            for (k, v) in vals(&mut x) {
+                if let Some(s) = line(&t, "export.", k) {
+                    v.take(s)
+                }
+            }
+            match line(&t, "export.", "preset") {
+                Some("none") => x.preset = None,
+                Some(k) => x.preset = PRESETS.iter().position(|e| e.0 == k).or(x.preset),
+                None => {}
+            }
+            // a preset whose format the lines changed: custom settings
+            x.settle();
+            p.exp = Some(x);
+        }
+        for (k, v) in eds(&mut p.ed) {
+            if let Some(s) = line(&t, "editor.", k) {
+                v.take(s)
+            }
+        }
         if p.id.is_empty() {
             p.id = uuid();
             p.save();
         }
         p
+    }
+
+    /// A test hook's (`prefs=<file>`): `file` persists as the user's would, but there is no thumbnail cache.
+    pub fn hook(file: Option<PathBuf>) -> Prefs {
+        Prefs {
+            hook: true,
+            ..Prefs::load(file)
+        }
     }
 
     pub fn save(&self) {
@@ -185,6 +368,19 @@ impl Prefs {
                 s += &format!("{k}={v}\n");
             }
         }
+        if let Some(mut x) = self.exp {
+            s += &format!(
+                "export.preset={}\n",
+                x.preset.map_or("none", |i| PRESETS[i].0)
+            );
+            for (k, v) in vals(&mut x) {
+                s += &format!("export.{k}={}\n", v.text());
+            }
+        }
+        let mut e = self.ed;
+        for (k, v) in eds(&mut e) {
+            s += &format!("editor.{k}={}\n", v.text());
+        }
         let t = f.with_extension("new");
         let r = f
             .parent()
@@ -196,15 +392,26 @@ impl Prefs {
         }
     }
 
-    /// The thumbnail cache at its limit; none when nothing persists (test hooks: the user's cache is neither read,
-    /// written nor trimmed).
+    /// The thumbnail cache at its limit; none when nothing persists or under a test hook (the user's cache is neither
+    /// read, written nor trimmed).
     pub fn thumbs(&self) -> album::Cache {
         let mut c = match self.file {
-            Some(_) => album::Cache::new(),
-            None => album::Cache::at(None),
+            Some(_) if !self.hook => album::Cache::new(),
+            _ => album::Cache::at(None),
         };
         c.cap = self.cache;
         c
+    }
+
+    /// The Export screen's settings at start: as the user left them, else the defaults in the default preset's format.
+    pub fn set(&self) -> Set {
+        self.exp.unwrap_or_else(|| {
+            let mut x = Set::default();
+            if let Some(i) = self.preset() {
+                x.apply(i)
+            }
+            x
+        })
     }
 
     /// The default preset's index.
@@ -450,11 +657,9 @@ impl Settings {
                         for (i, x) in export::PRESETS.iter().enumerate() {
                             if ui.selectable_label(cur.unwrap_or(0) == i, x.1).clicked() {
                                 self.p.preset = Some(x.0.into());
+                                exp.preset(i);
+                                self.p.exp = exp.kept;
                                 self.p.save();
-                                // settings that still are a preset's follow; changed ones stay
-                                if exp.set.preset.is_some() {
-                                    exp.set.apply(i)
-                                }
                             }
                         }
                     });
@@ -609,6 +814,143 @@ mod tests {
         assert_eq!(q, p);
         assert_eq!(q.preset(), Some(4));
         std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// A fresh directory for a prefs file: `<X5_FIXTURES or the temp dir>/x5desk-<n>-<pid>`.
+    fn tmp(n: &str) -> PathBuf {
+        let d = std::env::var_os("X5_FIXTURES")
+            .map_or_else(std::env::temp_dir, PathBuf::from)
+            .join(format!("x5desk-{n}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    /// What the Export screen and the editor's sound settings remember goes through the prefs lines and back bit for
+    /// bit (Debug prints each float's shortest text that reads back to it: −0 and 0.1 + 0.2 included): every setting
+    /// off its default, a custom set and one still a preset's. The stabilisation is no line: each clip brings its own.
+    #[test]
+    fn remembered() {
+        let d = tmp("remembered");
+        let f = d.join("settings");
+        let mut p = Prefs::load(Some(f.clone()));
+        let mut x = Set::default();
+        x.apply(4);
+        let mut x = Set {
+            preset: None,
+            w: 2560,
+            h: 1440,
+            mbps: 17.3,
+            qp: Some(31),
+            fps: Some((30000, 1001)),
+            raft: false,
+            colour: false,
+            look: Some(fx::Look::TealOrange),
+            amt: 0.1 + 0.2,
+            faces: true,
+            plates: true,
+            denoise: Some(1.0 / 3.0),
+            wind: Some(0.35),
+            jq: 77,
+            nr: 1e-7,
+            ..x
+        };
+        let mut n = 1.0f32;
+        for v in doc::adj(&mut x.adj) {
+            n *= -0.7;
+            *v = n;
+        }
+        x.adj.exposure = -0.0;
+        let mut y = Set::default();
+        y.apply(2);
+        (y.look, y.nr) = (Some(fx::Look::Mono), 0.0);
+        for (k, ed) in [(x, (Some(0.1), None)), (y, (None, Some(1.0)))] {
+            (p.exp, p.ed) = (Some(k), ed);
+            p.save();
+            let q = Prefs::load(Some(f.clone()));
+            assert_eq!(format!("{q:?}"), format!("{p:?}"));
+            assert_eq!(q, p);
+        }
+        let s = std::fs::read_to_string(&f).unwrap();
+        println!("{s}");
+        assert!(
+            s.contains("export.preset=pano8k\n") && !s.contains("stab") && !s.contains("smooth")
+        );
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// A missing or unreadable remembered setting takes its default alone, the others are read; a preset whose format
+    /// the lines changed is custom settings, one whose format they keep stays that preset.
+    #[test]
+    fn remembered_partial() {
+        let d = tmp("partial");
+        let f = d.join("settings");
+        let t = "id=0\nexport.preset=pano4k\nexport.w=wide\nexport.codec=H266\nexport.mbps=NaN\nexport.look=Sepia\n\
+                 export.fps=30/0\nexport.wind=0.4\nexport.denoise=\nexport.jq=300\nexport.raft=false\n\
+                 export.exposure=0.5\nexport.qp=none\neditor.wind=loud\neditor.denoise=0.6\n";
+        std::fs::write(&f, t).unwrap();
+        let p = Prefs::load(Some(f.clone()));
+        let mut x = Set {
+            preset: None,
+            wind: Some(0.4),
+            raft: false,
+            ..Set::default()
+        };
+        x.adj.exposure = 0.5;
+        assert_eq!((p.exp, p.ed), (Some(x), (None, Some(0.6))));
+        let t = (t.replace("w=wide", "w=3840\nexport.h=1920\nexport.deep=false"))
+            .replace("mbps=NaN", "mbps=60");
+        std::fs::write(&f, t).unwrap();
+        let k = Prefs::load(Some(f.clone())).exp.unwrap();
+        assert_eq!(
+            (k.preset, k.w, k.mbps, k.wind),
+            (Some(1), 3840, 60.0, Some(0.4))
+        );
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// A file from before (the default preset, the output, the cache's limit, the id) reads as it did: nothing
+    /// remembered, the Export screen at start the defaults in the default preset's format; saving it writes no
+    /// Export screen lines.
+    #[test]
+    fn old_file() {
+        let d = tmp("old");
+        let f = d.join("settings");
+        let id = "0d6c2f1e-58a4-4b7c-9f3e-2a1b5c6d7e8f";
+        let t = format!("preset=flat4k\naudio=alsa:pipewire\ncache=500000000\nid={id}\n");
+        std::fs::write(&f, &t).unwrap();
+        let p = Prefs::load(Some(f.clone()));
+        assert_eq!(
+            (p.preset(), p.audio.as_deref(), p.cache, p.id.as_str()),
+            (Some(5), Some("alsa:pipewire"), 500_000_000, id)
+        );
+        assert_eq!((p.exp, p.ed), (None, (None, None)));
+        let mut x = Set::default();
+        x.apply(5);
+        assert_eq!(p.set(), x);
+        p.save();
+        let s = std::fs::read_to_string(&f).unwrap();
+        assert!(s.starts_with(&t) && !s.contains("export."), "{s}");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// The Export screen at start: the defaults; in the default preset's format when one is picked; the remembered
+    /// settings when there are any, whatever the default preset (picking one gives them its format:
+    /// `export::tests::kept`).
+    #[test]
+    fn default_preset() {
+        let mut p = Prefs::load(None);
+        assert_eq!(p.set(), Set::default());
+        p.preset = Some("vert1080".into());
+        let mut x = Set::default();
+        x.apply(6);
+        assert_eq!(p.set(), x);
+        let k = Set {
+            look: Some(fx::Look::Film),
+            ..Set::default()
+        };
+        p.exp = Some(k);
+        assert_eq!(p.set(), k);
     }
 
     /// The output device, looked up off the UI thread: every listed id as the page stores it finds that device

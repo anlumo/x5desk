@@ -188,6 +188,9 @@ pub struct Editor {
     ctx: egui::Context,
     pub pj: Project,
     pub x: Extra,
+    /// the wind filter and denoise strengths the user set last in the sound settings, which persist
+    /// (`settings::Prefs::ed`): a new project starts with them ([`Editor::blank`])
+    pub last: (Option<f32>, Option<f32>),
     pub path: Option<PathBuf>,
     /// the project as last saved or loaded
     saved: String,
@@ -334,6 +337,7 @@ impl Editor {
             ctx: ctx.clone(),
             pj,
             x,
+            last: (None, None),
             path: None,
             info: HashMap::new(),
             decks: vec![],
@@ -1085,6 +1089,18 @@ impl Editor {
         self.changed();
     }
 
+    /// A new project, with the wind filter and denoise the user set last ([`Editor::last`]).
+    pub fn blank(&mut self) {
+        let pj = Project::new(FPS).expect("a valid frame rate");
+        let (wind, denoise) = self.last;
+        let x = Extra {
+            wind,
+            denoise,
+            ..Extra::default()
+        };
+        self.take(pj, x, None);
+    }
+
     pub fn modified(&self) -> bool {
         doc::save(&self.pj, &self.x) != self.saved
     }
@@ -1705,8 +1721,7 @@ impl Editor {
     fn bar(&mut self, ui: &mut egui::Ui) {
         ui.horizontal_wrapped(|ui| {
             if ui.button("New").clicked() {
-                let pj = Project::new(FPS).expect("a valid frame rate");
-                self.take(pj, Extra::default(), None);
+                self.blank();
             }
             if ui.button("Open…").clicked() {
                 self.dialog(Dlg::Open);
@@ -3482,9 +3497,13 @@ impl Editor {
             });
             *v = on.then_some(s);
         }
-        if (self.x.wind, self.x.denoise) != was && self.playing {
-            self.pause();
-            self.play();
+        let now = (self.x.wind, self.x.denoise);
+        if now != was {
+            self.last = now;
+            if self.playing {
+                self.pause();
+                self.play();
+            }
         }
         ui.separator();
         if ui

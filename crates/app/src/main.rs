@@ -41,15 +41,18 @@
 //! export preset the viewer frames for), `esave=<file>` (save the project), `tlexport=<preset>[:noraft][:qp=<n>]` (hand
 //! the timeline to the Export screen; the run ends with the queue), `eplay` (play once the editor is idle, at `vol=`;
 //! prints the frames shown when it stops). Settings and help: `settings` (start on the Settings screen),
-//! `help[=<page>]` (the Help screen at `keys`, `about`, or a screen's guide, e.g. `camera`). Other camera links:
+//! `help[=<page>]` (the Help screen at `keys`, `about`, or a screen's guide, e.g. `camera`), `prefs=<file>` (the app's
+//! settings read from and saved to that file, as a run without the hook keeps them: the default preset, what the
+//! Export screen and the editor's sound settings remember; still no thumbnail cache), `xset=<export= tokens>` (the
+//! Export screen's settings at start, set to these as the user would: remembered). Other camera links:
 //! `camera=wireless` (the Bluetooth and Wi-Fi pane), `mount=<dir>` (a directory with a camera's `DCIM` counts as a
 //! mounted X5; repeatable; the real mount table is not read then; starts on the album unless `camera=` says otherwise),
 //! `import` (import the mounted card's whole album once listed), `ble=sim` (a simulated Bluetooth adapter with one X5
 //! that scans, connects, pairs, reads its access point and joins `HomeNet` in station mode at once; starts on the
 //! Wireless pane), `ble=sta` (the same X5 on `HomeNet` from an earlier session: scans, connects, pairs and reads its
 //! station connection, no join). Under the hook nothing of the user's config or cache is read, written or trimmed
-//! (the app's and the camera's settings, the recent list, the download queue: the run's own; no thumbnail cache), and
-//! `dest=` is the download folder too. AI and Effects:
+//! (the app's and the camera's settings, the recent list, the download queue: the run's own, the app's in `prefs=`'s
+//! file; no thumbnail cache), and `dest=` is the download folder too. AI and Effects:
 //! `box=<x0>/<y0>/<x1>/<y1>` (subject tracking in the player: that box, 0..1 of the view at 16:9 as a flat 1080p export
 //! frames it, whatever the window, drawn once the frame shows, its subject printed; the view follows the subject when
 //! the run is over, and an `export=` waits for it and takes the follow view),
@@ -139,6 +142,9 @@ pub struct Test {
     pub ed: editor::Hook,
     pub settings: bool,
     pub help: Option<help::Page>,
+    /// the app's settings file; the Export screen's settings at start, as the user would set them
+    pub prefs: Option<PathBuf>,
+    pub xset: Option<String>,
     pub mount: Vec<PathBuf>,
     pub import: bool,
     /// the simulated Bluetooth adapter: its camera on HomeNet from an earlier session
@@ -241,6 +247,8 @@ impl Test {
                 "epreset" => t.ed.preset = Some(v.into()),
                 "settings" => t.settings = true,
                 "help" => t.help = Some(help::Page::parse(v).unwrap_or(help::Page::Keys)),
+                "prefs" => t.prefs = Some(v.into()),
+                "xset" => t.xset = Some(v.into()),
                 "mount" => t.mount.push(v.into()),
                 "import" => t.import = true,
                 "ble" => {
@@ -439,14 +447,21 @@ impl App {
             test.is_some(),
         );
         // a test-hook run leaves the user's settings alone
-        let prefs = settings::Prefs::load(match test {
-            Some(_) => None,
-            None => {
-                crate::xdg("XDG_CONFIG_HOME", ".config").map(|d| d.join("x5desk").join("settings"))
+        let prefs = match &test {
+            Some(t) => settings::Prefs::hook(t.prefs.clone()),
+            None => settings::Prefs::load(
+                crate::xdg("XDG_CONFIG_HOME", ".config").map(|d| d.join("x5desk").join("settings")),
+            ),
+        };
+        (exp.set, exp.kept) = (prefs.set(), prefs.exp);
+        if let Some(k) = test.as_ref().and_then(|t| t.xset.as_deref()) {
+            match export::parse(exp.set, k) {
+                Ok(mut x) => {
+                    x.settle();
+                    (exp.set, exp.kept) = (x, Some(x))
+                }
+                Err(e) => eprintln!("x5desk: xset={k}: {e}"),
             }
-        });
-        if let Some(i) = prefs.preset() {
-            exp.set.apply(i)
         }
         let (mut pane, dls) = test
             .as_ref()
@@ -524,6 +539,8 @@ impl App {
         // the RAFT worker the player and the editor share
         let still = player::still(&g, &cx);
         let mut ed = editor::Editor::new(&g, &cx, &cc.egui_ctx, still.clone(), hook);
+        ed.last = prefs.ed;
+        ed.blank();
         ed.autox = (test.as_ref())
             .and_then(|t| t.autoedit.clone())
             .filter(|a| !a.is_empty());
@@ -778,6 +795,12 @@ impl eframe::App for App {
                 None => {}
             }
         });
+        // what the user last set on the Export screen and in the editor's sound settings, once a slider's drag is over
+        let p = &mut self.set.p;
+        if (p.exp, p.ed) != (self.exp.kept, self.ed.last) && !ctx.input(|i| i.pointer.any_down()) {
+            (p.exp, p.ed) = (self.exp.kept, self.ed.last);
+            p.save();
+        }
         // test hooks
         let maxed = ctx.input(|i| i.viewport().maximized) == Some(true);
         let ready = self.t0.elapsed() >= self.shot.as_ref().map_or(Duration::ZERO, |s| s.after)

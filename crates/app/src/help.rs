@@ -160,7 +160,7 @@ fn guide(p: Page) -> &'static [&'static str] {
              every clip. Audio: clip volume, mute, music that ducks under the clips' audio, a wind filter, voice \
              denoise. Overlays: text, a PNG sticker or watermark, a nadir patch over the tripod.",
             "Undo and redo cover every step. Save the project to a file, and Export timeline hands it to the Export \
-             screen's queue.",
+             screen's queue. A new project starts with the wind filter and denoise you set last.",
             "AI: on the Reframe tab, Track a subject and draw a box around it in the viewer; it is followed from the \
              playhead to the clip's end and the clip gets keys that keep it in view (its tracking states show along \
              the clip). Auto framing keys the whole clip at the playhead along its auto framing instead (its main \
@@ -234,10 +234,15 @@ fn guide(p: Page) -> &'static [&'static str] {
              as it is).",
             "Jobs run one after another; each shows its progress and can be cancelled. Open shows the result in the \
              Library.",
+            "The screen keeps what you set: the next export and the next start show the settings as you left them. \
+             The range, the view and the stabilisation come with each file from the player; a blur previewed in the \
+             player turns that blur on for its export.",
         ],
         Page::Settings => &[
-            "The download folder (camera downloads and card imports), the default export preset, the audio output of \
-             the player, the live outputs and the editor's preview, and the thumbnail cache's limit and clearing.",
+            "The download folder (camera downloads and card imports), the default export preset (what the Export \
+             screen starts with until you change a setting there; picking one also sets the Export screen to its \
+             format), the audio output of the player, the live outputs and the editor's preview, and the thumbnail \
+             cache's limit and clearing.",
             "Graphics shows the shared device (Vulkan on Linux, Metal on macOS): decode, encode and DMA-BUF export \
              capabilities, and where the driver reports how each decode ended (NVIDIA), the pictures decoded again \
              and recovered. The client id is what the camera remembers when you allow this computer on it.",

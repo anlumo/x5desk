@@ -203,6 +203,99 @@ fn source_faces() {
     );
 }
 
+/// What the user sets on the screen is kept (`Exp::kept`, which persists), through egui's input: a click on Wind
+/// filter keeps the settings as shown but for the face blur the source brought (the player previewing it), which
+/// stays that clip's; the next source has the wind filter, and the blur the user ticks is on for the one after. The
+/// default preset picked in Settings (`Exp::preset`) gives the screen and the kept settings its format, the rest
+/// as they were; with nothing kept yet, nothing is.
+#[test]
+fn kept() {
+    let (_l, g, cx) = gpu();
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    let mut e = Exp::new(&g, &cx, &ctx, Some(fixture("kept")), false);
+    e.preset(4);
+    assert_eq!((e.set.preset, e.set.w, e.kept), (Some(4), 1920, None));
+    let s = Spec {
+        files: vec!["v.insv".into()],
+        photo: false,
+        dur: 5.0,
+        t: 1.0,
+        view: View::default(),
+        look: Look::Perspective,
+        stab: None,
+        smooth: 0.5,
+        follow: None,
+        faces: true,
+        plates: false,
+    };
+    e.source(s.clone());
+    let mut t = 0.0;
+    // one frame of the settings with `ev`: the middle of the checkbox labelled `n`
+    let mut frame = |e: &mut Exp, ev: Vec<egui::Event>, n: &str| {
+        t += 1.0 / 60.0;
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1600.0, 1000.0),
+            )),
+            time: Some(t),
+            events: ev,
+            ..Default::default()
+        };
+        let mut o = ctx.run_ui(raw, |ui| e.settings(ui));
+        o.textures_delta.clear();
+        let u = o.platform_output.accesskit_update.expect("AccessKit is on");
+        let b = (u.nodes.iter())
+            .find(|(_, x)| x.role() == egui::Role::CheckBox && x.label() == Some(n))
+            .and_then(|(_, x)| x.bounds())
+            .unwrap_or_else(|| panic!("no checkbox {n}"));
+        egui::pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32)
+    };
+    let mut click = |e: &mut Exp, n: &str| {
+        let m = frame(e, vec![], n);
+        let b = |pressed| egui::Event::PointerButton {
+            pos: m,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        for ev in [
+            vec![egui::Event::PointerMoved(m)],
+            vec![b(true)],
+            vec![b(false)],
+            vec![],
+        ] {
+            frame(e, ev, n);
+        }
+    };
+    click(&mut e, "Wind filter");
+    assert_eq!(e.set.wind, Some(1.0));
+    assert!(e.set.faces);
+    assert_eq!(
+        e.kept,
+        Some(Set {
+            faces: false,
+            ..e.set
+        })
+    );
+    e.source(Spec {
+        faces: false,
+        ..s.clone()
+    });
+    assert!(e.set.wind == Some(1.0) && !e.set.faces);
+    click(&mut e, "Blur faces");
+    assert!(e.kept.is_some_and(|k| k.faces && k.wind == Some(1.0)));
+    e.source(Spec { faces: false, ..s });
+    assert!(e.set.faces, "the user's blur is off for the next source");
+    e.preset(1);
+    let k = e.kept.unwrap();
+    assert_eq!(
+        (k.preset, k.w, k.codec, k.wind, k.faces, e.set.preset),
+        (Some(1), 3840, Codec::H265, Some(1.0), true, Some(1))
+    );
+}
+
 /// The player's blur previews go into its export spec, faces and plates each on its own (the player on v606,
 /// `X5_SAMPLES`).
 #[test]

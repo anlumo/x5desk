@@ -1952,3 +1952,59 @@ fn put_music() {
     let m = e.pj.tl().out.music.clone();
     assert_eq!((e.pj.tl().clips.len(), m.map(|m| m.offset)), (4, Some(0.0)));
 }
+
+/// The wind filter ticked in the sound settings, through egui's input, is the user's last (`Editor::last`, which
+/// persists), and undoing it leaves that so; a new project starts with it and is not modified. An existing project
+/// keeps its own: loading one changes neither.
+#[test]
+fn last_sound() {
+    let g = Arc::new(Gpu::new().unwrap());
+    let cx = stitch::Ctx::new(&g.device, &g.queue);
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    let mut e = Editor::new(&g, &cx, &ctx, player::still(&g, &cx), None);
+    let mut t = 0.0;
+    // one frame of the sound settings with `ev`: the middle of the Wind filter checkbox
+    let mut step = |e: &mut Editor, ev: Vec<egui::Event>| {
+        t += 1.0 / 60.0;
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(500.0, 1000.0),
+            )),
+            time: Some(t),
+            events: ev,
+            ..Default::default()
+        };
+        let mut o = ctx.run_ui(raw, |ui| e.audio_ui(ui));
+        o.textures_delta.clear();
+        e.sync();
+        let u = o.platform_output.accesskit_update.expect("AccessKit is on");
+        let b = (u.nodes.iter())
+            .find(|(_, x)| x.role() == egui::Role::CheckBox && x.label() == Some("Wind filter"))
+            .and_then(|(_, x)| x.bounds())
+            .expect("the Wind filter checkbox");
+        egui::pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32)
+    };
+    let m = step(&mut e, vec![]);
+    for ev in [
+        vec![egui::Event::PointerMoved(m)],
+        vec![btn(m, true)],
+        vec![btn(m, false)],
+        vec![],
+    ] {
+        step(&mut e, ev);
+    }
+    assert_eq!((e.x.wind, e.last), (Some(1.0), (Some(1.0), None)));
+    e.undo();
+    assert_eq!((e.x.wind, e.last), (None, (Some(1.0), None)));
+    e.blank();
+    assert_eq!((e.x.wind, e.x.denoise), (Some(1.0), None));
+    assert!(!e.modified());
+    let p = out(&format!("last-{}.json", std::process::id()));
+    let pj = Project::new(FPS).unwrap();
+    std::fs::write(&p, doc::save(&pj, &Extra::default())).unwrap();
+    e.load(&p).unwrap();
+    assert_eq!((e.x.wind, e.last), (None, (Some(1.0), None)));
+    std::fs::remove_file(&p).unwrap();
+}

@@ -250,6 +250,16 @@ impl Set {
         self.preset = Some(i);
     }
 
+    /// No preset once the output settings are not its own, as the screen leaves them when one is changed by hand
+    /// (`parse`'s `qp=` keeps it: the preset names the file).
+    pub fn settle(&mut self) {
+        let mut y = *self;
+        if let Some(i) = self.preset {
+            y.apply(i)
+        }
+        self.preset = self.preset.filter(|_| y == *self);
+    }
+
     fn size(&self) -> [u32; 2] {
         [self.w, if self.pano { self.w / 2 } else { self.h }]
     }
@@ -416,6 +426,10 @@ pub struct Exp {
     ctx: egui::Context,
     pub src: Option<Spec>,
     pub set: Set,
+    /// the settings as the user last left them here or picked the default preset ([`Exp::preset`]), which persist
+    /// (`settings::Prefs::exp`); None: never set (the defaults). `set` differs from them in what the source brings
+    /// ([`Exp::source`]).
+    pub kept: Option<Set>,
     range: [f64; 2],
     dest: PathBuf,
     items: Vec<Arc<Item>>,
@@ -446,6 +460,7 @@ impl Exp {
             ctx: ctx.clone(),
             src: None,
             set: Set::default(),
+            kept: None,
             range: [0.0; 2],
             dest: dest.or_else(crate::videos).unwrap_or_else(|| ".".into()),
             items: vec![],
@@ -457,15 +472,26 @@ impl Exp {
         }
     }
 
-    /// Makes `s` the source: the whole clip, its stabilisation, its face and plate blur.
+    /// Makes `s` the source: the whole clip, its stabilisation (its view is in that frame), its face and plate blur
+    /// (the player previewing it) besides the user's.
     pub fn source(&mut self, s: Spec) {
         self.range = [0.0, s.dur];
         if !s.photo {
             (self.set.stab, self.set.smooth) = (s.stab, s.smooth);
         }
-        (self.set.faces, self.set.plates) = (s.faces, s.plates);
+        let k = self.kept.unwrap_or_default();
+        (self.set.faces, self.set.plates) = (s.faces || k.faces, s.plates || k.plates);
         self.src = Some(s);
         self.err = None;
+    }
+
+    /// The default preset `i` picked in Settings: these settings and those the user left take its format, the last
+    /// thing the user set.
+    pub fn preset(&mut self, i: usize) {
+        self.set.apply(i);
+        if let Some(k) = &mut self.kept {
+            k.apply(i)
+        }
     }
 
     /// Every job done, failed or cancelled.
@@ -962,6 +988,16 @@ impl Exp {
             && x.preset == x0.preset
         {
             x.preset = None;
+        }
+        if *x != x0 {
+            // the blur a source brought (the player previewing it) stays that clip's: the user's own is set here
+            let k = self.kept.unwrap_or_default();
+            let own = |now: bool, was: bool, k: bool| if now != was { now } else { k };
+            self.kept = Some(Set {
+                faces: own(x.faces, x0.faces, k.faces),
+                plates: own(x.plates, x0.plates, k.plates),
+                ..*x
+            });
         }
         ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
