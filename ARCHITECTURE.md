@@ -332,18 +332,26 @@ code uses them.
 
 ## App (`crates/app`)
 
-- One eframe window on `video::Gpu` (`WgpuSetup::Existing`). A side panel switches between Library (local files and
-  player), Editor, Effects, Camera (panes Album, Downloads, Camera, Wireless), Capture (live preview, `/CONF`-driven
-  controls, shutter), Live (RTMP, OBS, PipeWire camera), Export, Settings (download folder, default export preset, audio
-  output of the player and the editor's preview, thumbnail cache, GPU info, client id; `settings::Prefs` keeps them in
+- One eframe window on `video::Gpu` (`WgpuSetup::Existing`), in the redesign's Darkroom look (`theme.rs`: its tokens as
+  egui `Style` / `Visuals`, which every screen picks up, plus colours for what is drawn by hand; Inter 4.001 and
+  JetBrains Mono 2.304 compiled in from `crates/app/fonts/`, each weight a family of its own through the variable fonts'
+  `wght`, egui's fonts behind them for symbols and emoji). A rail of places (`main.rs` `PLACES`; the design's stroke
+  icons, SVG path data drawn by `theme::icon`) switches screens; until the redesign's later stages merge them, a place
+  with two screens has a switch at its top, and a place opens the screen it showed last: Library (local files and
+  player), Edit (Editor, Effects), Camera (Camera: panes Album, Downloads, Camera, Wireless; Capture: live preview,
+  `/CONF`-driven controls, shutter), Stream (Live: RTMP, OBS, PipeWire camera), Activity (Export, its running and
+  waiting jobs counted on the rail, `Exp::busy`), Settings (download folder, default export preset, audio output of the
+  player and the editor's preview, thumbnail cache, GPU info, client id; `settings::Prefs` keeps them in
   `<config>/x5desk/settings`, with the Export screen's settings as last left, `export.<key>` lines, absent until the
   user changes one there (`Exp::kept`; one table, `settings::vals`, turns a `Set` into lines and back; a missing or
   unreadable key keeps its default, a preset whose format the lines changed reads as custom, `Set::settle`), and the
   editor's wind filter and denoise for new projects, `editor.<key>` (`Editor::last`), and the export folder picked last,
   `export_dest` (`Exp::picked`; taken at start while it is a directory), written at the end of the frame in which one
   changes, once a slider is released; the range, view, subject and stabilisation come with each clip, and a blur the
-  player previews adds to the user's) and Help (keys, a guide per screen, About with licences). A camera battery at 20 %
-  or less and not charging shows as a warning on every screen (`camera::low`).
+  player previews adds to the user's) and Help (keys, a guide per screen, About with the licences of the models and the
+  fonts). Under 530 points of window height the rail shows icons only, the names as tooltips. The camera chip at its
+  foot shows the link and battery on every screen, the battery in the danger colour at 20 % or less and not charging
+  (`camera::low`).
 - One module per screen: `library.rs` / `player.rs`; `editor.rs` (`deck.rs`, `sound.rs`, `thumbs.rs`, `doc.rs`);
   `lab.rs` (Effects on crate effects); `camera.rs` (its worker, `cam::camera`, connects in this order: identity,
   settings, capture status, then the clock's two WRITE_SETTINGS on every USB and Wi-Fi connect, not waited for: polled
@@ -576,7 +584,9 @@ code uses them.
     hook prints its subject, `x5desk: box: subject at yaw …, pitch …, <w>° × <h>°`, so runs can be compared; `ebox=`
     is 0..1 of the `epreset=` export preset's flat frame, whatever the window: a flat preset's own, as the viewer
     letterboxes it, 16:9 for a 360 one as for `box=`; it prints its subject as `x5desk editor: box: …`);
-  - other screens: `settings`, `help[=keys|about|<screen>]`.
+  - other screens: `settings`, `help[=keys|about|<screen>]`;
+  - window: `zoom=<factor>` (the interface's size, as Ctrl+Plus and Ctrl+Minus set it; a window lower than the rail's
+    full height, as on a host without a monitor, shows the rail's names at 0.75).
 
   Real-camera tests that change the camera's state and restore it: `X5_CAMERA_WRITE=<dir>`
   (`capture::tests::real_writes`), `X5_CAMERA_ILOG=<dir>` with `X5_ILOG_EXPO=<iso>,<shutter>`

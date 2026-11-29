@@ -397,7 +397,7 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
   in a slim icon rail: Library (files and the camera's album in one browser), Viewer (one side panel), Export as a sheet
   over it, Edit (inspector tabs; the Effects screen in one), Camera with Capture, Stream (a card per output); the
   "Darkroom" look (graphite, one amber accent, Inter and JetBrains Mono); the X5's lens presets (Tiny Planet, MegaView,
-  Linear, Narrow) with Dewarp; following a person on Stream. Nothing of it is built yet (2026-11-29). Order:
+  Linear, Narrow) with Dewarp; following a person on Stream. Built so far: the look and the rail (2026-11-29). Order:
   1. the mockup brought up to date (2026-11-29): Activity, Settings, Help (About and a Viewer how-to page), Library's
      picture search and Edit's Audio tab drawn; highlight-mark ticks, AEB groups, the wind filter and the GPU fallback
      added. The user's decisions on it (2026-11-29): MegaView gets a name of our own (Linear, Narrow, Tiny Planet and
@@ -408,6 +408,12 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
      tracking-state colours, the other help pages;
   2. built in egui (the user, 2026-11-29), in stages, one agent at a time, each reviewed on screenshots: the look and
      the rail; Library and Viewer (lens presets, Dewarp) with the Export sheet; Edit; Camera with Capture; Stream.
+     The look and the rail: done 2026-11-29 (`theme.rs`; Inter 4.001 and JetBrains Mono 2.304 bundled, 1.13 MiB; the
+     rail with the camera chip; today's screens behind it until their stages: Edit = Editor | Effects, Camera = Camera
+     | Capture, Stream = Live, Activity = Export, its queue being today's only activity). Left for the screens'
+     stages: one amber button per view, switches in place of checkboxes, the 30 px controls crowding a small window,
+     the tracking-state and highlight-mark colours, the music lane and speed curve, the album tile's star and tick,
+     Activity's downloads and agent jobs.
   GPUI was weighed and set aside for now: its Linux renderer is wgpu since Zed's PR #46758 (2026-02), but it makes
   its own device, and ours carries the decode and encode queues, so zero-copy needs GPUI patched to take our device (a
   fork, its wgpu version ours) or each frame handed across as a DMA-BUF with a fence; macOS has no path yet (its
@@ -822,6 +828,9 @@ cuts on the music's beats), seam flow on exports and paused frames (RAFT-small),
 Tests on the real X5 send only request types the camera is known to take (unknown codes once rebooted it); never
 format the SD card.
 
+- [ ] **Hook runs and the real X5.** An app run under `X5DESK_TEST` with `camera=` and no `replay=` follows the real
+  USB bus and auto-connects: the stage-1 screenshots (2026-11-29) connected to the plugged-in X5 and set its clock.
+  Open: should a hook run touch a real camera only when a token asks for it?
 - [ ] **Wi-Fi tests in station mode** on the home network, which needs its credentials from the user. Never join the
   camera's own access point: it takes this machine offline.
 - [x] **Activation.** Dropped (the user, 2026-11-29): x5desk does no camera activation. The question was how the
