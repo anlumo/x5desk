@@ -1,10 +1,11 @@
-//! x5desk: desktop app for the Insta360 X5. One eframe window on the shared Vulkan device (`video::Gpu`); a side
-//! panel switches screens. `x5desk [file]` opens a file; on macOS so do Finder, the Dock and `open` (`finder.rs`), as
-//! a drop on the window would. `x5desk mcp …` is the MCP server instead (crate `mcp`), with no window; its GPU tools
-//! run on this app's engine (`export::agent`; `X5DESK_TEST=mcp-noattach` keeps burn off its device). One GPU setup for
-//! both (`gpu.rs`), on the adapter `--gpu <index or part of the name>` names anywhere in either's arguments
-//! (`video::PICK`); `--gpu list` prints the adapters and exits. Without `--gpu`, an adapter whose device doesn't open
-//! (an MCP host: or that fails its self-test) is passed over for the next (`video::Gpu::first`).
+//! x5desk: desktop app for the Insta360 X5. One eframe window on the shared Vulkan device (`video::Gpu`), in the
+//! Darkroom look (`theme.rs`); a rail of places switches screens (a place with two screens has a switch at its top).
+//! `x5desk [file]` opens a file; on macOS so do Finder, the Dock and `open` (`finder.rs`), as a drop on the window
+//! would. `x5desk mcp …` is the MCP server instead (crate `mcp`), with no window; its GPU tools run on this app's
+//! engine (`export::agent`; `X5DESK_TEST=mcp-noattach` keeps burn off its device). One GPU setup for both (`gpu.rs`),
+//! on the adapter `--gpu <index or part of the name>` names anywhere in either's arguments (`video::PICK`); `--gpu
+//! list` prints the adapters and exits. Without `--gpu`, an adapter whose device doesn't open (an MCP host: or that
+//! fails its self-test) is passed over for the next (`video::Gpu::first`).
 //!
 //! Test hooks: `X5DESK_SHOT=<file.png>` (with `X5DESK_SHOT_AFTER=<s>`, default 1) saves a screenshot once that time has
 //! passed and the player has nothing pending, then exits. `X5DESK_TEST=<tokens>` (comma separated) sets up the first
@@ -67,6 +68,8 @@
 //! preview), `lexp=<preset>[:faces][:plates]` (export it with that preset, and the face or plate blur, once the clip,
 //! and for the subject effects the `box=` run, is there; the run ends with the queue). GPU: `gpu-open-fail` (the
 //! first adapter tried doesn't open, `video::FAIL`: in the window's process and `x5desk mcp`'s and its child's).
+//! Window: `zoom=<factor>` (the interface's size, as Ctrl+Minus and Ctrl+Plus set it: a window lower than the rail's
+//! full height, e.g. on a host without a monitor, shows the rail's names at 0.75).
 
 mod ai;
 mod bt;
@@ -90,6 +93,7 @@ mod player;
 mod png;
 mod replay;
 mod settings;
+mod theme;
 mod webcam;
 
 // the camera code without its UI (`cam`): the screens use these as modules of the app's own
@@ -156,6 +160,7 @@ pub struct Test {
     pub plates: bool,
     pub autoedit: Option<String>,
     pub lab: lab::Hook,
+    pub zoom: Option<f32>,
 }
 
 /// `x0/y0/x1/y1`.
@@ -274,6 +279,7 @@ impl Test {
                 "lpre" => t.lab.pre = true,
                 "lexp" => t.lab.exp = Some(v.into()),
                 // main's, before the MCP dispatch
+                "zoom" => t.zoom = v.parse().ok(),
                 "gpu-open-fail" => {}
                 _ => eprintln!("X5DESK_TEST: unknown token {w}"),
             }
@@ -365,18 +371,154 @@ enum Tab {
     Help,
 }
 
-/// Screens and their names.
-const TABS: [(Tab, &str); 9] = [
-    (Tab::Library, "Library"),
-    (Tab::Editor, "Editor"),
-    (Tab::Lab, "Effects"),
-    (Tab::Camera, "Camera"),
-    (Tab::Capture, "Capture"),
-    (Tab::Live, "Live"),
-    (Tab::Export, "Export"),
-    (Tab::Settings, "Settings"),
-    (Tab::Help, "Help"),
+/// The rail's places: name, icon (the design's, as SVG path data on a 24 × 24 grid), the screens behind it with their
+/// names (the first opens first). Until the redesign's stages merge them, two screens share a place behind a switch.
+type Place = (&'static str, &'static str, &'static [(Tab, &'static str)]);
+const PLACES: [Place; 7] = [
+    (
+        "Library",
+        "M4 4h6v6H4z M14 4h6v6h-6z M4 14h6v6H4z M14 14h6v6h-6z",
+        &[(Tab::Library, "Library")],
+    ),
+    (
+        "Edit",
+        "M3 6h18 M3 12h18 M3 18h18 M8 3.5v5 M15 9.5v5 M11 15.5v5",
+        &[(Tab::Editor, "Editor"), (Tab::Lab, "Effects")],
+    ),
+    (
+        "Camera",
+        "M8 3h8a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z \
+         M12 7.5a2.5 2.5 0 1 0 0 5a2.5 2.5 0 1 0 0-5z",
+        &[(Tab::Camera, "Camera"), (Tab::Capture, "Capture")],
+    ),
+    (
+        "Stream",
+        "M12 10.5a1.5 1.5 0 1 0 0 3a1.5 1.5 0 1 0 0-3z M8.2 8.2a5.4 5.4 0 0 0 0 7.6 M15.8 8.2a5.4 5.4 0 0 1 0 7.6 \
+         M5.4 5.4a9.3 9.3 0 0 0 0 13.2 M18.6 5.4a9.3 9.3 0 0 1 0 13.2",
+        &[(Tab::Live, "Live")],
+    ),
+    // the export queue; the downloads stay on the Camera screen
+    (
+        "Activity",
+        "M12 4v10 M7.5 9.5L12 14l4.5-4.5 M4 19h16",
+        &[(Tab::Export, "Export")],
+    ),
+    (
+        "Settings",
+        "M4 7h9 M17 7h3 M4 17h3 M11 17h9 M15 5v4 M9 15v4",
+        &[(Tab::Settings, "Settings")],
+    ),
+    (
+        "Help",
+        "M12 21a9 9 0 1 0 0-18a9 9 0 0 0 0 18z M9.6 9.2a2.5 2.5 0 1 1 3.4 2.3c-.6.3-1 .8-1 1.5v.5 M12 16.8v.2",
+        &[(Tab::Help, "Help")],
+    ),
 ];
+/// The places at the rail's top; the rest sit at its bottom.
+const TOP: usize = 4;
+/// The rail's height with its logo and the places' names (the rest of the design's 900: space between the groups).
+const FULL: f32 = 54.0 + 7.0 * 60.0 + 56.0;
+
+/// The place showing screen `t`.
+fn place(t: Tab) -> usize {
+    (PLACES.iter())
+        .position(|p| p.2.iter().any(|s| s.0 == t))
+        .unwrap_or(0)
+}
+
+/// A place on the rail: its icon over its name, or the icon alone with the name as tooltip when the window is too low
+/// for names (`full` false); `n`: a count on its corner (0: none).
+fn spot(ui: &mut egui::Ui, (name, d, _): Place, on: bool, full: bool, n: usize) -> bool {
+    use theme::*;
+    let h = if full { 56.0 } else { 40.0 };
+    let (r, res) = ui.allocate_exact_size(egui::vec2(60.0, h), egui::Sense::click());
+    res.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, on, name));
+    let c = match (on, res.hovered() || res.has_focus()) {
+        (true, _) => AMBER,
+        (_, true) => TEXT,
+        _ => SECOND,
+    };
+    let p = ui.painter();
+    if on {
+        p.rect_filled(r, 10.0, AMBER.gamma_multiply(0.14));
+    }
+    if res.has_focus() {
+        p.rect_stroke(r, 10.0, (1.0, QUIET), egui::StrokeKind::Inside);
+    }
+    let top = r.top() + if full { 8.5 } else { 9.0 };
+    let i =
+        egui::Rect::from_center_size(egui::pos2(r.center().x, top + 11.0), egui::vec2(22.0, 22.0));
+    icon(p, i, d, 1.75, c);
+    if full {
+        p.text(
+            egui::pos2(r.center().x, top + 26.0),
+            egui::Align2::CENTER_TOP,
+            name,
+            medium(11.0),
+            c,
+        );
+    }
+    if n > 0 {
+        let g = p.layout_no_wrap(n.to_string(), semibold(10.0), INK);
+        let b = egui::Rect::from_min_max(
+            egui::pos2(
+                r.right() - 9.0 - (g.size().x + 8.0).max(16.0),
+                r.top() + 5.0,
+            ),
+            egui::pos2(r.right() - 9.0, r.top() + 21.0),
+        );
+        p.rect_filled(b, 8.0, AMBER);
+        p.galley(b.center() - g.size() / 2.0, g, INK);
+    }
+    let res = res.on_hover_cursor(egui::CursorIcon::PointingHand);
+    match full {
+        true => res.clicked(),
+        false => res.on_hover_text(name).clicked(),
+    }
+}
+
+/// The camera on every screen: link and battery, the battery in the danger colour when low (the X5 shut down at 9 %
+/// with no word from the app, 2026-10-23). `b`: the capture worker's level first (it polls every 10 s).
+fn chip(ui: &mut egui::Ui, i: &camera::Info, b: Option<&link::pb::Battery>) {
+    use theme::*;
+    let (r, res) = ui.allocate_exact_size(egui::vec2(60.0, 46.0), egui::Sense::hover());
+    let p = ui.painter();
+    p.rect(r, 10.0, SURFACE, (1.0, DIVIDER), egui::StrokeKind::Inside);
+    let (dot, via) = match i.conn {
+        camera::Conn::On if i.plug == Some(link::Plug::App) => (GREEN, "USB"),
+        camera::Conn::On => (GREEN, "Wi-Fi"),
+        camera::Conn::Connecting => (QUIET, "connecting"),
+        camera::Conn::Off => (OFF, "offline"),
+    };
+    let b = b.filter(|_| i.conn == camera::Conn::On);
+    let low = b.is_some_and(camera::low);
+    let g = p.layout_no_wrap("X5".into(), semibold(11.0), TEXT);
+    let (gw, gh) = (g.size().x, g.size().y);
+    let x = r.center().x - (12.0 + gw) / 2.0;
+    p.circle_filled(egui::pos2(x + 3.5, r.top() + 8.0 + gh / 2.0), 3.5, dot);
+    p.galley(egui::pos2(x + 12.0, r.top() + 8.0), g, TEXT);
+    let s = match b {
+        Some(b) => format!("{via} · {}%", camera::level(b).0),
+        None => via.into(),
+    };
+    let at = egui::pos2(r.center().x, r.top() + 11.0 + gh);
+    p.text(
+        at,
+        egui::Align2::CENTER_TOP,
+        s,
+        egui::FontId::proportional(10.0),
+        if low { DANGER } else { SECOND },
+    );
+    res.on_hover_text(match b {
+        Some(b) if low => format!(
+            "{}\nBattery {}: charge the X5, it shuts down when the battery is empty",
+            camera::status(i),
+            camera::battery(b)
+        ),
+        Some(b) => format!("{}\nBattery {}", camera::status(i), camera::battery(b)),
+        None => camera::status(i),
+    });
+}
 
 struct Shot {
     path: PathBuf,
@@ -387,6 +529,8 @@ struct Shot {
 
 struct App {
     tab: Tab,
+    /// per place, the screen it showed last
+    last: [Tab; 7],
     // dropped first: the outputs stop on the source's last picture instead of repeating it while the sources shut down
     live: live::Live,
     lib: library::Library,
@@ -419,6 +563,10 @@ impl App {
         file: Option<PathBuf>,
         test: Option<Test>,
     ) -> App {
+        theme::apply(&cc.egui_ctx);
+        if let Some(z) = test.as_ref().and_then(|t| t.zoom) {
+            cc.egui_ctx.set_zoom_factor(z)
+        }
         let cx = stitch::Ctx::new(&g.device, &g.queue);
         let ch = test.as_ref().and_then(|t| t.cap.clone());
         let auto = test
@@ -600,6 +748,7 @@ impl App {
         });
         App {
             tab,
+            last: PLACES.map(|p| p.2[0].0),
             lib,
             cam,
             cap,
@@ -720,41 +869,92 @@ impl eframe::App for App {
             live::Pick::Preview => self.cap.source(capture::Src::Preview),
             live::Pick::Webcam => self.cap.source(capture::Src::Webcam),
         });
-        egui::Panel::left("nav")
+        let cur = place(self.tab);
+        self.last[cur] = self.tab;
+        egui::Panel::left("rail")
             .resizable(false)
-            .exact_size(110.0)
+            .exact_size(76.0)
+            .frame(
+                egui::Frame::new()
+                    .fill(theme::PANEL)
+                    .inner_margin(egui::Margin::symmetric(8, 14)),
+            )
             .show(ui, |ui| {
-                ui.add_space(8.0);
-                ui.heading("x5desk");
-                ui.add_space(8.0);
-                for (t, name) in TABS {
-                    if t == Tab::Settings {
-                        ui.separator();
+                let full = ui.available_height() >= FULL;
+                ui.spacing_mut().item_spacing.y = 4.0;
+                let mut go = None;
+                ui.vertical_centered(|ui| {
+                    if full {
+                        let (r, res) =
+                            ui.allocate_exact_size(egui::vec2(40.0, 40.0), egui::Sense::hover());
+                        let p = ui.painter();
+                        p.rect(
+                            r,
+                            11.0,
+                            theme::RAISED,
+                            (1.0, theme::LINE),
+                            egui::StrokeKind::Inside,
+                        );
+                        p.circle_stroke(
+                            r.center(),
+                            22.0 / 24.0 * 8.0,
+                            (22.0 / 24.0 * 2.0, theme::AMBER),
+                        );
+                        p.circle_filled(r.center(), 22.0 / 24.0 * 3.0, theme::AMBER);
+                        res.on_hover_text("x5desk");
+                        ui.add_space(10.0);
                     }
-                    ui.selectable_value(&mut self.tab, t, name);
-                }
-                // the X5 shut down at 9 % with no word from the app (2026-10-23): a low battery shows on every screen,
-                // the capture worker's level first (it polls every 10 s)
-                if let Some(b) = (self.cap.st.o.battery.as_ref()).or(self.cam.info.battery.as_ref())
-                    && camera::low(b)
-                {
-                    ui.add_space(16.0);
-                    ui.colored_label(
-                        ui.visuals().warn_fg_color,
-                        format!("⚠ Camera battery {} %", camera::level(b).0),
-                    )
-                    .on_hover_text("Charge the X5: it shuts down when the battery is empty");
+                    for (i, p) in PLACES.into_iter().enumerate().take(TOP) {
+                        if spot(ui, p, i == cur, full, 0) {
+                            go = Some(i)
+                        }
+                    }
+                });
+                ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
+                    let b = (self.cap.st.o.battery.as_ref()).or(self.cam.info.battery.as_ref());
+                    chip(ui, &self.cam.info, b);
+                    ui.add_space(6.0);
+                    for (i, p) in PLACES.into_iter().enumerate().skip(TOP).rev() {
+                        let n = if p.2[0].0 == Tab::Export {
+                            self.exp.busy()
+                        } else {
+                            0
+                        };
+                        if spot(ui, p, i == cur, full, n) {
+                            go = Some(i)
+                        }
+                    }
+                });
+                if let Some(i) = go {
+                    self.tab = self.last[i]
                 }
             });
         egui::CentralPanel::default_margins().show(ui, |ui| {
-            match TABS.iter().find(|t| t.0 == self.tab) {
-                Some((Tab::Library, ..)) => match frame.wgpu_render_state() {
+            let screens = PLACES[place(self.tab)].2;
+            if screens.len() > 1 {
+                egui::Frame::new()
+                    .fill(theme::SURFACE)
+                    .stroke((1.0, theme::LINE))
+                    .corner_radius(9)
+                    .inner_margin(3)
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 2.0;
+                            for &(t, name) in screens {
+                                ui.selectable_value(&mut self.tab, t, name);
+                            }
+                        })
+                    });
+                ui.add_space(8.0);
+            }
+            match self.tab {
+                Tab::Library => match frame.wgpu_render_state() {
                     Some(rs) => self.lib.ui(ui, rs),
                     None => {
                         ui.label("No wgpu renderer.");
                     }
                 },
-                Some((Tab::Live, ..)) => match frame.wgpu_render_state() {
+                Tab::Live => match frame.wgpu_render_state() {
                     Some(rs) => {
                         egui::ScrollArea::vertical()
                             .auto_shrink(false)
@@ -765,20 +965,20 @@ impl eframe::App for App {
                         ui.label("No wgpu renderer.");
                     }
                 },
-                Some((Tab::Camera, ..)) => {
+                Tab::Camera => {
                     if let Some(p) = self.cam.ui(ui) {
                         self.tab = Tab::Library;
                         self.lib.open(&p);
                     }
                 }
-                Some((Tab::Capture, ..)) => match frame.wgpu_render_state() {
+                Tab::Capture => match frame.wgpu_render_state() {
                     Some(rs) => self.cap.ui(ui, rs),
                     None => {
                         ui.label("No wgpu renderer.");
                     }
                 },
-                Some((Tab::Lab, ..)) => self.lab.ui(ui, self.exp.set),
-                Some((Tab::Editor, ..)) => match frame.wgpu_render_state() {
+                Tab::Lab => self.lab.ui(ui, self.exp.set),
+                Tab::Editor => match frame.wgpu_render_state() {
                     Some(rs) => {
                         let media = self.lib.videos();
                         self.ed.ui(ui, rs, &media);
@@ -787,18 +987,17 @@ impl eframe::App for App {
                         ui.label("No wgpu renderer.");
                     }
                 },
-                Some((Tab::Export, ..)) => {
+                Tab::Export => {
                     if let Some(p) = self.exp.ui(ui) {
                         self.tab = Tab::Library;
                         self.lib.open(&p);
                     }
                 }
-                Some((Tab::Settings, ..)) => {
+                Tab::Settings => {
                     let n = ui.ctx().cumulative_pass_nr();
                     self.set.ui(ui, n, &mut self.cam, &mut self.exp)
                 }
-                Some((Tab::Help, ..)) => self.help.ui(ui),
-                None => {}
+                Tab::Help => self.help.ui(ui),
             }
         });
         // what the user last set on the Export screen (its folder too) and in the editor's sound settings, once a
@@ -1111,6 +1310,44 @@ mod tests {
         for bad in ["--gpu", "a.insv --gpu", "--gpu="] {
             assert!(f(bad).is_err(), "{bad}");
         }
+    }
+
+    /// The places switch from the keyboard as the side panel's tabs did: Tab moves the focus from place to place, Enter
+    /// or Space picks the focused one.
+    #[test]
+    fn rail_keys() {
+        let ctx = eframe::egui::Context::default();
+        let frame = |k: Option<eframe::egui::Key>| {
+            let events = k.map_or(vec![], |key| {
+                vec![eframe::egui::Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: Default::default(),
+                }]
+            });
+            let raw = eframe::egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            let mut got = [false; 3];
+            let mut out = ctx.run_ui(raw, |ui| {
+                for (i, g) in got.iter_mut().enumerate() {
+                    *g = super::spot(ui, super::PLACES[i], i == 0, true, 0)
+                }
+            });
+            // no renderer takes the font atlas
+            out.textures_delta.clear();
+            got
+        };
+        use eframe::egui::Key::{Enter, Space, Tab};
+        assert_eq!(frame(None), [false; 3]);
+        frame(Some(Tab));
+        frame(Some(Tab));
+        assert_eq!(frame(Some(Enter)), [false, true, false]);
+        frame(Some(Tab));
+        assert_eq!(frame(Some(Space)), [false, false, true]);
     }
 
     /// The error wgpu 30 reports for `Surface::configure` when another thread submitted during its idle wait, and

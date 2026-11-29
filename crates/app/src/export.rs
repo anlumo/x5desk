@@ -502,6 +502,11 @@ impl Exp {
         self.items.iter().all(|i| i.over())
     }
 
+    /// The jobs running or waiting.
+    pub fn busy(&self) -> usize {
+        self.items.iter().filter(|i| !i.over()).count()
+    }
+
     /// A free output path: `<dest>/<source stem>_<pre><tag>.<ext>`, numbered when taken (on disk, by a partial file, or
     /// by a queued job).
     fn path(&self, s: &Spec, x: &Set, grab: bool, pre: &str) -> PathBuf {

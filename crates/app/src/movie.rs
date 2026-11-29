@@ -379,7 +379,7 @@ impl Movie {
                 ),
             };
             let p = ui.painter_at(rect);
-            p.rect_filled(rect, 0.0, egui::Color32::BLACK);
+            p.rect_filled(rect, 0.0, crate::theme::VIDEO);
             if let Some(id) = id {
                 let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
                 p.image(id, r, uv, egui::Color32::WHITE);

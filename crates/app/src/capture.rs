@@ -453,7 +453,7 @@ impl Capture {
         let (rect, resp) =
             ui.allocate_exact_size(ui.available_size(), egui::Sense::click_and_drag());
         let p = ui.painter_at(rect);
-        p.rect_filled(rect, 0.0, egui::Color32::BLACK);
+        p.rect_filled(rect, 0.0, crate::theme::VIDEO);
         let ppp = ui.ctx().pixels_per_point();
         // a flat picture is shown as it is: no view to fit or steer
         let flat = self.flat();
@@ -503,17 +503,17 @@ impl Capture {
             let g = p.layout(
                 l,
                 egui::FontId::monospace(12.0),
-                egui::Color32::WHITE,
+                crate::theme::TEXT,
                 rect.width() - 12.0,
             );
             let at = egui::pos2(rect.left() + 6.0, y);
             p.rect_filled(
                 egui::Rect::from_min_size(at, g.size()).expand(3.0),
                 3.0,
-                egui::Color32::from_black_alpha(160),
+                crate::theme::SCRIM,
             );
             y += g.size().y + 8.0;
-            p.galley(at, g, egui::Color32::WHITE);
+            p.galley(at, g, crate::theme::TEXT);
         }
     }
 

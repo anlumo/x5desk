@@ -1950,7 +1950,7 @@ impl Player {
             self.render(rs, size);
         }
         let p = ui.painter_at(rect);
-        p.rect_filled(rect, 0.0, egui::Color32::BLACK);
+        p.rect_filled(rect, 0.0, crate::theme::VIDEO);
         if let Some(t) = &self.tgt {
             let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
             p.image(t.id, r, uv, egui::Color32::WHITE);
@@ -2065,17 +2065,17 @@ impl Player {
             let g = p.layout(
                 l,
                 egui::FontId::monospace(12.0),
-                egui::Color32::WHITE,
+                crate::theme::TEXT,
                 rect.width() - 12.0,
             );
             let at = egui::pos2(rect.left() + 6.0, y);
             p.rect_filled(
                 egui::Rect::from_min_size(at, g.size()).expand(3.0),
                 3.0,
-                egui::Color32::from_black_alpha(160),
+                crate::theme::SCRIM,
             );
             y += g.size().y + 8.0;
-            p.galley(at, g, egui::Color32::WHITE);
+            p.galley(at, g, crate::theme::TEXT);
         }
     }
 }

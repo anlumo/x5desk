@@ -1982,7 +1982,7 @@ impl Editor {
             }
         }
         let p = ui.painter_at(rect);
-        p.rect_filled(rect, 0.0, egui::Color32::BLACK);
+        p.rect_filled(rect, 0.0, crate::theme::VIDEO);
         if let Some(t) = &self.vw.tgt {
             let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
             p.image(t.id, r, uv, egui::Color32::WHITE);
@@ -2050,17 +2050,17 @@ impl Editor {
             let g = p.layout(
                 l,
                 egui::FontId::monospace(12.0),
-                egui::Color32::WHITE,
+                crate::theme::TEXT,
                 rect.width() - 12.0,
             );
             let at = egui::pos2(rect.left() + 6.0, y);
             p.rect_filled(
                 egui::Rect::from_min_size(at, g.size()).expand(3.0),
                 3.0,
-                egui::Color32::from_black_alpha(160),
+                crate::theme::SCRIM,
             );
             y += g.size().y + 8.0;
-            p.galley(at, g, egui::Color32::WHITE);
+            p.galley(at, g, crate::theme::TEXT);
         }
     }
 
@@ -2230,11 +2230,7 @@ impl Editor {
             .collect();
         let p = ui.painter_at(rect);
         let vis = ui.visuals().clone();
-        let (fg, weak, sel) = (
-            vis.text_color(),
-            vis.weak_text_color(),
-            vis.selection.stroke.color,
-        );
+        let (fg, weak, sel) = (vis.text_color(), vis.weak_text_color(), crate::theme::AMBER);
         p.rect_filled(rect, 2.0, vis.extreme_bg_color);
         // ruler: ticks at a spacing ≥ 60 px
         let step = [0.1, 0.5, 1.0, 2.0, 5.0, 10.0, 30.0, 60.0]
@@ -2383,14 +2379,14 @@ impl Editor {
             if !c.look.is_empty() {
                 tag += &format!(" · {}", name(&c.look));
             }
-            let g = cp.layout_no_wrap(tag, font.clone(), egui::Color32::WHITE);
+            let g = cp.layout_no_wrap(tag, font.clone(), crate::theme::TEXT);
             let at = r.left_top() + egui::vec2(4.0, 3.0);
             cp.rect_filled(
                 egui::Rect::from_min_size(at, g.size()).expand(2.0),
                 2.0,
-                egui::Color32::from_black_alpha(170),
+                crate::theme::SCRIM,
             );
-            cp.galley(at, g, egui::Color32::WHITE);
+            cp.galley(at, g, crate::theme::TEXT);
             let st = if self.sel == Some(k) {
                 egui::Stroke::new(2.0, sel)
             } else {
@@ -2579,11 +2575,7 @@ impl Editor {
                         c + egui::vec2(0.0, d),
                         c + egui::vec2(-d, 0.0),
                     ],
-                    if picked {
-                        sel
-                    } else {
-                        egui::Color32::from_rgb(90, 170, 255)
-                    },
+                    if picked { fg } else { sel },
                     egui::Stroke::new(1.0, fg),
                 ));
                 // the dragged key keeps its widget id while passing others (it swaps with the key now at its start
@@ -2651,7 +2643,7 @@ impl Editor {
             let col = if c.mute || c.hold > 0.0 {
                 weak
             } else {
-                egui::Color32::from_rgb(110, 210, 120)
+                crate::theme::GREEN
             };
             p.add(egui::Shape::line(pts, egui::Stroke::new(1.5, col)));
             // volume points: sideways in content time, up and down in gain (0..2)
@@ -2742,7 +2734,7 @@ impl Editor {
         let x = xt(self.t);
         p.line_segment(
             [egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())],
-            egui::Stroke::new(2.0, egui::Color32::from_rgb(240, 70, 60)),
+            egui::Stroke::new(2.0, sel),
         );
     }
 

@@ -182,10 +182,10 @@ pub struct Cam {
     pub import: bool,
 }
 
-/// The bar's camera state. A mounted disk of the camera's own is the X5 in U-disk mode (Webcam Mode has no disk),
-/// whatever the bus scan says; the scan's [`Plug::Disk`] (`070a:4027`) is the X5 as a disk not mounted (yet), or the
-/// first seconds of app mode.
-fn status(i: &Info) -> String {
+/// The bar's camera state, and the rail's camera chip's tooltip. A mounted disk of the camera's own is the X5 in U-disk
+/// mode (Webcam Mode has no disk), whatever the bus scan says; the scan's [`Plug::Disk`] (`070a:4027`) is the X5 as a
+/// disk not mounted (yet), or the first seconds of app mode.
+pub fn status(i: &Info) -> String {
     let app = "choose Android App on its USB menu for the full features (settings, capture, live preview)";
     match (i.conn, i.plug, &i.id) {
         (Conn::On, _, Some(id)) => format!("{} · firmware {}", id.model, id.firmware),
@@ -886,7 +886,7 @@ impl Cam {
         let small = egui::FontId::proportional(12.0);
         let badge = |at: egui::Pos2, a: egui::Align2, s: &str, c: egui::Color32| {
             let r = p.text(at, a, s, small.clone(), c);
-            p.rect_filled(r.expand(2.0), 3.0, egui::Color32::from_black_alpha(150));
+            p.rect_filled(r.expand(2.0), 3.0, crate::theme::SCRIM);
             p.text(at, a, s, small.clone(), c);
         };
         let pad = egui::vec2(5.0, 4.0);
@@ -895,7 +895,7 @@ impl Cam {
                 img.left_bottom() + egui::vec2(pad.x, -pad.y),
                 egui::Align2::LEFT_BOTTOM,
                 &dur(it.ms),
-                egui::Color32::WHITE,
+                crate::theme::TEXT,
             );
         }
         if it.brackets > 0 {
@@ -903,7 +903,7 @@ impl Cam {
                 img.left_bottom() + egui::vec2(pad.x, -pad.y),
                 egui::Align2::LEFT_BOTTOM,
                 &format!("AEB · {} brackets", it.brackets),
-                egui::Color32::WHITE,
+                crate::theme::TEXT,
             );
         }
         if it.fav {
@@ -953,7 +953,7 @@ impl Cam {
             p.rect_stroke(
                 rect.expand(1.0),
                 4.0,
-                egui::Stroke::new(2.5, v.selection.stroke.color),
+                egui::Stroke::new(2.5, crate::theme::AMBER),
                 egui::StrokeKind::Outside,
             );
         }

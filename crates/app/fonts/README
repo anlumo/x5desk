@@ -1,0 +1,20 @@
+Fonts compiled into the app (include_bytes!, src/theme.rs), unmodified. Licence texts are next to this file.
+
+InterVariable.ttf
+  What: Inter 4.001, the variable font (axes wght 100-900, opsz 14-32): the app's text, at the weights 400, 500
+        and 600.
+  Source: InterVariable.ttf of the Inter 4.1 release, https://github.com/rsms/inter/releases/download/v4.1/Inter-4.1.zip
+          (sha256 9883fdd4a49d4fb66bd8177ba6625ef9a64aa45899767dde3d36aa425756b11e).
+  Licence: SIL Open Font License 1.1, Copyright (c) 2016 The Inter Project Authors (the zip's LICENSE.txt)
+           -> LICENSE-inter
+  sha256: 4989b125924991b90d05b2d16e0e388c48f7d5bb8b30539bbf9c755278d0ccaf
+
+JetBrainsMono[wght].ttf
+  What: JetBrains Mono 2.304, the variable font (axis wght 100-800): timecodes, numbers, paths, at the weights 400
+        and 500.
+  Source: fonts/variable/JetBrainsMono[wght].ttf of the JetBrains Mono 2.304 release,
+          https://github.com/JetBrains/JetBrainsMono/releases/download/v2.304/JetBrainsMono-2.304.zip
+          (sha256 6f6376c6ed2960ea8a963cd7387ec9d76e3f629125bc33d1fdcd7eb7012f7bbf).
+  Licence: SIL Open Font License 1.1, Copyright 2020 The JetBrains Mono Project Authors (the zip's OFL.txt)
+           -> LICENSE-jetbrains-mono
+  sha256: 662a196d58f1183bf2d77428b6d5283fe3f45161ab021bea4036bc98e5cac016

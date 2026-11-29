@@ -1,5 +1,6 @@
-//! Help screen: keyboard and mouse, a short guide per screen, and About: versions, and the licences of every bundled
-//! model and table with what is known about their training data (texts from `crates/*/models/`).
+//! Help screen: keyboard and mouse, a short guide per screen, and About: versions, the licences of every bundled
+//! model and table with what is known about their training data (texts from `crates/*/models/`), and of the fonts
+//! (`fonts/`).
 
 use eframe::egui;
 
@@ -55,7 +56,7 @@ macro_rules! cmd {
 }
 
 /// Where, keys, what.
-const KEYS: [(&str, &str, &str); 21] = [
+const KEYS: [(&str, &str, &str); 22] = [
     ("Viewers", "Drag", "Look around (360 views)"),
     (
         "Viewers",
@@ -102,6 +103,11 @@ const KEYS: [(&str, &str, &str); 21] = [
         "Album",
         "Double-click",
         "Open a downloaded video (on a card: straight from the card)",
+    ),
+    (
+        "Window",
+        "Tab, then Space or Enter",
+        "Move to a place on the rail and open it",
     ),
     (
         "Window",
@@ -152,8 +158,9 @@ fn guide(p: Page) -> &'static [&'static str] {
              each recording's tags, and ≈ marks one that looks like another (hover for which).",
         ],
         Page::Editor => &[
-            "Drag recordings from the media list onto the timeline. Trim clips at their edges, split them at the \
-             playhead (S), reorder them by dragging, delete the selected one (Delete).",
+            "The Editor is under Edit on the rail, beside Effects. Drag recordings from the media list onto the \
+             timeline. Trim clips at their edges, split them at the playhead (S), reorder them by dragging, delete the \
+             selected one (Delete).",
             "Reframe: set the view in the viewer and press K for a key; keys ease between views, or apply a camera \
              movement preset or an Effects cut. Speed ramps and freeze frames are on the Clip tab.",
             "Colour: a look (ours or an imported .cube) and adjustments per clip, each with a button that puts it on \
@@ -170,8 +177,9 @@ fn guide(p: Page) -> &'static [&'static str] {
              its beats.",
         ],
         Page::Lab => &[
-            "Effects work on the clip open in the Library. Pick an effect, set its range and parameters; Preview \
-             shows what it makes at the range's out point (the editing presets: four moments through their views).",
+            "Effects is under Edit on the rail, beside the Editor. Effects work on the clip open in the Library. Pick \
+             an effect, set its range and parameters; Preview shows what it makes at the range's out point (the \
+             editing presets: four moments through their views).",
             "The passes (Empty Scene, Light Trails, Frame Stack, Frame Delay, Freeze Trail, Echo Trail, Planet Pair, \
              New Sky) export as 360 videos. Those that need a still camera check the gyro and warn when it turned; \
              they stitch with the direction lock. The editing presets (Stop Motion, Orbit Lapse, Roll Lapse, Subject \
@@ -187,8 +195,9 @@ fn guide(p: Page) -> &'static [&'static str] {
         ],
         Page::Camera => &[
             "Connect the X5 by USB and choose Android App on the camera's USB menu (app mode). The camera connects \
-             automatically (Auto-connect); battery and card space show at the top, and a low battery warns on every \
-             screen.",
+             automatically (Auto-connect); battery and card space show at the top. The camera chip at the foot of \
+             the rail shows the link and battery on every screen, the battery in red when low. Capture is beside this \
+             screen, under Camera on the rail.",
             concat!(
                 "Album: the camera's files with thumbnails, each recording or photo one item (its lens files, proxy \
                  and raw together). Select with click, ",
@@ -216,17 +225,17 @@ fn guide(p: Page) -> &'static [&'static str] {
             "Settings the app has not verified on a real X5 are marked ⚠.",
         ],
         Page::Live => &[
-            "Send a source live: the player (its view or the 360 picture), the camera's live preview, or its Webcam \
-             Mode.",
+            "Live is Stream on the rail. Send a source live: the player (its view or the 360 picture), the camera's \
+             live preview, or its Webcam Mode.",
             "RTMP: enter the server URL and stream key, choose resolution, frame rate and bitrate, then go live. OBS: \
              add the x5desk source in OBS (plugin x5desk-obs.so); frames arrive without copies. PipeWire camera: \
              other apps see x5desk as a camera. OBS and the PipeWire camera are Linux only.",
             "The outputs keep running while the window is hidden or minimised.",
         ],
         Page::Export => &[
-            "A job comes from the Library (a file and its view), from a frame grab, or from the editor's timeline. \
-             Pick a preset or set resolution, codec (H.265 8 or 10-bit, H.264), bitrate or constant quality, and \
-             frame rate.",
+            "The Export screen is Activity on the rail, which counts the jobs running and waiting. A job comes from \
+             the Library (a file and its view), from a frame grab, or from the editor's timeline. Pick a preset or set \
+             resolution, codec (H.265 8 or 10-bit, H.264), bitrate or constant quality, and frame rate.",
             "360 exports carry spherical metadata; flat ones follow the view. Options: AI seam (RAFT), colour \
              matching between the lenses, stabilisation, a look and adjustments, privacy blur of faces and license \
              plates (plates are found on the vehicles the detector sees), and a wind filter and voice denoise of the \
@@ -382,6 +391,22 @@ const MODELS: [Model; 11] = [
     ),
 ];
 
+/// Name, what it sets, version, source and copyright; licence text.
+const FONTS: [(&str, &str, &str, &str); 2] = [
+    (
+        "Inter",
+        "the interface's text",
+        "4.001 (release 4.1), rsms/inter; Copyright (c) 2016 The Inter Project Authors",
+        include_str!("../fonts/LICENSE-inter"),
+    ),
+    (
+        "JetBrains Mono",
+        "timecodes, numbers and paths",
+        "2.304, JetBrains/JetBrainsMono; Copyright 2020 The JetBrains Mono Project Authors",
+        include_str!("../fonts/LICENSE-jetbrains-mono"),
+    ),
+];
+
 pub struct Help {
     pub page: Page,
     /// the shared device and its driver
@@ -517,7 +542,7 @@ impl Help {
             ui.colored_label(weak, m.3);
             match m.4 {
                 "" => {}
-                n if n.starts_with('⚠') => drop(ui.colored_label(ui.visuals().warn_fg_color, n)),
+                n if n.starts_with('⚠') => drop(ui.colored_label(crate::theme::SECOND, n)),
                 n => drop(ui.label(n)),
             }
             ui.collapsing(format!("{} licence text", m.0), |ui| {
@@ -531,6 +556,20 @@ impl Help {
              arXiv:1406.4216), written for this app from the paper, with no weights and no training data. It replaces \
              OSNet-AIN, whose training data (MSMT17) is for research use only.",
         );
+        ui.add_space(12.0);
+        ui.heading("Bundled fonts");
+        ui.add_space(4.0);
+        for f in &FONTS {
+            ui.horizontal_wrapped(|ui| {
+                ui.strong(f.0);
+                ui.label(format!("· {} · SIL Open Font License 1.1", f.1));
+            });
+            ui.colored_label(weak, f.2);
+            ui.collapsing(format!("{} licence text", f.0), |ui| {
+                ui.add(egui::Label::new(egui::RichText::new(f.3).monospace().size(11.0)).wrap());
+            });
+            ui.add_space(6.0);
+        }
     }
 }
 
@@ -556,6 +595,9 @@ mod tests {
                 "{}",
                 m.0
             );
+        }
+        for f in &FONTS {
+            assert!(f.3.contains("SIL OPEN FONT LICENSE Version 1.1"), "{}", f.0);
         }
         assert!(env!("X5_DEPS").contains("eframe 0.37"));
     }

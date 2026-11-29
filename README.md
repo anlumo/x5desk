@@ -33,7 +33,7 @@ x5desk is a personal project. It is not affiliated with, endorsed by or supporte
 - **For AI agents.** `x5desk mcp` is an MCP server that lets an agent list and download the album, render stills and
   run exports, in tiers you enable (`x5desk mcp --help`, `x5desk mcp --print-config`).
 
-The app's Help tab describes each screen. Settings x5desk has not been run with on a real X5 are marked ⚠ in the
+The app's Help page describes each screen. Settings x5desk has not been run with on a real X5 are marked ⚠ in the
 app. `ARCHITECTURE.md` describes the code, `TODO.md` what is open.
 
 ## Requirements
@@ -150,6 +150,10 @@ that states no licence at all:
 The app's About page shows each model's source, licence text and training data in full; the `models/README` files in
 `crates/track`, `crates/stitch`, `crates/effects` and `crates/media` record where every file came from and how it was
 converted. No Insta360 model is used.
+
+The interface's fonts, Inter (4.001) and JetBrains Mono (2.304), are compiled into the app unmodified; both are
+licensed under the SIL Open Font License 1.1. The About page and the release archive (`licenses/fonts`) carry their
+licence texts; `crates/app/fonts/README` records where they came from.
 
 The Rust crates the app is built from are under permissive licences (MIT, Apache-2.0, BSD, ISC, Zlib, Unicode-3.0),
 a few under MPL-2.0 (Symphonia and three small crates, used unmodified from crates.io). The release archive carries

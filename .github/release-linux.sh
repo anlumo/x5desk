@@ -20,12 +20,13 @@ if ldd "$bin" | grep "not found"; then exit 1; fi
 grep -q "usage: x5desk mcp" /tmp/usage.txt
 ls -l "$bin"
 
-# The licence texts of the bundled models and of every crate the binary links, as each crate ships them; INDEX.txt
-# lists them all with licence and source, also those whose package holds no licence file.
+# The licence texts of the bundled models and fonts and of every crate the binary links, as each crate ships them;
+# INDEX.txt lists them all with licence and source, also those whose package holds no licence file.
 rm -rf "$DIR"
-mkdir -p "$DIR/licenses/models" "$DIR/licenses/crates"
+mkdir -p "$DIR/licenses/models" "$DIR/licenses/fonts" "$DIR/licenses/crates"
 cp "$bin" README.md LICENSE "$DIR/"
 cp crates/*/models/LICENSE-* crates/media/src/aacenc/NOTICE-vo-aacenc "$DIR/licenses/models/"
+cp crates/app/fonts/LICENSE-* "$DIR/licenses/fonts/"
 python3 - "$DIR/licenses/crates" <<'EOF'
 import json, pathlib, shutil, subprocess, sys
 
