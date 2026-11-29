@@ -400,15 +400,14 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
   Linear, Narrow) with Dewarp; following a person on Stream. Nothing of it is built yet (2026-11-29). Order:
   1. the mockup brought up to date: Activity, Settings and Help drawn; highlight-mark ticks, AEB groups, the wind
      filter, the library's picture search and the GPU choice added;
-  2. egui or GPUI (2026-11-29, the user asked): GPUI's Linux renderer is wgpu since Zed's PR #46758 (2026-02), but it
-     makes its own device, and ours carries the decode and encode queues: zero-copy needs GPUI patched to take our
-     device (a fork, its wgpu version ours) or each frame handed across as a DMA-BUF with a fence; macOS has no path
-     yet (its surface takes only a CVPixelBuffer); no crates.io release has the wgpu renderer (0.2.2, 2025-10, is
-     Blade); Zed's components are GPL, so the widgets are ours. Estimate: about twice the egui build. A spike first:
-     the rail and the player on GPUI from Zed's repository, our stitched video from our device without a copy at 4K
-     and 8K preview, a screenshot hook;
-  3. built in stages, one agent at a time, each reviewed on screenshots: the look and the rail; Library and Viewer
-     (lens presets, Dewarp) with the Export sheet; Edit; Camera with Capture; Stream.
+  2. built in egui (the user, 2026-11-29), in stages, one agent at a time, each reviewed on screenshots: the look and
+     the rail; Library and Viewer (lens presets, Dewarp) with the Export sheet; Edit; Camera with Capture; Stream.
+  GPUI was weighed and set aside for now: its Linux renderer is wgpu since Zed's PR #46758 (2026-02), but it makes
+  its own device, and ours carries the decode and encode queues, so zero-copy needs GPUI patched to take our device (a
+  fork, its wgpu version ours) or each frame handed across as a DMA-BUF with a fence; macOS has no path yet (its
+  surface takes only a CVPixelBuffer); no crates.io release has the wgpu renderer (0.2.2, 2025-10, is Blade); Zed's
+  components are GPL, so the widgets would be ours. Estimate: about twice the egui build, after a spike (the rail and
+  the player on GPUI, our video from our device without a copy at 4K and 8K preview, a screenshot hook).
 
 ## Player
 
