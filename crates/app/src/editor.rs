@@ -2311,6 +2311,21 @@ impl Editor {
                     tl.from_track(On::Clip(k), s.clamp(c.a, c.b)).map(xt)
                 });
             }
+            // highlight marks in the clip's source span: ticks up from its bottom
+            if c.hold == 0.0
+                && let Some(Ok(i)) = self.info.get(path.as_str())
+            {
+                for &m in &i.marks {
+                    if let Some(t) = tl.from_track(On::Clip(k), m) {
+                        let s = [
+                            egui::pos2(xt(t), r.bottom()),
+                            egui::pos2(xt(t), r.bottom() - 14.0),
+                        ];
+                        cp.line_segment(s, (4.0, egui::Color32::BLACK));
+                        cp.line_segment(s, (2.0, player::MARK));
+                    }
+                }
+            }
             // the speed curve on a log scale (slowest bottom, fastest top) with its keys
             let (lo, hi) = (edit::MIN_SPEED.ln(), edit::MAX_SPEED.ln());
             let ys =

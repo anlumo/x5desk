@@ -30,15 +30,18 @@ pub struct Info {
     #[allow(clippy::type_complexity)]
     pub poses: Option<(Key, Result<Arc<[stab::Pose]>, String>)>,
     pub frame: Pose,
+    /// highlight marks, s from frame 0
+    pub marks: Vec<f64>,
 }
 
 impl Info {
     pub fn open(path: &str) -> Result<Info, String> {
         let w = crate::library::pair(std::path::Path::new(path));
         let first = w.main.first().ok_or("no full-resolution file")?;
-        let meta = media::insv::Trailer::open(first)
-            .map_err(|e| format!("no Insta360 trailer ({e})"))?
-            .meta;
+        let tr =
+            media::insv::Trailer::open(first).map_err(|e| format!("no Insta360 trailer ({e})"))?;
+        let marks = tr.marks().map_err(|e| e.to_string())?;
+        let meta = tr.meta;
         if meta.calib.is_empty() {
             return Err("no lens calibration in the trailer".into());
         }
@@ -47,6 +50,7 @@ impl Info {
             files: w.main,
             meta,
             poses: None,
+            marks,
         })
     }
 

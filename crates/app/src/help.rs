@@ -143,7 +143,8 @@ fn guide(p: Page) -> &'static [&'static str] {
              none wins the direction of travel. The first time it analyses the whole clip (the line says how far); \
              untick it and tick it again without a new analysis. A flat export takes it too.",
             "Blur faces and Blur license plates preview the export's privacy blur on the paused frame. Auto edit makes \
-             an editor timeline of the clip's highlights, framed automatically.",
+             an editor timeline of the clip's highlights, framed automatically; every highlight mark set while \
+             recording is among them. The marks show as yellow ticks on the seek bar.",
             "Search pictures (above the lists) ranks the recordings of both lists by how well their pictures match the \
              words, best first, with the match beside each; Any tag keeps only those with a tag (night, ride, road, \
              city, forest, water, snow, indoor, people). The first search looks at a few frames of every recording on \
@@ -164,8 +165,9 @@ fn guide(p: Page) -> &'static [&'static str] {
              playhead to the clip's end and the clip gets keys that keep it in view (its tracking states show along \
              the clip). Auto framing keys the whole clip at the playhead along its auto framing instead (its main \
              subject, else the direction of travel). A media file's menu (right click) has Auto edit: its highlights, framed automatically, onto \
-             the timeline. With Auto edit music chosen under Media, the music plays under them, ducked under their \
-             audio, and the cuts land on its beats.",
+             the timeline, each highlight mark among them (marks show as yellow ticks on the clips). With Auto edit \
+             music chosen under Media, the music plays under them, ducked under their audio, and the cuts land on \
+             its beats.",
         ],
         Page::Lab => &[
             "Effects work on the clip open in the Library. Pick an effect, set its range and parameters; Preview \
@@ -208,7 +210,7 @@ fn guide(p: Page) -> &'static [&'static str] {
             "The camera's live preview, stitched live in the same viewer as the player. The controls come from the \
              camera itself: its modes and, for the mode on, its settings with the values it allows.",
             "The shutter takes a photo or starts and stops a recording (timelapse too); the self-timer counts down \
-             here. A highlight mark flags the moment in the recording.",
+             here. A highlight mark flags the moment in the recording: auto edit always keeps it.",
             "The X5's Webcam Mode (UVC) can be the source instead: it shows the camera's own equirect or flat picture \
              (Linux only).",
             "Settings the app has not verified on a real X5 are marked ⚠.",

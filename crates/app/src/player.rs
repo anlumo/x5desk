@@ -43,6 +43,8 @@ use video::Gpu;
 
 /// The viewer's texture: egui samples it as sRGB values, which is what the preview writes into a non-sRGB target.
 pub const FMT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+/// Highlight marks on the seek bar and the editor's timeline.
+pub const MARK: egui::Color32 = egui::Color32::from_rgb(255, 220, 40);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Look {
@@ -841,6 +843,8 @@ pub struct Player {
     ctx: egui::Context,
     pub work: Work,
     meta: Meta,
+    /// highlight marks, s from frame 0 (the proxy's trailer has the main file's)
+    marks: Vec<f64>,
     iw: f32,
     stab: Stab,
     audio: Aud,
@@ -932,9 +936,11 @@ impl Player {
             .or(work.lrv.as_ref())
             .ok_or("nothing to play")?
             .clone();
-        let meta = Trailer::open(&first)
-            .map_err(|e| format!("no Insta360 trailer ({e})"))?
-            .meta;
+        let tr = Trailer::open(&first).map_err(|e| format!("no Insta360 trailer ({e})"))?;
+        let marks = tr
+            .marks()
+            .map_err(|e| format!("{}: {e}", first.display()))?;
+        let meta = tr.meta;
         if meta.calib.is_empty() {
             return Err("no lens calibration in the trailer".into());
         }
@@ -969,6 +975,7 @@ impl Player {
             ctx: ctx.clone(),
             work,
             meta,
+            marks,
             iw,
             stab,
             audio,
@@ -1665,7 +1672,26 @@ impl Player {
         let mut t = s.v.times[k];
         ui.add_space(4.0);
         ui.spacing_mut().slider_width = ui.available_width();
+        let under = ui.painter().add(egui::Shape::Noop);
         let sr = ui.add(egui::Slider::new(&mut t, 0.0..=end).show_value(false));
+        // the marks across the rail, under the handle; the rail runs a handle's radius (egui's: height / 2.5) in from
+        // the ends
+        let (r, h) = (
+            sr.rect.shrink2(egui::vec2(0.0, 2.0)),
+            sr.rect.height() / 2.5,
+        );
+        let ticks: Vec<egui::Shape> = (self.marks.iter())
+            .map(|&m| {
+                let x = r.left()
+                    + h
+                    + (r.width() - 2.0 * h) * (m / end.max(1e-6)).clamp(0.0, 1.0) as f32;
+                egui::Shape::line_segment(
+                    [egui::pos2(x, r.top()), egui::pos2(x, r.bottom())],
+                    (2.0, MARK),
+                )
+            })
+            .collect();
+        ui.painter().set(under, ticks);
         if sr.changed() {
             let j = clip::frame_at(&self.s().v.times, t);
             if j != k {
