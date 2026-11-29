@@ -240,6 +240,10 @@ pub struct GpuInfo {
     /// what the decode checks found so far; None: the device's decodes aren't checked (boxed: `GpuSt` stays small)
     #[serde(default)]
     pub checks: Option<Box<Checks>>,
+    /// why the adapters tried before this one failed (`<name>: <error>`, `; ` between); None: it is the default, or
+    /// `--gpu`'s choice (boxed: `GpuSt` stays small)
+    #[serde(default)]
+    pub passed_over: Option<Box<String>>,
 }
 
 /// The decode checks' counts since the device opened, where the driver reports how each decode ended and decodes on a

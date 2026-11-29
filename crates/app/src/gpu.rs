@@ -1,4 +1,5 @@
-//! The one GPU setup of a process, the window's and the headless MCP server's: the device (`video::Gpu`), burn's
+//! The one GPU setup of a process, the window's and the headless MCP server's: the device (`video::Gpu`; the next
+//! adapter when the default's device doesn't open, an MCP host's only on the adapter its self-test passed), burn's
 //! cache dir before burn attaches (else cubecl keeps it under its Target root: an MCP client's project's `target/`),
 //! burn attached, the device's error policy, the export threads' locks. The window panics on an uncaptured error, as
 //! wgpu does (`crate::errors`: a bug); a headless host logs and counts it instead ([`Policy::Log`]): the handler runs
@@ -57,16 +58,19 @@ pub enum Policy {
     Log(Arc<Watch>),
 }
 
-/// Once per process: the device; `cache` for burn (None: memory only); burn attached (`attach`; a headless host's
-/// panic in it is an error, the window's ends the app), first, as cubecl installs its own error handler then; the
-/// error policy; `GATE` and `BURN` for the export threads. Err: no device. Ok: it, and whether burn attached (RAFT
-/// off when not).
+/// Once per process: the device (the default adapter, else the next whose device opens: `video::Gpu::first`, of the
+/// adapters `take` accepts); `cache` for burn (None: memory only); burn attached (`attach`; a headless host's panic in
+/// it is an error, the window's ends the app), first, as cubecl installs its own error handler then; the error policy;
+/// `GATE` and `BURN` for the export threads. Err: no device. Ok: it, and whether burn attached (RAFT off when not).
 pub fn open(
     cache: Option<&Path>,
     p: Policy,
     attach: bool,
+    take: impl Fn(&wgpu::AdapterInfo) -> bool,
 ) -> Result<(Arc<video::Gpu>, Result<(), String>), String> {
-    let g = Arc::new(video::Gpu::new().map_err(|e| e.to_string())?);
+    let (g, ()) =
+        video::Gpu::first(take, |_, _| Ok::<_, video::Error>(())).map_err(|e| e.to_string())?;
+    let g = Arc::new(g);
     stitch::cache(cache, &g.adapter);
     let at = || stitch::attach(&g.instance, &g.adapter, &g.device, &g.queue).map(drop);
     let a = match (attach, &p) {

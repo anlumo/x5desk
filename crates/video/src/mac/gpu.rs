@@ -15,6 +15,8 @@ pub struct Gpu {
     pub mtl: Retained<ProtocolObject<dyn MTLDevice>>,
     /// IOSurface-backed pictures as Metal textures (CVMetalTextureCache; `flush` after making some)
     pub(crate) cache: Cf,
+    /// why the adapters `Gpu::first` tried before this one failed (`<name>: <error>`, `; ` between); None: none did
+    pub passed_over: Option<String>,
 }
 
 /// wgpu's Metal instance.
@@ -34,9 +36,14 @@ impl Gpu {
     /// experimental features. VideoToolbox decodes and encodes on the media engine and hands over IOSurfaces, so there
     /// are no video queues to open.
     pub fn new() -> Result<Gpu> {
-        let err = |e: &dyn std::fmt::Display| Error::Gpu(e.to_string());
         let instance = instance();
         let adapter = crate::adapter(&instance)?;
+        Gpu::on(instance, adapter)
+    }
+
+    /// [`Gpu::new`] on `adapter`.
+    pub(crate) fn on(instance: wgpu::Instance, adapter: wgpu::Adapter) -> Result<Gpu> {
+        let err = |e: &dyn std::fmt::Display| Error::Gpu(e.to_string());
         let (features, limits) = (adapter.features(), adapter.limits());
         if !features.contains(wgpu::Features::TEXTURE_FORMAT_16BIT_NORM) {
             return Err(err(&"no 16-bit normalised textures (P010 planes)"));
@@ -74,6 +81,7 @@ impl Gpu {
             queue,
             mtl,
             cache,
+            passed_over: None,
         })
     }
 

@@ -34,6 +34,10 @@ pub use gpu::VideoQueue;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub static PICK: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
+/// The test hook's (`X5DESK_TEST=gpu-open-fail`): the device of the first adapter `Gpu::first` tries does not open.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub static FAIL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// Which of the adapters named `n` `w` means: index `w`, else the one whose name has `w` in it, in any case.
 pub fn pick(n: &[String], w: &str) -> std::result::Result<usize, String> {
     let l = w.to_lowercase();
@@ -71,6 +75,94 @@ fn adapter(i: &wgpu::Instance) -> Result<wgpu::Adapter> {
     let n: Vec<_> = a.iter().map(|a| a.get_info().name).collect();
     let k = pick(&n, w).map_err(|e| Error::Gpu(format!("--gpu: {e}\n{}", table(i, &a))))?;
     Ok(a.swap_remove(k))
+}
+
+/// The adapters of `Gpu::first`, in the order it tries them: [`adapter`]'s, then, unless `--gpu` chose it (the user
+/// asked for that card: none in its place), the others as wgpu ranks them ([`rank`]). Err: [`adapter`]'s.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn adapters(i: &wgpu::Instance) -> Result<Vec<wgpu::Adapter>> {
+    let d = adapter(i)?;
+    if PICK.get().is_some() {
+        return Ok(vec![d]);
+    }
+    let d = d.get_info();
+    let mut a = pollster::block_on(i.enumerate_adapters(wgpu::Backends::all()));
+    a.sort_by_key(|a| {
+        let x = a.get_info();
+        (x != d, rank(x.device_type))
+    });
+    Ok(a)
+}
+
+/// wgpu's rank of an adapter type for high performance, best first (wgpu-core's `request_adapter` takes the first
+/// adapter of the best rank there is).
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn rank(t: wgpu::DeviceType) -> u8 {
+    use wgpu::DeviceType as D;
+    match t {
+        D::DiscreteGpu => 0,
+        D::IntegratedGpu => 1,
+        D::Other => 2,
+        D::VirtualGpu => 3,
+        D::Cpu => 4,
+    }
+}
+
+/// `f` on each of `c` in turn until one passes: its answer, and why each one before it failed (`<name>: <error>`, `n`
+/// naming one; `; ` between). Err: the only one's error as it is, every one's when several failed.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn fall<C, T, E: From<Error> + std::fmt::Display>(
+    c: impl IntoIterator<Item = C>,
+    n: impl Fn(&C) -> String,
+    mut f: impl FnMut(C) -> std::result::Result<T, E>,
+) -> std::result::Result<(T, Option<String>), E> {
+    let list = |no: &[(String, E)]| {
+        let v: Vec<_> = no.iter().map(|(n, e)| format!("{n}: {e}")).collect();
+        v.join("; ")
+    };
+    let mut no = vec![];
+    for c in c {
+        let w = n(&c);
+        match f(c) {
+            Ok(t) => return Ok((t, (!no.is_empty()).then(|| list(&no)))),
+            Err(e) => no.push((w, e)),
+        }
+    }
+    match no.len() {
+        0 => Err(Error::Gpu("no GPU to try".into()).into()),
+        1 => Err(no.remove(0).1),
+        _ => Err(Error::Gpu(list(&no)).into()),
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+impl Gpu {
+    /// `Gpu::new`'s adapter, else the next one that comes up: the first of [`adapters`] that `take` accepts whose
+    /// device opens and passes `ok` (given the adapter's place there: 0 is `Gpu::new`'s), with `ok`'s answer;
+    /// `passed_over` says why each one before it failed. Err: the only one tried's error as it is, else every one's.
+    pub fn first<T, E: From<Error> + std::fmt::Display>(
+        take: impl Fn(&wgpu::AdapterInfo) -> bool,
+        mut ok: impl FnMut(usize, &Gpu) -> std::result::Result<T, E>,
+    ) -> std::result::Result<(Gpu, T), E> {
+        let i = gpu::instance();
+        let c = (adapters(&i)?.into_iter().enumerate()).filter(|a| take(&a.1.get_info()));
+        let ((mut g, t), w) = fall(
+            c,
+            |a| a.1.get_info().name,
+            |(k, a)| {
+                if k == 0 && FAIL.load(std::sync::atomic::Ordering::Relaxed) {
+                    return Err(Error::Gpu(
+                        "its device did not open (X5DESK_TEST=gpu-open-fail)".into(),
+                    )
+                    .into());
+                }
+                let g = Gpu::on(i.clone(), a)?;
+                ok(k, &g).map(|t| (g, t))
+            },
+        )?;
+        g.passed_over = w;
+        Ok((g, t))
+    }
 }
 
 /// `a` as `--gpu list` shows them: index, name, driver, the H.265 and H.264 it decodes and encodes, the default
@@ -180,5 +272,51 @@ mod tests {
         assert!(p("radeon").unwrap_err().contains("in 2 GPUs' names"));
         assert!(p("intel").unwrap_err().contains("no GPU"));
         assert!(p("12").unwrap_err().contains("no GPU"));
+    }
+
+    /// The fallback over adapters 0, 1, 2 (`Gpu::first`'s order): the default failing, the next is taken and the
+    /// default's error kept; the default passing, nothing is passed over. One adapter tried (the only one, or the one
+    /// `--gpu` chose: `adapters` hands over that one alone) fails with its own error, as without the fallback; several
+    /// failing, with every one's; none, with that. After the default, wgpu's rank: discrete, integrated, other,
+    /// virtual, CPU.
+    #[test]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn fall() {
+        use super::Error;
+        let names = ["RTX 4090", "Radeon 8060S", "Arc B580"];
+        let n = |k: &usize| names[*k].to_string();
+        let f = |bad: &'static [usize]| {
+            move |k: usize| match bad.contains(&k) {
+                true => Err(Error::Bad("broken")),
+                false => Ok(k),
+            }
+        };
+        let fall = |c: std::ops::Range<usize>, bad: &'static [usize]| super::fall(c, n, f(bad));
+        let both = "RTX 4090: stream: broken; Radeon 8060S: stream: broken";
+        assert!(matches!(fall(0..3, &[0]), Ok((1, Some(w))) if w == "RTX 4090: stream: broken"));
+        assert!(matches!(fall(0..3, &[]), Ok((0, None))));
+        assert!(matches!(fall(0..3, &[0, 1]), Ok((2, Some(w))) if w == both));
+        assert!(matches!(fall(0..1, &[0]), Err(Error::Bad("broken"))));
+        assert!(matches!(fall(0..2, &[0, 1]), Err(Error::Gpu(w)) if w == both));
+        assert!(matches!(fall(0..0, &[]), Err(Error::Gpu(w)) if w == "no GPU to try"));
+        use wgpu::DeviceType as D;
+        let mut t = [
+            D::Cpu,
+            D::VirtualGpu,
+            D::Other,
+            D::IntegratedGpu,
+            D::DiscreteGpu,
+        ];
+        t.sort_by_key(|&t| super::rank(t));
+        assert_eq!(
+            t,
+            [
+                D::DiscreteGpu,
+                D::IntegratedGpu,
+                D::Other,
+                D::VirtualGpu,
+                D::Cpu
+            ]
+        );
     }
 }

@@ -2,7 +2,9 @@
 //! this screen's own tables and jobs. One per process ([`ENG`], never dropped: dropping an `export::Queue` joins its
 //! thread, which may be in the driver), its GPU opened at the first job and kept until the process ends. A child
 //! (`x5desk mcp gpu-check`, [`Agent::selftest`]) checks the device first, so a driver that crashes or hangs at its
-//! first init, or decodes wrongly, takes the child down instead of the host and its camera session. Two lanes, each an
+//! first init, or decodes wrongly, takes the child down instead of the host and its camera session; without `--gpu` an
+//! adapter that fails the check (with an error, not a crash or hang) is passed over for the next (`video::Gpu::first`),
+//! and the host opens the one the child passed (`passed_over` in its info and log says why). Two lanes, each an
 //! `export::Queue` on the one device: stills, and exports, so a still never waits behind an export. A job is the one
 //! the Export screen would queue (`set_of` sets what its widgets would, `span` and `clip_job` build it), written into
 //! the `.part` mcp reserved and strict: a picture that could not be decoded fails an export unless `allow_frozen`.
@@ -299,7 +301,12 @@ impl Agent {
             return Err(Fail::Halted);
         }
         let p = gpu::Policy::Log(self.w.clone());
-        let (g, a) = gpu::open(s.cubecl.as_deref(), p, !self.noattach)
+        // the adapter the child passed, never one it passed over
+        let take = |a: &wgpu::AdapterInfo| {
+            (kid.as_ref())
+                .is_none_or(|k| (k.vendor, k.device, &k.driver) == (a.vendor, a.device, &drv(a)))
+        };
+        let (g, a) = gpu::open(s.cubecl.as_deref(), p, !self.noattach, take)
             .map_err(|e| Fail::at(Some(1), hint(e)))?;
         opened.store(true, Relaxed);
         let cx = ::export::scoped(&g.device, || Ok(stitch::Ctx::new(&g.device, &g.queue)))
@@ -309,7 +316,11 @@ impl Agent {
             (k.vendor, k.device, &k.driver) == (info.vendor, info.device, &info.driver)
         };
         (info.decode, info.encode) = match kid.filter(same) {
-            Some(k) => (k.decode, k.encode),
+            Some(k) => {
+                // the child's passing over, which this open (on its adapter alone) didn't see
+                info.passed_over = k.passed_over;
+                (k.decode, k.encode)
+            }
             None => {
                 let say = |l: String| (s.log)(l);
                 let d = decode(&g, &say).map_err(|(n, w)| Fail::at(Some(n), w))?;
@@ -383,17 +394,39 @@ fn hint_in(e: String, dri: &Path) -> String {
     format!("{e}; no Vulkan device: {why}")
 }
 
-/// What the device is, before its caps: the adapter, the driver, the texture limit, the variables that choose it.
+/// A self-test failure: its step and why (a device that didn't open: step 1, as several adapters failing).
+struct Step(u8, String);
+
+impl From<video::Error> for Step {
+    fn from(e: video::Error) -> Step {
+        Step(1, hint(e.to_string()))
+    }
+}
+
+impl std::fmt::Display for Step {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str(&self.1)
+    }
+}
+
+/// An adapter's driver as [`GpuInfo`] has it.
+fn drv(a: &wgpu::AdapterInfo) -> String {
+    format!("{} {}", a.driver, a.driver_info).trim().into()
+}
+
+/// What the device is, before its caps: the adapter, the driver, the texture limit, the variables that choose it,
+/// the adapters passed over for it.
 fn base(g: &Gpu) -> GpuInfo {
     let a = g.adapter.get_info();
     GpuInfo {
+        driver: drv(&a),
         adapter: a.name,
         backend: a.backend.to_str().into(),
-        driver: format!("{} {}", a.driver, a.driver_info).trim().into(),
         vendor: a.vendor,
         device: a.device,
         max_texture: g.device.limits().max_texture_dimension_2d,
         env: env(),
+        passed_over: g.passed_over.clone().map(Box::new),
         #[cfg(target_os = "linux")]
         checks: checks(g),
         ..Default::default()
@@ -735,8 +768,10 @@ impl Render for Agent {
                     true => String::new(),
                     false => format!(", driver {}", i.driver),
                 };
+                let over = (i.passed_over.as_ref())
+                    .map_or(String::new(), |w| format!("; passed over {w}"));
                 (s.log)(format!(
-                    "the GPU is up in {} ms: {} ({}{driver}){}; RAFT {raft}",
+                    "the GPU is up in {} ms: {} ({}{driver}){}; RAFT {raft}{over}",
                     i.ms,
                     i.adapter,
                     i.backend,
@@ -810,17 +845,32 @@ impl Render for Agent {
     fn selftest(&self) -> Result<GpuInfo, (u8, String)> {
         let t0 = Instant::now();
         let say = |l: String| eprintln!("x5desk mcp gpu-check: {l}");
-        let g = Gpu::new().map_err(|e| (1, hint(e.to_string())))?;
-        ::export::scoped(&g.device, || Ok(stitch::Ctx::new(&g.device, &g.queue)))
-            .map_err(|e| (2, e))?;
-        let dec = decode(&g, &say)?;
-        match ::export::scoped(&g.device, || check::pcm(&g, PCM)) {
-            Ok(None) => {}
-            Ok(Some(w)) => say(format!("the pixel check skipped: {w}")),
-            Err(e) => return Err((4, format!("the decoder's pictures are wrong: {e}"))),
-        }
+        // the test hook's failed self-test of the first adapter tried
+        let hook = std::env::var("X5DESK_TEST")
+            .is_ok_and(|t| t.split(',').any(|w| w.trim() == "gpu-check-fail"));
+        // steps 2-5 on each adapter whose device opens (step 1) until one passes
+        let (g, (dec, enc)) = Gpu::first(
+            |_| true,
+            |k, g| {
+                if hook && k == 0 {
+                    return Err(Step(3, "the X5's H.265: X5DESK_TEST=gpu-check-fail".into()));
+                }
+                ::export::scoped(&g.device, || Ok(stitch::Ctx::new(&g.device, &g.queue)))
+                    .map_err(|e| Step(2, e))?;
+                let dec = decode(g, &say).map_err(|(n, w)| Step(n, w))?;
+                match ::export::scoped(&g.device, || check::pcm(g, PCM)) {
+                    Ok(None) => {}
+                    Ok(Some(w)) => say(format!("the pixel check skipped: {w}")),
+                    Err(e) => {
+                        return Err(Step(4, format!("the decoder's pictures are wrong: {e}")));
+                    }
+                }
+                Ok((dec, encode(g, &say)))
+            },
+        )
+        .map_err(|Step(n, w)| (n, w))?;
         let mut i = base(&g);
-        (i.decode, i.encode) = (dec, encode(&g, &say));
+        (i.decode, i.encode) = (dec, enc);
         i.ms = t0.elapsed().as_millis() as u64;
         Ok(i)
     }

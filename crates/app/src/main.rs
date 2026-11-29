@@ -3,7 +3,8 @@
 //! a drop on the window would. `x5desk mcp …` is the MCP server instead (crate `mcp`), with no window; its GPU tools
 //! run on this app's engine (`export::agent`; `X5DESK_TEST=mcp-noattach` keeps burn off its device). One GPU setup for
 //! both (`gpu.rs`), on the adapter `--gpu <index or part of the name>` names anywhere in either's arguments
-//! (`video::PICK`); `--gpu list` prints the adapters and exits.
+//! (`video::PICK`); `--gpu list` prints the adapters and exits. Without `--gpu`, an adapter whose device doesn't open
+//! (an MCP host: or that fails its self-test) is passed over for the next (`video::Gpu::first`).
 //!
 //! Test hooks: `X5DESK_SHOT=<file.png>` (with `X5DESK_SHOT_AFTER=<s>`, default 1) saves a screenshot once that time has
 //! passed and the player has nothing pending, then exits. `X5DESK_TEST=<tokens>` (comma separated) sets up the first
@@ -61,7 +62,8 @@
 //! (`epreset=`; 16:9 for a 360 one, as `box=`) whatever the window, its subject printed), `lab=<effect>` (start on
 //! Effects with that effect, e.g. `trails`, `freeze`, `framing`), `lrange=<a>/<b>` (its range, s), `lpre` (make its
 //! preview), `lexp=<preset>[:faces][:plates]` (export it with that preset, and the face or plate blur, once the clip,
-//! and for the subject effects the `box=` run, is there; the run ends with the queue).
+//! and for the subject effects the `box=` run, is there; the run ends with the queue). GPU: `gpu-open-fail` (the
+//! first adapter tried doesn't open, `video::FAIL`: in the window's process and `x5desk mcp`'s and its child's).
 
 mod ai;
 mod bt;
@@ -263,6 +265,8 @@ impl Test {
                 }
                 "lpre" => t.lab.pre = true,
                 "lexp" => t.lab.exp = Some(v.into()),
+                // main's, before the MCP dispatch
+                "gpu-open-fail" => {}
                 _ => eprintln!("X5DESK_TEST: unknown token {w}"),
             }
         }
@@ -925,6 +929,11 @@ fn main() -> eframe::Result {
             std::process::exit(2)
         }
     }
+    // the test hook's failed device of the first adapter: the window's, the MCP server's, its `gpu-check` child's
+    if std::env::var("X5DESK_TEST").is_ok_and(|t| t.split(',').any(|w| w.trim() == "gpu-open-fail"))
+    {
+        video::FAIL.store(true, Relaxed)
+    }
     // `x5desk mcp …`: the MCP server, before anything here runs or prints (its stdout is the protocol's)
     if args.first().is_some_and(|a| a == "mcp") {
         let r: Arc<dyn mcp::render::Render> = export::agent::Agent::headless();
@@ -957,10 +966,13 @@ fn main() -> eframe::Result {
     };
     // cubecl's handler panics on the surface race: burn attaches first, so ours replaces it for good (RAFT and the
     // trackers reuse the attachment)
-    let (g, a) = gpu::open(cc.as_deref(), gpu::Policy::Panic, true).unwrap_or_else(|e| {
+    let (g, a) = gpu::open(cc.as_deref(), gpu::Policy::Panic, true, |_| true).unwrap_or_else(|e| {
         eprintln!("x5desk: {e}");
         std::process::exit(1)
     });
+    if let Some(w) = &g.passed_over {
+        eprintln!("x5desk: on {}; passed over {w}", g.adapter.get_info().name);
+    }
     if let Err(e) = a {
         eprintln!("x5desk: {e}");
     }

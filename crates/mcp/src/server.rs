@@ -800,6 +800,8 @@ fn gpu_value(st: GpuSt, started: Option<std::time::SystemTime>) -> Value {
         GpuSt::Ready(i) => json!({
             "state": "ready",
             "adapter": i.adapter,
+            // the adapters tried before it and why each failed
+            "passed_over": i.passed_over,
             "backend": i.backend,
             "driver": i.driver,
             "decode": i.decode,

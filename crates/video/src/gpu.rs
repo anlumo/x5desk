@@ -47,6 +47,8 @@ pub struct Gpu {
     /// decoder memory parked for reuse, freed with the `Gpu` (or by `trim`)
     pub(crate) bin: Arc<Mutex<crate::decode::Bin>>,
     pub checks: Arc<Checks>,
+    /// why the adapters `Gpu::first` tried before this one failed (`<name>: <error>`, `; ` between); None: none did
+    pub passed_over: Option<String>,
 }
 
 /// What the decode checks found over every decoder of this device, as `Decoder::redone` and `failed` count them
@@ -160,9 +162,14 @@ impl Gpu {
     /// experimental features, the decode and encode queues, and whichever of the video and external memory /
     /// semaphore extensions the driver has.
     pub fn new() -> Result<Gpu> {
-        let err = |e: &dyn std::fmt::Display| Error::Gpu(e.to_string());
         let instance = instance();
         let adapter = crate::adapter(&instance)?;
+        Gpu::on(instance, adapter)
+    }
+
+    /// [`Gpu::new`] on `adapter`.
+    pub(crate) fn on(instance: wgpu::Instance, adapter: wgpu::Adapter) -> Result<Gpu> {
+        let err = |e: &dyn std::fmt::Display| Error::Gpu(e.to_string());
         let (features, limits) = (adapter.features(), adapter.limits());
         if !features.contains(wgpu::Features::TEXTURE_FORMAT_NV12) {
             return Err(err(&"no NV12 textures"));
@@ -280,6 +287,7 @@ impl Gpu {
                 .then(|| khr::external_semaphore_fd::Device::new(&inst, &dev)),
             bin: Default::default(),
             checks: Default::default(),
+            passed_over: None,
             mem: unsafe { inst.get_physical_device_memory_properties(pd) },
             dec,
             enc,

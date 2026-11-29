@@ -297,7 +297,7 @@ fn ops(f: ash::vk::VideoCodecOperationFlagsKHR) -> String {
 impl Settings {
     pub fn new(g: &Gpu, p: Prefs) -> Settings {
         let i = g.adapter.get_info();
-        let gpu = vec![
+        let mut gpu = vec![
             ("Adapter", i.name.clone()),
             (
                 "Type",
@@ -308,6 +308,9 @@ impl Settings {
             ),
             ("Driver", driver(&i)),
         ];
+        if let Some(w) = &g.passed_over {
+            gpu.insert(1, ("Passed over", w.clone()));
+        }
         #[cfg(target_os = "linux")]
         let gpu = [
             gpu,
