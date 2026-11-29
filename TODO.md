@@ -432,10 +432,20 @@ cuts on the music's beats), seam flow on exports and paused frames (RAFT-small),
   compared; on 738 the road's vanishing point, where the travel sits, drifts from 13° above to 13° below the horizon:
   the gravity estimate's tilt (`Track::new`, branch `level-check`), which the forward view inherits as every lock
   does; the travel's elevation on roads could check the level.
-- [ ] **Highlight marks in auto edit.** Marks set while recording (Capture's highlight mark, the phone app's) in
-  trailer record 10 become highlights auto edit always keeps, and show on the seek bar and the editor's timeline.
-  Record 10 confirmed on the X5 (2026-11-29, fw v1.13.21, two marked 8K30 clips; `target/cam-scratch/logs/marks.txt`):
-  blocks of `u8 kind, u32 count, items`, kind 1 the marks (i64 µs on the clock of #24 `first_frame`), kinds 2–18
+- [x] **Highlight marks in auto edit.** Marks set while recording (Capture's highlight mark, the phone app's, the
+  camera's button) in trailer record 10 become highlights auto edit always keeps, and show as yellow ticks on the seek
+  bar and on the editor's clips (in each clip's source time, `Timeline::from_track`; freeze frames get none). Read once
+  per file: `effects::Clip::marks`, the player's trailer, `deck::Info::marks` (the proxy's trailer carries the main
+  file's marks). `Scorer::pick` (2026-11-29): a 2 s core centred on each mark on the 0.5 s grid, the mark at least
+  0.75 s inside; marks under 3 s apart share one. The cores are paid from the duration asked for first, then each
+  grows by the score as the other highlights do, best first and 1 s off the other cores, then the score's own
+  highlights fill what is left; marks that alone need more than asked keep 2 s each. `fit` ends a marked highlight no
+  earlier than `AFTER` 0.5 s past its last mark; a start only moves earlier. Without marks: main's picks bit for bit
+  (`track::tests::marks`), and the auto edit timelines of v635, v606 and v627 the same as ae78b0b's on the Radeon; the
+  two marked clips keep each mark (`ai::tests::auto_marked`, `X5_MARKED`). The MCP reports no highlights. Open: marks
+  on footage with content (the marked clips are dark; growth around a mark is tested on synthetic scores only), other
+  frame rates and modes, recordings split into several files. Record 10 confirmed on the X5 (2026-11-29, fw v1.13.21,
+  two marked 8K30 clips; `target/cam-scratch/logs/marks.txt`): blocks of `u8 kind, u32 count, items`, kind 1 the marks (i64 µs on the clock of #24 `first_frame`), kinds 2–18
   empty; unmarked files carry the 35-byte empty record. A mark lands on the 30 fps grid (frame 0 + n × 33 333 µs),
   about 0.7 s before its request arrives, whatever ms the request names; the app applies no trim to marks. Read:
   `Trailer::marks` (s from frame 0) for local files, `GET_FILE_EXTRA` 10 (the record byte for byte; the LRV carries it
