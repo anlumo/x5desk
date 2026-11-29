@@ -339,10 +339,11 @@ code uses them.
   `<config>/x5desk/settings`, with the Export screen's settings as last left, `export.<key>` lines, absent until the
   user changes one there (`Exp::kept`; one table, `settings::vals`, turns a `Set` into lines and back; a missing or
   unreadable key keeps its default, a preset whose format the lines changed reads as custom, `Set::settle`), and the
-  editor's wind filter and denoise for new projects, `editor.<key>` (`Editor::last`), written at the end of the frame in
-  which one changes, once a slider is released; the range, view, subject and stabilisation come with each clip, and a
-  blur the player previews adds to the user's) and Help (keys, a guide per screen, About with licences). A camera
-  battery at 20 % or less and not charging shows as a warning on every screen (`camera::low`).
+  editor's wind filter and denoise for new projects, `editor.<key>` (`Editor::last`), and the export folder picked last,
+  `export_dest` (`Exp::picked`; taken at start while it is a directory), written at the end of the frame in which one
+  changes, once a slider is released; the range, view, subject and stabilisation come with each clip, and a blur the
+  player previews adds to the user's) and Help (keys, a guide per screen, About with licences). A camera battery at 20 %
+  or less and not charging shows as a warning on every screen (`camera::low`).
 - One module per screen: `library.rs` / `player.rs`; `editor.rs` (`deck.rs`, `sound.rs`, `thumbs.rs`, `doc.rs`);
   `lab.rs` (Effects on crate effects); `camera.rs` (its worker, `cam::camera`, connects in this order: identity,
   settings, capture status, then the clock's two WRITE_SETTINGS on every USB and Wi-Fi connect, not waited for: polled
