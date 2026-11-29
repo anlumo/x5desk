@@ -345,8 +345,12 @@ pub const KEYS: [(&str, Slot, &str); 25] = [
 ];
 
 /// The settings (mode, key) whose writes ran on an X5 (360) and read back.
-pub const CHECKED: [(&str, &str); 8] = [
+pub const CHECKED: [(&str, &str); 11] = [
     ("PHOTO_SINGLE", "white_balance"),
+    // the camera checks of 2026-11-29 (a harness on crate link, outside the tree)
+    ("PHOTO_SINGLE", "photography_self_timer"),
+    ("PHOTO_SINGLE", "hdr_photo_mode"),
+    ("PHOTO_SINGLE", "aeb_capture_num"),
     ("VIDEO_NORMAL", "record_resolution"),
     ("VIDEO_NORMAL", "p3_switch"),
     ("VIDEO_NORMAL", "exposure_program"),

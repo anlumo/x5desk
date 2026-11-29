@@ -77,7 +77,7 @@ pub struct Capt {
 
 /// A `/CONF` for the simulated X5: 360 modes switched and shot on an X5 (PHOTO_SINGLE, VIDEO_NORMAL) and others
 /// (PHOTO_HDR, VIDEO_PURE, VIDEO_TIMELAPSE, a live mode), settings written on an X5 (white balance, resolution,
-/// exposure program and ISO in VIDEO_NORMAL) and others (EV, the self-timer), the read-only duration, ISO fixed at
+/// exposure program and ISO in VIDEO_NORMAL, the self-timer) and others (EV), the read-only duration, ISO fixed at
 /// Auto by FULL_AUTO; a single-lens block.
 pub const CONF: &str = r#"{"Sphere06C": {
     "photo_sub_mode": ["PHOTO_SINGLE", "PHOTO_HDR"],
