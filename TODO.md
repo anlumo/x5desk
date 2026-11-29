@@ -425,11 +425,11 @@ cuts on the music's beats), seam flow on exports and paused frames (RAFT-small),
   11.2–20.6 dB against RNNoise's 6.1–13.1, PESQ-WB 1.62–2.88 against 1.33–2.24; on real speech the two are close. Cost,
   one core: RNNoise RTF 0.038, DFN3 0.030 (its tract binary). DFN3: code and weights MIT or Apache-2.0 (README, since
   2026-11-06).
-- [ ] **Replace RNNoise by DeepFilterNet 3** (the user decides). Better on speech under ride noise (above), same cost.
-  About 2.1 M parameters, 8.6 MB fp32 ONNX in three graphs (Conv, ConvTranspose, GRU, Einsum), which burn-onnx 0.22
-  turns into code that compiles (not run); around them a port of libDF's DSP (STFT 960 / 480, ERB and complex
-  features with running norms, the deep filter), or the `deep_filter` crate with tract as a dependency. Neither
-  removes wind alone: both are speech denoisers.
+- [x] **Replace RNNoise by DeepFilterNet 3?** RNNoise stays (the user, 2026-11-29). DFN3 is better on speech
+  under ride noise (above), same cost. About 2.1 M parameters, 8.6 MB fp32 ONNX in three graphs (Conv,
+  ConvTranspose, GRU, Einsum), which burn-onnx 0.22 turns into code that compiles (not run); around them a port of
+  libDF's DSP (STFT 960 / 480, ERB and complex features with running norms, the deep filter), or the `deep_filter`
+  crate with tract as a dependency. Neither removes wind alone: both are speech denoisers.
 - [x] **Forward view.** `stab::Lock::Forward`, "Forward" beside the locks in the player, the Export screen, the
   editor and the MCP's `stabilisation` (`forward`, catalog and docs); auto edit's framer looks along it where no
   subject wins (`track::Framer::ahead`: none yet, or the subject gone for `GONE`). The direction of travel from the
