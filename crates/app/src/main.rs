@@ -453,7 +453,13 @@ impl App {
                 crate::xdg("XDG_CONFIG_HOME", ".config").map(|d| d.join("x5desk").join("settings")),
             ),
         };
-        (exp.set, exp.kept) = (prefs.set(), prefs.exp);
+        (exp.set, exp.kept, exp.picked) = (prefs.set(), prefs.exp, prefs.dest.clone());
+        // the folder picked last, unless a hook names one or it is gone (an unplugged disk: not made again)
+        if let Some(d) = (prefs.dest.as_ref())
+            .filter(|d| d.is_dir() && test.as_ref().is_none_or(|t| t.dest.is_none()))
+        {
+            exp.dest = d.clone()
+        }
         if let Some(k) = test.as_ref().and_then(|t| t.xset.as_deref()) {
             match export::parse(exp.set, k) {
                 Ok(mut x) => {
@@ -795,10 +801,13 @@ impl eframe::App for App {
                 None => {}
             }
         });
-        // what the user last set on the Export screen and in the editor's sound settings, once a slider's drag is over
+        // what the user last set on the Export screen (its folder too) and in the editor's sound settings, once a
+        // slider's drag is over
         let p = &mut self.set.p;
-        if (p.exp, p.ed) != (self.exp.kept, self.ed.last) && !ctx.input(|i| i.pointer.any_down()) {
-            (p.exp, p.ed) = (self.exp.kept, self.ed.last);
+        if (p.exp, p.ed, &p.dest) != (self.exp.kept, self.ed.last, &self.exp.picked)
+            && !ctx.input(|i| i.pointer.any_down())
+        {
+            (p.exp, p.ed, p.dest) = (self.exp.kept, self.ed.last, self.exp.picked.clone());
             p.save();
         }
         // test hooks

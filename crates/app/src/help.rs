@@ -236,7 +236,7 @@ fn guide(p: Page) -> &'static [&'static str] {
              Library.",
             "The screen keeps what you set: the next export and the next start show the settings as you left them. \
              The range, the view and the stabilisation come with each file from the player; a blur previewed in the \
-             player turns that blur on for its export.",
+             player turns that blur on for its export. The destination folder you pick is kept too.",
         ],
         Page::Settings => &[
             "The download folder (camera downloads and card imports), the default export preset (what the Export \

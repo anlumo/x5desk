@@ -1,9 +1,9 @@
 //! Settings screen and the app's preferences, `key=value` lines in `<config>/x5desk/settings`: the default export
-//! preset, the audio output, the thumbnail cache's limit, this installation's client id (the camera remembers it
-//! once its user allows the connection, over Bluetooth and Wi-Fi), and the Export screen's settings and the editor's
-//! wind filter and denoise as the user last left them (`export.<key>`, `editor.<key>`: [`vals`]). The download folder
-//! and auto-connect stay in the camera screen's own file (`camera`); this page edits them through it. The UI is plain
-//! English, dates read YYYY-MM-DD, sizes in decimal units.
+//! preset, the audio output, the thumbnail cache's limit, this installation's client id (the camera remembers it once
+//! its user allows the connection, over Bluetooth and Wi-Fi), and the Export screen's settings and the editor's wind
+//! filter and denoise as the user last left them (`export.<key>`, `editor.<key>`: [`vals`]; the export folder picked
+//! last, `export_dest`). The download folder and auto-connect stay in the camera screen's own file (`camera`); this
+//! page edits them through it. The UI is plain English, dates read YYYY-MM-DD, sizes in decimal units.
 
 use crate::{
     album,
@@ -38,6 +38,8 @@ pub struct Prefs {
     pub exp: Option<Set>,
     /// the editor's wind filter and denoise strengths the user set last (`editor::Editor::last`)
     pub ed: (Option<f32>, Option<f32>),
+    /// the export folder the user picked last (`export::Exp::picked`)
+    pub dest: Option<PathBuf>,
     file: Option<PathBuf>,
     /// a test hook's (`prefs=`): no thumbnail cache, as without a file
     hook: bool,
@@ -302,6 +304,7 @@ impl Prefs {
             id: String::new(),
             exp: None,
             ed: (None, None),
+            dest: None,
             file,
             hook: false,
         };
@@ -316,6 +319,7 @@ impl Prefs {
                 Some(("audio", v)) => p.audio = Some(v.into()),
                 Some(("cache", v)) => p.cache = v.parse().unwrap_or(p.cache),
                 Some(("id", v)) => p.id = v.into(),
+                Some(("export_dest", v)) => p.dest = Some(v.into()),
                 _ => {}
             }
         }
@@ -363,6 +367,11 @@ impl Prefs {
             ("audio", self.audio.clone()),
             ("cache", Some(self.cache.to_string())),
             ("id", Some(self.id.clone())),
+            // a path that isn't UTF-8 isn't kept
+            (
+                "export_dest",
+                self.dest.as_ref().and_then(|d| d.to_str()).map(Into::into),
+            ),
         ] {
             if let Some(v) = v {
                 s += &format!("{k}={v}\n");
@@ -864,8 +873,11 @@ mod tests {
         let mut y = Set::default();
         y.apply(2);
         (y.look, y.nr) = (Some(fx::Look::Mono), 0.0);
-        for (k, ed) in [(x, (Some(0.1), None)), (y, (None, Some(1.0)))] {
-            (p.exp, p.ed) = (Some(k), ed);
+        for (k, ed, dest) in [
+            (x, (Some(0.1), None), Some("/media/disk/x5 exports".into())),
+            (y, (None, Some(1.0)), None),
+        ] {
+            (p.exp, p.ed, p.dest) = (Some(k), ed, dest);
             p.save();
             let q = Prefs::load(Some(f.clone()));
             assert_eq!(format!("{q:?}"), format!("{p:?}"));

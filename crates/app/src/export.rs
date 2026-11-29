@@ -431,7 +431,9 @@ pub struct Exp {
     /// ([`Exp::source`]).
     pub kept: Option<Set>,
     range: [f64; 2],
-    dest: PathBuf,
+    pub dest: PathBuf,
+    /// the folder the user picked last ("Change…"), which persists (`settings::Prefs::dest`); None: never picked
+    pub picked: Option<PathBuf>,
     items: Vec<Arc<Item>>,
     tx: mpsc::Sender<Task>,
     th: Option<thread::JoinHandle<()>>,
@@ -463,6 +465,7 @@ impl Exp {
             kept: None,
             range: [0.0; 2],
             dest: dest.or_else(crate::videos).unwrap_or_else(|| ".".into()),
+            picked: None,
             items: vec![],
             tx,
             th: Some(th),
@@ -691,7 +694,8 @@ impl Exp {
         {
             self.dlg = None;
             if let Some(p) = p {
-                self.dest = p;
+                self.dest = p.clone();
+                self.picked = Some(p);
             }
         }
         let Some(n) = &mut self.log else { return };
