@@ -40,6 +40,12 @@ pub(crate) const GROW: f32 = 1.3;
 pub(crate) const FMIN: f32 = 8.0;
 pub(crate) const FMAX: f32 = 90.0;
 pub(crate) const CMAX: usize = 32;
+/// A vehicle box inside a surer one (IoU over 0.6: one object) still gets a crop of its own if that crop is under this
+/// times the other's side: a van passing within metres is 40° wide, its plate 10 px in its 53° crop and missed there
+/// (722 frame 2829), found at 0.60 in the 37° crop of YOLOX's box of the van's rear (IoU 0.67). On the 2,824 frames
+/// `plates_flags` searches: 15.07 crops a frame instead of 15.04, 12,872 plates instead of 12,867, that mark covered
+/// and its other figures unchanged; `plates_rides` and `plates` unchanged.
+pub(crate) const FINER: f32 = 0.75;
 /// A plate to hide by itself: the detector is sure of it and it is wide enough to be read. Under the score lie fences,
 /// patches of ground, anything rectangular: at 0.1 alone, 57 % of the regions blurred on 43 clips held no plate (flagged
 /// by eye, tests/footage.rs `plates_flags`). The width is in pixels of the pano it was found on: of the plates labelled
@@ -53,21 +59,21 @@ pub(crate) fn sure(d: &Region, w: u32) -> bool {
 }
 
 /// The crops around vehicles `v` (YOLOX detections; other classes left out): square, upright, centred on each, one per
-/// object (a van found as car and truck is one).
+/// object (a van found as car and truck is one) but where a part of it gets a `FINER` one.
 pub fn plate_crops(v: &[Det]) -> Vec<Cam> {
     let mut v: Vec<&Det> = v.iter().filter(|d| VEHICLES.contains(&d.cls)).collect();
     v.sort_by(|a, b| b.score.total_cmp(&a.score));
+    let f = |d: &Det| (d.size.max_element() * GROW).clamp(FMIN, FMAX);
     let mut keep: Vec<&Det> = vec![];
     for d in v {
-        if keep.len() < CMAX && keep.iter().all(|k| iou(k.on(), d.on(), false) <= 0.6) {
+        if keep.len() < CMAX
+            && (keep.iter()).all(|k| iou(k.on(), d.on(), false) <= 0.6 || f(d) < FINER * f(k))
+        {
             keep.push(d);
         }
     }
     keep.iter()
-        .map(|d| {
-            let f = (d.size.max_element() * GROW).clamp(FMIN, FMAX);
-            Cam::new(d.dir, Vec3::Z, Vec2::splat((f / 2.0).to_radians().tan()))
-        })
+        .map(|d| Cam::new(d.dir, Vec3::Z, Vec2::splat((f(d) / 2.0).to_radians().tan())))
         .collect()
 }
 

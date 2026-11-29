@@ -1119,9 +1119,10 @@ fn plate_decode() {
     );
 }
 
-/// Crops around vehicles: other classes left out, one crop per object (car and truck boxes of one van), the surest
-/// first and at most `CMAX`; each centred on its vehicle and upright, its side the vehicle's larger one times `GROW`
-/// within `FMIN`..`FMAX`, so the whole vehicle is in it.
+/// Crops around vehicles: other classes left out, one crop per object (car and truck boxes of one van) but a `FINER`
+/// one of a part of it (a box of a near van's rear inside the whole van's), the surest first and at most `CMAX`; each
+/// centred on its vehicle and upright, its side the vehicle's larger one times `GROW` within `FMIN`..`FMAX`, so the
+/// whole vehicle is in it.
 #[test]
 fn plate_crops() {
     use crate::{Det, VEHICLES, plate_crops};
@@ -1165,6 +1166,12 @@ fn plate_crops() {
     assert!(
         c[0].f.angle_between(many[39].dir) < 1e-4,
         "the surest first"
+    );
+    let van = [d(7, -150.0, 40.0, 22.0, 0.5), d(5, -144.0, 28.0, 22.0, 0.3)];
+    assert_eq!(
+        plate_crops(&van).len(),
+        2,
+        "the van's rear in a crop of its own"
     );
 }
 
