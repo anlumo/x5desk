@@ -404,8 +404,11 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
      Dewarp stay); agents' jobs show in Activity and can be cancelled from the window (it reads the MCP host's state);
      highlight marks are white (the app's yellow changes); picture search also covers photos and the camera's album
      (the camera's by their thumbnails); a GPU picker in Settings › Graphics (automatic, or one GPU, applied at the
-     next start; `--gpu` overrides it); Help regrouped by the new places. Not drawn yet: Edit's Effects tab, the
-     tracking-state colours, the other help pages;
+     next start; `--gpu` overrides it); Help regrouped by the new places. The tracking states in three looks instead
+     of five colours (the user, 2026-11-30; built in the Viewer stage, on the timeline's band and the viewer's box):
+     followed (tracked, checked, found again) light grey and solid, kept darker than the white marks; unsure (missing)
+     dimmer and dashed; lost red, the one to act on (draw a new box); the finer state in a tooltip; amber stays the
+     selection's. Not drawn yet: Edit's Effects tab, the tracking states, the other help pages;
   2. built in egui (the user, 2026-11-29), in stages, one agent at a time, each reviewed on screenshots: the look and
      the rail; Library and Viewer (lens presets, Dewarp) with the Export sheet; Edit; Camera with Capture; Stream.
      The look and the rail: done 2026-11-29 (`theme.rs`; Inter 4.001 and JetBrains Mono 2.304 bundled, 1.13 MiB; the
