@@ -54,7 +54,7 @@ code uses them.
 
 | Crate | Content |
 |---|---|
-| `video` | `Gpu` (one Vulkan device via wgpu-hal with decode and encode queues; macOS: the Metal device; `Gpu::trim`: an idle host's parked decoder memory freed, macOS the texture cache flushed; on the adapter `PICK` names, `--gpu`'s, matched by `pick`, else wgpu's high-performance one; `gpus`: `--gpu list`'s text), H.265 / H.264 parsers, Vulkan Video (macOS: VideoToolbox, `mac/`) decode and encode, NV12 / P010 pictures for wgpu (`Ring::planes`); `Decoder::failed`, the pictures concealed (macOS) or a driver left unfinished despite redos (Linux), `Decoder::redone`, the redos, both summed over the device's decoders in `Gpu::checks` (Linux); `check`, a host's GPU self-test: an exact decode of hand-made H.264 High I_PCM pictures (`pcm`), the X5's H.265 at its size from the driver's caps without a session (`h265`), the decode and encode caps per profile, H.265 Main, Main 10, H.264 High (`caps`), one 640 × 360 picture through an encoder (`encode`), and its test streams (`sets`, `flat`, `skip`, `broken`; the bit writer gains `se`, `align`) |
+| `video` | `Gpu` (one Vulkan device via wgpu-hal with decode and encode queues; macOS: the Metal device; `Gpu::trim`: an idle host's parked decoder memory freed, macOS the texture cache flushed; on the adapter `PICK` names, `--gpu`'s, matched by `pick`, else wgpu's high-performance one; `Gpu::first`: that adapter, else (no `--gpu`) the next in wgpu's rank whose device opens and passes the caller's check, `passed_over` saying why the ones before failed; `FAIL`: the test hook's failed first adapter; `gpus`: `--gpu list`'s text), H.265 / H.264 parsers, Vulkan Video (macOS: VideoToolbox, `mac/`) decode and encode, NV12 / P010 pictures for wgpu (`Ring::planes`); `Decoder::failed`, the pictures concealed (macOS) or a driver left unfinished despite redos (Linux), `Decoder::redone`, the redos, both summed over the device's decoders in `Gpu::checks` (Linux); `check`, a host's GPU self-test: an exact decode of hand-made H.264 High I_PCM pictures (`pcm`), the X5's H.265 at its size from the driver's caps without a session (`h265`), the decode and encode caps per profile, H.265 Main, Main 10, H.264 High (`caps`), one 640 × 360 picture through an encoder (`encode`), and its test streams (`sets`, `flat`, `skip`, `broken`; the bit writer gains `se`, `align`) |
 | `media` | MP4 demux and mux (`sv3d` / `st3d`; `Mux::new` writes into a file made elsewhere, emptied first, `Mux::finish_with` asks a stop before each 4 MiB chunk of the faststart shift, `Mp4::from_file` reads an open file), output files beside their name (`part`: `<p>.part` made `O_CREAT\|O_EXCL`, never through a link, read + write, 0o666 under the umask, known by its identity from then on, `Id`: dev, inode, birth time, inode and birth alone when dev differs, Windows the volume serial and file index; `publish` never replaces: Linux `renameat2(RENAME_NOREPLACE)`, macOS `renamex_np(RENAME_EXCL)`, Windows `MoveFileExW` without replacing, where the file system lacks it a hard link and an unlink, without hard links a look and a rename, said once per volume; `settle`, the one cleanup by identity: dst, then the `.part`, then dst again; `finish`, a job's end: the stop checked last, the `.part` still the open file as it is now, the publish, every error removing it only if it is that file; `free`: nothing at a name or its `.part`, a dangling link included; `avail`: free space and volume; `fat`: FAT or exFAT, whose inode numbers may change across mounts, on macOS as a file is written), an RGBA area downscaler (`scale`: an agent's still preview), `.insv` / `.insp` trailer (calibration, gyro, exposure, highlight marks), AAC decode (symphonia) and AAC-LC encode (`aacenc`), editor mixer with ducking and limiter (`mix`), music import (`music`) and its beats (`beat`: spectral-flux onset envelope, tempo, Ellis's dynamic-programming beat tracker, no model), resampler, RNNoise denoise, audio output and master clock (cpal; `audio::Player::open_on` plays on a picked device, `audio::device(id)` resolves the settings' device id by exact match: it lists the devices, so resolve when the choice changes, never per open; macOS: the app's settings look a gone or missing picked device up again on the opening thread), `audio::Conv` to a stream's format (`Conv::on`: macOS the device's own rate and up to 2 channels, else the source's; the clock counts source frames), MJPEG decode, baseline JPEG encode (`jpeg`), UVC capture of the X5's Webcam Mode |
 | `proto` | Protobuf messages for the camera (prost, compiled with protox from `proto/`), package `cam`, only what x5desk sends or reads: `session` (authorization, phone, errors), `settings` (`Settings` by `Setting` number, `ReadSettings` / `WriteSettings`), `params` (per-mode `Params` by `Param` number under a `Profile`, `ReadParams` / `WriteParams`; enum values spell the `/CONF` strings), `capture` (`TakePhoto`, `StartRecording`, `StartLapse`, `Mark`, `StartPreview`, `CaptureState`), `files` (`ListFiles`, `ListEntries`, `Metadata`, `ReadExtra`, favourites), `notes` (notifications) |
 | `link` | Camera link: packet framing, session, requests, notifications, HTTP tunnel with several connections, downloads (each connection writes its range at its offset of `<dst>.part`; on FAT and exFAT, which hold no holes and zero-fill up to an out-of-order write, one connection writes in order; Windows marks the file sparse first); USB (nusb), Wi-Fi (TCP); BLE lives in `ble`. Connections start as `link::Opening` (dropping it cancels the sync); `Error::Silent` after 30 s without a sync answer; `Camera::set_time` sends its two WRITE_SETTINGS at once and returns both pending answers; `scan` / `watch` report `Plug::Disk` for an Insta360 product string under vendor 070a (the X5 in U-disk mode, or the first seconds of app mode); feature `sim`: a simulated camera (a handler status 0 leaves the request unanswered) |
@@ -374,18 +374,22 @@ code uses them.
   decode, encode, stitching, burn (`stitch::attach` on its adapter; its cache dir keys on the adapter), egui's surface
   (`WgpuSetup::Existing` with it). An MCP host hands it to its `gpu-check` child as `--gpu=<which>`. `--gpu list`
   prints `video::gpus` (index, name, driver, H.265 / H.264 decode and encode from the queue families, wgpu's
-  high-performance adapter marked the default) and exits. Without the flag nothing changes (wgpu's high-performance
-  adapter, as `request_adapter` picks it).
-- GPU setup (`gpu::open`, once per process): the device (`video::Gpu::new`), burn's cache dir (`stitch::cache`, before
-  burn attaches: else cubecl keeps it under its Target root, an MCP client's project's `target/`), burn attached
-  (`stitch::attach`, first, as cubecl installs its own error handler then), the error policy (`gpu::Policy`), then
-  `export::locks(&GATE, &BURN)`. The window's policy is `Panic` (`errors`, below; a panic in the attach ends the app);
-  a headless host's is `Log` (Agents): each uncaptured error logged and counted, never a panic (the handler runs on
-  whatever thread made the failing call, a lane's or a tokio worker's, in the process that holds the camera), an
-  out-of-memory or internal one making the GPU suspect, a panic in the attach an error (RAFT off). wgpu hands a lost
-  device to no handler and cubecl only logs it (its device-lost callback stays: replacing it blinds burn), so a
-  headless host also installs a `log` logger (warn and up into its `gpu::Watch`'s sink, the newest host's log, 20 lines
-  a minute), and cubecl's line "the wgpu device was lost" makes the GPU suspect.
+  high-performance adapter marked the default) and exits. Without the flag: wgpu's high-performance adapter (as
+  `request_adapter` picks it) while it comes up; when its device doesn't open (an MCP host: or it fails a self-test step
+  with an error), the next adapter in wgpu's rank, said on the window's stderr and in Settings' "Passed over" row, and
+  in an MCP host's GPU-up log line and `status`' `gpu.passed_over`. A `--gpu` choice is never replaced; a crashed or
+  hung self-test child is retried on the same adapter.
+- GPU setup (`gpu::open`, once per process): the device (`video::Gpu::first` over the adapters `take` accepts: the
+  window's all, an MCP host's only the one its child passed, by vendor, device and driver), burn's cache dir
+  (`stitch::cache`, before burn attaches: else cubecl keeps it under its Target root, an MCP client's project's
+  `target/`), burn attached (`stitch::attach`, first, as cubecl installs its own error handler then), the error policy
+  (`gpu::Policy`), then `export::locks(&GATE, &BURN)`. The window's policy is `Panic` (`errors`, below; a panic in the
+  attach ends the app); a headless host's is `Log` (Agents): each uncaptured error logged and counted, never a panic
+  (the handler runs on whatever thread made the failing call, a lane's or a tokio worker's, in the process that holds
+  the camera), an out-of-memory or internal one making the GPU suspect, a panic in the attach an error (RAFT off). wgpu
+  hands a lost device to no handler and cubecl only logs it (its device-lost callback stays: replacing it blinds burn),
+  so a headless host also installs a `log` logger (warn and up into its `gpu::Watch`'s sink, the newest host's log, 20
+  lines a minute), and cubecl's line "the wgpu device was lost" makes the GPU suspect.
 - AI (`ai.rs`): `ai::MODELS` loads one `track::Ai` per run and device on first use (warm-up: the tracker and the
   detector at every batch size, one network call at a time under BURN; re-identification runs no network), shared by
   subject tracking, auto edit and every privacy pass. Subject tracking sets `Tracker::fps` from the clip
@@ -783,32 +787,34 @@ code uses them.
   the decode queue; the NV12 / P010 output query only logged), (4) the pixels (`check::pcm` at 256 × 256: three H.264 High I_PCM IDRs, luma 16, 128 and 235, each with a
   skipped P picture, more frames than the ring has, every luma sample read back exact, none concealed; skipped when the
   decoder refuses High), (5) the encode caps and one picture through each encoder (one that fails is left out: with
-  none, stills only); it never attaches burn, so it takes no cubecl slot. Then in process: `gpu::open` with the
-  host's policy (burn attached in it; failed or turned off: RAFT off), the pipelines, the caps (the child's when its
-  adapter's vendor, device and driver are the host's, else steps 3 and 5 again) and the lanes; one log line names the
-  adapter, backend, driver and which of `DRI_PRIME`, `__NV_PRIME_RENDER_OFFLOAD`, `VK_ICD_FILENAMES` and `WGPU_*` are
-  set. A start that failed before the process had a device is tried again at the next GPU call after 60 s, then 10
-  min; three crashed or hung children turn GPU tools off for the process, as does any failure once it has a device (a
-  second device and attach would leak burn's runtime); a halted start counts nothing, a panic in it is a failure. Two
-  lanes, each an `export::Queue` on the one device (`x5-still`, `x5-export`), so a still never waits behind an export.
-  A job is the one the Export screen would queue (`set_of` sets what its widgets would, the Blur boxes too; `span`,
-  `clip_job`), written into the `.part` mcp reserved (`Dest`, strict), its frames checked against the plan's at the
-  submit ("the source changed since it was checked"). A blurred job runs the Export screen's privacy pass first, on its
-  lane (`Job::pre`: serialised with the lane's GPU work, its stop the job's, the lane `busy`), with the plan's
-  stabilisation and targets at the source's rate, in a `scoped` of its own (a wgpu error or panic in it fails the job at
-  once, "the blur pass: …"; never exported without it), the models held per searched frame (`ai::MODELS` serves one at a
-  time: a still waits out one detection of the export lane, not its pass); then the pass's hook blurs each frame in the
-  job's fixed view. Its first use in the process loads the detectors (YuNet on Core ML ≈ 0.6 s, on burn 11-17 s of
-  compiles; YOLOX and the plate detector compile per new batch size, also mid-pass), none of it cancellable. Blur is
-  gated on burn as RAFT is: `track::Ai::new` would attach burn, and cubecl's panicking handler with it over the host's
-  `Log` policy. On the M4 with the earlier plate detector (YOLOv9-t; the user's recording, 2880² lenses; faces and
-  plates, so 7680 wide) the pass searched 6.25-6.3 frames/s, about 19 source frames/s: a 10 s span detected for about
-  16 s before its first frame, a whole 818 s clip for about 22 min; a blurred 360 still at 3840 took about 1 s once
-  warm (its pass 0.4 s; the first with every cache cold 28 s), the first searched frame came about 0.5 s after the
-  submit (3 s when the server loads the detectors), and blur's `check` adds about 55 ms. On Linux with ours (Radeon
-  8060S, faces and plates, `x5_blur` on 2026-11-13) a 3 s span searches 5.1 frames/s on v635 and 4.1 on v606 (6.1 and
-  7.5 s, 2 and 2.5 times the span); a blurred 360 still at 3840 takes 0.6-1.6 s once warm (its pass 0.2-0.8 s; the
-  first with a cold cache 10-11 s); over the test (passes, stills, 4K exports) the host's RSS peaks at 356 MiB, the
+  none, stills only); it never attaches burn, so it takes no cubecl slot. Steps 2–5 are `Gpu::first`'s check: without
+  `--gpu` an adapter that fails one (or whose device doesn't open) is passed over for the next; all failing, the only
+  one's step and error, else step 1 with every one's; its info's `passed_over` goes into the host's info and log. Then
+  in process: `gpu::open` with the host's policy (burn attached in it; failed or turned off: RAFT off), the pipelines,
+  the caps (the child's when its adapter's vendor, device and driver are the host's, else steps 3 and 5 again) and the
+  lanes; one log line names the adapter, backend, driver and which of `DRI_PRIME`, `__NV_PRIME_RENDER_OFFLOAD`,
+  `VK_ICD_FILENAMES` and `WGPU_*` are set. A start that failed before the process had a device is tried again at the
+  next GPU call after 60 s, then 10 min; three crashed or hung children turn GPU tools off for the process, as does any
+  failure once it has a device (a second device and attach would leak burn's runtime); a halted start counts nothing, a
+  panic in it is a failure. Two lanes, each an `export::Queue` on the one device (`x5-still`, `x5-export`), so a still
+  never waits behind an export. A job is the one the Export screen would queue (`set_of` sets what its widgets would,
+  the Blur boxes too; `span`, `clip_job`), written into the `.part` mcp reserved (`Dest`, strict), its frames checked
+  against the plan's at the submit ("the source changed since it was checked"). A blurred job runs the Export screen's
+  privacy pass first, on its lane (`Job::pre`: serialised with the lane's GPU work, its stop the job's, the lane
+  `busy`), with the plan's stabilisation and targets at the source's rate, in a `scoped` of its own (a wgpu error or
+  panic in it fails the job at once, "the blur pass: …"; never exported without it), the models held per searched frame
+  (`ai::MODELS` serves one at a time: a still waits out one detection of the export lane, not its pass); then the pass's
+  hook blurs each frame in the job's fixed view. Its first use in the process loads the detectors (YuNet on Core ML ≈
+  0.6 s, on burn 11-17 s of compiles; YOLOX and the plate detector compile per new batch size, also mid-pass), none of
+  it cancellable. Blur is gated on burn as RAFT is: `track::Ai::new` would attach burn, and cubecl's panicking handler
+  with it over the host's `Log` policy. On the M4 with the earlier plate detector (YOLOv9-t; the user's recording, 2880²
+  lenses; faces and plates, so 7680 wide) the pass searched 6.25-6.3 frames/s, about 19 source frames/s: a 10 s span
+  detected for about 16 s before its first frame, a whole 818 s clip for about 22 min; a blurred 360 still at 3840 took
+  about 1 s once warm (its pass 0.4 s; the first with every cache cold 28 s), the first searched frame came about 0.5 s
+  after the submit (3 s when the server loads the detectors), and blur's `check` adds about 55 ms. On Linux with ours
+  (Radeon 8060S, faces and plates, `x5_blur` on 2026-11-13) a 3 s span searches 5.1 frames/s on v635 and 4.1 on v606
+  (6.1 and 7.5 s, 2 and 2.5 times the span); a blurred 360 still at 3840 takes 0.6-1.6 s once warm (its pass 0.2-0.8 s;
+  the first with a cold cache 10-11 s); over the test (passes, stills, 4K exports) the host's RSS peaks at 356 MiB, the
   Radeon's VRAM at 1.4 GiB above the desktop's and GTT at 0.25 GiB. burn's base: `<cache>/x5desk/cubecl-mcp`, under
   `--sim` and `X5DESK_TEST` the test hook's `x5desk-cubecl` (App).
 - GPU faults. The headless policy (`gpu::Policy::Log`, App) never panics on an uncaptured error; each lane polls the
@@ -880,38 +886,40 @@ code uses them.
   `$TMPDIR/x5desk-mcp-<pid>` and no thumbnail cache (`Opts::dir`), and its token `mcp-print` prints a line through
   `println!` before serving (which the guard puts on stderr); with `--sim`, its token `mcp-sim-dir` keeps the
   simulated camera's dirs (agent folder, log, records) in `$TMPDIR/x5desk-mcp-<pid>`, for a process test to read
-  after the end, and `mcp-noattach` keeps burn off the device, as a failed attach would (RAFT off). The app's
-  `tests/mcp.rs` runs the real binary (`--sim`, endpoint, home, config, cache and temp dirs in a temp dir of its own):
-  every stdout line JSON-RPC and the forced print on stderr, stdin's end, SIGTERM and SIGHUP ending a host with exit 0
-  and its socket and temp dir gone (one started with SIGHUP and SIGINT ignored surviving them, answering and ending at
-  stdin's end), a client that writes its requests and closes stdin at once answered (by its own host and through a
-  proxy), three processes sharing one host (a client of the second on 2025-11-25, of the third on 2026-07-28) and, its
-  process killed, the other two electing one of them, the 2025-11-25 handshake replayed, a host started with
-  `--tiers read` narrowing only its own client, and the command line (usage, `enable` / `disable`, `--print-config`); a
-  socket path that would not fit `sun_path` (a long `$TMPDIR`) moves to `/tmp/x5mcp-<test>-<pid>/`, a Windows pipe is
-  named after its test. The crate's `tests/tools.rs` runs the tools over a duplex on cam's simulated X5 (a connection
-  narrowed by its own `--tiers` too; jobs sharing a download, and taking over one that stopped, failed or finished and
-  went; a host ending mid-download while the next one waits for the queue, which resumes the `.part` once connected, and
-  a third host finding the jobs as they ended; a host whose worker a camera call holds up handing them on after
-  `ENDING`; render jobs an earlier host left, settled and listed beside the downloads; the GPU tools listed only with a
-  backend); `front`'s unit tests play hosts (the handshake replayed, an open request answered, `--tiers` in a proxy
-  against a BOM, batches, unknown names, the answers after stdin's end, a request the client cancelled not waited for);
-  `endpoint`'s the election on a temp socket (in `/tmp` for a long `$TMPDIR`). Opt-in on a real X5 in Android App mode
-  over USB: `X5_CAMERA=<scratch dir>` (`tests/camera.rs`: a host with its agent folder and log there connects without
-  the clock, lists the album, downloads its smallest item and checks its size; a second host of the process is refused
-  the camera, "in use by another app"; the camera is released); `X5_CAMERA_AGENT=<scratch dir>` (an agent's writes in
-  the tested modes and settings, the camera starting idle in one of them: white balance changed and set back, a photo, a
-  timed clip, a clip the host's end stops, a highlight mark, then the test's own items deleted; mode, white balance and
-  file list as they began, also when a check fails; not `X5_CAMERA_WRITE`, whose app test sets the clock). The crate's
-  `tests/capture.rs` runs the capture tools on the simulated X5 with capture: the checks before anything goes out, what
-  goes out and comes back, the `untested` tier (and a client's `--tiers` leaving it out), the self-timer, an AEB shot as
-  one item (its answer, listing, download and delete), a command whose camera call hangs and the next tool's own
-  outcome, a start refused or sent with the capture state unreadable, one the camera begins late (the end waits for it
-  and stops it), a timed stop retried after a lost link and one during a slow start, a start never begun (cleared after
-  10 s), a call narrowed by a proxy's `--tiers`, a reconnect whose first read fails and one 20 s into a recording,
-  deletes and their answers, verified copies in a later host and a changed one, the host's end stopping its recording
-  (also after a lost link), a recording keeping the camera from the idle release, the user's own recording left alone;
-  no request ever sets the camera's clock or erases its card.
+  after the end, and `mcp-noattach` keeps burn off the device, as a failed attach would (RAFT off); `gpu-open-fail`
+  (`video::FAIL`: the first adapter's device doesn't open, in the window's process, the host and its child) and
+  `gpu-check-fail` (the child's first adapter fails step 3) test the fallback. The app's `tests/mcp.rs` runs the real
+  binary (`--sim`, endpoint, home, config, cache and temp dirs in a temp dir of its own): every stdout line JSON-RPC and
+  the forced print on stderr, stdin's end, SIGTERM and SIGHUP ending a host with exit 0 and its socket and temp dir gone
+  (one started with SIGHUP and SIGINT ignored surviving them, answering and ending at stdin's end), a client that writes
+  its requests and closes stdin at once answered (by its own host and through a proxy), three processes sharing one host
+  (a client of the second on 2025-11-25, of the third on 2026-07-28) and, its process killed, the other two electing one
+  of them, the 2025-11-25 handshake replayed, a host started with `--tiers read` narrowing only its own client, and the
+  command line (usage, `enable` / `disable`, `--print-config`); a socket path that would not fit `sun_path` (a long
+  `$TMPDIR`) moves to `/tmp/x5mcp-<test>-<pid>/`, a Windows pipe is named after its test. The crate's `tests/tools.rs`
+  runs the tools over a duplex on cam's simulated X5 (a connection narrowed by its own `--tiers` too; jobs sharing a
+  download, and taking over one that stopped, failed or finished and went; a host ending mid-download while the next one
+  waits for the queue, which resumes the `.part` once connected, and a third host finding the jobs as they ended; a host
+  whose worker a camera call holds up handing them on after `ENDING`; render jobs an earlier host left, settled and
+  listed beside the downloads; the GPU tools listed only with a backend); `front`'s unit tests play hosts (the handshake
+  replayed, an open request answered, `--tiers` in a proxy against a BOM, batches, unknown names, the answers after
+  stdin's end, a request the client cancelled not waited for); `endpoint`'s the election on a temp socket (in `/tmp` for
+  a long `$TMPDIR`). Opt-in on a real X5 in Android App mode over USB: `X5_CAMERA=<scratch dir>` (`tests/camera.rs`: a
+  host with its agent folder and log there connects without the clock, lists the album, downloads its smallest item and
+  checks its size; a second host of the process is refused the camera, "in use by another app"; the camera is released);
+  `X5_CAMERA_AGENT=<scratch dir>` (an agent's writes in the tested modes and settings, the camera starting idle in one
+  of them: white balance changed and set back, a photo, a timed clip, a clip the host's end stops, a highlight mark,
+  then the test's own items deleted; mode, white balance and file list as they began, also when a check fails; not
+  `X5_CAMERA_WRITE`, whose app test sets the clock). The crate's `tests/capture.rs` runs the capture tools on the
+  simulated X5 with capture: the checks before anything goes out, what goes out and comes back, the `untested` tier (and
+  a client's `--tiers` leaving it out), the self-timer, an AEB shot as one item (its answer, listing, download and
+  delete), a command whose camera call hangs and the next tool's own outcome, a start refused or sent with the capture
+  state unreadable, one the camera begins late (the end waits for it and stops it), a timed stop retried after a lost
+  link and one during a slow start, a start never begun (cleared after 10 s), a call narrowed by a proxy's `--tiers`, a
+  reconnect whose first read fails and one 20 s into a recording, deletes and their answers, verified copies in a later
+  host and a changed one, the host's end stopping its recording (also after a lost link), a recording keeping the camera
+  from the idle release, the user's own recording left alone; no request ever sets the camera's clock or erases its
+  card.
 - GPU tests. mcp's `tests/render.rs` runs the GPU tools over a duplex on a fake backend (no GPU, no samples: every OS):
   `Fake` stands in for the app's engine with a catalog, a check of small text recordings in an `--allow-dir`, a start
   that can fail, take a while or panic, two lanes that write into the handed `.part` and end through

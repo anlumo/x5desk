@@ -285,16 +285,16 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
   flat 1280 × 720 H.264 109 fps) and match the Radeon's (PSNR mean / min: flat 50.2 / 42.2 dB, 10-bit pano
   42.4 / 39.5, RAFT pano 41.4 / 34.8, stills 53.8 and 45.0); crates stitch, effects, export, live and the app (the
   player's seam and stabiliser tests, the live outputs' OBS, PipeWire and RTMP tests, the MCP tests) pass but for
-  the points below. The app takes the 4090 whenever Vulkan sees it (`video::Gpu::new`: wgpu's high-performance
-  adapter; `VK_ICD_FILENAMES` picks the Radeon). Quality level, measured per level on both GPUs
-  (`target/nv-scratch/level`, ARCHITECTURE.md's encoder notes): NVIDIA's 0 already matches RADV's 0; NVIDIA's default is
-  now H.264 2 and H.265 3 (`encode`'s `NV`: +0.05 to 0.25 dB for 0.55 to 0.7 of the encoder's speed, the 4090's exports
-  render as fast). Export's `queue` passes the common 36 dB there again (frame 7 of a 0.5 s 854 × 480 H.264 export at
-  CBR 20 Mbit/s: 36.89 dB in 4 runs, 56 kB, the Radeon 38.98 dB, 81 kB; at level 0 35.4 dB, 43 kB: NVIDIA's CBR pays
-  back the IDR over the frames after it). The app's `timeline_faces` takes NVIDIA's own bound, under 0.4 there, 0.1
-  elsewhere (blurred against sharp away from the faces at QP 18: 0.290 at level 2 in 3 runs, 0.248 at 0, the Radeon
-  0.014; the frames before the encoder are the same there on both, and the difference shrinks with the QP, 0.184 at 10,
-  0.062 at 1). Left:
+  the points below. The app takes the 4090 whenever Vulkan sees it and its device opens, else the Radeon
+  (`video::Gpu::first`, 2026-11-29; an MCP host also when the 4090 fails its self-test with an error); `--gpu` or
+  `VK_ICD_FILENAMES` pins one card. Quality level, measured per level on both GPUs (`target/nv-scratch/level`,
+  ARCHITECTURE.md's encoder notes): NVIDIA's 0 already matches RADV's 0; NVIDIA's default is now H.264 2 and H.265 3
+  (`encode`'s `NV`: +0.05 to 0.25 dB for 0.55 to 0.7 of the encoder's speed, the 4090's exports render as fast).
+  Export's `queue` passes the common 36 dB there again (frame 7 of a 0.5 s 854 × 480 H.264 export at CBR 20 Mbit/s:
+  36.89 dB in 4 runs, 56 kB, the Radeon 38.98 dB, 81 kB; at level 0 35.4 dB, 43 kB: NVIDIA's CBR pays back the IDR over
+  the frames after it). The app's `timeline_faces` takes NVIDIA's own bound, under 0.4 there, 0.1 elsewhere (blurred
+  against sharp away from the faces at QP 18: 0.290 at level 2 in 3 runs, 0.248 at 0, the Radeon 0.014; the frames
+  before the encoder are the same there on both, and the difference shrinks with the QP, 0.184 at 10, 0.062 at 1). Left:
   - This card's Vulkan decode now and then stops a picture partway and signals it done (FFmpeg's Vulkan decode too,
     NVDEC through CUDA never). Crate video redoes such a decode before its frame or any that references it is handed
     out ("Corrupt frames from the hardware decoder": no wrong picture in 62,875 decodes under an upload loop, 816
@@ -810,3 +810,9 @@ format the SD card.
   adapter. At gen 3 (2026-11-23, `target/level-scratch/unlevel`): ten track footage runs of 57–2117 s under the stall
   watchdog, NVDEC decode, none stalled or lost the device; the replay counter stayed at 18,558 (5,015 rollovers) from
   23:08 to 23:44 over the longest of them.
+- [ ] **GPU fallback gaps.** Since 2026-11-29 the app and the MCP host take the Radeon when the 4090's device doesn't
+  open, the host also when it fails its self-test with an error (`video::Gpu::first`; tested with the `gpu-open-fail`
+  and `gpu-check-fail` hooks, `target/gpu-scratch`). Not covered: a self-test child that crashes or hangs on the 4090
+  (the host retries the 4090 after 60 s and 10 min, three crashes turn GPU tools off; it needs the child to report its
+  adapter and a skip list across retries); the window runs no self-test, so a 4090 that opens but decodes wrongly, or is
+  lost after opening, is still taken. Not compiled for macOS here.
