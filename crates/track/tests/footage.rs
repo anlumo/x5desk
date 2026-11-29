@@ -1788,74 +1788,88 @@ fn plates_rides() {
     );
 }
 
-/// The plate regions against flags set by eye on 43 clips (`flags_dets.txt`, `flags_regions.txt`, `flags_marks.txt` in
-/// `X5_FIXTURES`, from plates-train's scripts/flags_fx.py, never in git; skipped without): `plate_views`' detections
-/// (score ≥ 0.1, every 3rd frame within half a second of a flagged frame) linked again as the export does; the regions
-/// the export blurred in two galleries (a line each: clip, frame, direction, width in degrees, 1 if flagged as holding
-/// no plate in every view showing it whole, 0 if in none; the rest left out), still blurred where a region's centre
-/// lies within 0.4 of their width; the readable plates marked as missed (clip, frame, direction, width and height). No
-/// GPU. Fails if more than 10 % of the regions without a plate are still blurred, fewer than 90 % of the others 30 px
-/// wide or more (at 7680; their box, without `Hide`'s growth of 1.5 and 1°) are, or a marked plate is uncovered.
+/// The plate regions against flags set by eye on 41 clips (`flags_regions.txt`, `flags_marks.txt` in `X5_FIXTURES`,
+/// from plates-train's scripts/flags_fx.py with the galleries' poses appended, never in git; `X5_FLAGS` = the folders
+/// holding the clips, `:`-separated; skipped without either): plates searched as in `plates_rides` (every 3rd frame
+/// within half a second of a flagged frame) and linked by `Hide`; the regions the export blurred in two galleries (a
+/// line each: clip, frame, direction, width in degrees, 1 if flagged as holding no plate in every view showing it
+/// whole, 0 if in none, the rest left out; the pose of the gallery's equirect, `plate`), still blurred where a region's
+/// centre lies within 0.4 of their width; the readable plates marked as missed (clip, frame, direction, width and
+/// height, pose). Fails if more than 10 % of the regions without a plate are still blurred, fewer than 90 % of the
+/// others 30 px wide or more (at 7680; their box, without `Hide`'s growth of 1.5 and 1°) are, or a marked plate is
+/// uncovered.
 #[test]
 fn plates_flags() {
+    let Some(dirs) = std::env::var_os("X5_FLAGS") else {
+        eprintln!("X5_FLAGS unset: skipped");
+        return;
+    };
     let fx = |f: &str| std::fs::read_to_string(fixtures().join(f));
-    let (Ok(d), Ok(r), Ok(m)) = (
-        fx("flags_dets.txt"),
-        fx("flags_regions.txt"),
-        fx("flags_marks.txt"),
-    ) else {
+    let (Ok(r), Ok(m)) = (fx("flags_regions.txt"), fx("flags_marks.txt")) else {
         eprintln!("no flags_*.txt in X5_FIXTURES: skipped");
         return;
     };
-    const W: u32 = 7680;
     let rows = |s: &'static str| s.lines().map(|l| l.split_whitespace().collect::<Vec<_>>());
-    let (d, r, m) = (rows(d.leak()), rows(r.leak()), rows(m.leak()));
-    let num = |v: &str| v.parse::<f32>().unwrap();
-    let at = |v: &[&str], i: usize| Vec3::new(num(v[i]), num(v[i + 1]), num(v[i + 2])).normalize();
-    let mut clips = BTreeMap::<&str, (f32, BTreeMap<usize, Vec<Region>>)>::new();
-    for v in d {
-        let c = clips.entry(v[0]).or_insert((num(v[1]), BTreeMap::new()));
-        c.1.entry(v[2].parse().unwrap()).or_default().push(Region {
-            dir: at(&v, 3),
-            size: Vec2::new(num(v[6]), num(v[7])),
-            score: num(v[8]),
-            up: Vec3::Z,
-        });
+    // per clip the regions, each `plate`'s line with its label for the height, and the marked plates
+    let mut clips = BTreeMap::<&str, (Vec<(usize, Region, &str)>, Vec<(usize, Region)>)>::new();
+    for v in rows(r.leak()) {
+        (clips.entry(v[0]).or_default().0).push((v[1].parse().unwrap(), plate(&v, 7), v[6]));
     }
-    let reg: BTreeMap<&str, Vec<Vec<Region>>> = (clips.into_iter())
-        .map(|(name, (fps, ks))| {
-            let (n, mut h) = (ks.keys().last().unwrap() + fps as usize, Hide::plates(W));
-            ks.into_iter().for_each(|(k, d)| h.push(k, d));
-            (name, h.regions(n, fps))
-        })
-        .collect();
-    let (mut wrong, mut big) = ([0; 2], [0; 2]);
-    for v in r {
-        let (k, p, w): (usize, _, _) = (v[1].parse().unwrap(), at(&v, 2), num(v[5]));
-        let on = (reg[v[0]][k].iter())
-            .any(|x| x.dir.angle_between(p).to_degrees() <= (0.4 * w).max(0.5));
-        let e = match v[6] {
-            "1" => &mut wrong,
-            _ if (w - 1.0) / 1.5 * W as f32 / 360.0 >= 30.0 => &mut big,
-            _ => continue,
-        };
-        e[0] += 1;
-        e[1] += on as usize;
+    for v in rows(m.leak()) {
+        (clips.entry(v[0]).or_default().1).push((v[1].parse().unwrap(), plate(&v, 7)));
     }
-    let mut missed = 0;
-    for v in m {
-        let (k, x): (usize, _) = (
-            v[1].parse().unwrap(),
-            Region {
-                dir: at(&v, 2),
-                size: Vec2::new(num(v[5]), num(v[6])),
-                score: 1.0,
-                up: Vec3::Z,
-            },
-        );
-        if !covered(&reg[v[0]][k], &x) {
-            missed += 1;
-            eprintln!("  {} frame {k}: marked plate uncovered", v[0]);
+    const W: u32 = 7680;
+    let pmin = std::env::var("X5_PMIN").map_or(0.1, |v| v.parse().unwrap());
+    let g = gpu();
+    let mut ai = Ai::new(&g.inst, &g.ad, &g.dev, &g.q).unwrap();
+    let (mut wrong, mut big, mut missed) = ([0; 2], [0; 2], 0);
+    for (name, (rs, ms)) in clips {
+        let d = (std::env::split_paths(&dirs).find(|d| d.join(format!("{name}.insv")).exists()))
+            .unwrap_or_else(|| panic!("{name}.insv in no folder of X5_FLAGS"));
+        let c = clip(&d, name);
+        let ks: BTreeSet<usize> = (rs.iter().map(|x| x.0))
+            .chain(ms.iter().map(|x| x.0))
+            .collect();
+        let near = (c.fps / 2.0) as usize;
+        let last = (ks.last().unwrap() + near).min(c.n - 1);
+        let rig = Rig::sized(&g, &c, 3840, W);
+        let pano = ai.pano(&rig.st.out.create_view(&Default::default()));
+        let mut dec = Dec::sized(&g, &c, last + 1, 3840);
+        let (mut h, mut n) = (Hide::plates(W), [0; 2]);
+        for k in 0..=last {
+            assert!(dec.next());
+            if k % 3 != 0 || !ks.iter().any(|f| f.abs_diff(k) <= near) {
+                continue;
+            }
+            rig.upload(&g, &dec.buf);
+            rig.stitch(&g, &c.poses[k]);
+            let _ = g.dev.poll(wgpu::PollType::wait_indefinitely());
+            let r = ai.plates(&pano, pmin).unwrap();
+            n = [n[0] + 1, n[1] + r.len()];
+            h.push(k, r);
+        }
+        drop(dec);
+        eprintln!("{name}: {} frames searched, {} plates", n[0], n[1]);
+        let reg = h.regions(c.n, c.fps);
+        let at = |k: usize, w: Vec3| c.poses[k].q.inverse() * w;
+        for (k, x, lab) in rs {
+            let (p, w) = (at(k, x.dir), x.size.x);
+            let on =
+                (reg[k].iter()).any(|r| r.dir.angle_between(p).to_degrees() <= (0.4 * w).max(0.5));
+            let e = match lab {
+                "1" => &mut wrong,
+                _ if (w - 1.0) / 1.5 * W as f32 / 360.0 >= 30.0 => &mut big,
+                _ => continue,
+            };
+            e[0] += 1;
+            e[1] += on as usize;
+        }
+        for (k, mut x) in ms {
+            x.dir = at(k, x.dir);
+            if !covered(&reg[k], &x) {
+                missed += 1;
+                eprintln!("  {name} frame {k}: marked plate uncovered");
+            }
         }
     }
     eprintln!(
@@ -1871,10 +1885,10 @@ fn plates_flags() {
 /// around the horizon (60° wide, 16:9, pitch −8°, yaw −180° to 135° every 45°) from the lenses, as
 /// `<clip>_<frame>_<yaw>.png`, and per view in `views.jsonl` the regions the export would blur there (plates searched
 /// on every 3rd frame within half a second, score ≥ 0.1 as the export, linked by `Hide`): each as its direction and
-/// size, and as outline points 0..1 of the view (y down). Views already there are kept. For telling the wrong regions
+/// size, and as outline points 0..1 of the view (y down), with the pose of the frame's equirect (`q`, `Pose::q` x y z
+/// w, which a flag's fixture line carries: `plates_flags`). Views already there are kept. For telling the wrong regions
 /// from the right ones: `dets.txt`, a line per plate detection (clip, frame rate, frame, direction, width and height in
-/// degrees, score: `plates_flags`' `flags_dets.txt`), and `vehicles.jsonl`, the vehicles of each searched frame
-/// (direction, size, class, score).
+/// degrees, score), and `vehicles.jsonl`, the vehicles of each searched frame (direction, size, class, score).
 #[test]
 fn plate_views() {
     let (Some(out), Some(list)) = (
@@ -2000,10 +2014,15 @@ fn plate_views() {
                         })
                     })
                     .collect();
+                let q = c.poses[k].q;
                 writeln!(
                     log,
                     "{{\"file\":\"{name}_{k:05}_{yaw:.0}.png\",\"dir\":\"{dir}\",\"clip\":\"{name}\",\"frame\":{k},\"yaw\":{yaw},\
-                     \"pitch\":{PITCH},\"fov\":{FOV},\"regions\":[{}]}}",
+                     \"pitch\":{PITCH},\"fov\":{FOV},\"q\":[{},{},{},{}],\"regions\":[{}]}}",
+                    q.x,
+                    q.y,
+                    q.z,
+                    q.w,
                     rs.join(",")
                 )
                 .unwrap();
