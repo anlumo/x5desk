@@ -11,6 +11,7 @@ fn extras() {
         .unwrap();
     let x = Extra {
         denoise: Some(0.7),
+        wind: Some(0.4),
         stab: Some(stab::Lock::Direction),
         smooth: 1.25,
         over: vec![

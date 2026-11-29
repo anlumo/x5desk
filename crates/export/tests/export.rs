@@ -1363,6 +1363,7 @@ fn edit_job(tl: edit::Timeline, path: PathBuf, out: Out, enc: Enc, fx: Option<Ho
             over: vec![],
             abr: 192_000,
             denoise: None,
+            wind: None,
         })),
         path,
         out,

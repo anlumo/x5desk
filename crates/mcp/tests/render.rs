@@ -453,6 +453,11 @@ fn cat() -> Catalog {
             max: 1.0,
             default: Some(0.0),
         },
+        wind: Range {
+            min: 0.0,
+            max: 1.0,
+            default: Some(0.0),
+        },
         adjust: vec![Adjust {
             id: "exposure".into(),
             label: "Exposure (EV)".into(),

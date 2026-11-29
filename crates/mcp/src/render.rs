@@ -348,6 +348,8 @@ pub struct Want {
     pub fps: Option<String>,
     /// RNNoise strength; None or 0: off
     pub denoise: Option<f32>,
+    /// wind filter strength (before RNNoise); None or 0: off
+    pub wind: Option<f32>,
     /// a flat output follows the recording's auto framing
     pub auto_framing: bool,
     pub allow_frozen: bool,
@@ -415,6 +417,9 @@ pub struct Catalog {
     /// an export's RNNoise strength (0: off, the default)
     #[serde(default)]
     pub denoise: Range,
+    /// an export's wind filter strength (0: off, the default)
+    #[serde(default)]
+    pub wind: Range,
     pub adjust: Vec<Adjust>,
     pub projections: Vec<Projection>,
     pub still: Still,

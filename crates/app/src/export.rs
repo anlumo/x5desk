@@ -110,8 +110,8 @@ impl Spec {
     }
 }
 
-/// `x` with `<preset key>[:<look>][:faces][:plates][:noraft][:qp=<n>][:denoise=<s>]` (a look by its name's first word,
-/// any case: vivid, warm, cool, film, black, teal; denoise strength 0 to 1, 0 off).
+/// `x` with `<preset key>[:<look>][:faces][:plates][:noraft][:qp=<n>][:wind=<s>][:denoise=<s>]` (a look by its name's
+/// first word, any case: vivid, warm, cool, film, black, teal; wind filter and denoise strengths 0 to 1, 0 off).
 pub(crate) fn parse(mut x: Set, tok: &str) -> Result<Set, String> {
     let mut w = tok.split(':');
     let k = w.next().unwrap_or("");
@@ -124,12 +124,17 @@ pub(crate) fn parse(mut x: Set, tok: &str) -> Result<Set, String> {
             _ if o.starts_with("qp=") => {
                 x.qp = Some(o[3..].parse().map_err(|_| format!("bad {o}"))?)
             }
-            _ if o.starts_with("denoise=") => {
-                let s: f32 = o[8..].parse().map_err(|_| format!("bad {o}"))?;
+            _ if o.starts_with("denoise=") || o.starts_with("wind=") => {
+                let (k, v) = o.split_once('=').unwrap();
+                let s: f32 = v.parse().map_err(|_| format!("bad {o}"))?;
                 if !(0.0..=1.0).contains(&s) {
                     return Err(format!("bad {o}"));
                 }
-                x.denoise = (s > 0.0).then_some(s)
+                *if k == "wind" {
+                    &mut x.wind
+                } else {
+                    &mut x.denoise
+                } = (s > 0.0).then_some(s)
             }
             _ => {
                 x.look = Some(
@@ -227,6 +232,9 @@ pub struct Set {
     /// RNNoise strength on a video's audio (`export::Edit::denoise`, the editor's); None: the source's AAC copied.
     /// An editor timeline brings its own.
     pub denoise: Option<f32>,
+    /// Wind filter strength on a video's audio, before RNNoise (`export::Edit::wind`, the editor's); None: off. An
+    /// editor timeline brings its own.
+    pub wind: Option<f32>,
     /// JPEG quality of grabs and photos
     pub jq: u8,
     /// noise reduction of grabs (`fx::Nlm` strength, 0: off): scaled to the frame's noise, daylight stays untouched
@@ -292,6 +300,7 @@ impl Default for Set {
             faces: false,
             plates: false,
             denoise: None,
+            wind: None,
             jq: 92,
             nr: NR,
         };
@@ -385,8 +394,8 @@ pub struct Lab {
     pub flat: bool,
 }
 
-/// An editor timeline to export (`export::Cut::Edit`) with the editor's timeline-wide effects, denoise and
-/// stabilisation.
+/// An editor timeline to export (`export::Cut::Edit`) with the editor's timeline-wide effects, wind filter, denoise
+/// and stabilisation.
 #[derive(Clone)]
 pub struct Tl {
     /// the project's name (output file names)
@@ -398,6 +407,7 @@ pub struct Tl {
     pub looks: std::collections::HashMap<String, fx::Cube>,
     pub over: Vec<(fx::Image, fx::Place, f32)>,
     pub denoise: Option<f32>,
+    pub wind: Option<f32>,
     pub stab: gyro::Mode,
     pub smooth: f64,
 }
@@ -847,6 +857,14 @@ impl Exp {
                     ui.end_row();
                     ui.label("Audio");
                     ui.horizontal(|ui| {
+                        let (mut on, mut s) = (x.wind.is_some(), x.wind.unwrap_or(1.0));
+                        ui.checkbox(&mut on, "Wind filter").on_hover_text(
+                            "Wind rumble down, everything else kept: a low cut under 80 Hz, and the bands under \
+                             600 Hz taken back down while a gust blows; runs before Denoise; off: the source's audio \
+                             copied",
+                        );
+                        ui.add_enabled(on, egui::Slider::new(&mut s, 0.0..=1.0).text("Strength"));
+                        x.wind = on.then_some(s);
                         let (mut on, mut s) = (x.denoise.is_some(), x.denoise.unwrap_or(1.0));
                         ui.checkbox(&mut on, "Denoise").on_hover_text(
                             "RNNoise on the clip's audio: wind, hiss, hum, rumble and engines down, speech kept (at \
@@ -1175,6 +1193,7 @@ pub(crate) fn clip_job(
         over: vec![],
         abr: ABR,
         denoise: x.denoise,
+        wind: x.wind,
     };
     let job = export::Job {
         cut: export::Cut::Edit(Box::new(e)),
@@ -1343,6 +1362,7 @@ impl Keep {
                 over: e.over.clone(),
                 abr: ABR,
                 denoise: e.denoise,
+                wind: e.wind,
             })),
             path: t.it.path.clone(),
             out: match x.pano {

@@ -60,7 +60,7 @@ const MEMORY: &str =
 
 /// The fields only one of the tools takes.
 const STILL_ONLY: [&str; 4] = ["time_s", "jpeg_quality", "noise_reduction", "wait_s"];
-const EXPORT_ONLY: [&str; 11] = [
+const EXPORT_ONLY: [&str; 12] = [
     "preset",
     "start_s",
     "end_s",
@@ -70,6 +70,7 @@ const EXPORT_ONLY: [&str; 11] = [
     "qp",
     "fps",
     "denoise",
+    "wind",
     "auto_framing",
     "allow_frozen",
 ];
@@ -172,6 +173,7 @@ struct Ask {
     qp: Option<u8>,
     fps: Option<FpsArg>,
     denoise: Option<f32>,
+    wind: Option<f32>,
     auto_framing: Option<bool>,
     allow_frozen: Option<bool>,
 }
@@ -289,6 +291,9 @@ render_args! {
         /// voice denoise of the audio (RNNoise: wind, hiss, hum, rumble, engines down, speech kept), strength 0-1;
         /// default 0, off: the source's audio copied (catalog: denoise)
         denoise: Option<f32>,
+        /// wind filter on the audio (wind rumble down, surroundings, engines and voices kept; before denoise),
+        /// strength 0-1; default 0, off: the source's audio copied (catalog: wind)
+        wind: Option<f32>,
         /// output flat only: the view turns onto the recording's main subject (people first, then animals, sports
         /// gear, vehicles), along the direction of travel where none wins; view keeps its projection, roll and fov.
         /// An analysis pass over the whole recording runs first, before the first frame (about as long as the
@@ -735,6 +740,9 @@ fn want(kind: RKind, a: &Ask, c: &Catalog) -> Result<Want, String> {
     if let Some(x) = a.denoise {
         within("denoise", x, &c.denoise)?
     }
+    if let Some(x) = a.wind {
+        within("wind", x, &c.wind)?
+    }
     if a.auto_framing == Some(true) && out != Output::Flat {
         return Err("auto_framing: for output flat only (360 is the whole sphere)".into());
     }
@@ -791,7 +799,8 @@ fn want(kind: RKind, a: &Ask, c: &Catalog) -> Result<Want, String> {
         }
     };
     (w.start_s, w.end_s, w.codec) = (a.start_s, a.end_s, given.map(|k| k.id.clone()));
-    (w.ten_bit, w.mbps, w.qp, w.denoise) = (a.ten_bit, a.mbps, a.qp, a.denoise);
+    (w.ten_bit, w.mbps, w.qp) = (a.ten_bit, a.mbps, a.qp);
+    (w.denoise, w.wind) = (a.denoise, a.wind);
     w.auto_framing = a.auto_framing.unwrap_or(false);
     w.allow_frozen = a.allow_frozen.unwrap_or(false);
     Ok(w)
@@ -1243,8 +1252,8 @@ fn shown_catalog(c: &Catalog, gpu: Value, raft: Option<&str>, blur: Option<&str>
         },
         "export": {
             "default": "the whole clip at default_preset",
-            "audio": "the source's AAC, copied; denoised (denoise above 0): decoded, denoised and encoded again \
-                      (AAC 192 kbit/s), in step with the video and as long",
+            "audio": "the source's AAC, copied; wind-filtered or denoised (wind or denoise above 0): decoded, filtered \
+                      (the wind filter first) and encoded again (AAC 192 kbit/s), in step with the video and as long",
             "allow_frozen": "false: a picture that can't be decoded fails the export",
             "auto_framing": "flat only: the view follows the main subject the detector picks (people first, then \
                              animals, sports gear, vehicles; a new one only once it clearly wins for a while), along \
@@ -1261,6 +1270,15 @@ fn shown_catalog(c: &Catalog, gpu: Value, raft: Option<&str>, blur: Option<&str>
             "note": "RNNoise, a speech denoiser: what is not speech goes down (wind, hiss, hum, rumble, engines); at 1 \
                      a ride without speech is all but silent (30-45 dB down); lower values mix the source back in \
                      linearly (0.5: the noise 6 dB down); 0: off",
+        },
+        "wind": {
+            "min": c.wind.min,
+            "max": c.wind.max,
+            "default": c.wind.default,
+            "note": "a wind filter, not a speech denoiser: a fixed low cut under 80 Hz where wind rumble sits, and \
+                     the bands under 600 Hz taken back down to their level between gusts while a gust outweighs \
+                     what is in the voice band; surroundings, engines and voices stay. Strength scales the cut in dB \
+                     (0.5: half as deep); 0: off. With denoise it runs first",
         },
         "sources": {
             "accepted": "an X5 recording: .insv with its Insta360 trailer and both lenses (one file, or its _00_/_10_ \
@@ -2762,6 +2780,7 @@ mod tests {
                 max: 1.0,
                 default: Some(0.0),
             },
+            wind: r(0.0, 1.0, 0.0),
             adjust: vec![Adjust {
                 id: "exposure".into(),
                 label: "Exposure (EV)".into(),
@@ -2986,9 +3005,19 @@ mod tests {
             (
                 &v["denoise"]["min"],
                 &v["denoise"]["max"],
-                &v["denoise"]["default"]
+                &v["denoise"]["default"],
+                &v["wind"]["min"],
+                &v["wind"]["max"],
+                &v["wind"]["default"]
             ),
-            (&json!(0.0), &json!(1.0), &json!(0.0))
+            (
+                &json!(0.0),
+                &json!(1.0),
+                &json!(0.0),
+                &json!(0.0),
+                &json!(1.0),
+                &json!(0.0)
+            )
         );
         let nr = &v["still"]["noise_reduction"];
         assert_eq!(
@@ -3050,6 +3079,8 @@ mod tests {
         assert_eq!(e(r), "`denoise` is for export only");
         let r = call(&c, "export", ex(json!({ "denoise": true }))).await;
         assert!(e(r).contains("expected f32"));
+        let r = call(&c, "render_still", ex(json!({ "wind": 1 }))).await;
+        assert_eq!(e(r), "`wind` is for export only");
         let r = call(&c, "render_still", ex(json!({ "auto_framing": true }))).await;
         assert_eq!(e(r), "`auto_framing` is for export only");
         let r = call(&c, "export", ex(json!({ "auto_framing": "yes" }))).await;
@@ -3108,6 +3139,7 @@ mod tests {
             ("export", json!({ "qp": 50 }), "qp 50: 10 to 45"),
             ("export", json!({ "denoise": 1.5 }), "denoise 1.5: 0 to 1"),
             ("export", json!({ "denoise": -0.5 }), "denoise -0.5: 0 to 1"),
+            ("export", json!({ "wind": 2 }), "wind 2: 0 to 1"),
             (
                 "export",
                 json!({ "fps": 31 }),
@@ -3263,11 +3295,14 @@ mod tests {
         *f.fail.lock().unwrap() = Some("no Insta360 trailer".into());
         let a = ex(json!({
             "output": 360, "fps": 30, "look": "BLACK & white", "stabilization": "Horizon", "color_match": false,
-            "adjust": { "exposure": 0.5 }, "codec": "H265", "ten_bit": true, "denoise": 0.25,
+            "adjust": { "exposure": 0.5 }, "codec": "H265", "ten_bit": true, "denoise": 0.25, "wind": 0.75,
         }));
         assert_eq!(e(call(&c, "export", a).await), "no Insta360 trailer");
         let w = f.asked.lock().unwrap().clone().unwrap();
-        assert_eq!((w.denoise, w.auto_framing), (Some(0.25), false));
+        assert_eq!(
+            (w.denoise, w.wind, w.auto_framing),
+            (Some(0.25), Some(0.75), false)
+        );
         assert_eq!(
             (
                 w.preset.as_deref(),

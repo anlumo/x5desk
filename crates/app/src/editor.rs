@@ -978,6 +978,7 @@ impl Editor {
             tl: tl.clone(),
             files,
             denoise: self.x.denoise,
+            wind: self.x.wind,
         };
         self.snd = Some(sound::Sound::start(m, self.t, self.vol));
         self.playing = true;
@@ -1129,6 +1130,7 @@ impl Editor {
             looks,
             over,
             denoise: self.x.denoise,
+            wind: self.x.wind,
             stab: self.x.stab,
             smooth: self.x.smooth,
         })
@@ -3460,19 +3462,29 @@ impl Editor {
             }
         }
         ui.separator();
-        let mut on = self.x.denoise.is_some();
-        let mut s = self.x.denoise.unwrap_or(1.0);
-        ui.horizontal(|ui| {
-            ui.checkbox(&mut on, "Denoise")
-                .on_hover_text("RNNoise on the clips' audio (preview and export)");
-            ui.add_enabled(on, egui::Slider::new(&mut s, 0.0..=1.0).text("Strength"));
-        });
-        if on.then_some(s) != self.x.denoise {
-            self.x.denoise = on.then_some(s);
-            if self.playing {
-                self.pause();
-                self.play();
-            }
+        let was = (self.x.wind, self.x.denoise);
+        for (v, name, tip) in [
+            (
+                &mut self.x.wind,
+                "Wind filter",
+                "Wind rumble down on the clips' audio, everything else kept (preview and export); runs before Denoise",
+            ),
+            (
+                &mut self.x.denoise,
+                "Denoise",
+                "RNNoise on the clips' audio (preview and export)",
+            ),
+        ] {
+            let (mut on, mut s) = (v.is_some(), v.unwrap_or(1.0));
+            ui.horizontal(|ui| {
+                ui.checkbox(&mut on, name).on_hover_text(tip);
+                ui.add_enabled(on, egui::Slider::new(&mut s, 0.0..=1.0).text("Strength"));
+            });
+            *v = on.then_some(s);
+        }
+        if (self.x.wind, self.x.denoise) != was && self.playing {
+            self.pause();
+            self.play();
         }
         ui.separator();
         if ui

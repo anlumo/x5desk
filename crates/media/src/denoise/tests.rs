@@ -13,7 +13,7 @@ use std::{f64::consts::TAU, process::Command, time::Instant};
 /// Clean speech, mono 48 kHz: `secs` from 20 s into `X5_SPEECH` high-passed at 100 Hz (4th-order Butterworth:
 /// LibriVox recordings often carry mains hum, which the denoiser rightly removes), or a synthetic voice (gliding
 /// harmonics in syllables with pauses).
-fn speech(secs: f64) -> (Vec<f32>, &'static str) {
+pub(crate) fn speech(secs: f64) -> (Vec<f32>, &'static str) {
     let n = (secs * 48000.0) as usize;
     if let Some(p) = std::env::var_os("X5_SPEECH") {
         let s = music::load(&p).unwrap();
@@ -59,7 +59,7 @@ fn speech(secs: f64) -> (Vec<f32>, &'static str) {
 }
 
 /// Wind on a microphone: brown noise in gusts (slow random level, bursts), high-passed at ~20 Hz.
-fn wind(n: usize, seed: u32) -> Vec<f32> {
+pub(crate) fn wind(n: usize, seed: u32) -> Vec<f32> {
     let mut s = seed;
     let mut rnd = move || {
         s = s.wrapping_mul(1664525).wrapping_add(1013904223);
@@ -87,7 +87,7 @@ fn hiss(n: usize, seed: u32) -> Vec<f32> {
         .collect()
 }
 
-fn rms(x: &[f32]) -> f64 {
+pub(crate) fn rms(x: &[f32]) -> f64 {
     (x.iter().map(|v| (*v as f64).powi(2)).sum::<f64>() / x.len() as f64).sqrt()
 }
 

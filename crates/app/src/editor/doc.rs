@@ -50,6 +50,8 @@ pub struct Extra {
     pub over: Vec<Over>,
     /// RNNoise strength on the clips' audio; None: off.
     pub denoise: Option<f32>,
+    /// Wind filter strength on the clips' audio, before RNNoise; None: off.
+    pub wind: Option<f32>,
     pub stab: gyro::Mode,
     pub smooth: f64,
 }
@@ -59,6 +61,7 @@ impl Default for Extra {
         Extra {
             over: vec![],
             denoise: None,
+            wind: None,
             stab: Some(stab::Lock::Horizon),
             smooth: gyro::SMOOTH,
         }
@@ -372,9 +375,10 @@ impl Extra {
             .find(|l| l.0 == self.stab)
             .map_or("off", |l| l.1);
         format!(
-            "{{\"over\": [{}],\n  \"denoise\": {},\n  \"stab\": \"{lock}\", \"smooth\": {:?}}}",
+            "{{\"over\": [{}],\n  \"denoise\": {}, \"wind\": {},\n  \"stab\": \"{lock}\", \"smooth\": {:?}}}",
             over.join(","),
             self.denoise.map_or("null".into(), |d| format!("{d:?}")),
+            self.wind.map_or("null".into(), |d| format!("{d:?}")),
             self.smooth
         )
     }
@@ -423,10 +427,12 @@ impl Extra {
                 });
             }
         }
-        x.denoise = match j.get("denoise") {
-            None | Some(J::Null) => None,
-            Some(v) => Some(v.n().ok_or("denoise")? as f32),
-        };
+        for (k, v) in [("denoise", &mut x.denoise), ("wind", &mut x.wind)] {
+            *v = match j.get(k) {
+                None | Some(J::Null) => None,
+                Some(n) => Some(n.n().ok_or(k)? as f32),
+            };
+        }
         if let Some(J::S(s)) = j.get("stab") {
             x.stab = LOCKS.iter().find(|l| l.1 == s).ok_or("stab")?.0;
         }

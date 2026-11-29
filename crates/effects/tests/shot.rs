@@ -1311,6 +1311,7 @@ fn render(
             files: vec![vec![src.to_path_buf()]],
             looks: Default::default(),
             denoise: None,
+            wind: None,
             over: vec![],
             abr: 192_000,
         })),

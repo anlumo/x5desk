@@ -1,7 +1,7 @@
 //! The editor's preview sound: the timeline mixed as the exporter mixes it (crate media's mixer: clip audio
-//! time-stretched to its speed under its volume envelope, music with ducking, the limiter; RNNoise on the clips when
-//! denoise is on), played on the output picked in Settings from a playhead position. The device callback drains a
-//! single-producer / single-consumer ring and counts what it played: that count is the editor's clock while it plays.
+//! time-stretched to its speed under its volume envelope, music with ducking, the limiter; the wind filter and RNNoise
+//! on the clips when on), played on the output picked in Settings from a playhead position. The device callback drains
+//! a single-producer / single-consumer ring and counts what it played: that count is the editor's clock while it plays.
 //! An underrun holds the clock. Without a device the clock runs on wall time and nothing is mixed. A mixer that fails
 //! reports why and plays silence on, so the clock (and the picture) keep going. The device is looked up, opened and
 //! closed on the sound's own thread, one stream at a time: on the UI thread that took 7–8 ms at every Play, seek during
@@ -16,6 +16,7 @@ use media::{
     mp4::{self, Mp4},
     music::Music,
     stretch::{self, Stretch},
+    wind::{self, Wind},
 };
 use std::{
     path::PathBuf,
@@ -75,6 +76,7 @@ pub struct Mix {
     pub tl: edit::Timeline,
     pub files: Vec<PathBuf>,
     pub denoise: Option<f32>,
+    pub wind: Option<f32>,
 }
 
 impl Sound {
@@ -208,7 +210,7 @@ fn stream(sh: &Arc<Sh>, dev: &cpal::Device) -> std::io::Result<(cpal::Stream, Co
 }
 
 /// A clip's audio from output frame `j` on: its AAC decoded in order, fed to the time-stretch one output frame at a
-/// time with the speed there (export's `Voice`), denoised when asked.
+/// time with the speed there (export's `Voice`), wind-filtered and denoised when asked.
 struct Voice {
     k: usize,
     n: std::ops::Range<u64>,
@@ -222,20 +224,56 @@ struct Voice {
     s0: i64,
     st: Stretch,
     chunk: Vec<f32>,
-    /// stretched (and denoised up to `dn.1`) output from mixer frame `y0`
+    /// stretched (and filtered up to `dn.done`) output from mixer frame `y0`
     y: Vec<f32>,
     y0: u64,
     done: bool,
     dn: Option<Box<Dn>>,
 }
 
-/// A voice's denoiser: frames of `y` done, the delay still to drop, a frame per side.
+const _: () = assert!(wind::FRAME == denoise::FRAME);
+
+/// A voice's wind filter and denoiser, in that order (either may be off): frames of `y` done, the delay still to
+/// drop, a frame per side.
 struct Dn {
-    st: Stereo,
+    wf: Option<Wind>,
+    st: Option<Stereo>,
     done: usize,
     drop: usize,
     l: [f32; denoise::FRAME],
     r: [f32; denoise::FRAME],
+}
+
+impl Dn {
+    /// The wind filter and denoiser at strengths `wf`, `dn` (0..=1); None with both off.
+    fn new(wf: Option<f32>, dn: Option<f32>) -> Option<Box<Dn>> {
+        if wf.is_none() && dn.is_none() {
+            return None;
+        }
+        let mut d = Dn {
+            wf: wf.map(|s| {
+                let mut w = Wind::new();
+                w.strength = s.clamp(0.0, 1.0);
+                w
+            }),
+            st: dn.map(|s| {
+                let mut st = Stereo::new();
+                st.strength = s.clamp(0.0, 1.0);
+                st
+            }),
+            done: 0,
+            drop: 0,
+            l: [0.0; denoise::FRAME],
+            r: [0.0; denoise::FRAME],
+        };
+        d.drop = d.delay();
+        Some(Box::new(d))
+    }
+
+    /// Output frame n is input frame n − delay.
+    fn delay(&self) -> usize {
+        self.wf.as_ref().map_or(0, |_| wind::DELAY) + self.st.as_ref().map_or(0, |_| denoise::DELAY)
+    }
 }
 
 impl Voice {
@@ -245,6 +283,7 @@ impl Voice {
         tr: usize,
         k: usize,
         j: u64,
+        wf: Option<f32>,
         dn: Option<f32>,
     ) -> Result<Voice, String> {
         let t = &m.tracks[tr];
@@ -277,41 +316,31 @@ impl Voice {
             chunk: vec![],
             y: vec![],
             done: false,
-            dn: dn.map(|s| {
-                let mut st = Stereo::new();
-                st.strength = s.clamp(0.0, 1.0);
-                Box::new(Dn {
-                    st,
-                    done: 0,
-                    drop: denoise::DELAY,
-                    l: [0.0; denoise::FRAME],
-                    r: [0.0; denoise::FRAME],
-                })
-            }),
+            dn: Dn::new(wf, dn),
         })
     }
 
     /// Frames of `y` ready.
     fn ready(&self) -> usize {
         match &self.dn {
-            // nothing until the denoiser's delay is dropped
+            // nothing until the filters' delay is dropped
             Some(d) if d.drop > 0 => 0,
             Some(d) => d.done,
             None => self.y.len() / 2,
         }
     }
 
-    /// Stretches (and denoises) on until the output reaches mixer frame `to` or the clip's end.
+    /// Stretches (and filters) on until the output reaches mixer frame `to` or the clip's end.
     fn fill(&mut self, tl: &edit::Timeline, m: &Mp4, to: u64) -> Result<(), String> {
         let (fps, t) = (tl.out.fps, &m.tracks[self.tr]);
         let ts = t.timescale as i64;
         while !self.done && self.y0 + self.ready() as u64 <= to {
             if self.j == self.n.end {
                 self.st.finish(&mut self.y);
-                if self.dn.is_some() {
-                    // flush the denoiser's delay
+                if let Some(d) = &self.dn {
+                    // flush the filters' delay
                     self.y
-                        .resize(self.y.len() + 2 * (denoise::DELAY + denoise::FRAME), 0.0);
+                        .resize(self.y.len() + 2 * (d.delay() + denoise::FRAME), 0.0);
                 }
                 self.done = true;
             } else {
@@ -362,13 +391,18 @@ impl Voice {
                     for (i, f) in y.as_chunks::<2>().0.iter().enumerate() {
                         (d.l[i], d.r[i]) = (f[0], f[1]);
                     }
-                    d.st.frame(&mut d.l, &mut d.r);
+                    if let Some(w) = &mut d.wf {
+                        w.frame(&mut d.l, &mut d.r);
+                    }
+                    if let Some(st) = &mut d.st {
+                        st.frame(&mut d.l, &mut d.r);
+                    }
                     for (i, f) in y.as_chunks_mut::<2>().0.iter_mut().enumerate() {
                         (f[0], f[1]) = (d.l[i], d.r[i]);
                     }
                     d.done += F;
                 }
-                // the denoiser's output is DELAY frames late: drop its start once
+                // the filters' output is their delay late: drop its start once
                 if d.drop > 0 && d.done >= d.drop {
                     self.y.drain(..2 * d.drop);
                     d.done -= d.drop;
@@ -465,7 +499,7 @@ fn run(sh: &Sh, rg: &[AtomicU32], m: &Mix, t0: f64, cv: &mut Conv) -> Result<(),
                     // from the frame playing at the block's start
                     let f = tl.frames(*k);
                     let j = (fps.n(p as f64 / R).floor() as u64).clamp(f.start, f.end - 1);
-                    v.insert(Voice::new(tl, x, *tr, *k, j, m.denoise)?)
+                    v.insert(Voice::new(tl, x, *tr, *k, j, m.wind, m.denoise)?)
                 }
             };
             v.fill(tl, x, q)?;
@@ -620,6 +654,7 @@ mod tests {
                 files: vec![v.clone(), w.clone()],
                 tl,
                 denoise: dn,
+                wind: None,
             }
         };
         let s = |x: &[f32], a: f64, b: f64| x[2 * (a * R) as usize..2 * (b * R) as usize].to_vec();
@@ -696,6 +731,7 @@ mod tests {
             files: tl.files.iter().map(|f| PathBuf::from(&f.path)).collect(),
             tl,
             denoise: None,
+            wind: None,
         };
         let a = mixdown(&m, 0.5, 2.0);
         let b = mixdown_on(&m, 0.5, 2.0, Conv::new(R as u32, 2, 44100, 1).unwrap());
@@ -758,6 +794,7 @@ mod tests {
             tl,
             files: files.clone(),
             denoise: None,
+            wind: None,
         };
         let sh = Sh {
             vol: AtomicU32::new(0),
@@ -812,6 +849,7 @@ mod tests {
             tl,
             files: vec![gone],
             denoise: None,
+            wind: None,
         };
         let s = Sound::start(m, 1.0, 0.0);
         let t = Instant::now();
@@ -852,6 +890,7 @@ mod tests {
                 tl: tl.clone(),
                 files: vec![],
                 denoise: None,
+                wind: None,
             };
             let t = Instant::now();
             // the last one dropped here too

@@ -2,13 +2,13 @@
 //! lenses (`video::Decoder` on a media thread) -> stitch (template or RAFT seam, colour matching) -> stabilisation
 //! (`stab` poses as the stitch pose) -> 360 equirect or a reframed flat view -> effects on the RGBA frame (an editor
 //! timeline's looks, adjustments and overlays through crate fx, then `Job::fx`) -> NV12 / P010 -> `video::Encoder` on
-//! its own thread -> MP4 (`media::mux`, `sv3d` / `st3d` for 360). Audio: spans played at 1× copy their source's AAC;
-//! an editor timeline that is more than a plain cut mixes its clips' audio, time-stretched to their speed (and
-//! denoised), with the music and encodes it (`Edit`). Either way the audio ends with the last video frame. Frame grabs
-//! (`Enc::Jpeg`) take the same path into a JPEG (`jpeg`, GPano for 360), their noise reduced first if asked (`fx::Nlm`,
-//! right after the stitch). `Queue` runs jobs one after another on a background thread with progress and cancel.
-//! `source` reads what a recording holds without the GPU. `Job::pre` runs once before a job's frames and can hand them
-//! a hook of its own, run before `Job::fx`.
+//! its own thread -> MP4 (`media::mux`, `sv3d` / `st3d` for 360). Audio: spans played at 1× copy their source's AAC; an
+//! editor timeline that is more than a plain cut mixes its clips' audio, time-stretched to their speed (and
+//! wind-filtered, denoised), with the music and encodes it (`Edit`). Either way the audio ends with the last video
+//! frame. Frame grabs (`Enc::Jpeg`) take the same path into a JPEG (`jpeg`, GPano for 360), their noise reduced first
+//! if asked (`fx::Nlm`, right after the stitch). `Queue` runs jobs one after another on a background thread with
+//! progress and cancel. `source` reads what a recording holds without the GPU. `Job::pre` runs once before a job's
+//! frames and can hand them a hook of its own, run before `Job::fx`.
 //!
 //! Output goes to `<path>.part`, made new at the job's start (or reserved by the caller, `Dest`) and known by its
 //! identity from then on (`media::part`); once complete it is published to `path` without replacing anything there.
@@ -31,6 +31,7 @@ use media::{
     mux::Mux,
     part::{self, Part},
     stretch::{self, Stretch},
+    wind::{self, Wind},
 };
 use std::{
     cell::Cell,
@@ -122,12 +123,13 @@ pub enum Cut {
 /// at that source time (cuts, speed ramps, freeze frames), its view on a flat output (unless `Out::Flat` has a view of
 /// its own), its clip's adjustments and look.
 ///
-/// Audio: when every clip plays forwards at 1×, unmuted, at gain 1, and there is no music and no denoise, the clips'
-/// AAC is copied. Otherwise each clip's audio follows its speed curve (`media::stretch`: pitch kept, 0.5×–2×, silent
-/// at other speeds), denoised after the stretch when `denoise` is set (as the editor's preview does), under its gain
-/// envelope, with 5 ms fades at its ends; freeze frames and muted clips are silent. The music plays at its offset and
-/// gain, ducked by the mixer (`media::mix`, sidechain on the clip audio, `edit::DUCK` deep) when `edit::Music::duck`;
-/// the mix, through the mixer's limiter, is AAC-encoded (`media::aacenc`).
+/// Audio: when every clip plays forwards at 1×, unmuted, at gain 1, and there is no music, no wind filter and no
+/// denoise, the clips' AAC is copied. Otherwise each clip's audio follows its speed curve (`media::stretch`: pitch
+/// kept, 0.5×–2×, silent at other speeds), wind-filtered and then denoised after the stretch when `wind` and `denoise`
+/// are set (as the editor's preview does), under its gain envelope, with 5 ms fades at its ends; freeze frames and
+/// muted clips are silent. The music plays at its offset and gain, ducked by the mixer (`media::mix`, sidechain on the
+/// clip audio, `edit::DUCK` deep) when `edit::Music::duck`; the mix, through the mixer's limiter, is AAC-encoded
+/// (`media::aacenc`).
 ///
 /// Reversed clips are not supported yet: such a job fails.
 pub struct Edit {
@@ -145,6 +147,8 @@ pub struct Edit {
     pub abr: u32,
     /// RNNoise strength (0..=1, `media::denoise::Stereo::strength`) on every clip's audio; None: off.
     pub denoise: Option<f32>,
+    /// Wind filter strength (0..=1, `media::wind::Wind::strength`) on every clip's audio, before RNNoise; None: off.
+    pub wind: Option<f32>,
 }
 
 impl Edit {
@@ -159,6 +163,7 @@ impl Edit {
     fn plain(&self) -> bool {
         self.tl.out.music.is_none()
             && self.denoise.is_none()
+            && self.wind.is_none()
             && self.tl.clips.iter().all(|c| {
                 c.hold == 0.0
                     && !c.rev
@@ -950,16 +955,20 @@ struct Voice {
     s0: i64,
     st: Stretch,
     chunk: Vec<f32>,
-    /// stretched (and denoised up to `dn.done`) output from output frame `y0`; the stretch finished
+    /// stretched (and filtered up to `dn.done`) output from output frame `y0`; the stretch finished
     y: Vec<f32>,
     y0: u64,
     done: bool,
     dn: Option<Box<Dn>>,
 }
 
-/// A voice's denoiser: frames of `y` done, the delay still to drop, a frame per side.
+const _: () = assert!(wind::FRAME == denoise::FRAME);
+
+/// A voice's wind filter and denoiser, in that order (either may be off): frames of `y` done, the delay still to
+/// drop, a frame per side.
 struct Dn {
-    st: Stereo,
+    wf: Option<Wind>,
+    st: Option<Stereo>,
     done: usize,
     drop: usize,
     l: [f32; denoise::FRAME],
@@ -967,7 +976,14 @@ struct Dn {
 }
 
 impl Voice {
-    fn new(tl: &edit::Timeline, p: &Plan, k: usize, dn: Option<f32>) -> Result<Voice, String> {
+    /// `wf`, `dn`: `Edit::wind`, `Edit::denoise`.
+    fn new(
+        tl: &edit::Timeline,
+        p: &Plan,
+        k: usize,
+        wf: Option<f32>,
+        dn: Option<f32>,
+    ) -> Result<Voice, String> {
         let c = p.of[tl.clips[k].file as usize];
         let cl = &p.clips[c];
         let (fi, ti) = cl.aac.ok_or("no audio")?;
@@ -1007,31 +1023,21 @@ impl Voice {
             chunk: vec![],
             y: vec![],
             done: false,
-            dn: dn.map(|s| {
-                let mut st = Stereo::new();
-                st.strength = s.clamp(0.0, 1.0);
-                Box::new(Dn {
-                    st,
-                    done: 0,
-                    drop: denoise::DELAY,
-                    l: [0.0; denoise::FRAME],
-                    r: [0.0; denoise::FRAME],
-                })
-            }),
+            dn: Dn::new(wf, dn),
         })
     }
 
     /// Frames of `y` ready.
     fn ready(&self) -> usize {
         match &self.dn {
-            // nothing until the denoiser's delay is dropped
+            // nothing until the filters' delay is dropped
             Some(d) if d.drop > 0 => 0,
             Some(d) => d.done,
             None => self.y.len() / 2,
         }
     }
 
-    /// Stretches (and denoises) on until the output reaches output frame `to` or the clip's end.
+    /// Stretches (and filters) on until the output reaches output frame `to` or the clip's end.
     fn fill(&mut self, tl: &edit::Timeline, p: &Plan, to: u64) -> Result<(), String> {
         let fps = tl.out.fps;
         let (m, tr) = (
@@ -1044,8 +1050,8 @@ impl Voice {
                 self.st.finish(&mut self.y);
                 self.done = true;
                 if let Some(d) = &mut self.dn {
-                    // through the denoiser's delay
-                    let n = self.y.len() + 2 * (denoise::DELAY + denoise::FRAME);
+                    // through the filters' delay
+                    let n = self.y.len() + 2 * (d.delay() + denoise::FRAME);
                     self.y.resize(n, 0.0);
                     d.run(&mut self.y);
                 }
@@ -1102,7 +1108,37 @@ impl Voice {
 }
 
 impl Dn {
-    /// Denoises the whole frames of `y` not done yet; drops the delay from its start once that much is done.
+    /// The wind filter and denoiser at strengths `wf`, `dn` (0..=1); None with both off.
+    fn new(wf: Option<f32>, dn: Option<f32>) -> Option<Box<Dn>> {
+        if wf.is_none() && dn.is_none() {
+            return None;
+        }
+        let mut d = Dn {
+            wf: wf.map(|s| {
+                let mut w = Wind::new();
+                w.strength = s.clamp(0.0, 1.0);
+                w
+            }),
+            st: dn.map(|s| {
+                let mut st = Stereo::new();
+                st.strength = s.clamp(0.0, 1.0);
+                st
+            }),
+            done: 0,
+            drop: 0,
+            l: [0.0; denoise::FRAME],
+            r: [0.0; denoise::FRAME],
+        };
+        d.drop = d.delay();
+        Some(Box::new(d))
+    }
+
+    /// Output frame n is input frame n − delay.
+    fn delay(&self) -> usize {
+        self.wf.as_ref().map_or(0, |_| wind::DELAY) + self.st.as_ref().map_or(0, |_| denoise::DELAY)
+    }
+
+    /// Filters the whole frames of `y` not done yet; drops the delay from its start once that much is done.
     fn run(&mut self, y: &mut Vec<f32>) {
         const F: usize = denoise::FRAME;
         while self.done + F <= y.len() / 2 {
@@ -1110,13 +1146,18 @@ impl Dn {
             for (i, f) in y.as_chunks::<2>().0.iter().enumerate() {
                 (self.l[i], self.r[i]) = (f[0], f[1]);
             }
-            self.st.frame(&mut self.l, &mut self.r);
+            if let Some(w) = &mut self.wf {
+                w.frame(&mut self.l, &mut self.r);
+            }
+            if let Some(st) = &mut self.st {
+                st.frame(&mut self.l, &mut self.r);
+            }
             for (i, f) in y.as_chunks_mut::<2>().0.iter_mut().enumerate() {
                 (f[0], f[1]) = (self.l[i], self.r[i]);
             }
             self.done += F;
         }
-        // the denoiser's output is DELAY frames late
+        // the filters' output is their delay late
         if self.drop > 0 && self.done >= self.drop {
             y.drain(..2 * self.drop);
             self.done -= self.drop;
@@ -1130,7 +1171,8 @@ impl Dn {
 struct Mixdown<'a> {
     tl: &'a edit::Timeline,
     p: &'a Plan,
-    /// `Edit::denoise`
+    /// `Edit::wind`, `Edit::denoise`
+    wf: Option<f32>,
     dn: Option<f32>,
     mx: Mixer,
     /// per clip track of `mx`, in order (the music's comes last): timeline clip, output frames, voice while it plays
@@ -1194,6 +1236,7 @@ impl<'a> Mixdown<'a> {
         Ok(Some(Mixdown {
             tl,
             p,
+            wf: e.wind,
             dn: e.denoise,
             mx,
             vs,
@@ -1223,7 +1266,7 @@ impl<'a> Mixdown<'a> {
                 }
                 let v = match v {
                     Some(v) => v,
-                    None => v.insert(Voice::new(self.tl, self.p, *k, self.dn)?),
+                    None => v.insert(Voice::new(self.tl, self.p, *k, self.wf, self.dn)?),
                 };
                 v.fill(self.tl, self.p, q)?;
                 b.resize(2 * n as usize, 0.0);

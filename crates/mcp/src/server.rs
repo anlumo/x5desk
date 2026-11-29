@@ -350,8 +350,8 @@ pub const TOOLS: &[Def] = &[
         name: "catalog",
         tier: Tier::Read,
         desc: "What render_still and export accept: presets, sizes, codecs, frame rates, looks, adjustments, \
-               stabilisation, projections, blur targets, denoise, defaults, what agents can't do yet, and the GPU's \
-               state and limits (it starts with the first render_still or export).",
+               stabilisation, projections, blur targets, denoise, wind, defaults, what agents can't do yet, and the \
+               GPU's state and limits (it starts with the first render_still or export).",
         schema: schema_for_empty_input,
         ann: None,
         gpu: true,
@@ -404,9 +404,9 @@ pub const TOOLS: &[Def] = &[
                that can't be decoded fails the export unless allow_frozen. blur: [\"faces\", \"plates\"] blurs faces \
                and licence plates (a detection pass over the span first, about 2 to 2.5 times the span's length on \
                a Radeon 8060S; best effort; job_status shows its progress under blur). denoise: 0-1 voice denoise of \
-               the audio (default 0, off; catalog: denoise). auto_framing: true turns a flat view onto the main \
-               subject, else the direction of travel (an analysis pass over the whole recording first; catalog: \
-               export).",
+               the audio (default 0, off; catalog: denoise). wind: 0-1 wind filter of the audio, before denoise \
+               (default 0, off; catalog: wind). auto_framing: true turns a flat view onto the main subject, else \
+               the direction of travel (an analysis pass over the whole recording first; catalog: export).",
         schema: input::<render::ExportArgs>,
         ann: Some((false, false)),
         gpu: true,

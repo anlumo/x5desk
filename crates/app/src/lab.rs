@@ -693,6 +693,7 @@ impl Lab {
                     looks: Default::default(),
                     over: vec![],
                     denoise: None,
+                    wind: None,
                     stab: st.0,
                     smooth: st.1,
                 },

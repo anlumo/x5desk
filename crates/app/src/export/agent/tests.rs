@@ -9,10 +9,10 @@ fn want(kind: Kind) -> Want {
 }
 
 /// The catalog's ids are the app's tables': looks in `fx::Look::ALL`'s order with the test hook's first words and the
-/// display names; the player's projections but the equirect; `gyro::parse`'s modes; the editor's adjustments with
-/// their defaults; the effects; the presets, the 360 video widths without the photos' 11904; the blur targets in
-/// `Set::faces`, `Set::plates` order, searched every `STEP` frames, and no longer later; denoise 0 to 1, off by
-/// default; a still's noise reduction 0 to 1, the screen's by default.
+/// display names; the player's projections but the equirect; `gyro::parse`'s modes; the editor's adjustments with their
+/// defaults; the effects; the presets, the 360 video widths without the photos' 11904; the blur targets in
+/// `Set::faces`, `Set::plates` order, searched every `STEP` frames, and no longer later; denoise and the wind filter 0
+/// to 1, off by default; a still's noise reduction 0 to 1, the screen's by default.
 #[test]
 fn catalog_tables() {
     let c = catalog();
@@ -81,6 +81,10 @@ fn catalog_tables() {
     assert_eq!((c.still.pano_width, c.still.flat), (7680, [1920, 1080]));
     assert_eq!(
         (c.denoise.min, c.denoise.max, c.denoise.default),
+        (0.0, 1.0, Some(0.0))
+    );
+    assert_eq!(
+        (c.wind.min, c.wind.max, c.wind.default),
         (0.0, 1.0, Some(0.0))
     );
     let n = c.still.noise_reduction;
@@ -223,23 +227,23 @@ fn set_of_wants() {
         set_of(&blur(&["faces", "cats"]), Kind::Still, true).unwrap_err(),
         "blur \"cats\": not in the catalog"
     );
-    // denoise: an export's strength, 0 off; a still has none
+    // denoise and the wind filter: an export's strengths, 0 off; a still has none
     for (d, on) in [(Some(0.5), Some(0.5)), (Some(0.0), None), (None, None)] {
         let w = Want {
             denoise: d,
+            wind: d,
             ..want(Kind::Export)
         };
-        assert_eq!(
-            set_of(&w, Kind::Export, true).unwrap().0.denoise,
-            on,
-            "{d:?}"
-        );
+        let x = set_of(&w, Kind::Export, true).unwrap().0;
+        assert_eq!((x.denoise, x.wind), (on, on), "{d:?}");
     }
     let w = Want {
         denoise: Some(1.0),
+        wind: Some(1.0),
         ..want(Kind::Still)
     };
-    assert_eq!(set_of(&w, Kind::Still, true).unwrap().0.denoise, None);
+    let x = set_of(&w, Kind::Still, true).unwrap().0;
+    assert_eq!((x.denoise, x.wind), (None, None));
 }
 
 /// A still's time within the clip, an export's range at least a frame and not past the end: no clamping.
@@ -329,17 +333,21 @@ fn shown() {
             && s.get("jpeg_quality").is_none()
             && s.get("noise_reduction").is_none()
     );
-    assert_eq!((&s["blur"], &s["denoise"]), (&json!([]), &json!(0.0)));
+    assert_eq!(
+        (&s["blur"], &s["denoise"], &s["wind"]),
+        (&json!([]), &json!(0.0), &json!(0.0))
+    );
     let w = Want {
         blur: vec!["faces".into()],
         denoise: Some(0.5),
+        wind: Some(0.25),
         ..want(Kind::Export)
     };
     let (x, v, p) = set_of(&w, Kind::Export, true).unwrap();
     let s = settings(&x, &v, p, &w, Kind::Export, [0.0, 5.0], 0.0);
     assert_eq!(
-        (&s["blur"], &s["denoise"]),
-        (&json!(["faces"]), &json!(0.5))
+        (&s["blur"], &s["denoise"], &s["wind"]),
+        (&json!(["faces"]), &json!(0.5), &json!(0.25))
     );
 }
 

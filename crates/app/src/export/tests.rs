@@ -109,6 +109,21 @@ fn presets() {
     assert_eq!(parse(on, "pano4k:denoise=0").unwrap().denoise, None);
     assert_eq!(parse(on, "pano4k").unwrap().denoise, Some(1.0));
     assert!(parse(d, "pano4k:denoise=1.5").is_err() && parse(d, "pano4k:denoise=x").is_err());
+    let x = parse(d, "pano4k:wind=0.5:denoise=0.25").unwrap();
+    assert_eq!((x.wind, x.denoise), (Some(0.5), Some(0.25)));
+    assert_eq!(
+        parse(
+            Set {
+                wind: Some(1.0),
+                ..d
+            },
+            "pano4k:wind=0"
+        )
+        .unwrap()
+        .wind,
+        None
+    );
+    assert!(parse(d, "pano4k:wind=2").is_err() && parse(d, "pano4k:wind=").is_err());
     let s = Spec {
         files: vec!["v.insv".into()],
         photo: false,
@@ -479,6 +494,7 @@ fn names() {
         looks: Default::default(),
         over: vec![],
         denoise: None,
+        wind: None,
         stab: None,
         smooth: 0.5,
     };
@@ -1284,6 +1300,7 @@ fn timeline_faces() {
             looks: Default::default(),
             over: vec![],
             denoise: None,
+            wind: None,
             stab: None,
             smooth: 0.0,
         };
@@ -1436,11 +1453,12 @@ fn queue() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-/// Denoise on a library export (`Set::denoise`, the editor's `export::Edit::denoise`) of v606 2–5 s (`X5_SAMPLES`),
-/// flat 640 × 360 H.264, template seam, no stabilisation. Off, the audio is the source's over the span; on, it is the
-/// source run through `media::denoise::Stereo` from the span's start with its delay dropped: in step with it (best lag
-/// 0 within ±1200 samples), closer to it than to the source, quieter than off, and it ends with the video, which is
-/// as long as off's.
+/// Denoise and the wind filter on a library export (`Set::denoise`, `Set::wind`, the editor's `export::Edit::denoise`,
+/// `export::Edit::wind`) of v606 2–5 s (`X5_SAMPLES`), flat 640 × 360 H.264, template seam, no stabilisation. Off, the
+/// audio is the source's over the span; denoise on, it is the source run through `media::denoise::Stereo` from the
+/// span's start with its delay dropped; wind on, through `media::wind::Wind`; both on, through the wind filter and
+/// then the denoiser: each in step with its own (best lag 0 within ±1200 samples) and closer to it than to the source
+/// (and the denoised ones quieter than off), and it ends with the video, which is as long as off's.
 #[test]
 fn denoise() {
     let Some(d) = std::env::var_os("X5_SAMPLES").map(PathBuf::from) else {
@@ -1476,11 +1494,15 @@ fn denoise() {
         ..Set::default()
     };
     let (mut k, ctx) = (Keep::default(), egui::Context::default());
-    let mut run = |dn: Option<f32>| {
-        let p = fixture(&format!("denoise_{}.mp4", dn.is_some()));
+    let mut run = |dn: Option<f32>, wind: Option<f32>| {
+        let p = fixture(&format!("denoise_{}_{}.mp4", dn.is_some(), wind.is_some()));
         let t = task(
             spec.clone(),
-            Set { denoise: dn, ..set },
+            Set {
+                denoise: dn,
+                wind,
+                ..set
+            },
             p,
             [2.0, 5.0],
             false,
@@ -1488,7 +1510,8 @@ fn denoise() {
         k.video(&g, &cx, &t, &ctx).unwrap();
         t.it.path.clone()
     };
-    let (off, on) = (run(None), run(Some(1.0)));
+    let (off, on) = (run(None, None), run(Some(1.0), None));
+    let (wo, bo) = (run(None, Some(1.0)), run(Some(1.0), Some(1.0)));
     let tool = |cmd: &str, a: &[&str]| {
         let o = std::process::Command::new(cmd).args(a).output().expect(cmd);
         assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
@@ -1535,15 +1558,34 @@ fn denoise() {
     };
     let raw = pcm(&f, &["-ss", "2.0", "-t", "3.2"]);
     const F: usize = media::denoise::FRAME;
-    let (mut st, mut wet) = (media::denoise::Stereo::new(), vec![]);
-    for c in raw.as_chunks::<{ 2 * F }>().0 {
-        let mut l: [f32; F] = std::array::from_fn(|i| c[2 * i]);
-        let mut r: [f32; F] = std::array::from_fn(|i| c[2 * i + 1]);
-        st.frame(&mut l, &mut r);
-        wet.extend(l.iter().zip(&r).map(|(a, b)| 0.5 * (a + b)));
-    }
-    let wet = &wet[media::denoise::DELAY..];
+    // the source through the wind filter (`w`) and the denoiser (`d`), their delays dropped
+    let through = |w: bool, d: bool| -> Vec<f32> {
+        let (mut wf, mut st, mut y) = (
+            media::wind::Wind::new(),
+            media::denoise::Stereo::new(),
+            vec![],
+        );
+        for c in raw.as_chunks::<{ 2 * F }>().0 {
+            let mut l: [f32; F] = std::array::from_fn(|i| c[2 * i]);
+            let mut r: [f32; F] = std::array::from_fn(|i| c[2 * i + 1]);
+            if w {
+                wf.frame(&mut l, &mut r);
+            }
+            if d {
+                st.frame(&mut l, &mut r);
+            }
+            y.extend(l.iter().zip(&r).map(|(a, b)| 0.5 * (a + b)));
+        }
+        let n = w as usize * media::wind::DELAY + d as usize * media::denoise::DELAY;
+        y.split_off(n)
+    };
+    let (wet, wwet, both) = (
+        through(false, true),
+        through(true, false),
+        through(true, true),
+    );
     let (dry, a, b) = (avg(&raw), avg(&pcm(&off, &[])), avg(&pcm(&on, &[])));
+    let (bw, bb) = (avg(&pcm(&wo, &[])), avg(&pcm(&bo, &[])));
     // 2 s from 0.5 s in, lags up to ±1200 samples (the denoiser's delay is 960): the best lag, its correlation
     let (o, n, m) = (24000usize, 96000usize, 1200isize);
     let xc = |x: &[f32], y: &[f32]| {
@@ -1563,7 +1605,7 @@ fn denoise() {
     let rms = |x: &[f32]| {
         (x[o..o + n].iter().map(|v| (*v as f64).powi(2)).sum::<f64>() / n as f64).sqrt()
     };
-    let ((lo, co), (lw, cw), (ld, cd)) = (xc(&a, &dry), xc(&b, wet), xc(&b, &dry));
+    let ((lo, co), (lw, cw), (ld, cd)) = (xc(&a, &dry), xc(&b, &wet), xc(&b, &dry));
     let (eo, en) = (ends(&off), ends(&on));
     eprintln!(
         "library export, denoise off: video / audio end {eo:?} s, against the source lag {lo} correlation {co:.4}, \
@@ -1582,7 +1624,27 @@ fn denoise() {
         (en[0] - eo[0]).abs() < 1e-6 && (en[1] - en[0]).abs() <= 1.0 / 48000.0,
         "on: length"
     );
-    for p in [off, on] {
+    for (name, x, r, quiet, p) in [
+        ("wind", &bw, &wwet, false, &wo),
+        ("wind and denoise", &bb, &both, true, &bo),
+    ] {
+        let ((lw, cw), (ld, cd), e) = (xc(x, r), xc(x, &dry), ends(p));
+        eprintln!(
+            "{name} on: ends {e:?} s, against the source so filtered lag {lw} correlation {cw:.4}, against it dry \
+             lag {ld} correlation {cd:.4}, level {:.4}",
+            rms(x)
+        );
+        assert!(
+            lw == 0 && cw > 0.95 && cw > cd + 0.01,
+            "{name}: not the filtered source"
+        );
+        assert!(!quiet || rms(x) < 0.8 * rms(&a), "{name}: not quieter");
+        assert!(
+            (e[0] - eo[0]).abs() < 1e-6 && (e[1] - e[0]).abs() <= 1.0 / 48000.0,
+            "{name}: length"
+        );
+    }
+    for p in [off, on, wo, bo] {
         std::fs::remove_file(p).unwrap();
     }
 }

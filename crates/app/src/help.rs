@@ -157,8 +157,8 @@ fn guide(p: Page) -> &'static [&'static str] {
             "Reframe: set the view in the viewer and press K for a key; keys ease between views, or apply a camera \
              movement preset or an Effects cut. Speed ramps and freeze frames are on the Clip tab.",
             "Colour: a look (ours or an imported .cube) and adjustments per clip, each with a button that puts it on \
-             every clip. Audio: clip volume, mute, music that ducks under the clips' audio, voice denoise. Overlays: \
-             text, a PNG sticker or watermark, a nadir patch over the tripod.",
+             every clip. Audio: clip volume, mute, music that ducks under the clips' audio, a wind filter, voice \
+             denoise. Overlays: text, a PNG sticker or watermark, a nadir patch over the tripod.",
             "Undo and redo cover every step. Save the project to a file, and Export timeline hands it to the Export \
              screen's queue.",
             "AI: on the Reframe tab, Track a subject and draw a box around it in the viewer; it is followed from the \
@@ -229,8 +229,9 @@ fn guide(p: Page) -> &'static [&'static str] {
              frame rate.",
             "360 exports carry spherical metadata; flat ones follow the view. Options: AI seam (RAFT), colour \
              matching between the lenses, stabilisation, a look and adjustments, privacy blur of faces and license \
-             plates (plates are found on the vehicles the detector sees), and voice denoise of the audio. Frame \
-             grabs get noise reduction, as strong as the frame is noisy (night footage; daylight stays as it is).",
+             plates (plates are found on the vehicles the detector sees), and a wind filter and voice denoise of the \
+             audio. Frame grabs get noise reduction, as strong as the frame is noisy (night footage; daylight stays \
+             as it is).",
             "Jobs run one after another; each shows its progress and can be cancelled. Open shows the result in the \
              Library.",
         ],
