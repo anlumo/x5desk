@@ -352,6 +352,9 @@ pub struct Camera(Arc<Inner>);
 
 const T: Duration = Duration::from_secs(10);
 const LONG: Duration = Duration::from_secs(30);
+/// A photo's answer comes once its files are saved: the X5 (fw v1.13.21) answers an AEB photo at 72 MP after 22 s with
+/// 3 brackets, 46 s with 7.
+const PHOTO: Duration = Duration::from_secs(90);
 
 fn dec<M: Message + Default>(b: Vec<u8>) -> Result<M> {
     Ok(M::decode(&b[..])?)
@@ -746,7 +749,7 @@ impl Camera {
 
     /// A photo in the current photo mode (`TakePhoto{KIND_SINGLE | KIND_BURST, format}`).
     pub fn take_photo(&self, q: pb::TakePhoto) -> Pending<pb::TakePhotoReply> {
-        self.call(code::TAKE_PHOTO, &q, LONG)
+        self.call(code::TAKE_PHOTO, &q, PHOTO)
     }
 
     /// Starts recording in the current video mode, whose record mode is `m` (RECORD_MODE_NORMAL: a plain recording).

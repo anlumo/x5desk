@@ -144,6 +144,22 @@ fn encodings() {
     assert_eq!(wire(39, 4, &q.encode_to_vec()), w);
 }
 
+/// A photo waits for its answer longer than the X5 takes with AEB's 7 brackets at 72 MP (46 s, fw v1.13.21); other
+/// requests keep their shorter waits.
+#[test]
+fn photo_wait() {
+    let (c, rx) = fake();
+    let wait = |rx: &Receiver<Msg>| match rx.recv_timeout(Duration::from_secs(1)).unwrap() {
+        Msg::Req(_, _, t, _) => t,
+        _ => panic!("not a request"),
+    };
+    let _p = c.take_photo(pb::TakePhoto::default());
+    let t = wait(&rx);
+    assert!(t >= Duration::from_secs(60), "{t:?}");
+    let _p = c.start_capture(pb::RecordMode::Normal);
+    assert_eq!(wait(&rx), LONG);
+}
+
 #[test]
 fn ident_firmware() {
     let o = |a: &str, b: &str| {

@@ -102,9 +102,13 @@ pub(super) struct DeleteArgs {
     downloaded_only: Option<bool>,
 }
 
-/// How long the worker may take with a command that takes a photo or starts or stops a capture (the link waits 30 s,
-/// a status read before it 10 s).
+/// How long the worker may take with a command that starts or stops a capture (the link waits 30 s, a status read
+/// before it 10 s).
 const SHUTTER: f64 = 45.0;
+
+/// How long the worker may take with a photo (the link waits 90 s, as AEB's 7 brackets take 46 s; a status read before
+/// it 10 s).
+const PHOTO: f64 = 105.0;
 
 /// How long a setting's or mode's write may take (the capture state read, the write, the values read again: five calls
 /// of 10 s each at most).
@@ -638,7 +642,7 @@ impl Conn {
         }
         // the camera as it was checked: a mode, lens or sub-mode changed during the self-timer refuses it
         let o = self
-            .asked("capture_photo", Cap::Shoot, Seen::of(&st), SHUTTER)
+            .asked("capture_photo", Cap::Shoot, Seen::of(&st), PHOTO)
             .await?;
         let Out::Sent(u) = o else { return Err(no(o)) };
         let Some(u) = u else {
