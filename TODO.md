@@ -454,6 +454,24 @@ cuts on the music's beats), seam flow on exports and paused frames (RAFT-small),
   ConvTranspose, GRU, Einsum), which burn-onnx 0.22 turns into code that compiles (not run); around them a port of
   libDF's DSP (STFT 960 / 480, ERB and complex features with running norms, the deep filter), or the `deep_filter`
   crate with tract as a dependency. Neither removes wind alone: both are speech denoisers.
+- [x] **Wind filter** (2026-11-29, `target/windf-scratch`). `media::wind`, plain DSP (no model), before RNNoise: a
+  fixed low cut (4th order, 80 Hz) and, while a gust outweighs the voice band (its excess over the 2 s floor below
+  100 Hz against 300–3000 Hz), the bands under 600 Hz taken back down to their floor + 3 dB. 40 ms STFT every 10 ms,
+  30 ms late, RTF 0.0018; it subtracts what it removes, so strength 0 is the input and the voice band passes untouched;
+  the strength scales the dB (RNNoise's mixes linearly). The Export screen's Audio row, the editor's sound settings
+  (project `"wind"`), `export::Edit::wind`, the MCP `export`'s `wind` (catalog: wind). Off by default. Rides with the
+  cage (46 clips): −14…−19 dB below 100 Hz, −1…−2 dB at 100–300 Hz, voice band −0.1…−0.2 dB (speech frames −0.04 dB),
+  nothing above 3.4 kHz, where RNNoise takes 30–45 dB off everything. Synthetic brown-noise gusts over LibriSpeech at
+  −5…+10 dB: SI-SDR +4.4…+7.4 dB, PESQ kept; in front of RNNoise −0.5…−1.2 dB SI-SDR on gusty wind at strength 1,
+  nothing at 0.5. Listening snippets in `target/windf-scratch/listen`. Open: a voice whose fundamental is under 100 Hz
+  can feed the gust detector (not seen on the speech at hand); everything under 80 Hz goes (engines, music bass); a
+  filtered export re-encodes the AAC instead of copying it.
+- [ ] **Wind: cage-less rides, the default, option 2.** The user records rides without the cage (riding at several
+  speeds with and without talking, standing still in wind somewhere quiet, a stretch with the cage for comparison);
+  `target/windf-scratch/scripts/realeval.py <out> <folder>` scores the filter on them. Then: the default (on at
+  strength 1 if the snippets sound right), and option 2, RNNoise retrained to remove wind and keep everything else
+  (same code, new weights; wind-only recordings mixed with clean ones, training data under a licence the user
+  accepts), scored against the filter on the same clips.
 - [x] **Forward view.** `stab::Lock::Forward`, "Forward" beside the locks in the player, the Export screen, the
   editor and the MCP's `stabilisation` (`forward`, catalog and docs); auto edit's framer looks along it where no
   subject wins (`track::Framer::ahead`: none yet, or the subject gone for `GONE`). The direction of travel from the
