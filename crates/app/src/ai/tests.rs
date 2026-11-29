@@ -353,6 +353,58 @@ fn auto_v635() {
     }
 }
 
+/// Auto edit on recordings with highlight marks (`X5_MARKED`: a folder; its `.insv` files with marks): every mark lies
+/// in a clip of the timeline, which crate edit checks.
+#[test]
+fn auto_marked() {
+    if no_cf_home() {
+        return;
+    }
+    let Some(d) = std::env::var_os("X5_MARKED").map(PathBuf::from) else {
+        eprintln!("X5_MARKED unset: skipped");
+        return;
+    };
+    let mut fs: Vec<PathBuf> = (std::fs::read_dir(&d).unwrap())
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|x| x == "insv"))
+        .collect();
+    fs.sort();
+    let (_l, g, cx) = gpu();
+    let mut n = 0;
+    for f in fs {
+        let m = media::insv::Trailer::open(&f).unwrap().marks().unwrap();
+        if m.is_empty() {
+            continue;
+        }
+        let a = Auto::start(
+            &g,
+            &cx,
+            &egui::Context::default(),
+            f.clone(),
+            (Some(stab::Lock::Horizon), gyro::SMOOTH),
+            16.0 / 9.0,
+            None,
+        );
+        let r = wait(|| a.st(), 600);
+        assert_eq!(r, St::Done, "{r:?}");
+        let tl = lock(&a.out).clone().unwrap();
+        tl.check().unwrap();
+        let held: Vec<Option<usize>> = (m.iter())
+            .map(|&t| tl.clips.iter().position(|c| c.a <= t && t <= c.b))
+            .collect();
+        eprintln!(
+            "{}: marks {m:?} s in clips {held:?}; clips {:?}, {:.2} s of {:.2} s",
+            f.display(),
+            tl.clips.iter().map(|c| (c.a, c.b)).collect::<Vec<_>>(),
+            tl.dur(),
+            tl.files[0].dur
+        );
+        assert!(held.iter().all(Option::is_some));
+        n += 1;
+    }
+    assert!(n > 0, "no recording with marks in {}", d.display());
+}
+
 /// Auto framing of v635 (`X5_SAMPLES`, 5.8 s, horizon lock): a run from frame 0 without samples whose path covers every
 /// frame and turns smoothly: between frames at most what the framer's smoothing leaves of a 180° hand-over (120°/s at
 /// σ 0.6 s); keys from it span the whole clip.

@@ -22,6 +22,8 @@ pub struct Clip {
     cal: Calib,
     /// Orientation from the IMU (body -> world) and each frame's exposure; None without IMU records.
     pub imu: Option<(stab::Track, Vec<Exposure>)>,
+    /// Highlight marks set while recording, s from frame 0 (`Trailer::marks`).
+    pub marks: Vec<f64>,
 }
 
 impl Clip {
@@ -65,6 +67,7 @@ impl Clip {
             meta,
             cal,
             imu,
+            marks: tr.marks().map_err(e)?,
         })
     }
 

@@ -943,8 +943,9 @@ impl Auto {
     /// Analyses `file` stitched with `stab` (every `STEP`th frame: detections over the sphere for the framer, the
     /// vehicles overtaking and the people, faces, a thumbnail for visual change; camera motion from the gyro, loudness
     /// from the AAC track; the direction of travel, `export::travel`, where no subject wins), picks highlights filling
-    /// `SHARE` of it and cuts them into a timeline of views framed for `aspect`, on a thread. With `music`, the music
-    /// plays from its start under them, ducked as the editor's music, and the cuts move onto its beats (`track::fit`).
+    /// `SHARE` of it, one around each highlight mark first, and cuts them into a timeline of views framed for `aspect`,
+    /// on a thread. With `music`, the music plays from its start under them, ducked as the editor's music, and the cuts
+    /// move onto its beats (`track::fit`).
     pub fn start(
         g: &Arc<Gpu>,
         cx: &stitch::Ctx,
@@ -998,6 +999,7 @@ impl Auto {
         let (fps, dur) = crate::export::probe(&self.file)?;
         let n = c.times.len();
         let mut sc = track::Scorer::new(dur);
+        sc.marks = c.marks.clone();
         let mut say = |i, n| {
             *lock(&self.st) = St::Run(i, n);
             ctx.request_repaint();

@@ -1357,6 +1357,145 @@ fn beats() {
     }
 }
 
+/// Highlight marks on `scorer` (events at 5, 12 and 21.5 s; nothing between 14 and 20 s): without marks the picks for
+/// 3, 12 and 20 s are main's (ae78b0b) bit for bit; a mark where nothing happens (17 s) with one on an event (12 s), and marks on the
+/// clip's ends, are each held by a highlight of at least `MIN` that they lie 0.75 s or more inside, the whole still
+/// about the 12 s asked for with room for a highlight of the score, all 1 s apart; marks less than 3 s apart share one
+/// highlight, 3 s apart get one each; marks needing more than the duration asked for are kept at `MIN` each, alone.
+#[test]
+fn marks() {
+    let h = |a, b, score, lo, hi| crate::Highlight {
+        a,
+        b,
+        score,
+        lo,
+        hi,
+        mark: None,
+    };
+    // printed by ae78b0b
+    let main = [
+        (3.0, vec![h(10.5, 13.5, 0.22349982, 9.0, 15.0)]),
+        (
+            12.0,
+            vec![
+                h(4.0, 6.0, 0.10102353, 3.0, 7.0),
+                h(9.0, 15.0, 0.16289517, 9.0, 15.0),
+                h(19.0, 24.0, 0.092110604, 19.0, 24.0),
+            ],
+        ),
+        (
+            20.0,
+            vec![
+                h(3.0, 7.0, 0.07513826, 3.0, 7.0),
+                h(9.0, 15.0, 0.16289517, 9.0, 15.0),
+                h(16.0, 18.0, 0.0, 16.0, 18.0),
+                h(19.0, 24.0, 0.092110604, 19.0, 24.0),
+                h(25.0, 27.0, 0.0, 25.0, 27.0),
+                h(28.0, 30.0, 0.0, 28.0, 30.0),
+            ],
+        ),
+    ];
+    for (t, want) in main {
+        assert_eq!(scorer().pick(t), want, "{t} s");
+    }
+    let pick = |m: &[f64], total: f64| {
+        let mut s = scorer();
+        s.marks = m.to_vec();
+        let h = s.pick(total);
+        eprintln!("marks {m:?}, {total} s: {h:?}");
+        assert!(
+            h.windows(2)
+                .all(|w| w[1].a >= w[0].b + 1.0 && w[1].lo >= w[0].hi)
+        );
+        assert!(
+            h.iter()
+                .all(|x| x.lo <= x.a && x.hi >= x.b && x.b - x.a >= 2.0 - 1e-9)
+        );
+        for &m in m {
+            let x = h.iter().find(|x| x.a <= m && m <= x.b);
+            let x = x.unwrap_or_else(|| panic!("mark {m} not held: {h:?}"));
+            assert!(
+                m - x.a >= 0.75 - 1e-9 || x.a == 0.0,
+                "mark {m} at the start: {x:?}"
+            );
+            assert!(
+                x.b - m >= 0.75 - 1e-9 || x.b == 30.0,
+                "mark {m} at the end: {x:?}"
+            );
+            assert!(x.mark.is_some_and(|l| l >= m && l <= x.b), "{x:?}");
+        }
+        h
+    };
+    let sum = |h: &[crate::Highlight]| h.iter().map(|x| x.b - x.a).sum::<f64>();
+    for m in [&[17.0, 12.0][..], &[0.0, 30.0]] {
+        let h = pick(m, 12.0);
+        assert!(
+            (12.0..=12.0 + crate::BIN + 2.0).contains(&sum(&h)),
+            "total {}",
+            sum(&h)
+        );
+        assert!(h.iter().any(|x| x.mark.is_none()), "no room left: {h:?}");
+    }
+    let h = pick(&[16.0, 18.5], 12.0);
+    assert_eq!(h.iter().filter(|x| x.mark.is_some()).count(), 1);
+    let h = pick(&[16.0, 19.0], 12.0);
+    assert_eq!(h.iter().filter(|x| x.mark.is_some()).count(), 2);
+    let h = pick(&[2.0, 8.0, 16.0, 27.0], 3.0);
+    assert_eq!(h.len(), 4);
+    assert!(
+        h.iter().all(|x| x.mark.is_some() && x.b - x.a == 2.0),
+        "{h:?}"
+    );
+}
+
+/// Cuts onto beats with marks: `scorer`'s picks (12 s) with marks at 7.6 and 17 s fitted as in `beats`: each mark
+/// stays in its clip, `AFTER` (0.5 s) or more before its end, and every cut lies within a frame of a beat.
+#[test]
+fn beats_marks() {
+    use crate::{Shot, fit, timeline};
+    let mut s = scorer();
+    s.marks = vec![7.6, 17.0];
+    let h0 = s.pick(12.0);
+    let path: Vec<Shot> = (0..900)
+        .map(|k| Shot {
+            dir: dir(k as f32 * 0.2, -5.0),
+            fov: 80.0,
+            subject: None,
+        })
+        .collect();
+    let fps = edit::Rate {
+        num: 30000,
+        den: 1001,
+    };
+    for bpm in [70.0, 120.0, 180.0] {
+        let p = 60.0 / bpm;
+        let bt: Vec<(f64, f32)> = (0..(40.0 / p) as usize)
+            .map(|i| (0.21 + i as f64 * p, if i % 2 == 0 { 2.0 } else { 0.5 }))
+            .collect();
+        let mut h = h0.clone();
+        fit(&mut h, &bt, fps);
+        let tl = timeline("a.insv", 30.0, fps, 30.0, &h, &path).unwrap();
+        eprintln!(
+            "{bpm} BPM: {:?}",
+            tl.clips.iter().map(|c| (c.a, c.b)).collect::<Vec<_>>()
+        );
+        let dt = fps.t(1);
+        for k in 0..tl.clips.len() {
+            let t = fps.t(tl.frames(k).end);
+            assert!(
+                bt.iter().any(|b| (b.0 - t).abs() <= dt),
+                "{bpm} BPM: cut {k} at {t} on no beat"
+            );
+        }
+        for m in s.marks.iter() {
+            assert!(
+                tl.clips.iter().any(|c| c.a <= *m && c.b - m >= 0.5 - dt),
+                "{bpm} BPM: mark {m} cut off"
+            );
+        }
+    }
+}
+
 /// The blur on a checkerboard equirect (1 px squares, Rgba8Unorm) with regions in the middle, across the seam, on the
 /// zenith and a wide one turned 60° about its centre (its `up`, as in an unlevelled export): pixels well inside each
 /// region come out flat (the squares averaged), pixels away from all, and where the wide one would lie upright, are

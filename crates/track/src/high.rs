@@ -9,7 +9,8 @@
 //! - overtakes: vehicles overtaking close by ([`crate::Pass`]), 1 over each one from the rear quarter to the front.
 //!
 //! The score is smoothed (Gaussian, σ 1 s); highlights grow from the best bins while the score stays above the median,
-//! 2 to 8 s each, until they fill the duration asked for. [`fit`] moves their cuts onto a music track's beats;
+//! 2 to 8 s each, until they fill the duration asked for. The highlight marks set while recording come first: each
+//! one's highlight is kept, grown by the score as the others are. [`fit`] moves their cuts onto a music track's beats;
 //! [`timeline`] cuts them into an `edit::Timeline` in clip order, each reframed along the auto framer's path
 //! ([`crate::Framer`]).
 
@@ -43,9 +44,12 @@ const FLOOR: [f32; 5] = [0.3, 0.02, 1.0, 6.0, 1.0];
 const MIN: f64 = 2.0;
 const MAX: f64 = 8.0;
 const SHORT: f64 = 1.0;
+/// The least a highlight runs on after its last mark once [`fit`] cut it, s.
+const AFTER: f64 = 0.5;
 
 /// A highlight: source range, s, its mean score, and its scored span `lo..hi` around it (on while the score stays
-/// at the median, at most halfway to its neighbours), which [`fit`] may extend it into.
+/// at the median, at most halfway to its neighbours), which [`fit`] may extend it into; the last highlight mark it
+/// holds, s (None: picked by the score alone).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Highlight {
     pub a: f64,
@@ -53,11 +57,14 @@ pub struct Highlight {
     pub score: f32,
     pub lo: f64,
     pub hi: f64,
+    pub mark: Option<f64>,
 }
 
 pub struct Scorer {
     /// Clip duration, s.
     pub dur: f64,
+    /// Highlight marks, clip s (`media::insv::Trailer::marks`): [`Scorer::pick`] keeps each in a highlight.
+    pub marks: Vec<f64>,
     /// Per bin and signal: sum, count.
     acc: Vec<[(f32, u32); 5]>,
     /// The last thumbnail and its time.
@@ -68,6 +75,7 @@ impl Scorer {
     pub fn new(dur: f64) -> Self {
         Self {
             dur,
+            marks: vec![],
             acc: vec![[(0.0, 0); 5]; (dur / BIN).ceil().max(1.0) as usize],
             last: None,
         }
@@ -214,28 +222,24 @@ impl Scorer {
             .collect()
     }
 
-    /// Highlights filling about `total` s, in clip order: from the best bin not yet used, grown on the higher side
-    /// while the score stays at or above the median, `MIN` to `MAX` s and at most what is left of `total` (but `MIN`),
-    /// kept 1 s apart; then each one's scored span.
+    /// Highlights filling about `total` s, in clip order. First one around each mark (marks less than `MIN` + 1 s
+    /// apart share one): its `MIN` s centred on the mark on the bin grid (the mark at least 0.75 s inside), grown as
+    /// the others by what is left of `total` once every mark has its `MIN`, and kept when marks alone fill more than
+    /// `total`. Then from the best bin not yet used, grown on the higher side while the score stays at or above the
+    /// median, `MIN` to `MAX` s and at most what is left of `total` (but `MIN`); all kept 1 s apart; then each one's
+    /// scored span.
     pub fn pick(&self, total: f64) -> Vec<Highlight> {
         let s = self.score();
         let n = s.len();
         let mut q = s.clone();
         q.sort_by(f32::total_cmp);
         let med = q[n / 2];
-        let (lo, hi) = ((MIN / BIN) as usize, (MAX / BIN) as usize);
-        let mut used = vec![false; n];
-        let (mut out, mut sum) = (vec![], 0.0);
-        while sum < total {
-            let Some(i) = (0..n)
-                .filter(|&i| !used[i])
-                .max_by(|&a, &b| s[a].total_cmp(&s[b]))
-            else {
-                break;
-            };
-            let free = |j: usize| j < n && !used[j];
-            let cap = (((total - sum) / BIN).ceil() as usize).clamp(lo, hi);
-            let (mut a, mut b) = (i, i + 1);
+        let (lo, hi, gap) = (
+            (MIN / BIN) as usize,
+            (MAX / BIN) as usize,
+            (1.0 / BIN) as usize,
+        );
+        let grow = |(mut a, mut b): (usize, usize), cap: usize, free: &dyn Fn(usize) -> bool| {
             while b - a < cap {
                 let l = a.checked_sub(1).filter(|&j| free(j));
                 let r = Some(b).filter(|&j| free(j));
@@ -254,21 +258,74 @@ impl Scorer {
                     _ => break,
                 }
             }
-            // a range squeezed under `MIN` between others is no highlight; its bins are spent either way
-            let gap = (1.0 / BIN) as usize;
-            used[a.saturating_sub(gap)..(b + gap).min(n)].fill(true);
-            if b - a < lo {
-                continue;
-            }
+            (a, b)
+        };
+        let len = |a: usize, b: usize| (b as f64 * BIN).min(self.dur) - a as f64 * BIN;
+        let hl = |a: usize, b: usize, mark| {
             let (ta, tb) = (a as f64 * BIN, (b as f64 * BIN).min(self.dur));
-            out.push(Highlight {
+            Highlight {
                 a: ta,
                 b: tb,
                 score: s[a..b].iter().sum::<f32>() / (b - a) as f32,
                 lo: ta,
                 hi: tb,
-            });
-            sum += tb - ta;
+                mark,
+            }
+        };
+        let mut ms: Vec<f64> = (self.marks.iter())
+            .filter(|m| m.is_finite())
+            .map(|m| m.clamp(0.0, self.dur))
+            .collect();
+        ms.sort_by(f64::total_cmp);
+        // the marks' cores and last marks
+        let mut core: Vec<(usize, usize, f64)> = vec![];
+        for m in ms {
+            let a = ((m / BIN).round() as usize)
+                .saturating_sub(lo / 2)
+                .min(n.saturating_sub(lo));
+            let b = (a + lo).min(n);
+            match core.last_mut() {
+                Some(c) if a < c.1 + gap => (c.1, c.2) = (b, m),
+                _ => core.push((a, b, m)),
+            }
+        }
+        let mut used = vec![false; n];
+        let (mut out, mut sum) = (vec![], 0.0);
+        for c in &core {
+            sum += len(c.0, c.1);
+        }
+        let mean = |c: &(usize, usize, f64)| s[c.0..c.1].iter().sum::<f32>() / (c.1 - c.0) as f32;
+        let mut ord: Vec<usize> = (0..core.len()).collect();
+        ord.sort_by(|&x, &y| mean(&core[y]).total_cmp(&mean(&core[x])));
+        for k in ord {
+            let (a0, b0, m) = core[k];
+            // 1 s off the other cores
+            let off = |j: usize| {
+                (core.iter().enumerate()).all(|(i, c)| i == k || j + gap < c.0 || j >= c.1 + gap)
+            };
+            let more = ((total - sum) / BIN).ceil().max(0.0) as usize;
+            let cap = (b0 - a0 + more).min(hi.max(b0 - a0));
+            let (a, b) = grow((a0, b0), cap, &|j| j < n && !used[j] && off(j));
+            used[a.saturating_sub(gap)..(b + gap).min(n)].fill(true);
+            sum += len(a, b) - len(a0, b0);
+            out.push(hl(a, b, Some(m)));
+        }
+        while sum < total {
+            let Some(i) = (0..n)
+                .filter(|&i| !used[i])
+                .max_by(|&a, &b| s[a].total_cmp(&s[b]))
+            else {
+                break;
+            };
+            let cap = (((total - sum) / BIN).ceil() as usize).clamp(lo, hi);
+            let (a, b) = grow((i, i + 1), cap, &|j| j < n && !used[j]);
+            // a range squeezed under `MIN` between others is no highlight; its bins are spent either way
+            used[a.saturating_sub(gap)..(b + gap).min(n)].fill(true);
+            if b - a < lo {
+                continue;
+            }
+            out.push(hl(a, b, None));
+            sum += len(a, b);
         }
         out.sort_by(|x, y| x.a.total_cmp(&y.a));
         for i in 0..out.len() {
@@ -299,7 +356,8 @@ impl Scorer {
 /// each one's end goes to the beat, on a whole frame, that its length reaches (at least `SHORT`, or its own length if
 /// shorter, at most its scored span) and that is nearest its own end in beat periods, less 0.4 per rms of strength (up
 /// to 2): a beat of twice the rms wins over a silent one up to 0.8 periods nearer. It ends earlier, or later and, past
-/// its span's end, starts earlier. One no beat is in reach of stays as it is.
+/// its span's end, starts earlier; one holding a mark ends `AFTER` past its last mark at the earliest (a start only
+/// ever moves earlier, so no mark is cut off). One no beat is in reach of stays as it is.
 pub fn fit(h: &mut [Highlight], bt: &[(f64, f32)], fps: edit::Rate) {
     if bt.len() < 2 {
         return;
@@ -316,7 +374,12 @@ pub fn fit(h: &mut [Highlight], bt: &[(f64, f32)], fps: edit::Rate) {
     for x in h {
         let len = x.b - x.a;
         let at = |t: f64| f0 as f64 + fps.n(t);
-        let (w, lo, hi) = (at(len), at(SHORT.min(len)) - 1e-6, at(x.hi - x.lo) + 1e-6);
+        let keep = x.mark.map_or(0.0, |m| (m + AFTER - x.a).min(len));
+        let (w, lo, hi) = (
+            at(len),
+            at(SHORT.min(len).max(keep)) - 1e-6,
+            at(x.hi - x.lo) + 1e-6,
+        );
         let best = (bt.iter())
             .map(|&(t, s)| (fps.n(t).round(), s))
             .filter(|&(f, _)| f >= lo && f <= hi)
