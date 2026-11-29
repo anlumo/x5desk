@@ -90,9 +90,27 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
 - [x] **Hard-negative fine-tune** (2026-11-25). The flags of 2026-11-10 judged the blur `Hide` drew, not a detection,
   so they were shelved; the detection review of 2026-11-24 (one detection a card, on the crop the detector saw) gave
   clean labels. Figures in models/README; scripts, crops and checkpoints in `target/neg-scratch`.
-- [ ] **`plates_flags` can't measure a new model.** It reads the detections frozen in its fixture; searching again
-  with today's `plate_views` moves the views up to 12° off the fixture's regions (stabilisation changed in 8868548).
-  The fine-tune was measured on a copy of the galleries' tree (bc5725e). Rebuild the fixture in today's frame.
+- [x] **`plates_flags` can't measure a new model** (2026-11-29, `target/flags-scratch`). It read the detections frozen
+  in its fixture. It now searches as `plates_rides` does (every 3rd frame within half a second of each of the 148
+  labelled frames of 41 clips; the clips in `X5_FLAGS`, folders `:`-separated: plates-train's `night/samples`,
+  `own/samples` and the samples). Each line of `flags_regions.txt` and `flags_marks.txt` ends in the gallery
+  equirect's pose (`plate`): 0018c58's, which are the galleries' (stab, the trailer reader and `clip()` are the same
+  from 11-03 to 344ecfa; the galleries' detections carried with them land on today's at a median 0.04°). Today's
+  levelling moves the labelled regions by a median 2.0° (p90 6.6°, at most 15.7° on walk clip 604), 894 of 1,313 by
+  more than 0.4 of their width. Carried, 203 of the 216 plates of 30 px or more lie on one of today's regions (92
+  uncarried); on crops every carried label sits on its object (`sheet-carry.png`, `sheet-marks.png`). Through the old
+  test, frozen detections and fixtures both carried give 38 / 205 / 0 as before, and the bc5725e detections carried
+  give the README's 38 / 206 / 0 and 34 / 205 / 0. On today's main (RTX 4090 / Radeon): 27 / 28 of 741 still
+  blurred, 203 / 203 of 216 kept, 1 / 1 mark uncovered; the pre-fine-tune model 36 / 35, 204 / 203, 1 / 1. A run
+  takes 4,193 s on the 4090, 1,097 s on the Radeon (decoding each clip from its start). `plate_views` writes each
+  view's pose (`q`) into `views.jsonl` for the next gallery; plates-train's `scripts/flags_fx.py` doesn't append it
+  yet. Old fixtures in `eval-fx/flags-without-pose-2026-11-29`.
+- [ ] **722 frame 2829 uncovered on today's tree, either model** (`plates_flags` fails on main since it searches). The
+  van passing within metres: the plate goes undetected at 2829, the region there is carried back from the detection
+  at 2832 and lies 1° off, leaving the mark's top out (`target/flags-scratch/sheet-marks.png`, first row); today's box
+  at 2832 is 2.1 × 1.7° against 2.2 × 2.3° on the galleries' tree, and the mark keeps the old box's size. Both models
+  miss it, so it is today's search (guess: the levelling turned the van in the equirect and the crops box the plate
+  differently), and the backward carry doesn't follow a sweeping plate. Look at the export's blur there.
 - [ ] **The 669 false positive.** The gap between a scooter rider and the scooter (2026-03-04, held out): a real
   detector mistake, still open with the fine-tune shelved.
 - [x] **Re-pick `Hide`'s plate rule** (0018c58). A track is now also hidden

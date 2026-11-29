@@ -117,6 +117,9 @@ plates-yolox-nano-256.onnx
       regions), clips not trained on (2026-03-04, 2026-04-16, the walks, the samples): regions without a plate still
       blurred 15 / 13 of 301, plates 30 px wide or more still blurred 75 / 77 of 77, marked plates uncovered 0 / 0. All
       clips: 38 / 34 of 741, 206 / 205 of 216, 0 / 0 (the trained rides alone: 23 / 21 of 440, 131 / 128 of 139).
+      On today's main (`plates_flags` searching itself, its fixtures carrying the galleries' poses; 2026-11-29, RTX
+      4090, NVDEC): 36 / 27 of 741, 204 / 203 of 216, 1 / 1 (722 frame 2829 with either model: today's search there,
+      not the model); Radeon 35 / 28, 203 / 203, 1 / 1.
     `plates_rides`: 3 / 2 of 85 uncovered, all unreadable (30 to 49 px; the held-out ride 1 / 0 of 28), readable 0 / 0
       of 32. `plates`: 62 / 61 of 100 uncovered; regions holding no labelled plate, v635 / v606 / v627, 0 / 0.11 / 0.10
       against 0 / 0.11 / 0.20 deg^2 per labelled frame.
