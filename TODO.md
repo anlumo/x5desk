@@ -398,8 +398,14 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
   over it, Edit (inspector tabs; the Effects screen in one), Camera with Capture, Stream (a card per output); the
   "Darkroom" look (graphite, one amber accent, Inter and JetBrains Mono); the X5's lens presets (Tiny Planet, MegaView,
   Linear, Narrow) with Dewarp; following a person on Stream. Nothing of it is built yet (2026-11-29). Order:
-  1. the mockup brought up to date: Activity, Settings and Help drawn; highlight-mark ticks, AEB groups, the wind
-     filter, the library's picture search and the GPU choice added;
+  1. the mockup brought up to date (2026-11-29): Activity, Settings, Help (About and a Viewer how-to page), Library's
+     picture search and Edit's Audio tab drawn; highlight-mark ticks, AEB groups, the wind filter and the GPU fallback
+     added. The user's decisions on it (2026-11-29): MegaView gets a name of our own (Linear, Narrow, Tiny Planet and
+     Dewarp stay); agents' jobs show in Activity and can be cancelled from the window (it reads the MCP host's state);
+     highlight marks are white (the app's yellow changes); picture search also covers photos and the camera's album
+     (the camera's by their thumbnails); a GPU picker in Settings › Graphics (automatic, or one GPU, applied at the
+     next start; `--gpu` overrides it); Help regrouped by the new places. Not drawn yet: Edit's Effects tab, the
+     tracking-state colours, the other help pages;
   2. built in egui (the user, 2026-11-29), in stages, one agent at a time, each reviewed on screenshots: the look and
      the rail; Library and Viewer (lens presets, Dewarp) with the Export sheet; Edit; Camera with Capture; Stream.
   GPUI was weighed and set aside for now: its Linux renderer is wgpu since Zed's PR #46758 (2026-02), but it makes
