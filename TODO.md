@@ -398,7 +398,7 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
   over it, Edit (inspector tabs; the Effects screen in one), Camera with Capture, Stream (a card per output); the
   "Darkroom" look (graphite, one amber accent, Inter and JetBrains Mono); the X5's lens presets (Tiny Planet, MegaView,
   Linear, Narrow) with Dewarp; following a person on Stream. Built so far: the look and the rail, the Library, the
-  Viewer, the Export sheet with Activity's exports, Edit, Camera with Capture. Order:
+  Viewer, the Export sheet with Activity's exports, Edit, Camera with Capture, Stream. Order:
   1. the mockup brought up to date (2026-11-29): Activity, Settings, Help (About and a Viewer how-to page), Library's
      picture search and Edit's Audio tab drawn; highlight-mark ticks, AEB groups, the wind filter and the GPU fallback
      added. The user's decisions on it (2026-11-29): MegaView gets a name of our own (Linear, Narrow, Tiny Planet and
@@ -521,6 +521,23 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
      subtitles) keeps its language until made again; dates read "Friday 16 January 2026" in en-US too; "licence plates"
      (British usage says number plates); decimal points; the agents' engine's "stabilisation" errors and "Licence
      plates" catalog name.
+     Stream: done 2026-11-30 (`live.rs`): the header (Not live · n outputs ready, or Live for t · the outputs running;
+     one amber Go live that starts the outputs switched on, and Stop); Source as three cards (Player, Camera live
+     preview with its size and rate, Webcam Mode), each saying when it can't be used and where to start it; the preview
+     as sent (RTMP's picture while it is on, else the 1920 × 1080 view) with its size and rate, the Viewer's lens
+     presets and Dewarp on the source's own view, play / pause for the player, ⋯ Statistics; Follow a person on the
+     Player (the Viewer's tracking: pick on the paused preview, Pick someone else, the follow switch, the box in its
+     state's look, `player::hand`, `boxes`, `hint` shared with the Viewer); the audio line; Outputs as cards with
+     switches and states (RTMP with a switch of its own, `rtmp=` in the live settings; OBS source; PipeWire camera). OBS
+     and the PipeWire camera now run only while live (before: whenever checked; open for the user). Live following on
+     the camera preview and Webcam Mode not built, the card disabled with its reason: measured with
+     `capture::tests::follow_cost` (ignored) on the Radeon, the tracker steps at 9.4 ms median (114 a second) on the
+     2656 × 1328 equirect alone and 3.5 ms beside the 1080p30 RTMP encoder with no late output frame, +135 MiB VRAM and
+     +160 MiB GTT for the models; plan: a follower thread drawing the outputs' picture as an equirect, a tracker step
+     per frame under BURN (another AI job pauses it), causal smoothing of about 0.25 s, the pick on the live picture;
+     estimate (guess) 500–600 lines, one stage; open for the user. Left: nothing tried by hand in a real window; at zoom
+     1 in 948 × 463 the source column scrolls; the Lost / Missing looks on Stream, an OBS client or PipeWire consumer
+     attached, RTMP at 360 not seen.
   3. README screenshots (the user, 2026-11-30: "When you're done with the UI updates, add some (simulated) action
      screenshots to the readme file, so a user discovering this project on github knows what it looks like before
      downloading it"), once the redesign's stages are built: the places in use, the camera's on the simulated X5

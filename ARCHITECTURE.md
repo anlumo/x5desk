@@ -279,7 +279,7 @@ code uses them.
 - App Nap: long work holds an `awake::Hold` (one ref-counted NSProcessInfo activity, user initiated, idle system sleep
   allowed; a no-op elsewhere): each job on the export thread (exports, frame grabs, Effects exports), subject tracking
   and auto edit, Effects previews, the live outputs while one runs (RTMP, a watched OBS output, the PipeWire camera; not
-  the Live screen's preview alone), and the running download or card import (`dl::Cur`). An MCP host's renders hold
+  the Stream place's preview alone), and the running download or card import (`dl::Cur`). An MCP host's renders hold
   an `awake::Keep` instead (its poller, while a render job of the host is unfinished): an activity of its own, user
   initiated, that keeps idle system sleep off too (the display may sleep), as nobody may be at the keyboard and
   a sleep invalidates VideoToolbox's sessions (pictures concealed until the next random access point); no hold's end
@@ -340,23 +340,24 @@ code uses them.
   with two screens has a switch at its top, and a place opens the screen it showed last: Library (the browser of the
   x5desk folder, the export folder, the recent list, the camera's album and a mounted card; the open item in its place,
   with a way back), Edit (the editor, its inspector's tabs Clip, Reframe, Colour, Audio and Effects), Camera (one
-  screen: the header, the live preview, the panel's faces shooting, the camera's details and connecting), Stream (Live:
-  RTMP, OBS, PipeWire camera), Activity (Exports | Downloads: the export queue in rows, running, waiting and finished,
-  with Cancel, Retry, Remove, Show in folder, Open and Clear finished; its running and waiting jobs counted on the rail,
-  `Exp::busy`; the downloads' list until Activity's own stage), Settings (language, download folder, default export
-  preset, audio output of the player and the editor's preview, thumbnail cache, GPU info, client id; `settings::Prefs`
-  keeps them in `<config>/x5desk/settings`, with the Export sheet's settings as last left, `export.<key>` lines, absent
-  until the user exports with one changed there (`Exp::kept`; Cancel, the close button and Escape put it back with the
-  settings, range and folder as the sheet opened with them, `Sheet::was`; a timeline's or an effect's sheet keeps only
-  what the user changed in it, `sheet::merge`; one table, `settings::vals`, turns a `Set` into lines and back; a missing
-  or unreadable key keeps its default, a preset whose format the lines changed reads as custom, `Set::settle`), and the
-  editor's wind filter and denoise for new projects, `editor.<key>` (`Editor::last`), and the export folder picked last,
-  `export_dest` (`Exp::picked`; taken at start while it is a directory), and the text's locale, `lang` (a tag of
-  `l10n::LOCALES`; none: the system's), written at the end of the frame in which one changes, once a slider is released
-  and no sheet is open; the range, view, subject and stabilisation come with each clip, and a blur the player previews
-  adds to the user's) and Help (keys, a guide per screen, About with the licences of the models and the fonts). Under
-  530 points of window height the rail shows icons only, the names as tooltips. The camera chip at its foot shows the
-  link and battery on every screen, the battery in the danger colour at 20 % or less and not charging (`camera::low`).
+  screen: the header, the live preview, the panel's faces shooting, the camera's details and connecting), Stream (the
+  source cards, the preview as sent, the output cards RTMP, OBS source and PipeWire camera, one Go live), Activity
+  (Exports | Downloads: the export queue in rows, running, waiting and finished, with Cancel, Retry, Remove, Show in
+  folder, Open and Clear finished; its running and waiting jobs counted on the rail, `Exp::busy`; the downloads' list
+  until Activity's own stage), Settings (language, download folder, default export preset, audio output of the player
+  and the editor's preview, thumbnail cache, GPU info, client id; `settings::Prefs` keeps them in
+  `<config>/x5desk/settings`, with the Export sheet's settings as last left, `export.<key>` lines, absent until the user
+  exports with one changed there (`Exp::kept`; Cancel, the close button and Escape put it back with the settings, range
+  and folder as the sheet opened with them, `Sheet::was`; a timeline's or an effect's sheet keeps only what the user
+  changed in it, `sheet::merge`; one table, `settings::vals`, turns a `Set` into lines and back; a missing or unreadable
+  key keeps its default, a preset whose format the lines changed reads as custom, `Set::settle`), and the editor's wind
+  filter and denoise for new projects, `editor.<key>` (`Editor::last`), and the export folder picked last, `export_dest`
+  (`Exp::picked`; taken at start while it is a directory), and the text's locale, `lang` (a tag of `l10n::LOCALES`;
+  none: the system's), written at the end of the frame in which one changes, once a slider is released and no sheet is
+  open; the range, view, subject and stabilisation come with each clip, and a blur the player previews adds to the
+  user's) and Help (keys, a guide per screen, About with the licences of the models and the fonts). Under 530 points of
+  window height the rail shows icons only, the names as tooltips. The camera chip at its foot shows the link and battery
+  on every screen, the battery in the danger colour at 20 % or less and not charging (`camera::low`).
 - One module per screen: `library.rs` (`browse.rs`: the browser's sources, tiles and details; the album through
   `camera::Cam`: `items`, `have`, `thumb` / `drawn` on a `camera::Shelf`, `download`, `delete`, `fav`, `file`, `source`,
   no copy of its logic; the local folders looked at every 2 s on a thread with the recent list's files, each file's
@@ -400,7 +401,10 @@ code uses them.
   they fall due, paced on the camera clock from the slowest of the last 32 deliveries, IMU levelling; `webcam.rs`:
   Webcam Mode via `media::uvc` + MJPEG; `replay.rs`: link's simulated camera streaming a recorded preview, every loop
   from its first IDR (leading packets stamped 0 are sent again a frame apart), remembering a mode switch and a capture's
-  start and stop; `mute`, the `chold` hook's, answers nothing); `live.rs` (sources
+  start and stop; `mute`, the `chold` hook's, answers nothing); `live.rs` (the Stream place, `Live::ui`: the header with
+  Go live, `Sh::live`, the source cards, the preview as sent with the source's own `Eye` and the player's Follow a
+  subject through `player.rs`'s `hand`, `boxes` and `hint`, the output cards with `states`; the output thread starts and
+  stops each output as `outs` asks, switched on and live, in `Outs::apply`; sources
   `live::Pick {Player, Preview, Webcam}`; `live::Source::tick(at)` takes the tick's scheduled `CLOCK_MONOTONIC` time);
   `export.rs` (an output name is numbered past one on disk, a dangling link too, one whose `.part` a job in any process
   is writing, and one a queued job will write, `media::part::free`; a clip's job built by `span` and `clip_job` and
@@ -617,8 +621,9 @@ code uses them.
     `yaw=<deg>`, `level=off`, `pace=off` (viewer only), `src=preview|webcam`, `cmode=<mode>` (switch to that `/CONF`
     mode, as a card click would), `crec` (then press its shutter; the shot waits for the capture), `cmore` (More
     settings open), `chold` (the `replay=` camera answers nothing: connecting, then the error);
-  - live: `live`, `end` (Live screen scrolled to its end), `rtmp=<url>`, `res=`, `fps=`, `kbps=`, `obs`, `pwcam`,
-    `grab=`, `min=`;
+  - live: `live` (the Stream place), `end` (its columns scrolled to their ends), `rtmp=<url>`, `res=`, `fps=`, `kbps=`,
+    `obs`, `pwcam` (switched on and live), `notlive` (they wait for Go live), `lstats` (statistics shown), `grab=`,
+    `min=`;
   - export: `export=<preset>[:faces][:plates][:mbps=<n>][:name=<text>]` (`name=`, last: its Save as name), `frame=`,
     `dest=`, `xsheet[=custom|end]` (the Export sheet over the first file, or over the editor's timeline with its tokens;
     Custom… open, or scrolled to its end; `xsheet=cancel|export:<export= tokens>` over a file: those set, then Cancel or

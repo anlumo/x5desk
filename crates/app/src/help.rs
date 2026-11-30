@@ -37,7 +37,7 @@ const PAGES: [(Page, &str, &str); 9] = [
     (Page::Editor, "Editor", "editor"),
     (Page::Lab, "Effects", "lab"),
     (Page::Camera, "Camera", "camera"),
-    (Page::Live, "Live", "live"),
+    (Page::Live, "Stream", "live"),
     (Page::Export, "Export", "export"),
     (Page::Settings, "Settings", "settings"),
     (Page::About, "About", "about"),
@@ -254,11 +254,15 @@ fn guide(p: Page) -> &'static [&'static str] {
              an interrupted import resumes.",
         ],
         Page::Live => &[
-            "Live is Stream on the rail. Send a source live: the player (its view or the 360 picture), the camera's \
-             live preview, or its Webcam Mode.",
-            "RTMP: enter the server URL and stream key, choose resolution, frame rate and bitrate, then go live. OBS: \
-             add the x5desk source in OBS (plugin x5desk-obs.so); frames arrive without copies. PipeWire camera: \
-             other apps see x5desk as a camera. OBS and the PipeWire camera are Linux only.",
+            "Stream sends a source live: the Player (what the Viewer plays, reframed), the camera's live preview, or \
+             its Webcam Mode with its microphone. A source that isn't running says where to start it.",
+            "Switch the outputs on, then Go live: RTMP (server URL, stream key, size, rate, bitrate), the OBS source \
+             (add \"X5 Camera (x5desk)\" in OBS, plugin x5desk-obs.so; frames arrive without copies) and the \
+             PipeWire camera (other apps see it as a camera). Stop ends them all. OBS and the PipeWire camera are \
+             Linux only.",
+            "The preview shows the picture as sent: the lens presets and Dewarp change the source's view; drag to look \
+             around. With the Player source, Pick someone, then click them on the paused preview: the view turns with \
+             them. ⋯ › Statistics shows the output clock and each output's counts.",
             "The outputs keep running while the window is hidden or minimized.",
         ],
         Page::Export => &[
