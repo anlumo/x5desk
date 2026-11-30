@@ -341,23 +341,27 @@ code uses them.
   x5desk folder, the export folder, the recent list, the camera's album and a mounted card; the open item in its place,
   with a way back), Edit (the editor, its inspector's tabs Clip, Reframe, Colour, Audio and Effects), Camera (one
   screen: the header, the live preview, the panel's faces shooting, the camera's details and connecting), Stream (the
-  source cards, the preview as sent, the output cards RTMP, OBS source and PipeWire camera, one Go live), Activity
-  (Exports | Downloads: the export queue in rows, running, waiting and finished, with Cancel, Retry, Remove, Show in
-  folder, Open and Clear finished; its running and waiting jobs counted on the rail, `Exp::busy`; the downloads' list
-  until Activity's own stage), Settings (language, download folder, default export preset, audio output of the player
-  and the editor's preview, thumbnail cache, GPU info, client id; `settings::Prefs` keeps them in
-  `<config>/x5desk/settings`, with the Export sheet's settings as last left, `export.<key>` lines, absent until the user
-  exports with one changed there (`Exp::kept`; Cancel, the close button and Escape put it back with the settings, range
-  and folder as the sheet opened with them, `Sheet::was`; a timeline's or an effect's sheet keeps only what the user
-  changed in it, `sheet::merge`; one table, `settings::vals`, turns a `Set` into lines and back; a missing or unreadable
-  key keeps its default, a preset whose format the lines changed reads as custom, `Set::settle`), and the editor's wind
-  filter and denoise for new projects, `editor.<key>` (`Editor::last`), and the export folder picked last, `export_dest`
-  (`Exp::picked`; taken at start while it is a directory), and the text's locale, `lang` (a tag of `l10n::LOCALES`;
-  none: the system's), written at the end of the frame in which one changes, once a slider is released and no sheet is
-  open; the range, view, subject and stabilisation come with each clip, and a blur the player previews adds to the
-  user's) and Help (keys, a guide per screen, About with the licences of the models and the fonts). Under 530 points of
-  window height the rail shows icons only, the names as tooltips. The camera chip at its foot shows the link and battery
-  on every screen, the battery in the danger colour at 20 % or less and not charging (`camera::low`).
+  source cards, the preview as sent, the output cards RTMP, OBS source and PipeWire camera, one Go live), Activity (one
+  list, `activity.rs`, of the camera worker's queue by item, `Cam::rows`, the exports, `Exp::rows`, and the agents'
+  jobs, `activity::Agents` in `activity/host.rs`: the MCP host's files, `mcp-jobs`, `mcp-renders`, `mcp-downloads`, read
+  with mcp's loaders whenever they change, its `mcp-downloads.lock` telling whether it runs, its `job_list` over a
+  non-electing endpoint connection once a second only while Activity shows an unfinished agent job, Cancel as its
+  `job_cancel`; All, Downloads, Exports, Agents; Running, Waiting, Finished today, Earlier; the side panel: the folders,
+  the disk's bar, the camera's downloads, agents; running and waiting jobs of all kinds counted on the rail), Settings
+  (language, download folder, default export preset, audio output of the player and the editor's preview, thumbnail
+  cache, GPU info, client id; `settings::Prefs` keeps them in `<config>/x5desk/settings`, with the Export sheet's
+  settings as last left, `export.<key>` lines, absent until the user exports with one changed there (`Exp::kept`;
+  Cancel, the close button and Escape put it back with the settings, range and folder as the sheet opened with them,
+  `Sheet::was`; a timeline's or an effect's sheet keeps only what the user changed in it, `sheet::merge`; one table,
+  `settings::vals`, turns a `Set` into lines and back; a missing or unreadable key keeps its default, a preset whose
+  format the lines changed reads as custom, `Set::settle`), and the editor's wind filter and denoise for new projects,
+  `editor.<key>` (`Editor::last`), and the export folder picked last, `export_dest` (`Exp::picked`; taken at start while
+  it is a directory), and the text's locale, `lang` (a tag of `l10n::LOCALES`; none: the system's), written at the end
+  of the frame in which one changes, once a slider is released and no sheet is open; the range, view, subject and
+  stabilisation come with each clip, and a blur the player previews adds to the user's) and Help (keys, a guide per
+  screen, About with the licences of the models and the fonts). Under 530 points of window height the rail shows icons
+  only, the names as tooltips. The camera chip at its foot shows the link and battery on every screen, the battery in
+  the danger colour at 20 % or less and not charging (`camera::low`).
 - One module per screen: `library.rs` (`browse.rs`: the browser's sources, tiles and details; the album through
   `camera::Cam`: `items`, `have`, `thumb` / `drawn` on a `camera::Shelf`, `download`, `delete`, `fav`, `file`, `source`,
   no copy of its logic; the local folders looked at every 2 s on a thread with the recent list's files, each file's
@@ -378,7 +382,7 @@ code uses them.
   export with the same `Key` finished in the session; `activity.rs`: the queue in Activity's rows, `Exp::ui`;
   `agent.rs`: the agents' engine); `camera.rs` (the Camera place's one screen, `Cam::ui`: the header, the not-connected
   state and the panel's faces, `Face` Shoot, Info and Link, `Pane::face` for the `camera=` hook, drawing `capture.rs`'s
-  `Capture::picture`, `shoot`, `webcam` and `facts`; `Cam::queue`, the downloads in Activity's place, `Tab::Downloads`;
+  `Capture::picture`, `shoot`, `webcam` and `facts`; `Cam::rows`, `act`, `clear`, the downloads as Activity's rows;
   its worker, `cam::camera`, connects in this order: identity, settings, capture status, then the clock's two
   WRITE_SETTINGS on every USB and Wi-Fi connect, not waited for: polled in its tick; once both were answered, a refusal
   too, the settings are read again, so the Clock row shows the clock as the camera has it (set, even when only the zone
@@ -608,11 +612,11 @@ code uses them.
     output's work area, 2488 × 1012 on a 2560 × 1080 output. The screenshot is taken in a frame the window is maximised
     in; once the asks are spent the run logs the size it got and goes on);
   - camera: `camera[=album]` (follow the USB bus and connect; start on the Library's Album),
-    `camera=downloads|settings|wireless` (Activity's Downloads; the Camera place with its details or Bluetooth and Wi-Fi
-    in its panel), `dl=<uri>`, `mount=<dir>` (repeatable fake card, the Library starting on its Card source; neither the
-    mount table nor what is mounted, `/Volumes` on macOS, is read: `disk::Watch::hook`), `import`, `ble=sim`, `ble=sta`
-    (the simulated X5 on HomeNet from an earlier session: connect, pair, read its station connection; no join),
-    `battery=<%>` (the `replay=` camera's level);
+    `camera=downloads|settings|wireless` (Activity showing Downloads; the Camera place with its details or Bluetooth and
+    Wi-Fi in its panel), `dl=<uri>`, `mount=<dir>` (repeatable fake card, the Library starting on its Card source;
+    neither the mount table nor what is mounted, `/Volumes` on macOS, is read: `disk::Watch::hook`), `import`,
+    `ble=sim`, `ble=sta` (the simulated X5 on HomeNet from an earlier session: connect, pair, read its station
+    connection; no join), `battery=<%>` (the `replay=` camera's level);
   - library: `lib=folder|exports|recent|album|new|card` (the browser's source at start; follows no USB bus: with
     `replay=` the simulated camera's), `pick=<text>` (select the first tile with a file whose name holds it),
     `find=<words>` (the picture search), `tag=<name>`;
@@ -621,6 +625,9 @@ code uses them.
     `yaw=<deg>`, `level=off`, `pace=off` (viewer only), `src=preview|webcam`, `cmode=<mode>` (switch to that `/CONF`
     mode, as a card click would), `crec` (then press its shutter; the shot waits for the capture), `cmore` (More
     settings open), `chold` (the `replay=` camera answers nothing: connecting, then the error);
+  - activity: `activity[=downloads|exports|agents]` (start on Activity with that filter), `agents=<dir>` (the MCP host's
+    files in that directory, its agent folder `<dir>/agent`; a hook run without it reads no agents' jobs; its endpoint
+    `X5DESK_MCP_ENDPOINT` only), `acancel` (Cancel on the first running agent's job; the shot waits until it ended);
   - live: `live` (the Stream place), `end` (its columns scrolled to their ends), `rtmp=<url>`, `res=`, `fps=`, `kbps=`,
     `obs`, `pwcam` (switched on and live), `notlive` (they wait for Go live), `lstats` (statistics shown), `grab=`,
     `min=`;
@@ -686,33 +693,34 @@ code uses them.
   duplicated handle, then `SetStdHandle(STD_OUTPUT_HANDLE, <stderr>)`, which std's `println!` follows as it looks the
   handle up per write; the C runtime's fd 1 does not). stdin is read and stdout written on threads of their own, a
   line at a time.
-- Hosts. One per user owns the camera; the first `x5desk mcp` binds the endpoint and hosts, later ones proxy to it. Each
-  process is a front (`front`) on its own stdio that passes whole JSON-RPC lines (16 MiB at most, as rmcp) to a host:
-  its own over a duplex (served as `stdio`) or another's over the endpoint (`endpoint <n>`; one rmcp service per
-  connection over the shared host). The front keeps the client's `initialize` and `notifications/initialized`
-  (2025-11-25 handshakes once) and replays them to every later host under an id of its own, the answer swallowed;
-  2026-07-28 clients send none. When the host goes, each request it had not answered gets -32603 "host ended; try
-  again", and the front elects again (bind and host, or connect to whoever did), the switch on stderr; a host that drops
-  a front before a word is tried again after 50 ms, doubling to 2 s. At stdin's end (a leading BOM of a line is cut off,
-  as rmcp does) a front sends nothing more, so its host sees the end too (a host of its own process first stops its
-  renders, `Host::closing`, so a call waiting for one answers "the host is shutting down" before the drain), and passes
-  on the answers to the requests still open until each has one, the link ends or 5 s pass (as rmcp's drain); then it
-  ends without electing again. A request the client cancelled (`notifications/cancelled`, passed on) is open no more:
-  rmcp drops an answer not sent yet (one that comes is passed on; with `--tiers` every tool list is narrowed). A host's
-  stdin end (its client gone) ends its process that way: the listener closed and its socket removed first (so a
-  proxy's election finds no host), then `Host::shutdown` (its renders cancelled and settled, a proxied client's too:
-  The host's end, below; connections ended, a recording this host started stopped, the camera released, a running
-  download back in the queue with its `.part`, the queue, the jobs and the render records saved for the next host),
-  exit 0; a signal ends it at once, without the drain. An endpoint that fails (no home, a socket file of another user's,
-  a path too long) is said on stderr and the process hosts without one. `--tiers` narrows only its own process's client,
-  whichever host it has: the front answers calls of tools outside them itself, and sends the others with its `--tiers`
-  in their `_meta` (`x5desk/tiers`, `front::NARROW`), which the host narrows that call by (so `untested`, which has no
-  tools, too; a client can only narrow itself so) (also a call of a name it does not know or of none, -32602; under
-  `--tiers` a line that is no JSON object never reaches the host, a batch's requests answered -32600) and leaves those
-  tools out of `tools/list`. A hosting process serves the endpoint's connections with the tiers enabled and only its own
-  `stdio` narrowed (`Host::serve`'s `narrow`: its `status`, instructions and errors name the narrowed set, and a call
-  left out names `--tiers`, not `enable`); through a proxy `status` names the host's tiers. `--allow-dir` is the host's:
-  a proxy's counts only once it hosts, and then for every client of the host.
+- Hosts. One per user owns the camera; the first `x5desk mcp` binds the endpoint and hosts, later ones proxy to it; the
+  window connects without electing (`endpoint::client`, unix: the socket file and the peer this user's) to read and
+  cancel agents' jobs. Each process is a front (`front`) on its own stdio that passes whole JSON-RPC lines (16 MiB at
+  most, as rmcp) to a host: its own over a duplex (served as `stdio`) or another's over the endpoint (`endpoint <n>`;
+  one rmcp service per connection over the shared host). The front keeps the client's `initialize` and
+  `notifications/initialized` (2025-11-25 handshakes once) and replays them to every later host under an id of its own,
+  the answer swallowed; 2026-07-28 clients send none. When the host goes, each request it had not answered gets -32603
+  "host ended; try again", and the front elects again (bind and host, or connect to whoever did), the switch on stderr;
+  a host that drops a front before a word is tried again after 50 ms, doubling to 2 s. At stdin's end (a leading BOM of
+  a line is cut off, as rmcp does) a front sends nothing more, so its host sees the end too (a host of its own process
+  first stops its renders, `Host::closing`, so a call waiting for one answers "the host is shutting down" before the
+  drain), and passes on the answers to the requests still open until each has one, the link ends or 5 s pass (as rmcp's
+  drain); then it ends without electing again. A request the client cancelled (`notifications/cancelled`, passed on) is
+  open no more: rmcp drops an answer not sent yet (one that comes is passed on; with `--tiers` every tool list is
+  narrowed). A host's stdin end (its client gone) ends its process that way: the listener closed and its socket removed
+  first (so a proxy's election finds no host), then `Host::shutdown` (its renders cancelled and settled, a proxied
+  client's too: The host's end, below; connections ended, a recording this host started stopped, the camera released, a
+  running download back in the queue with its `.part`, the queue, the jobs and the render records saved for the next
+  host), exit 0; a signal ends it at once, without the drain. An endpoint that fails (no home, a socket file of another
+  user's, a path too long) is said on stderr and the process hosts without one. `--tiers` narrows only its own process's
+  client, whichever host it has: the front answers calls of tools outside them itself, and sends the others with its
+  `--tiers` in their `_meta` (`x5desk/tiers`, `front::NARROW`), which the host narrows that call by (so `untested`,
+  which has no tools, too; a client can only narrow itself so) (also a call of a name it does not know or of none,
+  -32602; under `--tiers` a line that is no JSON object never reaches the host, a batch's requests answered -32600) and
+  leaves those tools out of `tools/list`. A hosting process serves the endpoint's connections with the tiers enabled and
+  only its own `stdio` narrowed (`Host::serve`'s `narrow`: its `status`, instructions and errors name the narrowed set,
+  and a call left out names `--tiers`, not `enable`); through a proxy `status` names the host's tiers. `--allow-dir` is
+  the host's: a proxy's counts only once it hosts, and then for every client of the host.
 - Kept queue and jobs. In `<config>/x5desk` (under `--sim` and `X5DESK_TEST` their temp dirs): `mcp-downloads`, cam's
   queue file format (the app's own queue, `downloads`, stays apart), `mcp-jobs`, a JSON object per job and line (handle,
   keys, files with the state a later job took them over in and, once a file's download finished, the bytes the camera

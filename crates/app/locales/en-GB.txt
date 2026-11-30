@@ -102,9 +102,6 @@
 < Canceled
 > Cancelled
 
-< Take the done, failed and canceled jobs off the list
-> Take the done, failed and cancelled jobs off the list
-
 # app/export/sheet
 < Color adjustments
 > Colour adjustments
@@ -202,12 +199,12 @@
 
 < The camera's album is in the Library (Insta360 X5: Album, Not downloaded), each recording or photo one item (its
 < lens files, proxy and raw together; an AEB shot's brackets too). Download copies the picked items into the download
-< folder, four connections at a time; a stopped download resumes where it stopped, also after a restart (Activity ›
-< Downloads). Favorite and Delete act on the camera after a confirmation.
+< folder, four connections at a time; a stopped download resumes where it stopped, also after a restart (in
+< Activity). Favorite and Delete act on the camera after a confirmation.
 > The camera's album is in the Library (Insta360 X5: Album, Not downloaded), each recording or photo one item (its
 > lens files, proxy and raw together; an AEB shot's brackets too). Download copies the picked items into the download
-> folder, four connections at a time; a stopped download resumes where it stopped, also after a restart (Activity ›
-> Downloads). Favourite and Delete act on the camera after a confirmation.
+> folder, four connections at a time; a stopped download resumes where it stopped, also after a restart (in
+> Activity). Favourite and Delete act on the camera after a confirmation.
 
 < The outputs keep running while the window is hidden or minimized.
 > The outputs keep running while the window is hidden or minimised.

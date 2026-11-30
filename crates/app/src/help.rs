@@ -248,7 +248,7 @@ fn guide(p: Page) -> &'static [&'static str] {
             "The camera's album is in the Library (Insta360 X5: Album, Not downloaded), each recording or photo one \
              item (its lens files, proxy and raw together; an AEB shot's brackets too). Download copies the picked \
              items into the download folder, four connections at a time; a stopped download resumes where it stopped, \
-             also after a restart (Activity › Downloads). Favorite and Delete act on the camera after a confirmation.",
+             also after a restart (in Activity). Favorite and Delete act on the camera after a confirmation.",
             "Mass storage: when the X5 is plugged in as a USB disk (or its card is in a reader) and the desktop mounts \
              it, it shows in the Library under Card reader. Import copies the picked items into the download folder; \
              an interrupted import resumes.",
@@ -281,9 +281,9 @@ fn guide(p: Page) -> &'static [&'static str] {
              the disk's free space (in red when the file would not fit), and gives a time once an export like it has \
              run since x5desk started. Export queues the job and closes the sheet; Cancel, the close button and Escape \
              close it and put back what you changed in it.",
-            "Activity on the rail counts the jobs running and waiting and lists them, run one after another: each \
-             one's progress, speed and time left, Cancel; Retry or Remove for a failed one; Show in folder and Open \
-             (in the Library) for a finished one; Clear finished.",
+            "Activity on the rail lists the downloads, exports and agents' jobs and counts those running and \
+             waiting: progress, speed and time left, Stop or Cancel; Resume, Retry or Remove; Show in folder and \
+             Open; Clear finished. Agents' jobs run in x5desk mcp, apart from the window: Cancel stops one there.",
             "Export keeps what you set: the next sheet and the next start show the settings as you left them. \
              The range, the view and the stabilization come with each file from the player; a blur previewed in the \
              player turns that blur on for its export. The folder you pick is kept with Export too.",

@@ -398,7 +398,7 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
   over it, Edit (inspector tabs; the Effects screen in one), Camera with Capture, Stream (a card per output); the
   "Darkroom" look (graphite, one amber accent, Inter and JetBrains Mono); the X5's lens presets (Tiny Planet, MegaView,
   Linear, Narrow) with Dewarp; following a person on Stream. Built so far: the look and the rail, the Library, the
-  Viewer, the Export sheet with Activity's exports, Edit, Camera with Capture, Stream. Order:
+  Viewer, the Export sheet with Activity's exports, Edit, Camera with Capture, Stream, Activity. Order:
   1. the mockup brought up to date (2026-11-29): Activity, Settings, Help (About and a Viewer how-to page), Library's
      picture search and Edit's Audio tab drawn; highlight-mark ticks, AEB groups, the wind filter and the GPU fallback
      added. The user's decisions on it (2026-11-29): MegaView gets a name of our own (Linear, Narrow, Tiny Planet and
@@ -538,6 +538,17 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
      estimate (guess) 500–600 lines, one stage; open for the user. Left: nothing tried by hand in a real window; at zoom
      1 in 948 × 463 the source column scrolls; the Lost / Missing looks on Stream, an OBS client or PipeWire consumer
      attached, RTMP at 360 not seen.
+     Activity: done 2026-11-30 (`activity.rs`, `activity/host.rs`): one list of the camera's downloads (an item a row,
+     in run order, `Cam::rows`), exports and agents' jobs; All / Downloads / Exports / Agents; Running, Waiting,
+     Finished today, Earlier; the side panel (where files go, Change the download folder…, the disk's bar, the camera's
+     downloads, agents); the Exports | Downloads switch went. Agents' jobs from the MCP host's files (read with mcp's
+     loaders, its lock telling whether it runs), the host's `job_list` once a second only while Activity shows an
+     unfinished one (each call a line in `mcp.log` and the host's idle timer reset; open for the user), Cancel through
+     `job_cancel` over the endpoint (`mcp::endpoint::client`, unix; verified on a `--sim` host). The rail counts all
+     three kinds. Left: Windows has no live reading or Cancel; AEB brackets are a row each; Settings has no agent tiers,
+     the panel says to use `x5desk mcp enable`; agents' finished jobs from before today hidden, Clear finished on them
+     only for the window's session; the folders shown in full (the design abbreviates `~`); nothing clicked by hand in a
+     real window; a card import row, Earlier, several hosts not seen.
   3. README screenshots (the user, 2026-11-30: "When you're done with the UI updates, add some (simulated) action
      screenshots to the readme file, so a user discovering this project on github knows what it looks like before
      downloading it"), once the redesign's stages are built: the places in use, the camera's on the simulated X5

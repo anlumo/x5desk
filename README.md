@@ -36,7 +36,8 @@ x5desk is a personal project. It is not affiliated with, endorsed by or supporte
 - **Export.** H.265 (8 or 10 bit) and H.264, as 360 video with spherical metadata or flat along the view, with the
   options above. Every Export… opens a sheet over what you're looking at: presets or your own size, codec and rate,
   the range, a look, the seam, stabilization, blur and audio filters, and where the file goes, with its size estimated.
-  The job runs in Activity while you keep working; there you follow, cancel or retry it.
+  The job runs in Activity, with the camera's downloads and the jobs agents start through `x5desk mcp`; there you
+  follow, cancel or retry it.
 - **For AI agents.** `x5desk mcp` is an MCP server that lets an agent list and download the album, render stills and
   run exports, in tiers you enable (`x5desk mcp --help`, `x5desk mcp --print-config`).
 
