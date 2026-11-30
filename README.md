@@ -20,11 +20,12 @@ x5desk is a personal project. It is not affiliated with, endorsed by or supporte
   track's beats if you give it one.
 - **Library search.** Type words to rank your recordings by what their pictures show; tags (night, ride, city, …) and
   near-duplicates come from the same model.
-- **Editor.** A timeline with trim, split, speed ramps and freeze frames; reframing with keyframes and camera movement
-  presets; looks (`.cube` LUTs) and colour adjustments per clip; music that ducks under the clips' audio, voice
-  denoise; text, stickers, watermark and a nadir patch; undo and project files.
-- **Effects.** Passes over a clip: Empty Scene, Light Trails, Frame Stack, Frame Delay, Freeze Trail, Echo Trail,
-  Planet Pair, New Sky, and editing presets such as Dolly Zoom, Pull Out or Passing Vehicle.
+- **Editor.** A timeline with trim, split, speed ramps, freeze frames and each clip's waveform; reframing with keys in
+  the Viewer's lens presets and camera movement presets; looks (`.cube` LUTs) and colour adjustments per clip; music
+  that ducks under the clips' audio, a wind filter and voice denoise; text, stickers, watermark and a nadir patch; undo
+  and project files.
+- **Effects.** On a clip of the edit, in its Effects tab: Empty Scene, Light Trails, Frame Stack, Frame Delay, Freeze
+  Trail, Echo Trail, Planet Pair, New Sky, and editing presets such as Dolly Zoom, Pull Out or Passing Vehicle.
 - **Camera.** Over USB, Wi-Fi or Bluetooth: the album in the Library with thumbnails and resumable downloads, import
   from the card, camera information and clock, and capture with the live preview, the camera's modes and settings, the
   shutter and timelapse. The X5's Webcam Mode works as a source as well.

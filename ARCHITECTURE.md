@@ -339,21 +339,21 @@ code uses them.
   icons, SVG path data drawn by `theme::icon`) switches screens; until the redesign's later stages merge them, a place
   with two screens has a switch at its top, and a place opens the screen it showed last: Library (the browser of the
   x5desk folder, the export folder, the recent list, the camera's album and a mounted card; the open item in its place,
-  with a way back), Edit (Editor, Effects), Camera (Camera: panes Downloads, Camera, Wireless; Capture: live preview,
-  `/CONF`-driven controls, shutter), Stream (Live: RTMP, OBS, PipeWire camera), Activity (the export queue in rows,
-  running, waiting and finished, with Cancel, Retry, Remove, Show in folder, Open and Clear finished; its running and
-  waiting jobs counted on the rail, `Exp::busy`), Settings (download folder, default export preset, audio output of the
-  player and the editor's preview, thumbnail cache, GPU info, client id; `settings::Prefs` keeps them in
-  `<config>/x5desk/settings`, with the Export sheet's settings as last left, `export.<key>` lines, absent until the
-  user changes one there (`Exp::kept`; a timeline's or an effect's sheet keeps only what the user changed in it,
-  `sheet::merge`; one table, `settings::vals`, turns a `Set` into lines and back; a missing or
-  unreadable key keeps its default, a preset whose format the lines changed reads as custom, `Set::settle`), and the
-  editor's wind filter and denoise for new projects, `editor.<key>` (`Editor::last`), and the export folder picked last,
-  `export_dest` (`Exp::picked`; taken at start while it is a directory), written at the end of the frame in which one
-  changes, once a slider is released; the range, view, subject and stabilisation come with each clip, and a blur the
-  player previews adds to the user's) and Help (keys, a guide per screen, About with the licences of the models and the
-  fonts). Under 530 points of window height the rail shows icons only, the names as tooltips. The camera chip at its
-  foot shows the link and battery on every screen, the battery in the danger colour at 20 % or less and not charging
+  with a way back), Edit (the editor, its inspector's tabs Clip, Reframe, Colour, Audio and Effects), Camera (Camera:
+  panes Downloads, Camera, Wireless; Capture: live preview, `/CONF`-driven controls, shutter), Stream (Live: RTMP, OBS,
+  PipeWire camera), Activity (the export queue in rows, running, waiting and finished, with Cancel, Retry, Remove, Show
+  in folder, Open and Clear finished; its running and waiting jobs counted on the rail, `Exp::busy`), Settings (download
+  folder, default export preset, audio output of the player and the editor's preview, thumbnail cache, GPU info, client
+  id; `settings::Prefs` keeps them in `<config>/x5desk/settings`, with the Export sheet's settings as last left,
+  `export.<key>` lines, absent until the user changes one there (`Exp::kept`; a timeline's or an effect's sheet keeps
+  only what the user changed in it, `sheet::merge`; one table, `settings::vals`, turns a `Set` into lines and back; a
+  missing or unreadable key keeps its default, a preset whose format the lines changed reads as custom, `Set::settle`),
+  and the editor's wind filter and denoise for new projects, `editor.<key>` (`Editor::last`), and the export folder
+  picked last, `export_dest` (`Exp::picked`; taken at start while it is a directory), written at the end of the frame in
+  which one changes, once a slider is released; the range, view, subject and stabilisation come with each clip, and a
+  blur the player previews adds to the user's) and Help (keys, a guide per screen, About with the licences of the models
+  and the fonts). Under 530 points of window height the rail shows icons only, the names as tooltips. The camera chip at
+  its foot shows the link and battery on every screen, the battery in the danger colour at 20 % or less and not charging
   (`camera::low`).
 - One module per screen: `library.rs` (`browse.rs`: the browser's sources, tiles and details; the album through
   `camera::Cam`: `items`, `have`, `thumb` / `drawn` on a `camera::Shelf`, `download`, `delete`, `fav`, `file`, `source`,
@@ -363,7 +363,10 @@ code uses them.
   export has none) / `player.rs`, `photo.rs`, `movie.rs`, drawn as the Viewer (`viewer.rs`: the side panel, the View
   section, seek bar, transport, overlays and the Darkroom controls they use; `player::Lens` and `Eye` for the lens
   presets on edit's projection axis, `Eye::view` giving the projection that `Spec.view` carries into exports);
-  `editor.rs` (`deck.rs`, `sound.rs`, `thumbs.rs`, `doc.rs`); `lab.rs` (Effects on crate effects); `export.rs`
+  `editor.rs` (the Edit place; `deck.rs`, `sound.rs` with the timeline's waveforms `peaks` / `Waves`, `thumbs.rs` with
+  the Media list's rows `Rows`, `doc.rs`); `lab.rs` (the effects on crate effects, drawn as the editor's Effects tab:
+  `Editor::spec` hands it the selected clip's recording and source span, its range until changed; main hands it the
+  editor's, else the Viewer's, finished tracking and auto framing runs of that recording); `export.rs`
   (`sheet.rs`: the Export sheet every Export… opens, an `egui::Modal` over the screen it came from, which takes no keys
   meanwhile: `Exp::open`, `open_tl`, `open_lab`; its estimate the size at a constant bitrate over the length, the
   folder's disk's free space through `media::part::avail`, a time only from an export with the same `Key` finished in
@@ -438,7 +441,8 @@ code uses them.
   the editor's keys take as they take a tracking run's; the agents' lanes run it from `Job::pre` (`Hold::Frame`). The
   same detections, turned into the travel's frame (`Framer::fwd`, from the forward view's poses), give the vehicles
   overtaking close by (`Framer::passes`, linked on their own): the run keeps them (`Track::passes`) for the effect
-  Passing Vehicle (the player's run, as the subject effects take its tracking run), auto edit scores them (`Sig::Pass`).
+  Passing Vehicle (the editor's run of the recording, else the player's, as the subject effects take a tracking run),
+  auto edit scores them (`Sig::Pass`).
   Auto edit keeps a highlight around each highlight mark (`effects::Clip::marks` into `Scorer::marks`); the player's
   seek bar and the editor's clips tick them in white on a halo (`player::MARK`). The tracking band and boxes, the
   player's and the editor's, take three looks (`ai::look`: followed light grey, missing dimmer and dashed, lost the
@@ -456,7 +460,7 @@ code uses them.
   through `Models::with_stop`, whose wait for them sees the job's stop), so the other lane waits out one detection,
   not a pass. `Models::trim` drops them when nobody holds them (an idle MCP host's trim). The player's Blur faces and
   Blur license plates previews carry into the export (`Spec::faces`, `Spec::plates`).
-- New Sky on the Effects screen (`effects::Sky`, its maker in `lab.rs`): EfficientViT-seg B1 (ADE20K, Apache-2.0,
+- New Sky in the Effects tab (`effects::Sky`, its maker in `lab.rs`): EfficientViT-seg B1 (ADE20K, Apache-2.0,
   `effects/models/README`) runs on six 120° tiles fixed to the world (`track::ring(6, 120, 35)` around the world's up),
   each frame's directions turned into the world's by the stitch pose and the gyro (`Clip::world`, the first frame's
   heading taken out). Its sky probability goes into a 1024 × 512 equirect of the world, mixed into the last (half-life
@@ -600,11 +604,12 @@ code uses them.
     `xsheet[=custom|end]` (the Export sheet over the first file, or over the editor's timeline with its tokens;
     Custom… open, or scrolled to its end), `xover=<n>` (the run is ready once n jobs are over, not the whole queue);
   - editor: `editor`, `project=<file>`, `clip=<file>` (repeatable), `undo=<n>`, `redo=<n>`, `at=<s>`, `sel=<k>`,
-    `etab=clip|reframe|colour|audio|overlays`, `e360`, `epreset=<preset>`, `esave=<file>`,
-    `tlexport=<preset>[:noraft][:qp=<n>]` (queued at once, no sheet), `eplay`;
+    `etab=clip|reframe|colour|audio|effects|overlays` (overlays: the Effects tab's), `e360`, `epreset=<preset>`,
+    `esave=<file>`, `tlexport=<preset>[:noraft][:qp=<n>]` (queued at once, no sheet), `eplay`;
   - AI and Effects: `box=<x0>/<y0>/<x1>/<y1>`, `restab=off|free|horizon|direction[/<σ>]`, `ebox=<x0>/<y0>/<x1>/<y1>`,
-    `blur`, `plates` (the player's plate blur preview), `autoedit[=<preset>[:faces][:plates]]`, `lab=<effect>`,
-    `lrange=<a>/<b>`, `lpre`, `lexp=<preset>[:faces][:plates]` (`box=`
+    `blur`, `plates` (the player's plate blur preview), `autoedit[=<preset>[:faces][:plates]]`, `lab=<effect>` (the
+    Effects tab; the first file the timeline's clip unless `clip=` or `project=` set it up), `lrange=<a>/<b>` (instead
+    of the clip's span), `lpre`, `lexp=<preset>[:faces][:plates]`, `lsheet` (the Export sheet for the effect) (`box=`
     is 0..1 of the player's view at 16:9, as a flat 1080p export frames it, whatever the window's size or layout; the
     hook prints its subject, `x5desk: box: subject at yaw …, pitch …, <w>° × <h>°`, so runs can be compared; `ebox=`
     is 0..1 of the `epreset=` export preset's flat frame, whatever the window: a flat preset's own, as the viewer

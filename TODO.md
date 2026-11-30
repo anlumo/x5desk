@@ -398,7 +398,7 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
   over it, Edit (inspector tabs; the Effects screen in one), Camera with Capture, Stream (a card per output); the
   "Darkroom" look (graphite, one amber accent, Inter and JetBrains Mono); the X5's lens presets (Tiny Planet, MegaView,
   Linear, Narrow) with Dewarp; following a person on Stream. Built so far: the look and the rail, the Library, the
-  Viewer, the Export sheet with Activity's exports. Order:
+  Viewer, the Export sheet with Activity's exports, Edit. Order:
   1. the mockup brought up to date (2026-11-29): Activity, Settings, Help (About and a Viewer how-to page), Library's
      picture search and Edit's Audio tab drawn; highlight-mark ticks, AEB groups, the wind filter and the GPU fallback
      added. The user's decisions on it (2026-11-29): MegaView gets a name of our own (Linear, Narrow, Tiny Planet and
@@ -445,7 +445,23 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
      Open; Clear finished); the Export screen went. Cancel keeps what was changed, as the screen did. Left:
      Activity's downloads and agents' jobs, its kind filter and disk bar; a timeline's codec limits are checked only
      as it queues; in a low window at zoom 1 the sheet's body is about a row tall; Change…, Show in folder, Open,
-     Clear finished and Escape not tried in a real window; "licence" in the sheet, "license" in help.
+     Clear finished and Escape not tried in a real window; "licence" in the sheet, "license" in help. Edit: done
+     2026-11-30 (`editor.rs`, `lab.rs`): the bar (the project's name with its menu: New, Open, Save, Save as; undo /
+     redo; Flat | 360; the preset the viewer frames for, with the RAFT seam; Export… to the sheet); Media (the
+     timeline's and the Library's recordings with the camera's thumbnail and length; Auto edit music); the viewer's
+     timecode, a chip per tab and the transport (±1 s; volume on the Audio tab); the timeline (V1 names, white marks,
+     amber keys, the tracking band; A1 waveforms, read from the AAC track on a thread; the Music lane; a clip's menu:
+     move, split, duplicate, delete; shorter rows under 600 points of window height); one inspector: Clip (in, out,
+     speed and ramps, freeze, reverse, duplicate, delete), Reframe (the Viewer's lens presets and Dewarp on the keys'
+     views, per key as before; yaw, pitch, roll, zoom; keys; easing; Follow a subject; auto framing; under them keys on
+     clip or timeline, the whole sphere, camera movements, the edit's stabilisation), Colour, Audio (the clip's volume
+     and points; the edit's music, gain, duck; wind filter and denoise), Effects (the effects on the selected clip's
+     recording, its source span the range until changed, the editor's or else the Viewer's finished runs of it;
+     Preview, shown large on a click; Export… to the sheet; Add to timeline, Replace the clip; Overlays). The Effects
+     screen and Edit's switch went; an effect now needs its recording on the timeline. Left: dropping files and music,
+     double-click, the menus, the large preview, Replace the clip and Add to timeline not tried in a real window; the
+     `lab=…,box=…` flow, playback with the new transport, `tlexport=` and `xsheet` over the editor not run; at zoom 1
+     in a 948 × 463 window the picture is about 140 points tall; In / Out text centred (egui's field).
   GPUI was weighed and set aside for now: its Linux renderer is wgpu since Zed's PR #46758 (2026-02), but it makes
   its own device, and ours carries the decode and encode queues, so zero-copy needs GPUI patched to take our device (a
   fork, its wgpu version ours) or each frame handed across as a DMA-BUF with a fence; macOS has no path yet (its

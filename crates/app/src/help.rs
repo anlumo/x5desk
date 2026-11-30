@@ -112,7 +112,7 @@ const KEYS: [(&str, &str, &str); 22] = [
     (
         "Window",
         "Drop a file",
-        "Open it (on the Editor: add it to the timeline)",
+        "Open it (on Edit: a recording onto the timeline, a music file as the music)",
     ),
     (
         "Window",
@@ -146,9 +146,9 @@ fn guide(p: Page) -> &'static [&'static str] {
              AI seam (RAFT); while playing too, every few frames as the GPU allows (Flow seams while playing, in the ⋯ \
              menu beside the volume, with the proxy and the statistics; the template seam once the GPU can't keep \
              up).",
-            "Export… opens the Export sheet over the Viewer with the file and the current view. Grab still makes a JPEG \
-             of the frame as shown (the view, or the 360 frame with the whole sphere showing) at once, with the JPEG \
-             quality and noise reduction set under Still of this frame in the sheet.",
+            "Export… opens the Export sheet over the Viewer with the file and the current view. Grab still makes a \
+             JPEG of the frame as shown (the view, or the 360 frame with the whole sphere showing) at once, with the \
+             JPEG quality and noise reduction set under Still of this frame in the sheet.",
             "Follow a subject: Pick a subject, then click a person or animal on a paused frame (those found show \
              boxed; a click elsewhere looks closer around it for one the boxes missed), or draw a box around a subject \
              in Narrow or in Linear with Dewarp. It is tracked from that frame to the end on the AI models (loaded on \
@@ -170,40 +170,50 @@ fn guide(p: Page) -> &'static [&'static str] {
              camera's or a card's items showing, the field searches their names.",
         ],
         Page::Editor => &[
-            "The Editor is under Edit on the rail, beside Effects. Drag recordings from the media list onto the \
-             timeline. Trim clips at their edges, split them at the playhead (S), reorder them by dragging, delete the \
-             selected one (Delete).",
-            "Reframe: set the view in the viewer and press K for a key; keys ease between views, or apply a camera \
-             movement preset or an Effects cut. Speed ramps and freeze frames are on the Clip tab.",
+            "Edit on the rail holds the editor. Drag recordings from Media onto the timeline, or double-click one to \
+             append it (Media lists the timeline's recordings, then the Library's recent and downloaded ones; + adds \
+             a file). Trim clips at their edges, split them at the playhead (S), reorder them by dragging, delete the \
+             selected one (Delete); a clip's menu (right click) moves, splits, duplicates or deletes it. Click the \
+             project's name for New, Open, Save and Save as.",
+            "The inspector's tabs work on the selected clip. Clip: in and out, speed and its ramps, a freeze frame, \
+             reverse. Reframe: a lens preset (Tiny Planet, Wide, Linear, Narrow) with Dewarp, yaw, pitch, roll and \
+             zoom, as in the Viewer; K or Add key at playhead keeps the view as a key, and keys ease between views. \
+             Under them: keys on the clip or the timeline, the camera movement presets, and the whole edit's \
+             stabilisation.",
             "Colour: a look (ours or an imported .cube) and adjustments per clip, each with a button that puts it on \
-             every clip. Audio: clip volume, mute, music that ducks under the clips' audio, a wind filter, voice \
-             denoise. Overlays: text, a PNG sticker or watermark, a nadir patch over the tripod.",
-            "Undo and redo cover every step. Save the project to a file, and Export timeline hands it to the Export \
-             screen's queue. A new project starts with the wind filter and denoise you set last.",
-            "AI: on the Reframe tab, Track a subject and draw a box around it in the viewer; it is followed from the \
+             every clip. Audio: the clip's volume, its points and mute; the music for the whole edit, which ducks \
+             under the clips' audio; a wind filter and voice denoise. Effects: the effects on the clip's recording \
+             (see Effects) and, under Overlays, text, a PNG sticker or watermark, a nadir patch over the tripod.",
+            "Undo and redo cover every step. Flat | 360 previews the view or the 360 frame; the preset beside it is \
+             the one the viewer frames for, with the optical-flow seam switch. Export… opens the Export sheet for the \
+             timeline. A new project starts with the wind filter and denoise you set last.",
+            "AI: on the Reframe tab, Follow a subject and draw a box around it in the viewer; it is followed from the \
              playhead to the clip's end and the clip gets keys that keep it in view (its tracking states show along \
-             the clip). Auto framing keys the whole clip at the playhead along its auto framing instead (its main \
-             subject, else the direction of travel). A media file's menu (right click) has Auto edit: its highlights, framed automatically, onto \
-             the timeline, each highlight mark among them (marks show as white ticks on the clips). With Auto edit \
-             music chosen under Media, the music plays under them, ducked under their audio, and the cuts land on \
-             its beats.",
+             the clip's bottom, as under the Viewer's seek bar). Key the clip by auto framing keys the whole clip \
+             along its auto framing instead (its main subject, else the direction of travel). A recording's menu in \
+             Media (right click) has Auto edit: its highlights, framed automatically, onto the timeline, each \
+             highlight mark among them (marks show as white ticks on the clips). With Auto edit music chosen under \
+             Media, the music plays under them, ducked under their audio, and the cuts land on its beats.",
         ],
         Page::Lab => &[
-            "Effects is under Edit on the rail, beside the Editor. Effects work on the clip open in the Library. Pick \
-             an effect, set its range and parameters; Preview shows what it makes at the range's out point (the \
-             editing presets: four moments through their views).",
+            "Effects is the last tab of Edit's inspector and works on the selected clip's recording: the range starts \
+             as the clip's stretch of it and follows when you select or trim a clip (The clip's puts it back after you \
+             change it). Pick an effect, set its range and parameters; Preview shows what it makes at the range's out \
+             point (the editing presets: four moments through their views); click the preview to see it large in the \
+             viewer, and the viewer to go back. Export… opens the Export sheet for the effect.",
             "The passes (Empty Scene, Light Trails, Frame Stack, Frame Delay, Freeze Trail, Echo Trail, Planet Pair, \
              New Sky) export as 360 videos. Those that need a still camera check the gyro and warn when it turned; \
              they stitch with the direction lock. The editing presets (Stop Motion, Orbit Lapse, Roll Lapse, Subject \
-             Framing, Subject Spin, Pull Out, Dolly Zoom, Passing Vehicle) export flat or go onto the editor's \
-             timeline.",
+             Framing, Subject Spin, Pull Out, Dolly Zoom, Passing Vehicle) export flat, go onto the timeline's end \
+             (Add to timeline) or take the clip's place (Replace the clip).",
             "New Sky finds the sky with a segmentation network and puts a gradient or a 360 picture of yours \
              (Picture…: an equirect JPEG or PNG, such as a 360 photo) in its place, fixed to the world as the camera \
              turns; Match the scene pulls its colour and brightness towards the sky it replaces. Night skies, white \
              skies over white walls, wires and leaves against the sky are where it misses.",
-            "Freeze Trail, Echo Trail and the subject presets follow the subject tracked in the player (Track a \
-             subject). With Blur faces or Blur license plates on in the Export sheet, a pass blurs them before the \
-             effect runs.",
+            "Freeze Trail, Echo Trail and the subject presets follow a subject tracked in that recording, on the \
+             Reframe tab (Follow a subject) or in the Viewer; Passing Vehicle takes the vehicles overtaking close by \
+             that auto framing found (Key the clip by auto framing, or Auto framing in the Viewer). With Blur faces or \
+             Blur license plates on in the Export sheet, a pass blurs them before the effect runs.",
         ],
         Page::Camera => &[
             "Connect the X5 by USB and choose Android App on the camera's USB menu (app mode). The camera connects \
@@ -241,10 +251,10 @@ fn guide(p: Page) -> &'static [&'static str] {
             "The outputs keep running while the window is hidden or minimised.",
         ],
         Page::Export => &[
-            "Export… in the Viewer, the Library, the editor or Effects opens the Export sheet over that screen. Pick a \
-             preset (the default one is marked), or Custom… for the output (360 or flat), size, codec (H.265 8 or \
-             10-bit, H.264), bitrate or constant quality, and frame rate; then the range: the whole clip, or in to \
-             out.",
+            "Export… in the Viewer, the Library, Edit's bar or its Effects tab opens the Export sheet over that \
+             screen. Pick a preset (the default one is marked), or Custom… for the output (360 or flat), size, codec \
+             (H.265 8 or 10-bit, H.264), bitrate or constant quality, and frame rate; then the range: the whole clip, \
+             or in to out.",
             "360 exports carry spherical metadata; flat ones follow the view. Options: a look and adjustments, \
              optical-flow seams (RAFT), colour matching between the lenses, stabilisation, privacy blur of faces and \
              license plates (plates are found on the vehicles the detector sees), and a wind filter and voice denoise \
