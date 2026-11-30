@@ -494,6 +494,11 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
      switches, Space, ⋯, Connect, Sync time, Format, Highlight and the Bluetooth actions not tried in a real window or
      on the real X5; the simulated camera's photo modes report no resolution ("?"); the cam worker's British notes
      ("connection cancelled", "favourites"; "favourite flag set" the MCP server parses).
+  3. README screenshots (the user, 2026-11-30: "When you're done with the UI updates, add some (simulated) action
+     screenshots to the readme file, so a user discovering this project on github knows what it looks like before
+     downloading it"), once the redesign's stages are built: the places in use, the camera's on the simulated X5
+     (`replay=`), our own footage with bystanders' faces and plates blurred, sized to read on GitHub, small files in the
+     repo (e.g. `docs/screenshots/`).
   GPUI was weighed and set aside for now: its Linux renderer is wgpu since Zed's PR #46758 (2026-02), but it makes
   its own device, and ours carries the decode and encode queues, so zero-copy needs GPUI patched to take our device (a
   fork, its wgpu version ours) or each frame handed across as a DMA-BUF with a fence; macOS has no path yet (its
