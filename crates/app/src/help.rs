@@ -285,6 +285,8 @@ fn guide(p: Page) -> &'static [&'static str] {
              player turns that blur on for its export. The folder you pick is kept with Export too.",
         ],
         Page::Settings => &[
+            "Language: System follows this computer's language and region (British spelling where it is the custom, \
+             else US English), or pick English (US) or English (UK); it applies at once.",
             "The download folder (camera downloads and card imports), the default export preset (marked in the Export \
              sheet, which starts with it until you export with a setting changed there; picking one also sets the \
              sheet to its format), the audio output of the player, the live outputs and the editor's preview, and the \

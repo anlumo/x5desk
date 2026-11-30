@@ -473,10 +473,9 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
      export came out about 9 % over its video bitrate on a 5.8 s clip (encoder and container, not the audio). Shift+← /
      → move the editor's playhead a second. US English in what people read: the app's strings, help, README, the MCP
      server's descriptions (`help::tests::us_spelling`); identifiers, hook tokens, settings keys, project and MCP field
-     names and values unchanged. Left: "cancelled" (also
-     an MCP job state); MCP errors naming `stabilisation`, the catalog's "Licence plates" (an input value), the camera's
-     "favourite flag set" note (the MCP server parses it); the Camera stage then wrote its own text in US English
-     (`us_spelling` covers it); Show in folder, Escape and Close not tried in a real window.
+     names and values unchanged. Left: MCP errors naming `stabilisation`, the catalog's "Licence plates" (an input
+     value); the Camera stage then wrote its own text in US English (`us_spelling` covers it); Show in folder, Escape
+     and Close not tried in a real window.
      Camera with Capture: done 2026-11-30 (`camera.rs`, `capture.rs`, `bt.rs`): one screen. The header (model and state,
      Recording with its time; link · firmware · clock; battery, card space with its bar, the time or photos left; Live
      preview | Webcam Mode, ⓘ for the details, Disconnect); the picture with the Live chip, size and rate, the level
@@ -492,8 +491,7 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
      the fold in a 948 × 463 window; Exposure lists the X5's six programs, not Auto | Manual (AUTO against FULL_AUTO
      unknown); ISO and shutter are lists, the X5 reports no auto value; AdaptiveTone under More settings. Left: mode
      switches, Space, ⋯, Connect, Sync time, Format, Highlight and the Bluetooth actions not tried in a real window or
-     on the real X5; the simulated camera's photo modes report no resolution ("?"); the cam worker's British notes
-     ("connection cancelled", "favourites"; "favourite flag set" the MCP server parses).
+     on the real X5; the simulated camera's photo modes report no resolution ("?").
      The user's answers on the Camera stage (2026-11-30): done the same day (`ui-camera2`). The mode cards: at most two
      rows (the design's Video, PureVideo, Photo and Timelapse, then the camera's next in its order; the current mode in
      the last place when not among them; the rest under More modes, `capture::pick`, `fits`), one row when the shutter,
@@ -505,6 +503,24 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
      `live::tests::rtmp_reconnect` failed in two of five full runs today and passed alone, with the live, capture and
      replay tests, and beside heavy exports (nothing of the Camera stage shares a port, thread or the GPU with it;
      guess: the second ffmpeg or the encoder slow under the suite's load).
+     Localization (the user, 2026-11-30: "Split the localization between UK English and US English. We need localization
+     for other languages anyways."): done the same day (`l10n`). Our own layer, `l10n.rs`, no dependency: US English
+     stays the source text and the key; `t`, `tr!` (named placeholders filled after the lookup, so a language may
+     reorder them), `trn!` (singular and plural) and `tx` (the camera worker's notes, matched against the catalog's
+     templates) look it up in the active locale's catalog, `locales/<tag>.txt` compiled in (`<` source, `>` text). The
+     Darkroom parts look their own labels up. en-GB holds the 63 texts whose British spelling differs (colour, centre,
+     grey, licence, analyse, favourite, stabilise, minimise, authorise, cancelled); US text says canceled, the MCP job
+     state stays `cancelled`. The locale follows the system (gettext's variables on Linux, the preferred languages on
+     macOS, the user locale on Windows; British spelling for the regions in `l10n::GB`, not Canada); Settings › General
+     › Language picks System, English (US) or English (UK), saved as `lang=`, applied at once; a hook run takes `lang=`
+     or en-US, never the system's. A language is one catalog and one line of `l10n::LOCALES`. The cam worker's notes are
+     US English and the MCP server's parse follows. `l10n::tests::gb` replaces `us_spelling`: every US form has its
+     en-GB entry, no stale entry, placeholders match. Not localized: the MCP server, README, log lines, playback
+     statistics, parser errors, other crates' error text inside messages, the CLIP prompts. Left: macOS and Windows
+     detection only type-checked; context (msgctxt) and three-form plurals not built; text made once (errors, notes, job
+     subtitles) keeps its language until made again; dates read "Friday 16 January 2026" in en-US too; "licence plates"
+     (British usage says number plates); decimal points; the agents' engine's "stabilisation" errors and "Licence
+     plates" catalog name.
   3. README screenshots (the user, 2026-11-30: "When you're done with the UI updates, add some (simulated) action
      screenshots to the readme file, so a user discovering this project on github knows what it looks like before
      downloading it"), once the redesign's stages are built: the places in use, the camera's on the simulated X5

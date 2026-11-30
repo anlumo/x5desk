@@ -2,7 +2,8 @@
 
 An unofficial desktop app for the Insta360 X5 360° camera: a player, an editor, camera control, live output and
 export. It runs on Linux (Wayland or X11, Vulkan) and on macOS (Metal); everything from decoding to the AI models runs
-on the GPU, and no FFmpeg is involved.
+on the GPU, and no FFmpeg is involved. The interface follows your system's language: British English where that is
+the custom, US English otherwise (Settings › General › Language overrides it).
 
 x5desk is a personal project. It is not affiliated with, endorsed by or supported by Insta360 (Arashi Vision Inc.).
 "Insta360" and "X5" are their trademarks and are used here only to say which camera the app works with.

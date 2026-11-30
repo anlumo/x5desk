@@ -343,20 +343,20 @@ code uses them.
   screen: the header, the live preview, the panel's faces shooting, the camera's details and connecting), Stream (Live:
   RTMP, OBS, PipeWire camera), Activity (Exports | Downloads: the export queue in rows, running, waiting and finished,
   with Cancel, Retry, Remove, Show in folder, Open and Clear finished; its running and waiting jobs counted on the rail,
-  `Exp::busy`; the downloads' list until Activity's own stage), Settings (download folder, default export preset, audio
-  output of the player and the editor's preview, thumbnail cache, GPU info, client id; `settings::Prefs` keeps them in
-  `<config>/x5desk/settings`, with the Export sheet's settings as last left, `export.<key>` lines, absent until the user
-  exports with one changed there (`Exp::kept`; Cancel, the close button and Escape put it back with the settings, range
-  and folder as the sheet opened with them, `Sheet::was`; a timeline's or an effect's sheet keeps only what the user
-  changed in it, `sheet::merge`; one table, `settings::vals`, turns a `Set` into lines and back; a missing or unreadable
-  key keeps its default, a preset whose format the lines changed reads as custom, `Set::settle`), and the editor's wind
-  filter and denoise for new projects, `editor.<key>` (`Editor::last`), and the export folder picked last, `export_dest`
-  (`Exp::picked`; taken at start while it is a directory), written at the end of the frame in which one changes, once a
-  slider is released and no sheet is open; the range, view, subject and stabilisation come with each clip, and a blur
-  the player previews adds to the user's) and Help (keys, a guide per screen, About with the licences of the models and
-  the fonts). Under 530 points of window height the rail shows icons only, the names as tooltips. The camera chip at its
-  foot shows the link and battery on every screen, the battery in the danger colour at 20 % or less and not charging
-  (`camera::low`).
+  `Exp::busy`; the downloads' list until Activity's own stage), Settings (language, download folder, default export
+  preset, audio output of the player and the editor's preview, thumbnail cache, GPU info, client id; `settings::Prefs`
+  keeps them in `<config>/x5desk/settings`, with the Export sheet's settings as last left, `export.<key>` lines, absent
+  until the user exports with one changed there (`Exp::kept`; Cancel, the close button and Escape put it back with the
+  settings, range and folder as the sheet opened with them, `Sheet::was`; a timeline's or an effect's sheet keeps only
+  what the user changed in it, `sheet::merge`; one table, `settings::vals`, turns a `Set` into lines and back; a missing
+  or unreadable key keeps its default, a preset whose format the lines changed reads as custom, `Set::settle`), and the
+  editor's wind filter and denoise for new projects, `editor.<key>` (`Editor::last`), and the export folder picked last,
+  `export_dest` (`Exp::picked`; taken at start while it is a directory), and the text's locale, `lang` (a tag of
+  `l10n::LOCALES`; none: the system's), written at the end of the frame in which one changes, once a slider is released
+  and no sheet is open; the range, view, subject and stabilisation come with each clip, and a blur the player previews
+  adds to the user's) and Help (keys, a guide per screen, About with the licences of the models and the fonts). Under
+  530 points of window height the rail shows icons only, the names as tooltips. The camera chip at its foot shows the
+  link and battery on every screen, the battery in the danger colour at 20 % or less and not charging (`camera::low`).
 - One module per screen: `library.rs` (`browse.rs`: the browser's sources, tiles and details; the album through
   `camera::Cam`: `items`, `have`, `thumb` / `drawn` on a `camera::Shelf`, `download`, `delete`, `fav`, `file`, `source`,
   no copy of its logic; the local folders looked at every 2 s on a thread with the recent list's files, each file's
@@ -407,8 +407,13 @@ code uses them.
   named by `stem_tag`, which the agents' engine `export/agent.rs` shares, so both build the same job; `Keep::video` runs
   it through `export::run_into`, `Task.dest` a reserved `.part`'s place, M4) with the `photo.rs` and `movie.rs` viewers
   (`movie.rs`: plain videos such as our exports or B-frame MP4s, NV12 or P010 to RGBA through BT.709 limited range);
-  `ai.rs`; `settings.rs`; `help.rs`; `gpu.rs` (the process's one GPU setup, the window's and the MCP server's: below).
-  Work runs on the threads in PLAN.md §2; the UI thread only reads the newest state and draws.
+  `ai.rs`; `settings.rs`; `help.rs`; `l10n.rs` (the text people read, by the active locale: US English source strings
+  are the keys into compiled-in catalogs, `locales/<tag>.txt`, parsed once on the first lookup in another locale; `t`
+  returns the catalog's `&'static str` or the source, nothing allocated; `tr!` fills named placeholders after the
+  lookup, `trn!` picks the count's form, `tx` matches a camera note against the catalog's templates; the Darkroom parts
+  look their own labels up; `LOCALES` lists tag, name and catalog; `pick` takes the Settings choice, else the system's
+  preferred languages, `system` per OS); `gpu.rs` (the process's one GPU setup, the window's and the MCP server's:
+  below). Work runs on the threads in PLAN.md §2; the UI thread only reads the newest state and draws.
 - GPU choice: `main` takes `--gpu <which>` / `--gpu=<which>` (mcp's `cli::value`; the last one counts) out of the
   arguments, wherever it is, before the MCP dispatch, and sets `video::PICK`, which every `video::Gpu::new` of the
   process then opens: an index in the list, else a case-insensitive part of one adapter's name (none or several: the
@@ -617,8 +622,9 @@ code uses them.
   - export: `export=<preset>[:faces][:plates][:mbps=<n>][:name=<text>]` (`name=`, last: its Save as name), `frame=`,
     `dest=`, `xsheet[=custom|end]` (the Export sheet over the first file, or over the editor's timeline with its tokens;
     Custom… open, or scrolled to its end; `xsheet=cancel|export:<export= tokens>` over a file: those set, then Cancel or
-    Export, the sheet opened again), `xgrab` (the Viewer's Grab still once the shot is otherwise ready; it waits for the
-    confirmation), `xover=<n>` (the run is ready once n jobs are over, not the whole queue);
+    Export, the sheet opened again), `lang=en-GB|en-US` (the text's locale; a hook run never takes the system's),
+    `xgrab` (the Viewer's Grab still once the shot is otherwise ready; it waits for the confirmation), `xover=<n>` (the
+    run is ready once n jobs are over, not the whole queue);
   - editor: `editor`, `project=<file>`, `clip=<file>` (repeatable), `undo=<n>`, `redo=<n>`, `at=<s>`, `sel=<k>`,
     `etab=clip|reframe|colour|audio|effects|overlays` (or a tab's label, e.g. `color`; overlays: the Effects tab's),
     `e360`, `epreset=<preset>`, `esave=<file>`, `tlexport=<preset>[:noraft][:qp=<n>]` (queued at once, no sheet),
