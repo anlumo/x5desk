@@ -203,11 +203,83 @@ fn source_faces() {
     );
 }
 
-/// What the user sets on the screen is kept (`Exp::kept`, which persists), through egui's input: a click on Wind
+/// A frame of the Export sheet, 1600 × 1000, at `t`, with events `ev`: the middle of each switch or button by its
+/// label.
+fn sheet_frame(
+    e: &mut Exp,
+    ctx: &egui::Context,
+    t: f64,
+    ev: Vec<egui::Event>,
+) -> std::collections::HashMap<String, egui::Pos2> {
+    let raw = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(1600.0, 1000.0),
+        )),
+        time: Some(t),
+        events: ev,
+        ..Default::default()
+    };
+    let mut o = ctx.run_ui(raw, |ui| e.sheet(ui.ctx()));
+    o.textures_delta.clear();
+    let u = o.platform_output.accesskit_update.expect("AccessKit is on");
+    (u.nodes.iter())
+        .filter(|(_, x)| {
+            matches!(
+                x.role(),
+                egui::Role::Switch | egui::Role::Button | egui::Role::RadioButton
+            )
+        })
+        .filter_map(|(_, x)| {
+            let b = x.bounds()?;
+            let m = egui::pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32);
+            Some((x.label()?.to_string(), m))
+        })
+        .collect()
+}
+
+/// The sheet's controls once it shows: a new area is sized unseen in its first frame, and centred by that size.
+fn sheet_shown(
+    e: &mut Exp,
+    ctx: &egui::Context,
+    t: &mut f64,
+) -> std::collections::HashMap<String, egui::Pos2> {
+    for _ in 0..2 {
+        *t += 1.0 / 60.0;
+        sheet_frame(e, ctx, *t, vec![]);
+    }
+    *t += 1.0 / 60.0;
+    sheet_frame(e, ctx, *t, vec![])
+}
+
+/// Clicks the sheet's control labelled `n` through egui's input.
+fn sheet_click(e: &mut Exp, ctx: &egui::Context, t: &mut f64, n: &str) {
+    let m = *sheet_shown(e, ctx, t)
+        .get(n)
+        .unwrap_or_else(|| panic!("no control {n}"));
+    let b = |pressed| egui::Event::PointerButton {
+        pos: m,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    for ev in [
+        vec![egui::Event::PointerMoved(m)],
+        vec![b(true)],
+        vec![b(false)],
+        vec![],
+    ] {
+        *t += 1.0 / 60.0;
+        sheet_frame(e, ctx, *t, ev);
+    }
+}
+
+/// What the user sets in the sheet is kept (`Exp::kept`, which persists), through egui's input: a click on Wind
 /// filter keeps the settings as shown but for the face blur the source brought (the player previewing it), which
-/// stays that clip's; the next source has the wind filter, and the blur the user ticks is on for the one after. The
-/// default preset picked in Settings (`Exp::preset`) gives the screen and the kept settings its format, the rest
-/// as they were; with nothing kept yet, nothing is.
+/// stays that clip's; the next sheet has the wind filter, and the blur the user switches on is on for the one after.
+/// The default preset picked in Settings (`Exp::preset`) gives the sheet and the kept settings its format, the rest
+/// as they were; with nothing kept yet, nothing is. A timeline's sheet opens with the editor's preset over the kept
+/// settings: what the user changes there is kept, its preset not, and the next sheet has the kept ones again.
 #[test]
 fn kept() {
     let (_l, g, cx) = gpu();
@@ -215,7 +287,10 @@ fn kept() {
     ctx.enable_accesskit();
     let mut e = Exp::new(&g, &cx, &ctx, Some(fixture("kept")), false);
     e.preset(4);
-    assert_eq!((e.set.preset, e.set.w, e.kept), (Some(4), 1920, None));
+    assert_eq!(
+        (e.set.preset, e.set.w, e.kept, e.dflt),
+        (Some(4), 1920, None, 4)
+    );
     let s = Spec {
         files: vec!["v.insv".into()],
         photo: false,
@@ -229,47 +304,9 @@ fn kept() {
         faces: true,
         plates: false,
     };
-    e.source(s.clone());
+    e.open(s.clone());
     let mut t = 0.0;
-    // one frame of the settings with `ev`: the middle of the checkbox labelled `n`
-    let mut frame = |e: &mut Exp, ev: Vec<egui::Event>, n: &str| {
-        t += 1.0 / 60.0;
-        let raw = egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(
-                egui::Pos2::ZERO,
-                egui::vec2(1600.0, 1000.0),
-            )),
-            time: Some(t),
-            events: ev,
-            ..Default::default()
-        };
-        let mut o = ctx.run_ui(raw, |ui| e.settings(ui));
-        o.textures_delta.clear();
-        let u = o.platform_output.accesskit_update.expect("AccessKit is on");
-        let b = (u.nodes.iter())
-            .find(|(_, x)| x.role() == egui::Role::CheckBox && x.label() == Some(n))
-            .and_then(|(_, x)| x.bounds())
-            .unwrap_or_else(|| panic!("no checkbox {n}"));
-        egui::pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32)
-    };
-    let mut click = |e: &mut Exp, n: &str| {
-        let m = frame(e, vec![], n);
-        let b = |pressed| egui::Event::PointerButton {
-            pos: m,
-            button: egui::PointerButton::Primary,
-            pressed,
-            modifiers: Default::default(),
-        };
-        for ev in [
-            vec![egui::Event::PointerMoved(m)],
-            vec![b(true)],
-            vec![b(false)],
-            vec![],
-        ] {
-            frame(e, ev, n);
-        }
-    };
-    click(&mut e, "Wind filter");
+    sheet_click(&mut e, &ctx, &mut t, "Wind filter");
     assert_eq!(e.set.wind, Some(1.0));
     assert!(e.set.faces);
     assert_eq!(
@@ -279,21 +316,213 @@ fn kept() {
             ..e.set
         })
     );
-    e.source(Spec {
+    // Cancel: no job, the settings kept
+    sheet_click(&mut e, &ctx, &mut t, "Cancel");
+    assert!(!e.sheet_open() && e.items.is_empty());
+    e.open(Spec {
         faces: false,
         ..s.clone()
     });
     assert!(e.set.wind == Some(1.0) && !e.set.faces);
-    click(&mut e, "Blur faces");
+    sheet_click(&mut e, &ctx, &mut t, "Blur faces");
     assert!(e.kept.is_some_and(|k| k.faces && k.wind == Some(1.0)));
-    e.source(Spec { faces: false, ..s });
+    e.open(Spec {
+        faces: false,
+        ..s.clone()
+    });
     assert!(e.set.faces, "the user's blur is off for the next source");
+    // a timeline's sheet: the editor's preset, what the user switches there kept over the rest
+    let k0 = e.kept.unwrap();
+    let tl = edit::Timeline::new(edit::Rate { num: 30, den: 1 });
+    let x = parse(e.set, "pano4k:noraft").unwrap();
+    let tl = Tl {
+        name: "trip".into(),
+        tl,
+        files: vec![],
+        looks: Default::default(),
+        over: vec![],
+        denoise: None,
+        wind: None,
+        stab: None,
+        smooth: 0.5,
+    };
+    e.open_tl(tl, x, None);
+    assert_eq!((e.set.preset, e.set.raft), (Some(1), false));
+    sheet_click(&mut e, &ctx, &mut t, "Blur licence plates");
+    let k = e.kept.unwrap();
+    assert_eq!((k.preset, k.raft, k.plates), (k0.preset, k0.raft, true));
+    sheet_click(&mut e, &ctx, &mut t, "Close");
+    assert!(!e.sheet_open());
+    assert_eq!(
+        (e.set.preset, e.set.raft, e.set.plates),
+        (Some(4), true, true)
+    );
     e.preset(1);
     let k = e.kept.unwrap();
     assert_eq!(
         (k.preset, k.w, k.codec, k.wind, k.faces, e.set.preset),
         (Some(1), 3840, Codec::H265, Some(1.0), true, Some(1))
     );
+}
+
+/// The sheet's Export queues the job with the settings shown and the name written in Save as, and closes; the row
+/// Activity shows for it while it waits, and for the states after.
+#[test]
+fn sheet_queues() {
+    let (_l, g, cx) = gpu();
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    let dir = fixture("sq").parent().unwrap().join("sq");
+    let mut e = Exp::new(&g, &cx, &ctx, Some(dir.clone()), false);
+    let s = Spec {
+        files: vec!["/x/VID_1_00_001.insv".into()],
+        photo: false,
+        dur: 5.0,
+        t: 1.0,
+        view: View::default(),
+        eye: Eye::default(),
+        stab: None,
+        smooth: 0.5,
+        follow: None,
+        faces: false,
+        plates: false,
+    };
+    e.open(s.clone());
+    let mut t = 0.0;
+    sheet_click(&mut e, &ctx, &mut t, "Flat 1080p H.264");
+    assert_eq!(e.set.preset, Some(4));
+    e.sheet.as_mut().unwrap().name = "ride.mp4".into();
+    e.sheet.as_mut().unwrap().own = true;
+    sheet_click(&mut e, &ctx, &mut t, "Export");
+    assert!(!e.sheet_open());
+    assert_eq!(e.items.len(), 1);
+    let it = &e.items[0];
+    assert_eq!(it.path, dir.join("ride.mp4"));
+    assert_eq!(it.sub, "Flat 1080p H.264");
+    // an effect's sheet: its 360 presets alone, its name, its job; the settings before it back after
+    let l = Lab {
+        key: "trails",
+        name: "Light Trails".into(),
+        hook: Mutex::new(Some(Box::new(|_: &Gpu, _, _, _| Err("none".to_string())))),
+        flat: false,
+    };
+    let x = Set {
+        stab: Some(stab::Lock::Direction),
+        ..parse(e.set, "pano4k").unwrap()
+    };
+    e.open_lab(s, x, [1.0, 3.0], l);
+    let shown = sheet_shown(&mut e, &ctx, &mut t);
+    assert!(shown.contains_key("360 8K HEVC 10-bit") && !shown.contains_key("Flat 1080p H.264"));
+    sheet_click(&mut e, &ctx, &mut t, "Export");
+    assert!(!e.sheet_open());
+    assert_eq!(e.items[1].path, dir.join("VID_1_00_001_trails_pano4k.mp4"));
+    assert_eq!(e.items[1].sub, "Light Trails · 360 4K HEVC");
+    assert_eq!((e.set.preset, e.set.stab), (Some(4), None));
+    // both fail at once (no such file); Retry queues the first again under its name, the effect's cannot run again
+    let t0 = Instant::now();
+    while !e.idle() {
+        assert!(t0.elapsed().as_secs() < 60);
+        thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(matches!(e.items[0].st(), St::Failed(_)));
+    e.retry(0).unwrap();
+    assert!(e.retry(0).is_err(), "the effect's job ran again");
+    let n: Vec<_> = (e.items.iter()).map(|i| i.path.clone()).collect();
+    assert_eq!(
+        n,
+        [
+            dir.join("VID_1_00_001_trails_pano4k.mp4"),
+            dir.join("ride.mp4")
+        ]
+    );
+    // waiting behind another, running, done, failed: the row's bar and lines
+    let st = |x: &St, b| {
+        let (f, a, s, bad) = activity::status(x, b);
+        (f, a, s, bad)
+    };
+    assert_eq!(
+        st(&St::Queued, Some("the export running now")),
+        (
+            None,
+            "Queued".into(),
+            "after the export running now".into(),
+            false
+        )
+    );
+    let p = ::export::Progress {
+        done: 100,
+        total: 400,
+        fps: 44.0,
+        eta: 71.0,
+        ..Default::default()
+    };
+    assert_eq!(
+        st(&St::Run(p), None),
+        (
+            Some(0.25),
+            "100 of 400 frames".into(),
+            "44.0 frames/s · 1:11 left".into(),
+            false
+        )
+    );
+    assert_eq!(
+        st(&St::Pass(3, 12, "faces"), None),
+        (
+            Some(0.25),
+            "Finding faces".into(),
+            "3 of 12 frames".into(),
+            false
+        )
+    );
+    assert_eq!(st(&St::Done(p, 72.4), None).1, "Done in 1:12");
+    assert_eq!(
+        st(&St::Failed("no space".into()), None),
+        (None, "Failed".into(), "no space".into(), true)
+    );
+    drop(e);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The estimate: the size of a constant rate over the length (120 Mbit/s for 21.86 s: 327.9 MB), none at a constant
+/// quality; sizes and times as the footer writes them; the presets' cards.
+#[test]
+fn estimate() {
+    let x = Set::default();
+    assert_eq!(sheet::bytes(&x, 21.86), Some(327_900_000));
+    assert_eq!(sheet::bytes(&Set { qp: Some(24), ..x }, 21.86), None);
+    assert_eq!(sheet::about(327_900_000), "328 MB");
+    assert_eq!(sheet::about(999_400_000), "999 MB");
+    assert_eq!(sheet::about(1_234_000_000), "1.2 GB");
+    assert_eq!(sheet::about(1_600_000_000_000), "1.6 TB");
+    assert_eq!(sheet::takes(655.0, 30.0), "under a minute");
+    assert_eq!(sheet::takes(655.0, 9.1), "about 1:12");
+    assert_eq!(sheet::takes(36000.0, 9.0), "about 1:06:40");
+    assert_eq!(
+        sheet::card_text(0),
+        (
+            "360 5.7K HEVC 10-bit".into(),
+            "5760 × 2880 · 120 Mbit/s".into()
+        )
+    );
+    assert_eq!(
+        sheet::card_text(6),
+        ("Vertical 1080 × 1920".into(), "H.264 · 20 Mbit/s".into())
+    );
+    // a timeline's sheet keeps only what changed, the output format as one
+    let k = parse(x, "flat1080").unwrap();
+    let a = parse(x, "pano4k:noraft").unwrap();
+    let m = sheet::merge(k, &a, &Set { faces: true, ..a });
+    assert_eq!((m.preset, m.raft, m.faces), (Some(4), true, true));
+    let m = sheet::merge(
+        k,
+        &a,
+        &Set {
+            qp: Some(20),
+            preset: None,
+            ..a
+        },
+    );
+    assert_eq!((m.preset, m.w, m.qp, m.raft), (None, 3840, Some(20), true));
 }
 
 /// The player's blur previews go into its export spec, faces and plates each on its own (the player on v606,
@@ -538,40 +767,64 @@ fn names() {
         w: 7680,
         ..d
     };
-    let p = |e: &Exp, s: &Spec, x: &Set, grab: bool, pre: &str| {
-        let p = e.path(s, x, grab, pre);
+    let p = |e: &Exp, s: &Spec, x: &Set, grab: bool, lab: Option<&str>| {
+        let p = e.path(
+            &named(s, x, grab, lab),
+            if grab || s.photo { "jpg" } else { "mp4" },
+        );
         p.file_name().unwrap().to_string_lossy().into_owned()
     };
-    assert_eq!(p(&e, &s, &d, false, ""), "VID_1_00_001_pano57.mp4");
+    let fol = Spec {
+        follow: Some(Arc::new(crate::ai::tests::made())),
+        ..s.clone()
+    };
+    assert_eq!(p(&e, &s, &d, false, None), "VID_1_00_001_pano57.mp4");
     assert_eq!(
-        p(&e, &s, &free, false, ""),
+        p(&e, &s, &free, false, None),
         "VID_1_00_001_flat_1920x1080.mp4"
     );
     assert_eq!(
-        p(&e, &s, &flat, true, ""),
+        p(&e, &s, &flat, true, None),
         "VID_1_00_001_1.23s_flat_1920x1080.jpg"
     );
     assert_eq!(
-        p(&e, &s, &pano, true, ""),
+        p(&e, &s, &pano, true, None),
         "VID_1_00_001_1.23s_360_7680.jpg"
     );
     assert_eq!(
-        p(&e, &s, &d, false, "mosaic_"),
+        p(&e, &s, &d, false, Some("mosaic")),
         "VID_1_00_001_mosaic_pano57.mp4"
     );
     assert_eq!(
-        p(&e, &s, &free, false, "follow_"),
+        p(&e, &fol, &free, false, None),
         "VID_1_00_001_follow_flat_1920x1080.mp4"
     );
-    assert_eq!(p(&e, &ph, &d, false, ""), "IMG_1_360_5760.jpg");
-    assert_eq!(p(&e, &ph, &flat, false, ""), "IMG_1_flat_1920x1080.jpg");
-    assert_eq!(p(&e, &ph, &free, true, ""), "IMG_1_flat_1920x1080.jpg");
+    assert_eq!(p(&e, &fol, &d, false, None), "VID_1_00_001_pano57.mp4");
+    assert_eq!(p(&e, &ph, &d, false, None), "IMG_1_360_5760.jpg");
+    assert_eq!(p(&e, &ph, &flat, false, None), "IMG_1_flat_1920x1080.jpg");
+    assert_eq!(p(&e, &ph, &free, true, None), "IMG_1_flat_1920x1080.jpg");
     // unnumbered, without the extension, as agents' jobs take it
     assert_eq!(stem_tag("v", &d, None, ""), "v_pano57");
     assert_eq!(stem_tag("v", &pano, Some(3.0), "x_"), "v_x_3.00s_360_7680");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("VID_1_00_001_pano57.mp4"), b"").unwrap();
-    assert_eq!(p(&e, &s, &d, false, ""), "VID_1_00_001_pano57-2.mp4");
+    assert_eq!(p(&e, &s, &d, false, None), "VID_1_00_001_pano57-2.mp4");
+    // a Save as name, numbered when taken; the job fails at once (no such file)
+    e.push(
+        s.clone(),
+        d,
+        [0.0, 5.0],
+        false,
+        None,
+        Some("VID_1_00_001_pano57".into()),
+    )
+    .unwrap();
+    e.push(s.clone(), d, [0.0, 5.0], false, None, Some("ride".into()))
+        .unwrap();
+    let n: Vec<_> = (e.items.drain(..))
+        .map(|i| i.path.file_name().unwrap().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(n, ["VID_1_00_001_pano57-2.mp4", "ride.mp4"]);
     // timelines: the job fails at once (no such file); only its name matters
     let mut tl = edit::Timeline::new(edit::Rate { num: 30, den: 1 });
     tl.files.push(edit::File {
@@ -591,9 +844,10 @@ fn names() {
         stab: None,
         smooth: 0.5,
     };
-    e.timeline(t.clone(), d).unwrap();
-    e.timeline(t.clone(), free).unwrap();
-    e.timeline(t, d).unwrap();
+    e.timeline(t.clone(), d, None).unwrap();
+    e.timeline(t.clone(), free, None).unwrap();
+    e.timeline(t.clone(), d, None).unwrap();
+    e.timeline(t, d, Some("trip_out".into())).unwrap();
     let n: Vec<_> = (e.items.iter())
         .map(|i| i.path.file_name().unwrap().to_string_lossy().into_owned())
         .collect();
@@ -602,7 +856,8 @@ fn names() {
         [
             "trip_pano57.mp4",
             "trip_flat_1920x1080.mp4",
-            "trip_pano57-2.mp4"
+            "trip_pano57-2.mp4",
+            "trip_out.mp4"
         ]
     );
     drop(e);
@@ -805,10 +1060,14 @@ pub(super) fn task(spec: Spec, set: Set, path: PathBuf, range: [f64; 2], grab: b
     Task {
         it: Arc::new(Item {
             name: String::new(),
+            sub: String::new(),
             path,
             st: Mutex::new(St::Queued),
             note: Mutex::new(String::new()),
             stop: AtomicBool::new(false),
+            again: None,
+            key: None,
+            seen: AtomicBool::new(false),
         }),
         spec,
         set,

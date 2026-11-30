@@ -1,6 +1,6 @@
 //! Settings screen and the app's preferences, `key=value` lines in `<config>/x5desk/settings`: the default export
 //! preset, the audio output, the thumbnail cache's limit, this installation's client id (the camera remembers it once
-//! its user allows the connection, over Bluetooth and Wi-Fi), and the Export screen's settings and the editor's wind
+//! its user allows the connection, over Bluetooth and Wi-Fi), and the Export sheet's settings and the editor's wind
 //! filter and denoise as the user last left them (`export.<key>`, `editor.<key>`: [`vals`]; the export folder picked
 //! last, `export_dest`). The download folder and auto-connect stay in the camera screen's own file (`camera`); this
 //! page edits them through it. The UI is plain English, dates read YYYY-MM-DD, sizes in decimal units.
@@ -34,7 +34,7 @@ pub struct Prefs {
     /// thumbnail cache limit, bytes
     pub cache: u64,
     pub id: String,
-    /// the Export screen's settings as the user last left them (`export::Exp::kept`); None: never set
+    /// the Export sheet's settings as the user last left them (`export::Exp::kept`); None: never set
     pub exp: Option<Set>,
     /// the editor's wind filter and denoise strengths the user set last (`editor::Editor::last`)
     pub ed: (Option<f32>, Option<f32>),
@@ -144,7 +144,7 @@ impl Val for fx::Look {
     }
 }
 
-/// The Export screen's settings by prefs key (`export.<key>`), the adjustments by the project file's (`doc::ADJ`).
+/// The Export sheet's settings by prefs key (`export.<key>`), the adjustments by the project file's (`doc::ADJ`).
 /// Apart: the preset, by its key (`Prefs::save`); the stabilisation and its smoothing, which each clip brings
 /// (`export::Exp::source`).
 fn vals(x: &mut Set) -> impl Iterator<Item = (&'static str, &mut dyn Field)> {
@@ -412,7 +412,7 @@ impl Prefs {
         c
     }
 
-    /// The Export screen's settings at start: as the user left them, else the defaults in the default preset's format.
+    /// The Export sheet's settings at start: as the user left them, else the defaults in the default preset's format.
     pub fn set(&self) -> Set {
         self.exp.unwrap_or_else(|| {
             let mut x = Set::default();
@@ -835,7 +835,7 @@ mod tests {
         d
     }
 
-    /// What the Export screen and the editor's sound settings remember goes through the prefs lines and back bit for
+    /// What the Export sheet and the editor's sound settings remember goes through the prefs lines and back bit for
     /// bit (Debug prints each float's shortest text that reads back to it: −0 and 0.1 + 0.2 included): every setting
     /// off its default, a custom set and one still a preset's. The stabilisation is no line: each clip brings its own.
     #[test]
@@ -922,8 +922,8 @@ mod tests {
     }
 
     /// A file from before (the default preset, the output, the cache's limit, the id) reads as it did: nothing
-    /// remembered, the Export screen at start the defaults in the default preset's format; saving it writes no
-    /// Export screen lines.
+    /// remembered, the Export sheet at start the defaults in the default preset's format; saving it writes no
+    /// Export sheet lines.
     #[test]
     fn old_file() {
         let d = tmp("old");
@@ -946,7 +946,7 @@ mod tests {
         std::fs::remove_dir_all(&d).unwrap();
     }
 
-    /// The Export screen at start: the defaults; in the default preset's format when one is picked; the remembered
+    /// The Export sheet at start: the defaults; in the default preset's format when one is picked; the remembered
     /// settings when there are any, whatever the default preset (picking one gives them its format:
     /// `export::tests::kept`).
     #[test]

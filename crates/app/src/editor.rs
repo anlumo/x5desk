@@ -3,7 +3,7 @@
 //! viewer's view with easing and camera-movement presets (edit) or Effects cuts (effects), a look (ours or an
 //! imported `.cube`) and colour adjustments per clip, overlays (fx), clip volume envelopes, mute, music with ducking
 //! and denoise (media), undo / redo (edit's log for the timeline, steps of the extras between its steps), project
-//! files and "Export timeline" (`export::Cut::Edit` on the Export screen's queue). The viewer frames what a flat export
+//! files and "Export timeline" (`export::Cut::Edit` through the Export sheet). The viewer frames what a flat export
 //! shows and plays the timeline through decks (`deck`) on the preview sound's clock (`sound`); paused, it shows the
 //! frame's RAFT stitch from the app's worker (`player::still`). Thumbnails come from a worker (`thumbs`).
 //!
@@ -258,8 +258,8 @@ pub struct Editor {
     raft: bool,
     pub err: Option<String>,
     dlg: Option<(Dlg, mpsc::Receiver<Option<PathBuf>>)>,
-    /// a timeline export for the Export screen, with its `export::parse` tokens
-    pub ask: Option<(Tl, String)>,
+    /// a timeline export with its `export::parse` tokens: for the Export sheet, or queued at once
+    pub ask: Option<(Tl, String, bool)>,
     hook: Option<Hook>,
     /// test hook: playback statistics (frames shown, start: wall time and playhead); play once idle
     log: Option<(u64, Option<(std::time::Instant, f64)>)>,
@@ -880,7 +880,7 @@ impl Editor {
                     tl.dur()
                 );
                 if let Some(tok) = self.autox.take() {
-                    self.export(tok);
+                    self.export(tok, true);
                 }
             }
             Err(e) => self.err = Some(e),
@@ -1157,12 +1157,22 @@ impl Editor {
         })
     }
 
-    /// Hands the timeline to the Export screen with `tok` (`export::parse`: a preset key and options).
-    pub fn export(&mut self, tok: String) {
+    /// Hands the timeline over with `tok` (`export::parse`: a preset key and options): for the Export sheet, or
+    /// (`now`, the test hooks) queued at once.
+    pub fn export(&mut self, tok: String, now: bool) {
         match self.job() {
-            Ok(j) => self.ask = Some((j, tok)),
+            Ok(j) => self.ask = Some((j, tok, now)),
             Err(e) => self.err = Some(e),
         }
+    }
+
+    /// "Export timeline": the Export sheet with the preset the viewer frames for and the seam.
+    pub fn sheet(&mut self) {
+        let k = crate::export::PRESETS[self.preset].0;
+        self.export(
+            format!("{k}{}", if self.raft { "" } else { ":noraft" }),
+            false,
+        );
     }
 
     fn pkey(&self) -> PoseKey {
@@ -1574,7 +1584,7 @@ impl Editor {
             }
         }
         if let Some(tok) = h.export {
-            self.export(tok);
+            self.export(tok, true);
             if let Some(e) = &self.err {
                 eprintln!("x5desk editor: export: {e}");
             }
@@ -1796,12 +1806,7 @@ impl Editor {
                 )
                 .clicked()
             {
-                let tok = format!(
-                    "{}{}",
-                    crate::export::PRESETS[self.preset].0,
-                    if self.raft { "" } else { ":noraft" }
-                );
-                self.export(tok);
+                self.sheet();
             }
             ui.separator();
             let tl = self.pj.tl();

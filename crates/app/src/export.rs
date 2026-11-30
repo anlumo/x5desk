@@ -1,5 +1,7 @@
-//! Export screen (PLAN.md milestone 5, groups 7, 8, 15): jobs made from the player or the library, run one after
-//! another on the export thread. A video job is a one-clip editor timeline (crate edit) that crate export renders:
+//! Exports (PLAN.md milestone 5, groups 7, 8, 15): the Export sheet ([`sheet`]) over the screen an "Export…" came
+//! from makes a job, run one after another on the export thread and listed in Activity ([`activity`]). Jobs come from
+//! the player or the library, an editor timeline, an Effects pass. A video job is a one-clip editor timeline (crate
+//! edit) that crate export renders:
 //! 360 or the player's view, H.265 8 / 10-bit or H.264 at a bitrate or a constant QP, the source's or another frame
 //! rate, RAFT or template seam, colour matching, stabilisation, a look and adjustments (crate fx). A frame grab is the
 //! same job into a JPEG (GPano for 360). Privacy blur: a pass first finds the faces and licence plates on the clip
@@ -39,8 +41,10 @@ use std::{
 use stitch::{Ctx, Mode, Preview, View};
 use video::{Codec, Gpu, Rate};
 
-// the agents' render engine (`x5desk mcp`): this screen's tables and jobs on lanes of its own
+// the agents' render engine (`x5desk mcp`): the sheet's tables and jobs on lanes of its own
+mod activity;
 pub mod agent;
+mod sheet;
 
 const CANCELLED: &str = "cancelled";
 /// Face detection: YuNet score (privacy takes the faces it is less sure of too), every few frames (`Hide` bridges
@@ -339,6 +343,35 @@ pub(crate) fn stem_tag(stem: &str, x: &Set, grab: Option<f64>, pre: &str) -> Str
     format!("{stem}_{pre}{tag}")
 }
 
+/// What a job of `s` (a grab: the frame shown; an effect's by its `key`) with `x` is named before its number and
+/// extension: `<source stem>_<pre><tag>` ([`stem_tag`]).
+fn named(s: &Spec, x: &Set, grab: bool, lab: Option<&str>) -> String {
+    let stem = s.files[0]
+        .file_stem()
+        .map_or("x5".into(), |n| n.to_string_lossy());
+    let pre = match (lab, &s.follow) {
+        (Some(k), _) => format!("{k}_"),
+        (_, Some(f)) if !x.pano && f.auto => "autoframe_".into(),
+        (_, Some(_)) if !x.pano => "follow_".into(),
+        _ => String::new(),
+    };
+    // a photo by its kind alone: no time, no video preset
+    match s.photo {
+        true => stem_tag(&stem, &Set { preset: None, ..*x }, None, &pre),
+        false => stem_tag(&stem, x, grab.then_some(s.t), &pre),
+    }
+}
+
+/// ` · faces and plates blurred`, what of them `x` blurs.
+fn blurred(x: &Set) -> &'static str {
+    match (x.faces, x.plates) {
+        (true, true) => " · faces and plates blurred",
+        (true, false) => " · faces blurred",
+        (false, true) => " · licence plates blurred",
+        _ => "",
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum St {
     Queued,
@@ -351,14 +384,46 @@ pub enum St {
     Cancelled,
 }
 
-/// A queued job: what it makes, its state (the export thread writes it), its cancel flag, a note (faces and plates
-/// found).
+/// A queued job: what it makes (the hook's log names it by `name`, Activity by `sub`), its state (the export thread
+/// writes it), its cancel flag, a note (faces and plates found); what makes it again (Retry; none for an effect, whose
+/// hook a run takes), its speed's key, whether its end was seen ([`Exp::tick`]).
 pub struct Item {
     pub name: String,
+    sub: String,
     pub path: PathBuf,
     st: Mutex<St>,
     note: Mutex<String>,
     stop: AtomicBool,
+    again: Option<Again>,
+    key: Option<Key>,
+    seen: AtomicBool,
+}
+
+/// A job as queued, to queue it again: the source, settings, range, a grab, an editor timeline, the Save as name.
+#[derive(Clone)]
+struct Again {
+    spec: Spec,
+    set: Set,
+    range: [f64; 2],
+    grab: bool,
+    ed: Option<Box<Tl>>,
+    name: Option<String>,
+}
+
+/// What a video export's speed depends on: 360, size, codec, 10-bit, RAFT seam, face and plate blur, a timeline.
+type Key = (bool, [u32; 2], Codec, bool, bool, [bool; 2], bool);
+
+fn key(x: &Set, tl: bool) -> Key {
+    let deep = x.deep && x.codec == Codec::H265;
+    (
+        x.pano,
+        x.size(),
+        x.codec,
+        deep,
+        x.raft,
+        [x.faces, x.plates],
+        tl,
+    )
 }
 
 impl Item {
@@ -430,18 +495,27 @@ pub struct Exp {
     ctx: egui::Context,
     pub src: Option<Spec>,
     pub set: Set,
-    /// the settings as the user last left them here or picked the default preset ([`Exp::preset`]), which persist
-    /// (`settings::Prefs::exp`); None: never set (the defaults). `set` differs from them in what the source brings
-    /// ([`Exp::source`]).
+    /// the settings as the user last left them in the sheet or picked the default preset ([`Exp::preset`]), which
+    /// persist (`settings::Prefs::exp`); None: never set (the defaults). `set` differs from them in what the source
+    /// brings ([`Exp::source`]).
     pub kept: Option<Set>,
+    /// the default preset (Settings), marked in the sheet
+    pub dflt: usize,
     range: [f64; 2],
     pub dest: PathBuf,
     /// the folder the user picked last ("Change…"), which persists (`settings::Prefs::dest`); None: never picked
     pub picked: Option<PathBuf>,
+    /// the Export sheet, while open
+    sheet: Option<sheet::Sheet>,
     items: Vec<Arc<Item>>,
+    /// frames per second of wall time of the last export finished per [`Key`]: the sheet's time estimate
+    speed: Vec<(Key, f64)>,
+    /// Activity's free space of the folder's disk: when looked up, for which folder
+    disk: Option<(Instant, PathBuf, Option<u64>)>,
     tx: mpsc::Sender<Task>,
     th: Option<thread::JoinHandle<()>>,
     dlg: Option<mpsc::Receiver<Option<PathBuf>>>,
+    /// why the sheet's Export did not queue
     pub err: Option<String>,
     /// test hook: print each job's end (how many printed)
     log: Option<usize>,
@@ -467,10 +541,14 @@ impl Exp {
             src: None,
             set: Set::default(),
             kept: None,
+            dflt: 0,
             range: [0.0; 2],
             dest: dest.or_else(crate::videos).unwrap_or_else(|| ".".into()),
             picked: None,
+            sheet: None,
             items: vec![],
+            speed: vec![],
+            disk: None,
             tx,
             th: Some(th),
             dlg: None,
@@ -499,6 +577,7 @@ impl Exp {
         if let Some(k) = &mut self.kept {
             k.apply(i)
         }
+        self.dflt = i;
     }
 
     /// Every job done, failed or cancelled.
@@ -506,23 +585,20 @@ impl Exp {
         self.items.iter().all(|i| i.over())
     }
 
+    /// `n` jobs over (done, failed or cancelled), or every job (None): the test hook's run is ready.
+    pub fn over(&self, n: Option<usize>) -> bool {
+        n.map_or(self.idle(), |n| {
+            self.items.iter().filter(|i| i.over()).count() >= n
+        })
+    }
+
     /// The jobs running or waiting.
     pub fn busy(&self) -> usize {
         self.items.iter().filter(|i| !i.over()).count()
     }
 
-    /// A free output path: `<dest>/<source stem>_<pre><tag>.<ext>`, numbered when taken (on disk, by a partial file, or
-    /// by a queued job).
-    fn path(&self, s: &Spec, x: &Set, grab: bool, pre: &str) -> PathBuf {
-        let stem = s.files[0]
-            .file_stem()
-            .map_or("x5".into(), |n| n.to_string_lossy());
-        // a photo by its kind alone: no time, no video preset
-        let n = match s.photo {
-            true => stem_tag(&stem, &Set { preset: None, ..*x }, None, pre),
-            false => stem_tag(&stem, x, grab.then_some(s.t), pre),
-        };
-        let ext = if grab || s.photo { "jpg" } else { "mp4" };
+    /// A free output path: `<dest>/<n>.<ext>`, numbered when taken (on disk, by a partial file, or by a queued job).
+    fn path(&self, n: &str, ext: &str) -> PathBuf {
         (1..)
             .map(|i| match i {
                 1 => self.dest.join(format!("{n}.{ext}")),
@@ -538,20 +614,15 @@ impl Exp {
             .src
             .clone()
             .ok_or("Open a file in the library first.")?;
-        self.push(s, x, self.range, grab, None)
+        self.push(s, x, self.range, grab, None, None)
     }
 
     /// Queues effect `l` on source span `range` (s) of `s` with the settings `x`.
     pub fn lab(&mut self, s: Spec, x: Set, range: [f64; 2], l: Lab) -> Result<(), String> {
-        if s.photo || s.files.len() > 1 {
-            return Err("The effects work on X5 videos with both lenses in one file".into());
-        }
-        if self.src.is_none() {
-            self.source(s.clone());
-        }
-        self.push(s, x, range, false, Some(l))
+        self.push(s, x, range, false, Some(l), None)
     }
 
+    /// `name`: the Save as name (None: [`named`]'s).
     fn push(
         &mut self,
         s: Spec,
@@ -559,18 +630,17 @@ impl Exp {
         range: [f64; 2],
         grab: bool,
         lab: Option<Lab>,
+        name: Option<String>,
     ) -> Result<(), String> {
+        if lab.is_some() && (s.photo || s.files.len() > 1) {
+            return Err("The effects work on X5 videos with both lenses in one file".into());
+        }
         if let Some(e) = x.check(&s, grab, range) {
             return Err(e);
         }
         std::fs::create_dir_all(&self.dest).map_err(|e| format!("{}: {e}", self.dest.display()))?;
-        let pre = match (&lab, &s.follow) {
-            (Some(l), _) => format!("{}_", l.key),
-            (_, Some(f)) if !x.pano && f.auto => "autoframe_".into(),
-            (_, Some(_)) if !x.pano => "follow_".into(),
-            _ => String::new(),
-        };
-        let path = self.path(&s, &x, grab, &pre);
+        let n = (name.clone()).unwrap_or_else(|| named(&s, &x, grab, lab.as_ref().map(|l| l.key)));
+        let path = self.path(&n, if grab || s.photo { "jpg" } else { "mp4" });
         let what = match (grab, s.photo, x.preset) {
             (true, false, _) => format!(
                 "frame at {:.2} s, {}",
@@ -591,12 +661,24 @@ impl Exp {
             (_, Some(_)) if !x.pano => format!("{what}, following the tracked subject"),
             _ => what,
         };
+        let again = lab.is_none().then(|| Again {
+            spec: s.clone(),
+            set: x,
+            range,
+            grab,
+            ed: None,
+            name,
+        });
         let it = Arc::new(Item {
             name: format!("{}: {what}", s.name()),
+            sub: format!("{what}{}", blurred(&x)),
             path,
             st: Mutex::new(St::Queued),
             note: Mutex::new(String::new()),
             stop: AtomicBool::new(false),
+            again,
+            key: (!grab && !s.photo && lab.is_none()).then(|| key(&x, false)),
+            seen: AtomicBool::new(false),
         });
         self.items.push(it.clone());
         self.tx
@@ -614,8 +696,8 @@ impl Exp {
     }
 
     /// Queues the editor timeline `e` with the settings `x` (output, codec, seam, colour matching; the timeline brings
-    /// its own looks, adjustments and stabilisation): `<dest>/<project>_<tag>.mp4`.
-    pub fn timeline(&mut self, e: Tl, x: Set) -> Result<(), String> {
+    /// its own looks, adjustments and stabilisation): `<dest>/<project>_<tag>.mp4`, or `<dest>/<name>.mp4`.
+    pub fn timeline(&mut self, e: Tl, x: Set, name: Option<String>) -> Result<(), String> {
         let (dur, f) = (
             e.tl.dur(),
             e.tl.files.first().ok_or("The timeline is empty.")?,
@@ -641,28 +723,36 @@ impl Exp {
         }
         std::fs::create_dir_all(&self.dest).map_err(|e| format!("{}: {e}", self.dest.display()))?;
         let [w, h] = x.size();
-        let n = stem_tag(&e.name, &x, None, "");
-        let path = (1..)
-            .map(|i| match i {
-                1 => self.dest.join(format!("{n}.mp4")),
-                _ => self.dest.join(format!("{n}-{i}.mp4")),
-            })
-            .find(|p| free(p) && self.items.iter().all(|i| &i.path != p))
-            .unwrap();
+        let path = self.path(
+            &(name.clone()).unwrap_or_else(|| stem_tag(&e.name, &x, None, "")),
+            "mp4",
+        );
         let what = match x.preset {
             Some(i) => PRESETS[i].1.to_string(),
             None => format!("{} {w} × {h}", if x.pano { "360" } else { "flat" }),
         };
+        let n = e.tl.clips.len();
         let it = Arc::new(Item {
-            name: format!(
-                "{} (timeline, {} clips, {dur:.2} s): {what}",
-                e.name,
-                e.tl.clips.len()
+            name: format!("{} (timeline, {n} clips, {dur:.2} s): {what}", e.name),
+            sub: format!(
+                "Edit · {n} clip{} · {what}{}",
+                if n == 1 { "" } else { "s" },
+                blurred(&x)
             ),
             path,
             st: Mutex::new(St::Queued),
             note: Mutex::new(String::new()),
             stop: AtomicBool::new(false),
+            again: Some(Again {
+                spec: s.clone(),
+                set: x,
+                range: [0.0, dur],
+                grab: false,
+                ed: Some(Box::new(e.clone())),
+                name,
+            }),
+            key: Some(key(&x, true)),
+            seen: AtomicBool::new(false),
         });
         self.items.push(it.clone());
         self.tx
@@ -690,13 +780,53 @@ impl Exp {
         self.queue(x, true)
     }
 
-    /// Test hook: queues an export with `parse(tok)` over the settings.
+    /// Test hook: queues an export with `parse(tok)` over the settings; a last option `:name=<text>` is its Save as
+    /// name.
     pub fn auto(&mut self, tok: &str) -> Result<(), String> {
+        let (tok, name) = match tok.split_once(":name=") {
+            Some((t, n)) => (t, Some(n.to_string())),
+            None => (tok, None),
+        };
         let x = parse(self.set, tok)?;
-        self.queue(x, false)
+        let s = (self.src.clone()).ok_or("Open a file in the library first.")?;
+        self.push(s, x, self.range, false, None, name)
     }
 
-    /// Every frame: the hook's log, a finished folder dialog.
+    /// Queues the job of item `i` (failed or cancelled) again, into the folder it went to, under the name it had if
+    /// that is free; the item goes.
+    fn retry(&mut self, i: usize) -> Result<(), String> {
+        let a = (self.items[i].again.clone())
+            .ok_or("An effect's job runs once: export the effect again")?;
+        let dir =
+            (self.items[i].path.parent()).map_or_else(|| self.dest.clone(), Path::to_path_buf);
+        let printed = self.log.is_some_and(|n| n > i);
+        let it = self.take(i);
+        let d = std::mem::replace(&mut self.dest, dir);
+        let r = match a.ed {
+            Some(e) => self.timeline(*e, a.set, a.name),
+            None => self.push(a.spec, a.set, a.range, a.grab, None, a.name),
+        };
+        self.dest = d;
+        if r.is_err() {
+            self.items.insert(i, it);
+            if let Some(n) = self.log.as_mut().filter(|_| printed) {
+                *n += 1
+            }
+        }
+        r
+    }
+
+    /// Takes item `i` off the list, the log's count of those printed with it.
+    fn take(&mut self, i: usize) -> Arc<Item> {
+        if let Some(n) = &mut self.log
+            && *n > i
+        {
+            *n -= 1
+        }
+        self.items.remove(i)
+    }
+
+    /// Every frame: the speeds of the exports just finished, the hook's log, a finished folder dialog.
     pub fn tick(&mut self) {
         if let Some(r) = &self.dlg
             && let Ok(p) = r.try_recv()
@@ -705,6 +835,19 @@ impl Exp {
             if let Some(p) = p {
                 self.dest = p.clone();
                 self.picked = Some(p);
+            }
+        }
+        for i in self
+            .items
+            .iter()
+            .filter(|i| i.over() && !i.seen.swap(true, Relaxed))
+        {
+            if let (Some(k), St::Done(p, s)) = (i.key, i.st())
+                && p.done > 0
+                && s > 0.0
+            {
+                self.speed.retain(|x| x.0 != k);
+                self.speed.push((k, p.done as f64 / s));
             }
         }
         let Some(n) = &mut self.log else { return };
@@ -725,421 +868,6 @@ impl Exp {
             }
             *n += 1;
         }
-    }
-
-    /// The screen; returns a finished output to open in the library.
-    pub fn ui(&mut self, ui: &mut egui::Ui) -> Option<PathBuf> {
-        let mut open = None;
-        egui::ScrollArea::vertical()
-            .auto_shrink(false)
-            .show(ui, |ui| {
-                ui.heading("Export");
-                self.settings(ui);
-                ui.separator();
-                open = self.queue_ui(ui);
-            });
-        open
-    }
-
-    fn settings(&mut self, ui: &mut egui::Ui) {
-        let Some(s) = &self.src else {
-            ui.label("Open a video or a photo in the library and press Export…, or pick Export… from a file's menu.");
-            return;
-        };
-        let (photo, dur) = (s.photo, s.dur);
-        ui.horizontal_wrapped(|ui| {
-            ui.label("Source");
-            ui.monospace(s.name());
-            if !photo {
-                ui.label(format!("{dur:.2} s"));
-            }
-            if !self.set.pano {
-                let (v, e) = (&s.view, s.eye);
-                let dw = if !e.sphere && e.lens.bends() && e.dewarp {
-                    ", Dewarp"
-                } else {
-                    ""
-                };
-                ui.label(format!(
-                    "· view: {}{dw} yaw {:.0}° pitch {:.0}° fov {:.0}°",
-                    e.name(),
-                    v.yaw,
-                    v.pitch,
-                    v.fov
-                ));
-                if let Some(f) = &s.follow {
-                    ui.label(match f.auto {
-                        true => "· framed automatically",
-                        false => "· following the tracked subject",
-                    });
-                }
-            }
-        });
-        let x0 = self.set;
-        let x = &mut self.set;
-        egui::Grid::new("export set")
-            .num_columns(2)
-            .spacing([16.0, 6.0])
-            .show(ui, |ui| {
-                if !photo {
-                    ui.label("Range");
-                    ui.horizontal(|ui| {
-                        let [a, b] = &mut self.range;
-                        let dv = |v| egui::DragValue::new(v).range(0.0..=dur).speed(0.05).max_decimals(2).suffix(" s");
-                        ui.add(dv(a));
-                        ui.label("to");
-                        ui.add(dv(b));
-                        *a = a.min(*b);
-                        if ui.button("Whole clip").clicked() {
-                            self.range = [0.0, dur];
-                        }
-                    });
-                    ui.end_row();
-                    ui.label("Preset");
-                    egui::ComboBox::from_id_salt("preset")
-                        .selected_text(x.preset.map_or("Custom", |i| PRESETS[i].1))
-                        .show_ui(ui, |ui| {
-                            for (i, p) in PRESETS.iter().enumerate() {
-                                if ui.selectable_label(x.preset == Some(i), p.1).clicked() {
-                                    x.apply(i);
-                                }
-                            }
-                        });
-                    ui.end_row();
-                }
-                ui.label("Output");
-                ui.horizontal_wrapped(|ui| {
-                    if ui.selectable_label(x.pano, "360").clicked() && !x.pano {
-                        (x.pano, x.w) = (true, 5760);
-                    }
-                    if ui.selectable_label(!x.pano, "Flat view").clicked() && x.pano {
-                        (x.pano, x.w, x.h) = (false, 1920, 1080);
-                    }
-                    let [w, h] = x.size();
-                    egui::ComboBox::from_id_salt("size")
-                        .selected_text(format!("{w} × {h}"))
-                        .show_ui(ui, |ui| match x.pano {
-                            true => {
-                                for w in PANO.into_iter().filter(|&w| photo || w < 11904) {
-                                    ui.selectable_value(&mut x.w, w, format!("{w} × {}", w / 2));
-                                }
-                            }
-                            false => {
-                                for [w, h] in FLAT {
-                                    if ui.selectable_label([x.w, x.h] == [w, h], format!("{w} × {h}")).clicked() {
-                                        (x.w, x.h) = (w, h);
-                                    }
-                                }
-                            }
-                        });
-                });
-                ui.end_row();
-                if photo {
-                    ui.label("JPEG quality");
-                    ui.add(egui::Slider::new(&mut x.jq, 50..=100));
-                    ui.end_row();
-                } else {
-                    ui.label("Codec");
-                    ui.horizontal_wrapped(|ui| {
-                        ui.selectable_value(&mut x.codec, Codec::H265, "H.265");
-                        ui.selectable_value(&mut x.codec, Codec::H264, "H.264");
-                        let h265 = x.codec == Codec::H265;
-                        x.deep &= h265;
-                        ui.add_enabled(h265, egui::Checkbox::new(&mut x.deep, "10-bit"))
-                            .on_hover_text("H.265 Main 10 (H.264 is 8-bit)");
-                        ui.separator();
-                        let mut q = x.qp.is_some();
-                        ui.selectable_value(&mut q, false, "Bitrate");
-                        ui.selectable_value(&mut q, true, "Constant quality");
-                        match (q, &mut x.qp) {
-                            (false, qp) => {
-                                *qp = None;
-                                ui.add(egui::DragValue::new(&mut x.mbps).range(1.0..=400.0).suffix(" Mbit/s"));
-                            }
-                            (true, qp) => {
-                                let v = qp.get_or_insert(24);
-                                ui.add(egui::DragValue::new(v).range(10..=45).prefix("QP "))
-                                    .on_hover_text("Lower is better and bigger");
-                            }
-                        }
-                        ui.separator();
-                        egui::ComboBox::from_id_salt("fps")
-                            .selected_text(FPS.iter().find(|f| f.0 == x.fps).map_or("", |f| f.1))
-                            .show_ui(ui, |ui| {
-                                for (f, n) in FPS {
-                                    ui.selectable_value(&mut x.fps, f, n);
-                                }
-                            });
-                        ui.label("fps");
-                    });
-                    ui.end_row();
-                    ui.label("Stitch");
-                    ui.horizontal(|ui| {
-                        ui.checkbox(&mut x.raft, "RAFT seam")
-                            .on_hover_text("Optical flow at the seam on every frame (slower); off: the template seam");
-                        ui.checkbox(&mut x.colour, "Colour matching")
-                            .on_hover_text("Match the two lenses' colour at the seam");
-                    });
-                    ui.end_row();
-                    ui.label("Stabilisation");
-                    ui.horizontal(|ui| {
-                        egui::ComboBox::from_id_salt("xstab")
-                            .selected_text(gyro::MODES.iter().find(|m| m.0 == x.stab).map_or("", |m| m.1))
-                            .show_ui(ui, |ui| {
-                                for (m, n) in gyro::MODES {
-                                    ui.selectable_value(&mut x.stab, m, n);
-                                }
-                            });
-                        ui.add_enabled(
-                            x.stab.is_some(),
-                            egui::Slider::new(&mut x.smooth, 0.0..=gyro::SMOOTH_MAX)
-                                .step_by(0.05)
-                                .suffix(" s")
-                                .text("Smoothing"),
-                        );
-                    });
-                    ui.end_row();
-                    ui.label("Audio");
-                    ui.horizontal(|ui| {
-                        let (mut on, mut s) = (x.wind.is_some(), x.wind.unwrap_or(1.0));
-                        ui.checkbox(&mut on, "Wind filter").on_hover_text(
-                            "Wind rumble down, everything else kept: a low cut under 80 Hz, and the bands under \
-                             600 Hz taken back down while a gust blows; runs before Denoise; off: the source's audio \
-                             copied",
-                        );
-                        ui.add_enabled(on, egui::Slider::new(&mut s, 0.0..=1.0).text("Strength"));
-                        x.wind = on.then_some(s);
-                        let (mut on, mut s) = (x.denoise.is_some(), x.denoise.unwrap_or(1.0));
-                        ui.checkbox(&mut on, "Denoise").on_hover_text(
-                            "RNNoise on the clip's audio: wind, hiss, hum, rumble and engines down, speech kept (at \
-                             full strength a ride without speech goes nearly silent); off: the source's audio copied",
-                        );
-                        ui.add_enabled(on, egui::Slider::new(&mut s, 0.0..=1.0).text("Strength"));
-                        x.denoise = on.then_some(s);
-                    });
-                    ui.end_row();
-                    ui.label("Grabs");
-                    ui.add(egui::Slider::new(&mut x.nr, 0.0..=1.0).text("Noise reduction")).on_hover_text(
-                        "Non-local means on grabbed frames, as strong as the frame is noisy: night footage gets \
-                         cleaner, daylight stays as it is; 0: off. Videos are not touched",
-                    );
-                    ui.end_row();
-                }
-                ui.label("Look");
-                ui.horizontal(|ui| {
-                    egui::ComboBox::from_id_salt("look")
-                        .selected_text(x.look.map_or("None", |l| l.name()))
-                        .show_ui(ui, |ui| {
-                            ui.selectable_value(&mut x.look, None, "None");
-                            for l in fx::Look::ALL {
-                                ui.selectable_value(&mut x.look, Some(l), l.name());
-                            }
-                        });
-                    ui.add_enabled(
-                        x.look.is_some(),
-                        egui::Slider::new(&mut x.amt, 0.0..=1.0).text("Intensity"),
-                    );
-                });
-                ui.end_row();
-                ui.label("Adjust");
-                ui.collapsing("Colour adjustments", |ui| {
-                    let a = &mut x.adj;
-                    for (v, n, r) in [
-                        (&mut a.exposure, "Exposure (EV)", 3.0),
-                        (&mut a.temperature, "Temperature", 1.0),
-                        (&mut a.tint, "Tint", 1.0),
-                        (&mut a.contrast, "Contrast", 1.0),
-                        (&mut a.highlights, "Highlights", 1.0),
-                        (&mut a.shadows, "Shadows", 1.0),
-                        (&mut a.brightness, "Brightness", 1.0),
-                        (&mut a.saturation, "Saturation", 1.0),
-                        (&mut a.vibrance, "Vibrance", 1.0),
-                        (&mut a.clarity, "Clarity", 1.0),
-                        (&mut a.brilliance, "Brilliance", 1.0),
-                    ] {
-                        ui.add(egui::Slider::new(v, -r..=r).text(n));
-                    }
-                    for (v, n) in [
-                        (&mut a.sharpen, "Sharpen"),
-                        (&mut a.purple, "Purple fringe"),
-                        (&mut a.auto, "Auto colour"),
-                        (&mut a.water, "Underwater"),
-                    ] {
-                        ui.add(egui::Slider::new(v, 0.0..=1.0).text(n));
-                    }
-                    if ui.button("Reset").clicked() {
-                        *a = fx::Params::default();
-                    }
-                });
-                ui.end_row();
-                ui.label("Privacy");
-                ui.horizontal(|ui| {
-                    ui.checkbox(&mut x.faces, "Blur faces")
-                        .on_hover_text("Find faces first (YuNet), then blur them in every frame");
-                    ui.checkbox(&mut x.plates, "Blur license plates").on_hover_text(
-                        "Find license plates first (a plate detector on the vehicles YOLOX finds), then blur them \
-                         in every frame",
-                    );
-                });
-                ui.end_row();
-                ui.label("Destination");
-                ui.horizontal_wrapped(|ui| {
-                    ui.monospace(self.dest.display().to_string());
-                    if ui.button("Change…").clicked() && self.dlg.is_none() {
-                        let (tx, rx) = mpsc::channel();
-                        let (ctx, d) = (self.ctx.clone(), self.dest.clone());
-                        // the portal dialog blocks: off the UI thread
-                        thread::spawn(move || {
-                            let _ = tx.send(rfd::FileDialog::new().set_directory(d).pick_folder());
-                            ctx.request_repaint();
-                        });
-                        self.dlg = Some(rx);
-                    }
-                });
-                ui.end_row();
-            });
-        // an output setting changed by hand: no preset any more
-        let x = &mut self.set;
-        if x.preset.is_some()
-            && (x.pano, x.w, x.h, x.codec, x.deep, x.mbps, x.qp)
-                != (x0.pano, x0.w, x0.h, x0.codec, x0.deep, x0.mbps, x0.qp)
-            && x.preset == x0.preset
-        {
-            x.preset = None;
-        }
-        if *x != x0 {
-            // the blur a source brought (the player previewing it) stays that clip's: the user's own is set here
-            let k = self.kept.unwrap_or_default();
-            let own = |now: bool, was: bool, k: bool| if now != was { now } else { k };
-            self.kept = Some(Set {
-                faces: own(x.faces, x0.faces, k.faces),
-                plates: own(x.plates, x0.plates, k.plates),
-                ..*x
-            });
-        }
-        ui.add_space(4.0);
-        ui.horizontal_wrapped(|ui| {
-            let s = self.src.as_ref().unwrap();
-            let (why, t) = (self.set.check(s, false, self.range), s.t);
-            let r = ui
-                .add_enabled(
-                    why.is_none(),
-                    egui::Button::new(if photo { "Export photo" } else { "Export" }),
-                )
-                .on_disabled_hover_text(why.unwrap_or_default());
-            let mut r = if r.clicked() {
-                Some(self.queue(self.set, false))
-            } else {
-                None
-            };
-            if !photo {
-                if ui
-                    .button("Grab 360")
-                    .on_hover_text(format!("The frame at {t:.2} s as a 360 JPEG"))
-                    .clicked()
-                {
-                    r = Some(self.grab(true));
-                }
-                if ui
-                    .button("Grab view")
-                    .on_hover_text(format!("The view of the frame at {t:.2} s as a JPEG"))
-                    .clicked()
-                {
-                    r = Some(self.grab(false));
-                }
-            }
-            if let Some(r) = r {
-                self.err = r.err();
-            }
-        });
-        if let Some(e) = &self.err {
-            ui.colored_label(ui.visuals().error_fg_color, e);
-        }
-    }
-
-    fn queue_ui(&mut self, ui: &mut egui::Ui) -> Option<PathBuf> {
-        let mut open = None;
-        ui.horizontal(|ui| {
-            ui.heading("Queue");
-            if ui.button("Clear finished").clicked() {
-                self.items.retain(|i| !i.over());
-                if let Some(n) = &mut self.log {
-                    *n = 0;
-                }
-            }
-        });
-        if self.items.is_empty() {
-            ui.label("Nothing queued.");
-            return None;
-        }
-        let mmss = |s: f64| format!("{}:{:02}", (s / 60.0) as u32, (s % 60.0) as u32);
-        // the bar comes last: only the last grid column gets the width that is left
-        egui::Grid::new("export queue")
-            .num_columns(3)
-            .striped(true)
-            .spacing([12.0, 6.0])
-            .show(ui, |ui| {
-                for i in &self.items {
-                    ui.label(&i.name)
-                        .on_hover_text(i.path.display().to_string());
-                    let st = i.st();
-                    ui.horizontal(|ui| match &st {
-                        St::Queued | St::Pass(..) | St::Run(_) => {
-                            if ui.button("Cancel").clicked() {
-                                i.stop.store(true, Relaxed);
-                            }
-                        }
-                        St::Done(..) => {
-                            if ui
-                                .button("Open")
-                                .on_hover_text("Open it in the library")
-                                .clicked()
-                            {
-                                open = Some(i.path.clone());
-                            }
-                        }
-                        _ => {}
-                    });
-                    let (f, s) = match &st {
-                        St::Queued => (0.0, "queued".into()),
-                        St::Pass(k, n, w) => (
-                            *k as f32 / (*n).max(1) as f32,
-                            format!("finding {w}: {k} of {n} frames"),
-                        ),
-                        St::Run(p) if p.done == 0 => (0.0, "starting…".into()),
-                        St::Run(p) => (
-                            p.done as f32 / p.total.max(1) as f32,
-                            format!(
-                                "{} of {} frames · {:.1} frames/s · {} left",
-                                p.done,
-                                p.total,
-                                p.fps,
-                                mmss(p.eta)
-                            ),
-                        ),
-                        St::Done(p, s) => (
-                            1.0,
-                            match (p.total, i.note()) {
-                                (1, n) if n.is_empty() => format!("done in {}", mmss(*s)),
-                                (1, n) => format!("done in {} · {n}", mmss(*s)),
-                                (_, n) if n.is_empty() => {
-                                    format!("done: {} frames in {}", p.done, mmss(*s))
-                                }
-                                (_, n) => format!("done: {} frames in {} · {n}", p.done, mmss(*s)),
-                            },
-                        ),
-                        St::Failed(e) => (0.0, format!("failed: {e}")),
-                        St::Cancelled => (0.0, "cancelled".into()),
-                    };
-                    let bar = egui::ProgressBar::new(f).text(s);
-                    ui.add(match st {
-                        St::Failed(_) => bar.fill(ui.visuals().error_fg_color),
-                        _ => bar,
-                    });
-                    ui.end_row();
-                }
-            });
-        open
     }
 }
 
@@ -1204,7 +932,7 @@ pub(crate) fn span(r: [f64; 2], grab: bool, fps: edit::Rate, dur: f64) -> [f64; 
     [a.min(b - fps.t(1)).max(0.0), b]
 }
 
-/// One clip of `files` (`dur` s, the source's rate `src`) at 1× over `ab` (from `span`) with `x`: the Export screen's
+/// One clip of `files` (`dur` s, the source's rate `src`) at 1× over `ab` (from `span`) with `x`: the sheet's
 /// job and the agents'. `grab`: its first frame as a JPEG; `at`: the flat view per output time; `fx`: the caller's
 /// hooks (privacy blur, Effects); `flat`: Lab's 2:1 non-sphere. Also returns the timeline's frames
 /// (`Progress::total`).
@@ -1475,7 +1203,7 @@ impl Keep {
         .map(drop)
     }
 
-    /// The Export screen's privacy pass (`privacy_pass`, the models held for all of it) for the job's faces and
+    /// The app's own jobs' privacy pass (`privacy_pass`, the models held for all of it) for the job's faces and
     /// licence plates over source span `ab` (s) of clip `f`: its progress (`St::Pass`), cancel and note. Adds its
     /// counts to `sum` (face and plate detections, frames searched, face and plate tracks, frames blurred, frames) and
     /// notes the totals; the frame times, the regions per frame.
@@ -1670,8 +1398,8 @@ impl Keep {
     }
 }
 
-/// How a privacy or auto framing pass holds `ai::MODELS` (one user at a time): for the whole pass, as the Export screen
-/// always has (a tracking run, auto edit or preview started meanwhile waits for it), or per searched frame (the agents'
+/// How a privacy or auto framing pass holds `ai::MODELS` (one user at a time): for the whole pass, as the app's own jobs
+/// always have (a tracking run, auto edit or preview started meanwhile waits for it), or per searched frame (the agents'
 /// lanes: a still's one frame waits for one detection of an export's pass, not for the whole pass).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Hold {

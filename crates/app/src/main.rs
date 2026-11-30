@@ -36,21 +36,25 @@
 //! (the Webcam Mode instead, 2880 × 1440, 1920 × 1080 or a capture replayed), `cstats=<s>` (print the preview's
 //! statistics after s seconds of pictures, exit), `view=` / `yaw=<deg>` (its view), `level=off`, `pace=off` (the viewer shows the newest
 //! picture instead of going at the camera's pace; the live outputs keep it), `src=preview|webcam`
-//! (the Live screen's source). Export: `export=<preset>[:<look>][:faces][:plates][:noraft][:qp=<n>]` (repeatable;
-//! queue an export of the first file once it shows, from the player's view and stabilisation; presets by key, e.g.
-//! `pano57`,
-//! `flat1080`; looks by their first word: vivid, warm, cool, film, black, teal), `frame=360|flat` (a frame grab of the
-//! frame shown, repeatable), `dest=<dir>` (where they go), `aim=<yaw>/<pitch>[/<fov>]` (the first file's view, degrees); the Export screen shows, each job's end is printed, and the run ends
-//! (or takes its screenshot) once the queue is done. Editor: `editor` (start on the Editor screen), `project=<file>`
+//! (the Live screen's source). Export: `export=<preset>[:<look>][:faces][:plates][:noraft][:qp=<n>][:name=<text>]`
+//! (repeatable; queue an export of the first file once it shows, from the player's view and stabilisation; presets by
+//! key, e.g. `pano57`,
+//! `flat1080`; looks by their first word: vivid, warm, cool, film, black, teal; `name=`, last, its Save as name),
+//! `frame=360|flat` (a frame grab of the frame shown, repeatable), `dest=<dir>` (where they go),
+//! `aim=<yaw>/<pitch>[/<fov>]` (the first file's view, degrees); Activity shows, each job's end is printed, and the run
+//! ends (or takes its screenshot) once the queue is done, or with `xover=<n>` once n jobs are over (done, failed or
+//! cancelled). `xsheet[=custom|end]`: the Export sheet over the first file once it shows, or with the editor's tokens
+//! over its timeline once it is set up (Custom… open, or scrolled to the sheet's end); the screenshot waits for it.
+//! Editor: `editor` (start on the Editor screen), `project=<file>`
 //! (load a project), `clip=<file>` (append a recording, repeatable), `undo=<n>`, `redo=<n>`, `at=<s>` (the playhead),
 //! `sel=<clip>`, `etab=clip|reframe|colour|audio|overlays`, `e360` (preview the 360 frame), `epreset=<preset>` (the
-//! export preset the viewer frames for), `esave=<file>` (save the project), `tlexport=<preset>[:noraft][:qp=<n>]` (hand
-//! the timeline to the Export screen; the run ends with the queue), `eplay` (play once the editor is idle, at `vol=`;
+//! export preset the viewer frames for), `esave=<file>` (save the project), `tlexport=<preset>[:noraft][:qp=<n>]` (queue
+//! the timeline's export at once; the run ends with the queue), `eplay` (play once the editor is idle, at `vol=`;
 //! prints the frames shown when it stops). Settings and help: `settings` (start on the Settings screen),
 //! `help[=<page>]` (the Help screen at `keys`, `about`, or a screen's guide, e.g. `camera`), `prefs=<file>` (the app's
 //! settings read from and saved to that file, as a run without the hook keeps them: the default preset, what the
-//! Export screen and the editor's sound settings remember; still no thumbnail cache), `xset=<export= tokens>` (the
-//! Export screen's settings at start, set to these as the user would: remembered). Other camera links:
+//! Export sheet and the editor's sound settings remember; still no thumbnail cache), `xset=<export= tokens>` (the
+//! Export sheet's settings at start, set to these as the user would: remembered). Other camera links:
 //! `camera=wireless` (the Bluetooth and Wi-Fi pane), `mount=<dir>` (a directory with a camera's `DCIM` counts as a
 //! mounted X5; repeatable; the real mount table is not read then; starts on the Library's Card source unless `camera=`
 //! or `lib=` says otherwise),
@@ -163,9 +167,14 @@ pub struct Test {
     pub ed: editor::Hook,
     pub settings: bool,
     pub help: Option<help::Page>,
-    /// the app's settings file; the Export screen's settings at start, as the user would set them
+    /// the app's settings file; the Export sheet's settings at start, as the user would set them
     pub prefs: Option<PathBuf>,
     pub xset: Option<String>,
+    /// the Export sheet once the first file shows (or over the editor's timeline): `custom` opens Custom…, `end`
+    /// shows its end
+    pub xsheet: Option<String>,
+    /// the screenshot or the run's end waits for this many jobs over, not for the whole queue
+    pub xover: Option<usize>,
     pub mount: Vec<PathBuf>,
     pub import: bool,
     /// the simulated Bluetooth adapter: its camera on HomeNet from an earlier session
@@ -309,6 +318,8 @@ impl Test {
                 "help" => t.help = Some(help::Page::parse(v).unwrap_or(help::Page::Keys)),
                 "prefs" => t.prefs = Some(v.into()),
                 "xset" => t.xset = Some(v.into()),
+                "xsheet" => t.xsheet = Some(v.into()),
+                "xover" => t.xover = v.parse().ok(),
                 "mount" => t.mount.push(v.into()),
                 "import" => t.import = true,
                 "ble" => {
@@ -347,7 +358,7 @@ impl Test {
 /// submits meanwhile. egui-wgpu then draws the new window size into the old swapchain, and on native Wayland nothing
 /// reports that swapchain `Outdated`. So the app retries it: the threads of its own that submit on their own hold
 /// this shared around each piece of GPU work (the live outputs per pass, the RTMP encoder per frame, the export's
-/// threads and decoders through `::export::locks`, the export screen's face pass and photos), and after a failed
+/// threads and decoders through `::export::locks`, the exports' face pass and photos), and after a failed
 /// configure the UI thread holds it and [`BURN`] exclusively from the end of its next frame's UI until egui has
 /// configured the surface again and acquired that frame ([`Retry`]). The player's decoders' empty flush submits stay
 /// outside: a decoder waiting for a slot would wait for the UI's next submit (the export's renderer releases its
@@ -456,7 +467,7 @@ const PLACES: [Place; 7] = [
     (
         "Activity",
         "M12 4v10 M7.5 9.5L12 14l4.5-4.5 M4 19h16",
-        &[(Tab::Export, "Export")],
+        &[(Tab::Export, "Activity")],
     ),
     (
         "Settings",
@@ -598,6 +609,9 @@ struct App {
     help: help::Help,
     /// test hook: the exports and the frame grab (360?) to queue once the first file shows
     auto: Option<(Vec<String>, Vec<bool>)>,
+    /// test hook: the Export sheet to open (`xsheet=`'s value), the jobs over that make the run ready
+    xsheet: Option<String>,
+    xover: Option<usize>,
     shot: Option<Shot>,
     /// the test hook ends the run once the player is idle
     exit: bool,
@@ -657,6 +671,7 @@ impl App {
             ),
         };
         (exp.set, exp.kept, exp.picked) = (prefs.set(), prefs.exp, prefs.dest.clone());
+        exp.dflt = prefs.preset().unwrap_or(0);
         // the folder picked last, unless a hook names one or it is gone (an unplugged disk: not made again)
         if let Some(d) = (prefs.dest.as_ref())
             .filter(|d| d.is_dir() && test.as_ref().is_none_or(|t| t.dest.is_none()))
@@ -786,6 +801,9 @@ impl App {
                 t.end,
             )
         });
+        let (xsheet, xover) = test
+            .as_ref()
+            .map_or((None, None), |t| (t.xsheet.clone(), t.xover));
         let help = help::Help::new(&g, test.as_ref().and_then(|t| t.help));
         let set = settings::Settings::new(&g, prefs);
         let mut lib = library::Library::new(&g, &cx, &cc.egui_ctx, still, thumbs, test);
@@ -821,6 +839,8 @@ impl App {
             set,
             help,
             auto,
+            xsheet,
+            xover,
             live,
             shot,
             exit,
@@ -878,9 +898,12 @@ impl eframe::App for App {
             self.tab = Tab::Lab;
         }
         if let Some(a) = self.lab.ask.take() {
-            match lab::send(a, &mut self.exp, &mut self.ed) {
+            // the test hook's job queued at once, its run ending with the queue
+            let now = self.lab.hooked();
+            match lab::send(a, &mut self.exp, &mut self.ed, now) {
                 Ok(true) => self.tab = Tab::Editor,
-                Ok(false) => self.tab = Tab::Export,
+                Ok(false) if now => self.tab = Tab::Export,
+                Ok(false) => {}
                 Err(e) => {
                     eprintln!("x5desk lab: {e}");
                     self.lab.err = Some(e);
@@ -897,21 +920,48 @@ impl eframe::App for App {
                 self.ed.err = Some(e);
             }
         }
-        if let Some((j, tok)) = self.ed.ask.take() {
-            match export::parse(self.exp.set, &tok).and_then(|x| self.exp.timeline(j, x)) {
-                Ok(()) => self.tab = Tab::Export,
-                Err(e) => {
-                    eprintln!("x5desk editor: export: {e}");
-                    self.ed.err = Some(e);
+        // test hook: the sheet over the editor's timeline once it is set up, else over the first file once it shows
+        if self.xsheet.is_some() && !self.exp.sheet_open() {
+            if self.tab == Tab::Editor {
+                if self.ed.idle() && self.ed.ask.is_none() {
+                    self.ed.sheet()
                 }
+            } else if self.lib.idle()
+                && let Some(s) = self.lib.spec()
+            {
+                self.exp.open(s)
             }
         }
-        if let Some((s, grab)) = self.lib.ask.take() {
-            self.exp.source(s);
-            if let Some(Err(e)) = grab.map(|p| self.exp.grab(p)) {
-                self.exp.err = Some(e);
+        if let Some((j, tok, now)) = self.ed.ask.take() {
+            let r = match export::parse(self.exp.set, &tok) {
+                Ok(x) if now => (self.exp.timeline(j, x, None)).map(|_| self.tab = Tab::Export),
+                Ok(x) => {
+                    self.exp.open_tl(j, x, None);
+                    Ok(())
+                }
+                Err(e) => Err(e),
+            };
+            if let Err(e) = r {
+                eprintln!("x5desk editor: export: {e}");
+                self.ed.err = Some(e);
             }
-            self.tab = Tab::Export;
+        }
+        if self.exp.sheet_open()
+            && let Some(v) = self.xsheet.take()
+        {
+            self.exp.hook(&v)
+        }
+        // Export… opens the sheet over this screen; Grab still queues the frame shown at once
+        if let Some((s, grab)) = self.lib.ask.take() {
+            match grab {
+                None => self.exp.open(s),
+                Some(p) => {
+                    self.exp.source(s);
+                    if let Err(e) = self.exp.grab(p) {
+                        self.lib.err = Some(e)
+                    }
+                }
+            }
         }
         if self.auto.is_some()
             && self.lib.idle()
@@ -996,6 +1046,9 @@ impl eframe::App for App {
                     self.tab = self.last[i]
                 }
             });
+        // the screen under the sheet takes no keys (the player's Space and arrows, typed into the sheet)
+        let keys =
+            (self.exp.sheet_open()).then(|| ctx.input_mut(|i| std::mem::take(&mut i.events)));
         egui::CentralPanel::default_margins().show(ui, |ui| {
             let screens = PLACES[place(self.tab)].2;
             if screens.len() > 1 {
@@ -1067,7 +1120,11 @@ impl eframe::App for App {
                 Tab::Help => self.help.ui(ui),
             }
         });
-        // what the user last set on the Export screen (its folder too) and in the editor's sound settings, once a
+        if let Some(e) = keys {
+            ctx.input_mut(|i| i.events = e);
+        }
+        self.exp.sheet(&ctx);
+        // what the user last set in the Export sheet (its folder too) and in the editor's sound settings, once a
         // slider's drag is over
         let p = &mut self.set.p;
         if (p.exp, p.ed, &p.dest) != (self.exp.kept, self.ed.last, &self.exp.picked)
@@ -1087,7 +1144,8 @@ impl eframe::App for App {
             && self.auto.is_none()
             && self.lab.idle()
             && self.lib.auto.is_none()
-            && self.exp.idle()
+            && self.xsheet.is_none()
+            && self.exp.over(self.xover)
             && self.max.is_none_or(|_| maxed);
         // an X11 window manager ignores a maximise for a window it has not mapped, and eframe maps it after its first
         // frame (winit sends `with_maximized` before), and a tiling one tiles it again for a window opened later: asked
@@ -1132,7 +1190,7 @@ impl eframe::App for App {
         let late = self.t0.elapsed() > Duration::from_secs(120)
             && self.auto.is_none()
             && self.ed.ask.is_none()
-            && self.exp.idle();
+            && self.exp.over(self.xover);
         match &mut self.shot {
             Some(s) if s.done.load(Relaxed) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             Some(s) if !s.sent && (ready || late) => {

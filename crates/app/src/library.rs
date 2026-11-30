@@ -106,7 +106,7 @@ pub struct Library {
     player: Option<Arc<Mutex<Player>>>,
     photo: Option<photo::Photo>,
     movie: Option<movie::Movie>,
-    /// for the export screen: a source, and a frame grab of it (360 or the view) or None (show the settings)
+    /// for the export: a source, and a frame grab of it (360 or the view) or None (the Export sheet)
     pub ask: Option<(Spec, Option<bool>)>,
     /// for the editor: a recording to append to its timeline; one to make an auto edit of, with the player's
     /// stabilisation
@@ -115,7 +115,7 @@ pub struct Library {
     still: mpsc::Sender<player::Job>,
     gyro: mpsc::Sender<gyro::Req>,
     dlg: Option<mpsc::Receiver<Option<PathBuf>>>,
-    err: Option<String>,
+    pub err: Option<String>,
     test: Option<Test>,
     /// the search, made on first use (the search box or the tag filter); its cache dir (none in a test-hook run)
     find: Option<find::Find>,
@@ -342,7 +342,7 @@ impl Library {
         }
     }
 
-    /// The open work or photo as the export screen takes it (None: nothing open, or a proxy without its main file).
+    /// The open work or photo as an export takes it (None: nothing open, or a proxy without its main file).
     pub fn spec(&self) -> Option<Spec> {
         match (&self.player, &self.photo) {
             (Some(p), _) => p.lock().unwrap().spec(),

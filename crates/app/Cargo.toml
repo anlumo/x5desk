@@ -47,7 +47,7 @@ video.workspace = true
 stitch.workspace = true
 stab = { path = "../stab" }
 live.workspace = true
-# the Export screen: render jobs, effects, the face privacy blur; the faces are found on frames of a clip that
+# exports: render jobs, effects, the face privacy blur; the faces are found on frames of a clip that
 # effects's `Clip` decodes and stitches; a job is a one-clip editor timeline
 export.workspace = true
 fx.workspace = true

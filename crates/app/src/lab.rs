@@ -1,6 +1,6 @@
 //! Effects screen (PLAN.md milestone 9, group 14) on crate effects, for the library's clip: each effect with its
 //! parameters; a preview (the effect over the range up to its out point at preview size, on a thread, shown as the
-//! frame it makes); "Export" (a job on the Export screen with the effect as its hook, 360) and, for the editing
+//! frame it makes); "Export" (the Export sheet for a job with the effect as its hook, 360) and, for the editing
 //! presets, "Add to timeline" (their clips onto the editor's timeline) or "Export" (flat). The effects that need a
 //! still camera check the gyro over the range and warn; they stitch with the direction lock (every frame into the
 //! same world directions). The subject effects take the player's tracking run, re-expressed in the frame the effect
@@ -202,7 +202,7 @@ impl Default for P {
     }
 }
 
-/// What the screen hands over: an effect job for the Export screen, a timeline for it, or clips for the editor (with
+/// What the screen hands over: an effect job for the Export sheet, a timeline for it, or clips for the editor (with
 /// the stabilisation their views are in).
 pub enum Ask {
     Export(Spec, crate::export::Set, [f64; 2], Job),
@@ -409,6 +409,11 @@ impl Lab {
     /// Nothing pending (test hook): no preview being made, the hook's steps done.
     pub fn idle(&self) -> bool {
         self.pre.is_none() && self.hook.is_none() && self.ask.is_none()
+    }
+
+    /// The test hook drives the screen.
+    pub fn hooked(&self) -> bool {
+        self.hook.is_some()
     }
 
     /// The player's auto framing run of the clip and its passes (none while it is not there).
@@ -667,8 +672,8 @@ impl Lab {
         Ok((tl, st))
     }
 
-    /// Hands the effect over: a pass as a 360 job (or the editing preset as a flat timeline job) with the Export
-    /// screen's settings `x` (None: the defaults) and the screen's preset.
+    /// Hands the effect over: a pass as a 360 job (or the editing preset as a flat timeline job) with the export
+    /// settings `x` (None: the defaults) and the screen's preset.
     pub fn export(&mut self, x: Option<crate::export::Set>) -> Result<(), String> {
         let s = self
             .src
@@ -708,7 +713,7 @@ impl Lab {
         x.apply(self.pano);
         let st = self.stab(&s);
         // output frame k is source frame k0 + k: the source's frame rate
-        // (the Export screen's face and plate blur runs before the effect, on the sphere: what the effect keeps is
+        // (the export's face and plate blur runs before the effect, on the sphere: what the effect keeps is
         // blurred)
         (x.stab, x.smooth, x.fps) = (st.0, st.1, None);
         self.ask = Some(Ask::Export(
@@ -1313,7 +1318,7 @@ impl Lab {
             }
             if ui
                 .button("Export")
-                .on_hover_text("Queue it on the Export screen")
+                .on_hover_text("The Export sheet for it")
                 .clicked()
                 && let Err(e) = self.export(Some(exp))
             {
@@ -1348,11 +1353,25 @@ impl Lab {
     }
 }
 
-/// Hands an Effects request to the Export screen or the editor; true when it went to the editor.
-pub fn send(a: Ask, exp: &mut Exp, ed: &mut crate::editor::Editor) -> Result<bool, String> {
+/// Hands an Effects request to the Export sheet (`now`, the test hook: queued at once) or the editor; true when it
+/// went to the editor.
+pub fn send(
+    a: Ask,
+    exp: &mut Exp,
+    ed: &mut crate::editor::Editor,
+    now: bool,
+) -> Result<bool, String> {
     match a {
-        Ask::Export(s, x, r, j) => exp.lab(s, x, r, j).map(|_| false),
-        Ask::Timeline(t, x) => exp.timeline(t, x).map(|_| false),
+        Ask::Export(s, x, r, j) if now => exp.lab(s, x, r, j).map(|_| false),
+        Ask::Export(s, x, r, j) => {
+            exp.open_lab(s, x, r, j);
+            Ok(false)
+        }
+        Ask::Timeline(t, x) if now => exp.timeline(t, x, None).map(|_| false),
+        Ask::Timeline(t, x) => {
+            exp.open_tl(t, x, Some(false));
+            Ok(false)
+        }
         Ask::Editor(tl, st) => ed.put(tl, st).map(|_| true),
     }
 }

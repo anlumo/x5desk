@@ -1673,7 +1673,7 @@ impl Library {
         }
     }
 
-    /// The Export screen's settings for file `p`.
+    /// The Export sheet for file `p`.
     fn export(&mut self, p: &Path) {
         match Spec::of(p) {
             Ok(s) => self.ask = Some((s, None)),

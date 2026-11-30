@@ -6,7 +6,7 @@
 //! adapter that fails the check (with an error, not a crash or hang) is passed over for the next (`video::Gpu::first`),
 //! and the host opens the one the child passed (`passed_over` in its info and log says why). Two lanes, each an
 //! `export::Queue` on the one device: stills, and exports, so a still never waits behind an export. A job is the one
-//! the Export screen would queue (`set_of` sets what its widgets would, `span` and `clip_job` build it), written into
+//! the Export sheet would queue (`set_of` sets what its controls would, `span` and `clip_job` build it), written into
 //! the `.part` mcp reserved and strict: a picture that could not be decoded fails an export unless `allow_frozen`.
 //! A blurred job runs the screen's privacy pass first on its lane (`Job::pre`), the models held per searched frame;
 //! an auto framed one its auto framing before that, its flat view then along the path.
@@ -1187,7 +1187,7 @@ struct Scan {
 }
 
 /// Job `x`'s passes (`Job::pre`): with `fr` its auto framing (`ai::Track::framed`, the models held per frame); with
-/// `s` its blur: the Export screen's privacy pass over `ab` of `files` with `x`'s stabilisation and targets, the
+/// `s` its blur: the app exports' privacy pass over `ab` of `files` with `x`'s stabilisation and targets, the
 /// models held per searched frame, then its hook for `x`'s output in view `at(t)` at output time t. `src`: the source's
 /// rate (`probe`), not the output's `x.rate(src)`: `Hide` links and pads by it.
 #[allow(clippy::too_many_arguments)]
@@ -1458,7 +1458,7 @@ fn catalog() -> Catalog {
     }
 }
 
-/// `w`, every option already checked against the catalog by mcp, as the Export screen's settings and flat view (and
+/// `w`, every option already checked against the catalog by mcp, as the Export sheet's settings and flat view (and
 /// its projection's id) hold them, set as its widgets set them: a still from preset-free defaults (360 at 7680, flat
 /// 1920 × 1080, quality 92, the screen's noise reduction), an export from its preset (a changed size, codec, depth or
 /// rate clears it, as on the screen); then the options asked, the blur's boxes too. `raft`: the seam's default.

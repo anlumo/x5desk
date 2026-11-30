@@ -1752,7 +1752,7 @@ impl Player {
             && pick
     }
 
-    /// What the export screen takes: the main files, the frame shown, the view, the stabilisation; None while only the
+    /// What an export takes: the main files, the frame shown, the view, the stabilisation; None while only the
     /// proxy is there.
     pub fn spec(&self) -> Option<crate::export::Spec> {
         let s = self.s();
