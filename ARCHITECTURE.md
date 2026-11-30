@@ -337,8 +337,9 @@ code uses them.
   JetBrains Mono 2.304 compiled in from `crates/app/fonts/`, each weight a family of its own through the variable fonts'
   `wght`, egui's fonts behind them for symbols and emoji). A rail of places (`main.rs` `PLACES`; the design's stroke
   icons, SVG path data drawn by `theme::icon`) switches screens; until the redesign's later stages merge them, a place
-  with two screens has a switch at its top, and a place opens the screen it showed last: Library (local files and
-  player), Edit (Editor, Effects), Camera (Camera: panes Album, Downloads, Camera, Wireless; Capture: live preview,
+  with two screens has a switch at its top, and a place opens the screen it showed last: Library (the browser of the
+  x5desk folder, the export folder, the recent list, the camera's album and a mounted card; the open item in its place,
+  with a way back), Edit (Editor, Effects), Camera (Camera: panes Downloads, Camera, Wireless; Capture: live preview,
   `/CONF`-driven controls, shutter), Stream (Live: RTMP, OBS, PipeWire camera), Activity (Export, its running and
   waiting jobs counted on the rail, `Exp::busy`), Settings (download folder, default export preset, audio output of the
   player and the editor's preview, thumbnail cache, GPU info, client id; `settings::Prefs` keeps them in
@@ -352,7 +353,12 @@ code uses them.
   fonts). Under 530 points of window height the rail shows icons only, the names as tooltips. The camera chip at its
   foot shows the link and battery on every screen, the battery in the danger colour at 20 % or less and not charging
   (`camera::low`).
-- One module per screen: `library.rs` / `player.rs`; `editor.rs` (`deck.rs`, `sound.rs`, `thumbs.rs`, `doc.rs`);
+- One module per screen: `library.rs` (`browse.rs`: the browser's sources, tiles and details; the album through
+  `camera::Cam`: `items`, `have`, `thumb` / `drawn` on a `camera::Shelf`, `download`, `delete`, `fav`, `file`, `source`,
+  no copy of its logic; the local folders looked at every 2 s on a thread with the recent list's files, each file's
+  trailer read once per size and mtime, grouped by `album::group`, a file without one dated by its mtime; local
+  thumbnails from trailers, lens file then proxy, or a decoded photo, on a thread, in the thumbnail cache; a plain
+  export has none) / `player.rs`; `editor.rs` (`deck.rs`, `sound.rs`, `thumbs.rs`, `doc.rs`);
   `lab.rs` (Effects on crate effects); `camera.rs` (its worker, `cam::camera`, connects in this order: identity,
   settings, capture status, then the clock's two WRITE_SETTINGS on every USB and Wi-Fi connect, not waited for: polled
   in its tick; once both were answered, a refusal too, the settings are read again, so the Clock row shows the clock as
@@ -565,12 +571,16 @@ code uses them.
     Under XWayland on COSMIC's tiling the window is otherwise tiled, 602 × 996 here; with `max` it fills the output's
     work area, 2488 × 1012 on a 2560 × 1080 output. The screenshot is taken in a frame the window is maximised in;
     once the asks are spent the run logs the size it got and goes on);
-  - camera: `camera=album|downloads|settings|wireless`, `dl=<uri>`, `mount=<dir>` (repeatable fake card; neither the
-    mount table nor what is mounted, `/Volumes` on macOS, is read: `disk::Watch::hook`), `import`, `ble=sim`, `ble=sta`
-    (the simulated X5 on HomeNet from an earlier session: connect, pair, read its station connection; no join),
-    `battery=<%>` (the `replay=` camera's level);
-  - capture: `capture`, `replay=<rec.h264>`, `conf=<file>`, `webcam[=1920|<file.mjpg>]`, `cstats=<s>`, `yaw=<deg>`,
-    `level=off`, `pace=off` (viewer only), `src=preview|webcam`;
+  - camera: `camera[=album]` (follow the USB bus and connect; start on the Library's Album),
+    `camera=downloads|settings|wireless`, `dl=<uri>`, `mount=<dir>` (repeatable fake card, the Library starting on its
+    Card source; neither the mount table nor what is mounted, `/Volumes` on macOS, is read: `disk::Watch::hook`),
+    `import`, `ble=sim`, `ble=sta` (the simulated X5 on HomeNet from an earlier session: connect, pair, read its station
+    connection; no join), `battery=<%>` (the `replay=` camera's level);
+  - library: `lib=folder|exports|recent|album|new|card` (the browser's source at start; follows no USB bus: with
+    `replay=` the simulated camera's), `pick=<text>` (select the first tile with a file whose name holds it),
+    `find=<words>` (the picture search), `tag=<name>`;
+  - capture: `capture`, `replay=<rec.h264>` (its album: `replay::album`, a fake card), `conf=<file>`,
+    `webcam[=1920|<file.mjpg>]`, `cstats=<s>`, `yaw=<deg>`, `level=off`, `pace=off` (viewer only), `src=preview|webcam`;
   - live: `live`, `end` (Live screen scrolled to its end), `rtmp=<url>`, `res=`, `fps=`, `kbps=`, `obs`, `pwcam`,
     `grab=`, `min=`;
   - export: `export=<preset>[:faces][:plates]`, `frame=`, `dest=`;

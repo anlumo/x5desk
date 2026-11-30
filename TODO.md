@@ -397,7 +397,7 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
   in a slim icon rail: Library (files and the camera's album in one browser), Viewer (one side panel), Export as a sheet
   over it, Edit (inspector tabs; the Effects screen in one), Camera with Capture, Stream (a card per output); the
   "Darkroom" look (graphite, one amber accent, Inter and JetBrains Mono); the X5's lens presets (Tiny Planet, MegaView,
-  Linear, Narrow) with Dewarp; following a person on Stream. Built so far: the look and the rail (2026-11-29). Order:
+  Linear, Narrow) with Dewarp; following a person on Stream. Built so far: the look and the rail, the Library. Order:
   1. the mockup brought up to date (2026-11-29): Activity, Settings, Help (About and a Viewer how-to page), Library's
      picture search and Edit's Audio tab drawn; highlight-mark ticks, AEB groups, the wind filter and the GPU fallback
      added. The user's decisions on it (2026-11-29): MegaView gets a name of our own (Linear, Narrow, Tiny Planet and
@@ -416,7 +416,13 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
      | Capture, Stream = Live, Activity = Export, its queue being today's only activity). Left for the screens'
      stages: one amber button per view, switches in place of checkboxes, the 30 px controls crowding a small window,
      the tracking-state and highlight-mark colours, the music lane and speed curve, the album tile's star and tick,
-     Activity's downloads and agent jobs.
+     Activity's downloads and agent jobs. The Library: done 2026-11-30 (`library/browse.rs`): one browser of the
+     x5desk folder, Exports, Recent, the camera's album (all, Not downloaded) and a mounted card, by day, with the
+     album's filters and sorts, today's picture search and tags, details and actions on the right (one amber button:
+     Open, or Download / Import); Open shows the item in place of the browser with "‹ Library" to go back, as the
+     Viewer will have it; the Camera screen's Album pane went. Left: thumbnails of plain exports (nothing decodes them
+     without the GPU player); a camera video's size is shown from its lens's square (3840² as 8K 360), unchecked
+     against the real X5's listing; the picture search over photos and the album (LibrarySearch).
   GPUI was weighed and set aside for now: its Linux renderer is wgpu since Zed's PR #46758 (2026-02), but it makes
   its own device, and ours carries the decode and encode queues, so zero-copy needs GPUI patched to take our device (a
   fork, its wgpu version ours) or each frame handed across as a DMA-BUF with a fence; macOS has no path yet (its
