@@ -56,7 +56,7 @@ macro_rules! cmd {
 }
 
 /// Where, keys, what.
-const KEYS: [(&str, &str, &str); 24] = [
+const KEYS: [(&str, &str, &str); 25] = [
     ("Viewers", "Drag", "Look around (360 views)"),
     (
         "Viewers",
@@ -67,6 +67,7 @@ const KEYS: [(&str, &str, &str); 24] = [
     ("Viewers", "Double-click", "Reset the view"),
     ("Player", "Space", "Play / pause"),
     ("Player", "← / →", "One frame back / forward"),
+    ("Player", "Shift+← / →", "One second back / forward"),
     (
         "Player",
         "Click (tracking on, paused)",
@@ -235,11 +236,12 @@ fn guide(p: Page) -> &'static [&'static str] {
             "The live preview is stitched live in the Viewer's lens presets, with Dewarp; Level straightens the \
              horizon, Smooth keeps the camera's pace, and ⋯ shows the statistics or stops the preview. Webcam Mode \
              (UVC) shows the camera's own equirect or flat picture instead (Linux only).",
-            "Pick a mode, then press the shutter or the Space bar: it takes a photo or starts and stops a recording \
-             or timelapse, with what still fits beneath it; the self-timer counts down here. Highlight flags the \
-             moment in a recording: auto edit always keeps it. The settings come from the camera itself, for the \
-             mode on, with the values it allows; the rest are under More settings. Settings not yet checked on a \
-             real X5 are marked untested.",
+            "Pick a mode (Video, PureVideo, Photo and Timelapse first, up to two rows of cards as the window allows, \
+             the others under More modes), then press the shutter or the Space bar: it takes a photo or starts and \
+             stops a recording or timelapse, with what still fits beneath it; the self-timer counts down here. \
+             Highlight flags the moment in a recording: auto edit always keeps it. The settings come from the camera \
+             itself, for the mode on, with the values it allows; the rest are under More settings. Settings not yet \
+             checked on a real X5 are marked untested.",
             "ⓘ shows the camera's details: model, firmware, serial, clock (every USB or Wi-Fi connect sets it to \
              this computer's, Sync time on demand), the camera's Wi-Fi name and password, and the SD card format. \
              Bluetooth and Wi-Fi, also there: Bluetooth (scan, connect, pair, wake from standby, read the access \
@@ -273,10 +275,10 @@ fn guide(p: Page) -> &'static [&'static str] {
              frame is noisy: night footage gets cleaner, daylight stays as it is) and grabs the 360 frame or the \
              view. Save as names the file and its folder; a name in use gets a number, nothing is replaced.",
             "The footer estimates the size from the bitrate, the audio's (the camera's AAC as it is copied, or the \
-             filtered mix as it is encoded) and the length (none at constant quality), shows the disk's free space \
-             (in red when the file would not fit), and gives a time once an export like it has run since x5desk \
-             started. Export queues the job and closes the sheet; Cancel, the close button and Escape close it and \
-             put back what you changed in it.",
+             filtered mix as it is encoded) and the length (none at constant quality; how much of it is audio), shows \
+             the disk's free space (in red when the file would not fit), and gives a time once an export like it has \
+             run since x5desk started. Export queues the job and closes the sheet; Cancel, the close button and Escape \
+             close it and put back what you changed in it.",
             "Activity on the rail counts the jobs running and waiting and lists them, run one after another: each \
              one's progress, speed and time left, Cancel; Retry or Remove for a failed one; Show in folder and Open \
              (in the Library) for a finished one; Clear finished.",

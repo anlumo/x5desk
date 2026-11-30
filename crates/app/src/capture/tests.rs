@@ -1068,6 +1068,127 @@ fn settings_rows() {
     assert_eq!(shown(Slot::Prog, "FULL_AUTO"), "Full auto");
 }
 
+/// AdaptiveTone is one of the panel's rows: in a VIDEO_NORMAL of the X5's settings (`/CONF` cut to them), the rows
+/// end with HDR, I-Log and AdaptiveTone, and More settings holds the other three (Max ISO, lens exposure, color).
+#[test]
+fn adaptive_row() {
+    let j = r#"{"Sphere06C": {"photo_sub_mode": [], "video_sub_mode": ["VIDEO_NORMAL"], "live_sub_mode": [],
+        "VIDEO_NORMAL": {
+            "record_resolution": {"depend_on": [], "list": {"default": ["7680_3840_30", "5760_2880_30"]}},
+            "white_balance": {"depend_on": [], "list": {"default": ["0", "4000"]}},
+            "video_iso_top_limit": {"depend_on": [], "list": {"default": ["0", "3200"]}},
+            "exposure_individual": {"depend_on": [], "list": {"default": ["off", "individual"]}},
+            "color_mode": {"depend_on": [], "list": {"default": ["STANDARD", "VIVID", "FLAT"]}},
+            "hdr_switch": {"depend_on": [], "list": {"default": ["true", "false"]}},
+            "i_log_switch": {"depend_on": [], "list": {"default": ["true", "false"]}},
+            "p3_switch": {"depend_on": [], "list": {"default": ["true", "false"]}}
+        }}}"#;
+    let cf = conf::Conf::parse(71, j.as_bytes()).unwrap();
+    let s = St {
+        on: true,
+        conf: Some(Arc::new(cf.clone())),
+        both: true,
+        mode: Some("VIDEO_NORMAL".into()),
+        ..Default::default()
+    };
+    let md = cf.block(true).unwrap().mode("VIDEO_NORMAL").unwrap();
+    let ([main, more], ..) = rows(&s, md, "VIDEO_NORMAL");
+    let names = |v: &[Row]| v.iter().map(|r| r.label).collect::<Vec<_>>();
+    assert_eq!(
+        names(&main),
+        [
+            "Resolution",
+            "White balance",
+            "Active HDR",
+            "I-Log",
+            "AdaptiveTone"
+        ]
+    );
+    assert_eq!(names(&more), ["Max ISO", "Lens exposure", "Color"]);
+}
+
+/// The mode cards for the room the panel has: two rows (6 in three columns), one when two don't fit with the shutter,
+/// the main settings and the More settings line in view, never more than the modes; and which: the design's four first
+/// (Video, PureVideo, Photo, Timelapse), then the X5's others in its order, the current mode in place of the last when
+/// it is not among them.
+#[test]
+fn mode_cards() {
+    let [h, gap] = super::CARD;
+    assert_eq!(fits(-100.0, 3, 14), 3);
+    assert_eq!(fits(2.0 * h + gap - 1.0, 3, 14), 3);
+    assert_eq!(fits(2.0 * h + gap, 3, 14), 6);
+    assert_eq!(fits(2.0 * h + gap, 2, 14), 4);
+    assert_eq!(fits(10.0 * (h + gap), 3, 14), 6);
+    assert_eq!(fits(10.0 * (h + gap), 3, 5), 5);
+    // the X5's 360 modes in its /CONF order
+    let all: Vec<String> = [
+        "PHOTO_STARLAPSE",
+        "PHOTO_SINGLE",
+        "PHOTO_BURST",
+        "PHOTO_INTERVAL",
+        "VIDEO_DASHCAM",
+        "VIDEO_PURE",
+        "VIDEO_GIMBAL",
+        "VIDEO_TIMELAPSE",
+        "VIDEO_TIMESHIFT",
+        "VIDEO_NORMAL",
+        "VIDEO_BULLETTIME",
+        "VIDEO_LOOPRECORDING",
+        "VIDEO_LIVING_MODE_WIDE",
+        "VIDEO_LIVING_MODE_PANO",
+    ]
+    .map(String::from)
+    .into();
+    let four = [
+        "VIDEO_NORMAL",
+        "VIDEO_PURE",
+        "PHOTO_SINGLE",
+        "VIDEO_TIMELAPSE",
+    ];
+    assert_eq!(pick(&all, "VIDEO_NORMAL", 4), four);
+    assert_eq!(pick(&all, "PHOTO_SINGLE", 4), four);
+    assert_eq!(
+        pick(&all, "VIDEO_NORMAL", 6),
+        [&four[..], &["PHOTO_STARLAPSE", "PHOTO_BURST"]].concat()
+    );
+    // a mode outside them takes the last card's place
+    assert_eq!(
+        pick(&all, "VIDEO_TIMESHIFT", 4),
+        [
+            "VIDEO_NORMAL",
+            "VIDEO_PURE",
+            "PHOTO_SINGLE",
+            "VIDEO_TIMESHIFT"
+        ]
+    );
+    assert_eq!(
+        pick(&all, "VIDEO_LIVING_MODE_PANO", 6)[4..],
+        ["PHOTO_STARLAPSE", "VIDEO_LIVING_MODE_PANO"]
+    );
+    // the room's rows: two in three columns, one when two don't fit
+    let room = |r: f32| fits(r * (h + gap) - gap, 3, all.len());
+    assert_eq!(
+        pick(&all, "VIDEO_TIMESHIFT", room(2.0)),
+        [&four[..], &["PHOTO_STARLAPSE", "VIDEO_TIMESHIFT"]].concat()
+    );
+    assert_eq!(
+        pick(&all, "VIDEO_TIMESHIFT", room(1.5)),
+        ["VIDEO_NORMAL", "VIDEO_PURE", "VIDEO_TIMESHIFT"]
+    );
+    assert_eq!(pick(&all, "VIDEO_NORMAL", room(1.5)), four[..3]);
+    assert_eq!(pick(&all, "VIDEO_NORMAL", room(8.0)).len(), 6);
+    // a mode the camera doesn't have changes nothing
+    assert_eq!(pick(&all, "VIDEO_SUPER", 4), four);
+    // a camera without some of the four (a single lens): its own first
+    let one: Vec<String> = ["PHOTO_SINGLE", "VIDEO_NORMAL", "VIDEO_SUPER"]
+        .map(String::from)
+        .into();
+    assert_eq!(
+        pick(&one, "VIDEO_SUPER", 3),
+        ["VIDEO_NORMAL", "PHOTO_SINGLE", "VIDEO_SUPER"]
+    );
+}
+
 /// The shutter's words: its label and line per kind of mode, running, the self-timer, what fits.
 #[test]
 fn shutter_words() {

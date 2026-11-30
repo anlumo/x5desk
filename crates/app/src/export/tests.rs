@@ -607,8 +607,8 @@ fn sheet_queues() {
 }
 
 /// The estimate: the size of a constant rate and the audio's over the length (120 Mbit/s for 21.86 s: 327.9 MB, with
-/// 192 kbit/s of audio 328.4 MB), none at a constant quality; sizes and times as the footer writes them; the presets'
-/// cards.
+/// 192 kbit/s of audio 328.4 MB), none at a constant quality; sizes, the audio's part and times as the footer writes
+/// them; the presets' cards.
 #[test]
 fn estimate() {
     let x = Set::default();
@@ -622,6 +622,20 @@ fn estimate() {
     assert_eq!(sheet::about(999_400_000), "999 MB");
     assert_eq!(sheet::about(1_234_000_000), "1.2 GB");
     assert_eq!(sheet::about(1_600_000_000_000), "1.6 TB");
+    // the audio's part in the footer: none without audio, a tenth of a MB under 10 MB
+    assert_eq!(sheet::size_text(5_000_000, 0), "About 5 MB");
+    assert_eq!(
+        sheet::size_text(4_640_000, 739_000),
+        "About 5 MB, 0.7 MB of it audio"
+    );
+    assert_eq!(
+        sheet::size_text(327_900_000, 20_000),
+        "About 328 MB, 0.1 MB of it audio"
+    );
+    assert_eq!(
+        sheet::size_text(2_500_000_000, 45_000_000),
+        "About 2.5 GB, 45 MB of it audio"
+    );
     assert_eq!(sheet::takes(655.0, 30.0), "under a minute");
     assert_eq!(sheet::takes(655.0, 9.1), "about 1:12");
     assert_eq!(sheet::takes(36000.0, 9.0), "about 1:06:40");
@@ -656,7 +670,7 @@ fn estimate() {
 /// The estimate's audio (v606, `X5_SAMPLES`): its AAC track's rate (the camera writes about 189 kbit/s), copied in
 /// a file's export and in a timeline's of cuts at 1×, the mix at `ABR` with the wind filter or denoise, a timeline's
 /// with music or a filter at `ABR` too, none when its clips are muted and no music plays; a photo has none. The
-/// footer of v606's sheet at 1 Mbit/s says 5 MB: 3.9 of video and 0.74 of audio over its 31.2 s.
+/// footer of v606's sheet at 1 Mbit/s says 5 MB and its audio's part: 3.9 of video and 0.74 of audio over its 31.2 s.
 #[test]
 fn estimate_audio() {
     let Some(d) = std::env::var_os("X5_SAMPLES").map(PathBuf::from) else {
@@ -736,7 +750,9 @@ fn estimate_audio() {
         .collect();
     // the label and its text run
     assert!(
-        !l.is_empty() && l.iter().all(|v| v.starts_with("About 5 MB")),
+        !l.is_empty()
+            && l.iter()
+                .all(|v| v.starts_with("About 5 MB, 0.7 MB of it audio")),
         "{l:?}"
     );
     let p = Spec {

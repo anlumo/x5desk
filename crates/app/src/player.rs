@@ -1310,6 +1310,13 @@ impl Player {
         self.seek(k.saturating_add_signed(d));
     }
 
+    /// A second back or on (`dt`) from the frame shown, as the editor's Shift+arrows; playing goes on.
+    fn hop(&mut self, dt: f64) {
+        let k = self.want.or(self.held.map(|p| p.k)).unwrap_or(0);
+        let j = hop(&self.s().v.times, k, dt);
+        self.seek(j);
+    }
+
     /// Plays source `i` (0 full resolution, 1 proxy) from the frame shown now.
     fn use_src(&mut self, i: usize) {
         let files = match (i, &self.work.lrv) {
@@ -1843,11 +1850,12 @@ impl Player {
 
     /// The player; the picture's rect.
     pub fn ui(&mut self, ui: &mut egui::Ui, rs: &RenderState) -> egui::Rect {
-        let (space, left, right) = ui.input(|i| {
+        let (space, left, right, shift) = ui.input(|i| {
             (
                 i.key_pressed(egui::Key::Space),
                 i.key_pressed(egui::Key::ArrowLeft),
                 i.key_pressed(egui::Key::ArrowRight),
+                i.modifiers.shift,
             )
         });
         if space {
@@ -1857,8 +1865,11 @@ impl Player {
                 self.play()
             }
         }
-        if left || right {
-            self.step(if left { -1 } else { 1 });
+        // a frame, with Shift a second
+        match (left || right, shift) {
+            (true, true) => self.hop(if left { -1.0 } else { 1.0 }),
+            (true, false) => self.step(if left { -1 } else { 1 }),
+            _ => {}
         }
         viewer::side(ui, |ui| self.side(ui));
         egui::Panel::bottom("controls")
@@ -2438,12 +2449,32 @@ impl Drop for Player {
     }
 }
 
+/// The frame `dt` s from frame `k` of a video whose frames start at `times`, within its first and last.
+fn hop(times: &[f64], k: usize, dt: f64) -> usize {
+    let k = k.min(times.len().saturating_sub(1));
+    clip::frame_at(times, times.get(k).map_or(0.0, |t| t + dt))
+}
+
 #[cfg(test)]
 mod verify;
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Shift+← / → go a second from the frame shown, to the frame showing then: at 30 fps 30 frames, from a frame
+    /// between the start and a second the first, near the end the last.
+    #[test]
+    fn hop_second() {
+        let t: Vec<f64> = (0..300).map(|i| i as f64 / 30.0).collect();
+        assert_eq!(super::hop(&t, 45, 1.0), 75);
+        assert_eq!(super::hop(&t, 45, -1.0), 15);
+        assert_eq!(super::hop(&t, 20, -1.0), 0);
+        assert_eq!(super::hop(&t, 290, 1.0), 299);
+        // a variable rate: the frame showing a second on
+        let v = [0.0, 0.5, 0.9, 1.2, 2.0];
+        assert_eq!((super::hop(&v, 0, 1.0), super::hop(&v, 4, -1.0)), (2, 2));
+    }
 
     /// The seek area in narrow panels (the hardware run's COSMIC-tiled window, 753 px with the side panels, once cut
     /// the volume slider off at its right edge): the transport row wraps, and all it paints, the volume's slider

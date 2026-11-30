@@ -38,9 +38,9 @@ const UNV: &str = "Untested: not run on an X5 yet; its request is unit-tested";
 /// Highlight's flag (the design's icon).
 const FLAG: &str = "M6 21V4 M6 4h11l-2.5 4L17 12H6";
 /// The settings in the panel's rows, as the design has them: resolution, exposure, ISO, shutter, EV, white balance,
-/// the HDR switches and I-Log, and what makes a mode what it is (TimeShift's speed, the burst, the brackets, a single
-/// lens's field of view). The mode's others go under More settings, the self-timer with the shutter.
-const MAIN: [Slot; 14] = [
+/// the HDR switches, I-Log and AdaptiveTone, and what makes a mode what it is (TimeShift's speed, the burst, the
+/// brackets, a single lens's field of view). The mode's others go under More settings, the self-timer with the shutter.
+const MAIN: [Slot; 15] = [
     Slot::Res,
     Slot::PhotoRes,
     Slot::Prog,
@@ -50,12 +50,25 @@ const MAIN: [Slot; 14] = [
     Slot::Wb,
     Slot::Hdr,
     Slot::ILog,
+    Slot::P3,
     Slot::PhotoHdr,
     Slot::Accel,
     Slot::Burst,
     Slot::Aeb,
     Slot::Fov,
 ];
+
+/// The design's four mode cards, first when the camera has them.
+const FIRST: [&str; 4] = [
+    "VIDEO_NORMAL",
+    "VIDEO_PURE",
+    "PHOTO_SINGLE",
+    "VIDEO_TIMELAPSE",
+];
+/// A mode card's height, and the gap between cards.
+const CARD: [f32; 2] = [32.0, 6.0];
+/// The MODE section around its cards: margins, its heading, More modes.
+const MODES: f32 = 106.0;
 
 /// What the test hook asks of this screen (`X5DESK_TEST`).
 #[derive(Clone, Debug, Default)]
@@ -103,6 +116,9 @@ pub struct Capture {
     stats: bool,
     /// More settings open
     more: bool,
+    /// the panel's height from the shutter to the mode's More settings line (its last main settings row without one),
+    /// last drawn: the mode cards leave it in view when they can
+    below: f32,
     hook: Option<Hook>,
     /// the test hook sent its mode switch (1), its shutter (2)
     went: u8,
@@ -144,6 +160,7 @@ impl Capture {
             timer: None,
             stats: h.stats.is_some(),
             more: h.more,
+            below: 400.0,
             hook,
             went: 0,
             done: false,
@@ -754,11 +771,24 @@ impl Capture {
         };
         let m = s.mode.clone().unwrap_or_default();
         let small = ui.ctx().content_rect().height() < 600.0;
+        // the room down to the panel's foot, less what is to stay in view under the cards
+        let room = ui.clip_rect().bottom() - ui.cursor().top() - MODES - self.below;
         viewer::section(ui, false, |ui| {
             let groups = cards(b);
+            let all: Vec<String> = (groups.iter().flat_map(|g| &g.1))
+                .map(|c| c.0.clone())
+                .collect();
+            let w = ui.available_width();
+            let cols = if w >= 300.0 { 3 } else { 2 };
+            // a low window: the modes in a list only, so the shutter and the settings stay in sight
+            let shown = match small {
+                true => vec![],
+                false => pick(&all, &m, fits(room, cols, all.len())),
+            };
+            let new = |x: &str| (groups.iter().flat_map(|g| &g.1)).any(|c| c.0 == x && !c.2);
             ui.horizontal(|ui| {
                 caps(ui, "Mode");
-                if !small && groups.iter().flat_map(|g| &g.1).any(|c| !c.2) {
+                if shown.iter().any(|x| new(x)) {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         untested(
                             ui,
@@ -769,50 +799,13 @@ impl Capture {
                     });
                 }
             });
-            // a low window: the modes in a list, so the shutter and the settings stay in sight
-            if small {
-                let cur = (groups.iter().flat_map(|g| &g.1)).find(|c| c.0 == m);
-                let t = cur.map_or(conf::label(&m).to_owned(), |c| c.1.clone());
-                let new = cur.is_some_and(|c| !c.2);
-                ui.horizontal(|ui| {
-                    let w = ui.available_width() - if new { 60.0 } else { 0.0 };
-                    egui::ComboBox::from_id_salt("modes")
-                    .width(w)
-                    .selected_text(t)
-                    .show_ui(ui, |ui| {
-                        for (name, l) in &groups {
-                            ui.label(egui::RichText::new(*name).size(11.0).color(QUIET));
-                            for (x, label, tested) in l {
-                                let mut j = egui::text::LayoutJob::default();
-                                let f = |c| egui::TextFormat::simple(medium(13.0), c);
-                                j.append(label, 0.0, f(TEXT));
-                                if !tested {
-                                    j.append(" untested", 0.0, egui::TextFormat::simple(FontId::proportional(11.0), AMBER));
-                                }
-                                if ui.selectable_label(*x == m, j).clicked() && *x != m {
-                                    let _ = self.w.tx.send(Cmd::Mode(x.clone()));
-                                }
-                            }
-                        }
-                    });
-                    if new {
-                        untested(ui, "Untested: the switch to this mode has not run on an X5 yet; its request is unit-tested");
-                    }
-                });
-                return;
-            }
-            let w = ui.available_width();
-            let cols = if w >= 300.0 { 3 } else { 2 };
-            let (h, gap) = (32.0, 6.0);
+            let [h, gap] = CARD;
             let cw = (w - gap * (cols - 1) as f32) / cols as f32;
-            for (name, l) in groups {
-                ui.add_space(-4.0);
-                ui.label(egui::RichText::new(name).size(11.0).color(QUIET));
-                ui.add_space(-6.0);
-                let n = l.len().div_ceil(cols);
+            let n = shown.len().div_ceil(cols);
+            if n > 0 {
                 let (rr, _) =
                     ui.allocate_exact_size(vec2(w, n as f32 * (h + gap) - gap), Sense::hover());
-                for (i, (x, label, tested)) in l.iter().enumerate() {
+                for (i, x) in shown.iter().enumerate() {
                     let c = Rect::from_min_size(
                         rr.min
                             + vec2(
@@ -822,6 +815,7 @@ impl Capture {
                         vec2(cw, h),
                     );
                     let on = *x == m;
+                    let label = conf::label(x);
                     let mut res =
                         ui.interact(c, ui.make_persistent_id(("mode", x)), Sense::click());
                     res.widget_info(|| WidgetInfo::selected(Role::RadioButton, true, on, label));
@@ -840,7 +834,7 @@ impl Capture {
                         _ => medium(13.0),
                     };
                     p.text(c.center(), Align2::CENTER_CENTER, label, f, TEXT);
-                    if !tested {
+                    if new(x) {
                         p.circle_filled(c.right_top() + vec2(-8.0, 8.0), 3.0, AMBER);
                         res = res.on_hover_text(
                             "Untested: the switch to this mode has not run on an X5 yet; its request is unit-tested",
@@ -851,22 +845,32 @@ impl Capture {
                         .clicked()
                         && !on
                     {
-                        let _ = self.w.tx.send(Cmd::Mode(x.clone()));
+                        let _ = self.w.tx.send(Cmd::Mode(x.to_string()));
                     }
                 }
+            }
+            // the others in a list: More modes, or every mode in a low window
+            let rest: Vec<&str> = (all.iter().map(String::as_str))
+                .filter(|x| !shown.contains(x))
+                .collect();
+            if !rest.is_empty() {
+                self.modes(ui, &groups, &m, &rest, small);
             }
         });
         let Some(md) = b.mode(&m) else {
             return say(ui, &format!("/CONF has no mode {m}"));
         };
         let ([main, more], timer, other) = rows(&s, md, &m);
+        let y0 = ui.cursor().top();
         viewer::section(ui, false, |ui| self.shutter(ui, &s, &m, timer, small));
         let show = self.hook.as_ref().is_some_and(|h| h.more);
+        let mut y2 = None;
         viewer::section(ui, true, |ui| {
             caps(ui, "Settings");
             for r in &main {
                 self.setting(ui, r);
             }
+            y2 = Some(ui.cursor().top());
             if more.is_empty() && other.is_empty() {
                 return;
             }
@@ -877,6 +881,7 @@ impl Capture {
                 "M9 6l6 6-6 6"
             };
             let b = viewer::quiet(ui, Some(d), &s, false);
+            y2 = Some(ui.cursor().top());
             // the test hook's More settings in sight
             if show {
                 b.scroll_to_me(Some(egui::Align::Center));
@@ -895,6 +900,54 @@ impl Capture {
                         viewer::text(ui, &format!("{k}: {v}"), 11.0, QUIET);
                     }
                 }
+            }
+        });
+        if let Some(y) = y2 {
+            self.below = y - y0;
+        }
+    }
+
+    /// The modes in a list (grouped photo, video, live; "untested" on those whose switch has not run on an X5): `rest`
+    /// behind More modes, or in a low window (`all`) every mode, the current one (`m`) its label.
+    fn modes(&self, ui: &mut Ui, groups: &Cards, m: &str, rest: &[&str], all: bool) {
+        let cur = (groups.iter().flat_map(|g| &g.1)).find(|c| c.0 == m);
+        let (t, new) = match all {
+            true => (
+                cur.map_or(conf::label(m).to_owned(), |c| c.1.clone()),
+                cur.is_some_and(|c| !c.2),
+            ),
+            false => (format!("More modes ({})", rest.len()), false),
+        };
+        ui.horizontal(|ui| {
+            let w = ui.available_width() - if new { 60.0 } else { 0.0 };
+            egui::ComboBox::from_id_salt("modes")
+                .width(w)
+                .selected_text(t)
+                .show_ui(ui, |ui| {
+                    for (name, l) in groups {
+                        let l: Vec<_> = l.iter().filter(|c| rest.contains(&c.0.as_str())).collect();
+                        if l.is_empty() {
+                            continue;
+                        }
+                        ui.label(egui::RichText::new(*name).size(11.0).color(QUIET));
+                        for (x, label, tested) in l {
+                            let mut j = egui::text::LayoutJob::default();
+                            j.append(label, 0.0, egui::TextFormat::simple(medium(13.0), TEXT));
+                            if !tested {
+                                let f = egui::TextFormat::simple(FontId::proportional(11.0), AMBER);
+                                j.append(" untested", 0.0, f);
+                            }
+                            if ui.selectable_label(x.as_str() == m, j).clicked() && x != m {
+                                let _ = self.w.tx.send(Cmd::Mode(x.clone()));
+                            }
+                        }
+                    }
+                });
+            if new {
+                untested(
+                    ui,
+                    "Untested: the switch to this mode has not run on an X5 yet; its request is unit-tested",
+                );
             }
         });
     }
@@ -1351,6 +1404,29 @@ fn shown(sl: Slot, v: &str) -> String {
         Some(f) => f.to_uppercase().chain(c).collect(),
         None => s,
     }
+}
+
+/// How many mode cards show in rows of `cols` with `room` points for them: two rows, one when two don't fit, `total`
+/// at most.
+fn fits(room: f32, cols: usize, total: usize) -> usize {
+    let [h, gap] = CARD;
+    let rows = ((room + gap) / (h + gap)).floor().clamp(1.0, 2.0) as usize;
+    (rows * cols).min(total)
+}
+
+/// The modes the cards show, `n` of `all` (the camera's order): the design's four first, then the others in that
+/// order; the current mode `m` in place of the last when it is not among them.
+fn pick<'a>(all: &'a [String], m: &str, n: usize) -> Vec<&'a str> {
+    let first = FIRST.iter().filter_map(|f| all.iter().find(|x| x == f));
+    let rest = all.iter().filter(|x| !FIRST.contains(&x.as_str()));
+    let mut v: Vec<&str> = first.chain(rest).take(n).map(String::as_str).collect();
+    if let Some(c) = all.iter().find(|x| *x == m)
+        && !v.contains(&m)
+        && let Some(l) = v.last_mut()
+    {
+        *l = c
+    }
+    v
 }
 
 /// Modes as the cards show them, in groups by name: mode, name, whether the switch to it ran on an X5.

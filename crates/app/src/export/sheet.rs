@@ -135,6 +135,18 @@ pub(crate) fn about(b: u64) -> String {
     }
 }
 
+/// The footer's size: `About 5 MB`, and the audio's part of it when there is audio: `About 5 MB, 0.7 MB of it audio`.
+pub(crate) fn size_text(b: u64, audio: u64) -> String {
+    match audio {
+        0 => format!("About {}", about(b)),
+        a @ ..9_950_000 => {
+            let mb = (a as f64 / 1e6).max(0.1);
+            format!("About {}, {mb:.1} MB of it audio", about(b))
+        }
+        a => format!("About {}, {} of it audio", about(b), about(a)),
+    }
+}
+
 /// `under a minute`, `about 1:12`: how long `frames` take at `fps`.
 pub(crate) fn takes(frames: f64, fps: f64) -> String {
     match (frames / fps).round() as u64 {
@@ -1327,7 +1339,7 @@ impl Exp {
         let [ow, oh] = x.size();
         let mut l1 = match (photo, size) {
             (true, _) => format!("One JPEG, {ow} × {oh}"),
-            (_, Some(b)) => format!("About {}", about(b)),
+            (_, Some(b)) => size_text(b, (abr.unwrap_or(0.0) * len / 8.0).round() as u64),
             _ => "Constant quality: the size depends on the picture".into(),
         };
         if let Some(t) = &time {
