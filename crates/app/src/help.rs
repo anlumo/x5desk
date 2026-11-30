@@ -11,7 +11,6 @@ pub enum Page {
     Editor,
     Lab,
     Camera,
-    Capture,
     Live,
     Export,
     Settings,
@@ -24,17 +23,18 @@ impl Page {
             .iter()
             .find(|p| p.1.eq_ignore_ascii_case(s) || p.2 == s)
             .map(|p| p.0)
+            // the Capture page went into Camera's
+            .or((s == "capture").then_some(Page::Camera))
     }
 }
 
 /// Page, title, hook name.
-const PAGES: [(Page, &str, &str); 10] = [
+const PAGES: [(Page, &str, &str); 9] = [
     (Page::Keys, "Keyboard and mouse", "keys"),
     (Page::Library, "Library", "library"),
     (Page::Editor, "Editor", "editor"),
     (Page::Lab, "Effects", "lab"),
     (Page::Camera, "Camera", "camera"),
-    (Page::Capture, "Capture", "capture"),
     (Page::Live, "Live", "live"),
     (Page::Export, "Export", "export"),
     (Page::Settings, "Settings", "settings"),
@@ -56,7 +56,7 @@ macro_rules! cmd {
 }
 
 /// Where, keys, what.
-const KEYS: [(&str, &str, &str); 23] = [
+const KEYS: [(&str, &str, &str); 24] = [
     ("Viewers", "Drag", "Look around (360 views)"),
     (
         "Viewers",
@@ -73,6 +73,11 @@ const KEYS: [(&str, &str, &str); 23] = [
         "Track the person or animal there (those found are boxed)",
     ),
     ("Plain videos", "Space", "Play / pause"),
+    (
+        "Camera",
+        "Space",
+        "Press the shutter (no field or button focused)",
+    ),
     ("Editor", "Space", "Play / pause"),
     ("Editor", "S", "Split the clip at the playhead"),
     ("Editor", "Delete", "Delete the selected clip"),
@@ -222,31 +227,31 @@ fn guide(p: Page) -> &'static [&'static str] {
              Blur license plates on in the Export sheet, a pass blurs them before the effect runs.",
         ],
         Page::Camera => &[
-            "Connect the X5 by USB and choose Android App on the camera's USB menu (app mode). The camera connects \
-             automatically (Auto-connect); battery and card space show at the top. The camera chip at the foot of \
-             the rail shows the link and battery on every screen, the battery in red when low. Capture is beside this \
-             screen, under Camera on the rail.",
+            "Connect the X5 by USB and choose Android App on the camera's USB menu (app mode). With Auto-connect on \
+             it connects by itself; until it does, the screen says what is happening, shows the last error and the \
+             ways to connect (USB, Wi-Fi, Bluetooth). The header shows the link, firmware, clock, battery, card space \
+             and the time left. The camera chip at the foot of the rail shows the link and battery on every screen, \
+             the battery in red when low.",
+            "The live preview is stitched live in the Viewer's lens presets, with Dewarp; Level straightens the \
+             horizon, Smooth keeps the camera's pace, and ⋯ shows the statistics or stops the preview. Webcam Mode \
+             (UVC) shows the camera's own equirect or flat picture instead (Linux only).",
+            "Pick a mode, then press the shutter or the Space bar: it takes a photo or starts and stops a recording \
+             or timelapse, with what still fits beneath it; the self-timer counts down here. Highlight flags the \
+             moment in a recording: auto edit always keeps it. The settings come from the camera itself, for the \
+             mode on, with the values it allows; the rest are under More settings. Settings not yet checked on a \
+             real X5 are marked untested.",
+            "ⓘ shows the camera's details: model, firmware, serial, clock (every USB or Wi-Fi connect sets it to \
+             this computer's, Sync time on demand), the camera's Wi-Fi name and password, and the SD card format. \
+             Bluetooth and Wi-Fi, also there: Bluetooth (scan, connect, pair, wake from standby, read the access \
+             point) and Wi-Fi station mode (the camera joins your network, then x5desk connects to it there). The \
+             X5 ignores Bluetooth while it is connected by USB: use USB then.",
             "The camera's album is in the Library (Insta360 X5: Album, Not downloaded), each recording or photo one \
              item (its lens files, proxy and raw together; an AEB shot's brackets too). Download copies the picked \
              items into the download folder, four connections at a time; a stopped download resumes where it stopped, \
-             also after a restart (Downloads, here). Favorite and Delete act on the camera after a confirmation.",
+             also after a restart (Activity › Downloads). Favorite and Delete act on the camera after a confirmation.",
             "Mass storage: when the X5 is plugged in as a USB disk (or its card is in a reader) and the desktop mounts \
              it, it shows in the Library under Card reader. Import copies the picked items into the download folder; \
              an interrupted import resumes.",
-            "Camera: model, firmware, serial, clock (every USB or Wi-Fi connect sets it to this computer's, Sync time \
-             on demand), the camera's Wi-Fi name and password, and the SD card format.",
-            "Wireless: Bluetooth (scan, connect, pair, wake from standby, read the access point) and Wi-Fi station \
-             mode (the camera joins your network, then x5desk connects to it there). The X5 ignores Bluetooth while \
-             it is connected by USB: use USB then.",
-        ],
-        Page::Capture => &[
-            "The camera's live preview, stitched live in the same viewer as the player. The controls come from the \
-             camera itself: its modes and, for the mode on, its settings with the values it allows.",
-            "The shutter takes a photo or starts and stops a recording (timelapse too); the self-timer counts down \
-             here. A highlight mark flags the moment in the recording: auto edit always keeps it.",
-            "The X5's Webcam Mode (UVC) can be the source instead: it shows the camera's own equirect or flat picture \
-             (Linux only).",
-            "Settings the app has not verified on a real X5 are marked ⚠.",
         ],
         Page::Live => &[
             "Live is Stream on the rail. Send a source live: the player (its view or the 360 picture), the camera's \
@@ -657,8 +662,8 @@ mod tests {
     }
 
     /// The text people read is US English: the string literals of the app's source and the README hold no British
-    /// spelling. Left out: comments, tests, the agents' engine (`export::agent`: the MCP server's field names) and
-    /// the Camera place (`camera`, `capture`: its own redesign), a settings key and a log line.
+    /// spelling. Left out: comments, tests, the agents' engine (`export::agent`: the MCP server's field names), a
+    /// settings key and a log line.
     #[test]
     fn us_spelling() {
         const UK: [&str; 36] = [
@@ -708,11 +713,7 @@ mod tests {
         while let Some(d) = dirs.pop() {
             for f in std::fs::read_dir(&d).unwrap().map(|e| e.unwrap().path()) {
                 let n = f.file_name().unwrap().to_string_lossy();
-                if n.contains("tests")
-                    || ["camera", "capture", "agent"]
-                        .iter()
-                        .any(|x| n.starts_with(x))
-                {
+                if n.contains("tests") || n.starts_with("agent") {
                     continue;
                 }
                 if f.is_dir() {

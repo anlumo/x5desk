@@ -398,7 +398,7 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
   over it, Edit (inspector tabs; the Effects screen in one), Camera with Capture, Stream (a card per output); the
   "Darkroom" look (graphite, one amber accent, Inter and JetBrains Mono); the X5's lens presets (Tiny Planet, MegaView,
   Linear, Narrow) with Dewarp; following a person on Stream. Built so far: the look and the rail, the Library, the
-  Viewer, the Export sheet with Activity's exports, Edit. Order:
+  Viewer, the Export sheet with Activity's exports, Edit, Camera with Capture. Order:
   1. the mockup brought up to date (2026-11-29): Activity, Settings, Help (About and a Viewer how-to page), Library's
      picture search and Edit's Audio tab drawn; highlight-mark ticks, AEB groups, the wind filter and the GPU fallback
      added. The user's decisions on it (2026-11-29): MegaView gets a name of our own (Linear, Narrow, Tiny Planet and
@@ -475,8 +475,25 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
      server's descriptions (`help::tests::us_spelling`); identifiers, hook tokens, settings keys, project and MCP field
      names and values unchanged. Left: Shift+arrows in the Viewer (about four lines in `Player::ui`); "cancelled" (also
      an MCP job state); MCP errors naming `stabilisation`, the catalog's "Licence plates" (an input value), the camera's
-     "favourite flag set" note (the MCP server parses it); `camera.rs` and `capture.rs` (the Camera stage), then their
-     exclusion in `us_spelling` goes; Show in folder, Escape and Close not tried in a real window.
+     "favourite flag set" note (the MCP server parses it); the Camera stage then wrote its own text in US English
+     (`us_spelling` covers it); Show in folder, Escape and Close not tried in a real window.
+     Camera with Capture: done 2026-11-30 (`camera.rs`, `capture.rs`, `bt.rs`): one screen. The header (model and state,
+     Recording with its time; link · firmware · clock; battery, card space with its bar, the time or photos left; Live
+     preview | Webcam Mode, ⓘ for the details, Disconnect); the picture with the Live chip, size and rate, the level
+     line, the Viewer's lens presets, Whole sphere, Dewarp, Level: on, Smooth: on (the camera's pace), ⋯ (statistics,
+     stop); one panel: MODE as cards of the camera's `/CONF` modes in Photo, Video and Live groups (a list under 600
+     points of window height), the shutter (Space bar, what fits, the running time, Highlight in modes that take marks,
+     the self-timer), SETTINGS in the design's rows with More settings of this mode (the `/CONF` keys the app cannot set
+     read-only there), "untested" in place of ⚠; the ⓘ face: model, firmware, serial, clock and Sync time, the capture
+     state, the camera's Wi-Fi, Format SD card; not connected: what is happening, the last error, Connect or Cancel, the
+     ways to connect, with USB, Bluetooth and Wi-Fi in the panel (the old Wireless pane). The Camera | Capture switch
+     went; Downloads sit behind Activity's Exports | Downloads switch until its stage. The simulated camera remembers a
+     mode switch and a capture's start and stop (`replay.rs`). Open for the user: 14 mode cards push the shutter below
+     the fold in a 948 × 463 window; Exposure lists the X5's six programs, not Auto | Manual (AUTO against FULL_AUTO
+     unknown); ISO and shutter are lists, the X5 reports no auto value; AdaptiveTone under More settings. Left: mode
+     switches, Space, ⋯, Connect, Sync time, Format, Highlight and the Bluetooth actions not tried in a real window or
+     on the real X5; the simulated camera's photo modes report no resolution ("?"); the cam worker's British notes
+     ("connection cancelled", "favourites"; "favourite flag set" the MCP server parses).
   GPUI was weighed and set aside for now: its Linux renderer is wgpu since Zed's PR #46758 (2026-02), but it makes
   its own device, and ours carries the decode and encode queues, so zero-copy needs GPUI patched to take our device (a
   fork, its wgpu version ours) or each frame handed across as a DMA-BUF with a fence; macOS has no path yet (its

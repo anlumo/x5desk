@@ -248,7 +248,7 @@ code uses them.
   `Error::Denied` (btleplug folds unauthorized, unsupported and resetting into one state; `Ble::open` maps its
   PermissionDenied to it too). Each state update arrives as `Event::Adapter` and forgets the scan; a scan or find
   that was running starts again once Bluetooth is back (CoreBluetooth never resumes one), and so does one the
-  Wireless pane asked for while it was off or not available (`bt.rs` `again`). Notifications and adapter events come
+  Bluetooth panel asked for while it was off or not available (`bt.rs` `again`). Notifications and adapter events come
   through broadcast channels of 16 that drop what overflows: a pump task per link moves notifications to an unbounded
   channel as they come (also while the link writes) and asks `is_connected` every 2 s, since a lost
   DeviceDisconnected would leave the link up.
@@ -339,23 +339,24 @@ code uses them.
   icons, SVG path data drawn by `theme::icon`) switches screens; until the redesign's later stages merge them, a place
   with two screens has a switch at its top, and a place opens the screen it showed last: Library (the browser of the
   x5desk folder, the export folder, the recent list, the camera's album and a mounted card; the open item in its place,
-  with a way back), Edit (the editor, its inspector's tabs Clip, Reframe, Colour, Audio and Effects), Camera (Camera:
-  panes Downloads, Camera, Wireless; Capture: live preview, `/CONF`-driven controls, shutter), Stream (Live: RTMP, OBS,
-  PipeWire camera), Activity (the export queue in rows, running, waiting and finished, with Cancel, Retry, Remove, Show
-  in folder, Open and Clear finished; its running and waiting jobs counted on the rail, `Exp::busy`), Settings (download
-  folder, default export preset, audio output of the player and the editor's preview, thumbnail cache, GPU info, client
-  id; `settings::Prefs` keeps them in `<config>/x5desk/settings`, with the Export sheet's settings as last left,
-  `export.<key>` lines, absent until the user exports with one changed there (`Exp::kept`; Cancel, the close button and
-  Escape put it back with the settings, range and folder as the sheet opened with them, `Sheet::was`; a timeline's or an
-  effect's sheet keeps only what the user changed in it, `sheet::merge`; one table, `settings::vals`, turns a `Set` into
-  lines and back; a missing or unreadable key keeps its default, a preset whose format the lines changed reads as
-  custom, `Set::settle`), and the editor's wind filter and denoise for new projects, `editor.<key>` (`Editor::last`),
-  and the export folder picked last, `export_dest` (`Exp::picked`; taken at start while it is a directory), written at
-  the end of the frame in which one changes, once a slider is released and no sheet is open; the range, view, subject
-  and stabilisation come with each clip, and a blur the player previews adds to the user's) and Help (keys, a guide per
-  screen, About with the licences of the models and the fonts). Under 530 points of window height the rail shows icons
-  only, the names as tooltips. The camera chip at its foot shows the link and battery on every screen, the battery in
-  the danger colour at 20 % or less and not charging (`camera::low`).
+  with a way back), Edit (the editor, its inspector's tabs Clip, Reframe, Colour, Audio and Effects), Camera (one
+  screen: the header, the live preview, the panel's faces shooting, the camera's details and connecting), Stream (Live:
+  RTMP, OBS, PipeWire camera), Activity (Exports | Downloads: the export queue in rows, running, waiting and finished,
+  with Cancel, Retry, Remove, Show in folder, Open and Clear finished; its running and waiting jobs counted on the rail,
+  `Exp::busy`; the downloads' list until Activity's own stage), Settings (download folder, default export preset, audio
+  output of the player and the editor's preview, thumbnail cache, GPU info, client id; `settings::Prefs` keeps them in
+  `<config>/x5desk/settings`, with the Export sheet's settings as last left, `export.<key>` lines, absent until the user
+  exports with one changed there (`Exp::kept`; Cancel, the close button and Escape put it back with the settings, range
+  and folder as the sheet opened with them, `Sheet::was`; a timeline's or an effect's sheet keeps only what the user
+  changed in it, `sheet::merge`; one table, `settings::vals`, turns a `Set` into lines and back; a missing or unreadable
+  key keeps its default, a preset whose format the lines changed reads as custom, `Set::settle`), and the editor's wind
+  filter and denoise for new projects, `editor.<key>` (`Editor::last`), and the export folder picked last, `export_dest`
+  (`Exp::picked`; taken at start while it is a directory), written at the end of the frame in which one changes, once a
+  slider is released and no sheet is open; the range, view, subject and stabilisation come with each clip, and a blur
+  the player previews adds to the user's) and Help (keys, a guide per screen, About with the licences of the models and
+  the fonts). Under 530 points of window height the rail shows icons only, the names as tooltips. The camera chip at its
+  foot shows the link and battery on every screen, the battery in the danger colour at 20 % or less and not charging
+  (`camera::low`).
 - One module per screen: `library.rs` (`browse.rs`: the browser's sources, tiles and details; the album through
   `camera::Cam`: `items`, `have`, `thumb` / `drawn` on a `camera::Shelf`, `download`, `delete`, `fav`, `file`, `source`,
   no copy of its logic; the local folders looked at every 2 s on a thread with the recent list's files, each file's
@@ -373,35 +374,39 @@ code uses them.
   `open_lab`; its estimate the size at a constant bitrate plus the audio as written (the source's AAC rate when copied,
   `ABR` when the wind filter or denoise mix it, a timeline's soundtrack through `export::plain`) over the length, the
   folder's disk's free space through `media::part::avail`, a time only from an export with the same `Key` finished in
-  the session; `activity.rs`: the queue in Activity's rows, `Exp::ui`; `agent.rs`: the agents' engine); `camera.rs` (its
-  worker, `cam::camera`, connects in this order: identity, settings, capture status, then the clock's two WRITE_SETTINGS
-  on every USB and Wi-Fi connect, not waited for: polled in its tick; once both were answered, a refusal too, the
-  settings are read again, so the Clock row shows the clock as the camera has it (set, even when only the zone was
-  refused); not when an answer never came or came garbled (timeout: READ_SETTINGS would hold the worker; link lost;
-  undecodable reply); then the connect note and a low-battery note come; a refusal or timeout adds an error note and the
-  session stays; then the Capture screen's tap and the listing; Sync time takes the same path; at quit only the running
-  download's end is collected (`dl::end`), nothing new starts; `cam`'s `album`, `dl`; `disk`: a mounted card found
-  through the mount table and the sysfs product string, listed with one trailer per item (its first file, an AEB shot's
-  per bracket, whose group joins them; empty files left out), imported as `file://` download entries; the bar takes
-  U-disk mode from a mounted disk of the camera's own, else from the scan's `Plug::Disk` (`070a:4027`, also the first
-  seconds of app mode); `bt.rs`: Bluetooth and station-mode Wi-Fi: join, a read of the camera's existing station
-  connection over BLE, a typed camera address; the scan row says when Bluetooth is off or not allowed, macOS: System
-  Settings > Privacy & Security > Bluetooth); `capture.rs` (worker `cam::capture` on the camera session through
-  `camera::Tap`; its reports carry the session (`Tap::sid`) they belong to, and the screen drops those of an earlier
-  one; the shutter sends a photo, or the start or stop its button shows; `cam::conf`: the `/CONF` model and its wire
-  values, the lists of what ran on an X5, which the screen marks ⚠ when not in them; `feed.rs`: live preview decode
-  thread, pictures handed over under one lock and taken as they fall due, paced on the camera clock from the slowest of
-  the last 32 deliveries, IMU levelling; `webcam.rs`: Webcam Mode via `media::uvc` + MJPEG; `replay.rs`: link's
-  simulated camera streaming a recorded preview, every loop from its first IDR (leading packets stamped 0 are sent again
-  a frame apart)); `live.rs` (sources `live::Pick {Player, Preview, Webcam}`; `live::Source::tick(at)` takes the tick's
-  scheduled `CLOCK_MONOTONIC` time); `export.rs` (an output name is numbered past one on disk, a dangling link too, one
-  whose `.part` a job in any process is writing, and one a queued job will write, `media::part::free`; a clip's job
-  built by `span` and `clip_job` and named by `stem_tag`, which the agents' engine `export/agent.rs` shares, so both
-  build the same job; `Keep::video` runs it through `export::run_into`, `Task.dest` a reserved `.part`'s place, M4) with
-  the `photo.rs` and `movie.rs` viewers (`movie.rs`: plain videos such as our exports or B-frame MP4s, NV12 or P010 to
-  RGBA through BT.709 limited range); `ai.rs`; `settings.rs`; `help.rs`; `gpu.rs` (the process's one GPU setup, the
-  window's and the MCP server's: below). Work runs on the threads in PLAN.md §2; the UI thread only reads the newest
-  state and draws.
+  the session; `activity.rs`: the queue in Activity's rows, `Exp::ui`; `agent.rs`: the agents' engine); `camera.rs` (the
+  Camera place's one screen, `Cam::ui`: the header, the not-connected state and the panel's faces, `Face` Shoot, Info
+  and Link, `Pane::face` for the `camera=` hook, drawing `capture.rs`'s `Capture::picture`, `shoot`, `webcam` and
+  `facts`; `Cam::queue`, the downloads in Activity's place, `Tab::Downloads`; its worker, `cam::camera`, connects in
+  this order: identity, settings, capture status, then the clock's two WRITE_SETTINGS on every USB and Wi-Fi connect,
+  not waited for: polled in its tick; once both were answered, a refusal too, the settings are read again, so the Clock
+  row shows the clock as the camera has it (set, even when only the zone was refused); not when an answer never came or
+  came garbled (timeout: READ_SETTINGS would hold the worker; link lost; undecodable reply); then the connect note and a
+  low-battery note come; a refusal or timeout adds an error note and the session stays; then the capture worker's tap
+  and the listing; Sync time takes the same path; at quit only the running download's end is collected (`dl::end`),
+  nothing new starts; `cam`'s `album`, `dl`; `disk`: a mounted card found through the mount table and the sysfs product
+  string, listed with one trailer per item (its first file, an AEB shot's per bracket, whose group joins them; empty
+  files left out), imported as `file://` download entries; the bar takes U-disk mode from a mounted disk of the camera's
+  own, else from the scan's `Plug::Disk` (`070a:4027`, also the first seconds of app mode); `bt.rs`: Bluetooth and
+  station-mode Wi-Fi: join, a read of the camera's existing station connection over BLE, a typed camera address; the
+  scan row says when Bluetooth is off or not allowed, macOS: System Settings > Privacy & Security > Bluetooth);
+  `capture.rs` (worker `cam::capture` on the camera session through `camera::Tap`; its reports carry the session
+  (`Tap::sid`) they belong to, and the screen drops those of an earlier one; the shutter sends a photo, or the start or
+  stop its button shows; `cam::conf`: the `/CONF` model and its wire values, the lists of what ran on an X5, which the
+  screen marks untested when not in them; `cards`: the modes as cards, `rows`: the mode's settings, `MAIN` first, the
+  rest under More settings, `words`: the shutter's label and what fits; `feed.rs`: live preview decode thread, pictures
+  handed over under one lock and taken as they fall due, paced on the camera clock from the slowest of the last 32
+  deliveries, IMU levelling; `webcam.rs`: Webcam Mode via `media::uvc` + MJPEG; `replay.rs`: link's simulated camera
+  streaming a recorded preview, every loop from its first IDR (leading packets stamped 0 are sent again a frame apart),
+  remembering a mode switch and a capture's start and stop; `mute`, the `chold` hook's, answers nothing); `live.rs`
+  (sources `live::Pick {Player, Preview, Webcam}`; `live::Source::tick(at)` takes the tick's scheduled `CLOCK_MONOTONIC`
+  time); `export.rs` (an output name is numbered past one on disk, a dangling link too, one whose `.part` a job in any
+  process is writing, and one a queued job will write, `media::part::free`; a clip's job built by `span` and `clip_job`
+  and named by `stem_tag`, which the agents' engine `export/agent.rs` shares, so both build the same job; `Keep::video`
+  runs it through `export::run_into`, `Task.dest` a reserved `.part`'s place, M4) with the `photo.rs` and `movie.rs`
+  viewers (`movie.rs`: plain videos such as our exports or B-frame MP4s, NV12 or P010 to RGBA through BT.709 limited
+  range); `ai.rs`; `settings.rs`; `help.rs`; `gpu.rs` (the process's one GPU setup, the window's and the MCP server's:
+  below). Work runs on the threads in PLAN.md §2; the UI thread only reads the newest state and draws.
 - GPU choice: `main` takes `--gpu <which>` / `--gpu=<which>` (mcp's `cli::value`; the last one counts) out of the
   arguments, wherever it is, before the MCP dispatch, and sets `video::PICK`, which every `video::Gpu::new` of the
   process then opens: an index in the list, else a case-insensitive part of one adapter's name (none or several: the
@@ -515,7 +520,7 @@ code uses them.
   thread, one stream at a time (`sound::DEV`; a Sound dropped during its mixer's setup opens no more files), and its
   clock holds at the start position until the device plays.
 - Disk work stays off the UI thread: the Settings screen measures and trims the thumbnail cache on a thread of its
-  own; the Downloads pane takes whether an import waits for its card from the camera worker's mounted volumes, and an
+  own; the Downloads list takes whether an import waits for its card from the camera worker's mounted volumes, and an
   import whose card is mounted without its file fails ("not on the card"). The Library looks for the files of its
   Recent and Downloaded lists on a thread every 2 s and greys out the ones not there (on a card that is not mounted),
   keeping them out of the editor's media, until they are back. The download queue file is written only when its
@@ -572,7 +577,7 @@ code uses them.
   a command buffer (cubecl's default 32 held the shared queue up to 30 ms on the Radeon 8060S: a played frame's draw
   waited behind RAFT).
 - Test hooks: `X5DESK_SHOT=<file.png>` (plus `X5DESK_SHOT_AFTER=<s>`) saves a screenshot of the window through egui's
-  `ViewportCommand::Screenshot` and exits; the Capture screen is ready for it once the capture worker reported on the
+  `ViewportCommand::Screenshot` and exits; the Camera place is ready for it once the capture worker reported on the
   camera's session (after its `/CONF` attempt, which may fail). `X5DESK_TEST=<tokens>` drives the app; under it nothing
   of the user's config or cache is read, written or trimmed (app and camera settings, the recent list; the download
   queue is the run's own; no thumbnail cache: `settings::Prefs::thumbs`; burn's cache is the hook's shared
@@ -592,15 +597,19 @@ code uses them.
     output's work area, 2488 × 1012 on a 2560 × 1080 output. The screenshot is taken in a frame the window is maximised
     in; once the asks are spent the run logs the size it got and goes on);
   - camera: `camera[=album]` (follow the USB bus and connect; start on the Library's Album),
-    `camera=downloads|settings|wireless`, `dl=<uri>`, `mount=<dir>` (repeatable fake card, the Library starting on its
-    Card source; neither the mount table nor what is mounted, `/Volumes` on macOS, is read: `disk::Watch::hook`),
-    `import`, `ble=sim`, `ble=sta` (the simulated X5 on HomeNet from an earlier session: connect, pair, read its station
-    connection; no join), `battery=<%>` (the `replay=` camera's level);
+    `camera=downloads|settings|wireless` (Activity's Downloads; the Camera place with its details or Bluetooth and Wi-Fi
+    in its panel), `dl=<uri>`, `mount=<dir>` (repeatable fake card, the Library starting on its Card source; neither the
+    mount table nor what is mounted, `/Volumes` on macOS, is read: `disk::Watch::hook`), `import`, `ble=sim`, `ble=sta`
+    (the simulated X5 on HomeNet from an earlier session: connect, pair, read its station connection; no join),
+    `battery=<%>` (the `replay=` camera's level);
   - library: `lib=folder|exports|recent|album|new|card` (the browser's source at start; follows no USB bus: with
     `replay=` the simulated camera's), `pick=<text>` (select the first tile with a file whose name holds it),
     `find=<words>` (the picture search), `tag=<name>`;
   - capture: `capture`, `replay=<rec.h264>` (its album: `replay::album`, a fake card), `conf=<file>`,
-    `webcam[=1920|<file.mjpg>]`, `cstats=<s>`, `yaw=<deg>`, `level=off`, `pace=off` (viewer only), `src=preview|webcam`;
+    `webcam[=1920|<file.mjpg>]`, `cstats=<s>`, `view=`, `lens=`, `dewarp=` (the preview's lens preset, as the Viewer's),
+    `yaw=<deg>`, `level=off`, `pace=off` (viewer only), `src=preview|webcam`, `cmode=<mode>` (switch to that `/CONF`
+    mode, as a card click would), `crec` (then press its shutter; the shot waits for the capture), `cmore` (More
+    settings open), `chold` (the `replay=` camera answers nothing: connecting, then the error);
   - live: `live`, `end` (Live screen scrolled to its end), `rtmp=<url>`, `res=`, `fps=`, `kbps=`, `obs`, `pwcam`,
     `grab=`, `min=`;
   - export: `export=<preset>[:faces][:plates][:mbps=<n>][:name=<text>]` (`name=`, last: its Save as name), `frame=`,
