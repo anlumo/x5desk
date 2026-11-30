@@ -13,8 +13,9 @@
 //! `seek=<frame>`, `proxy`, `stats=<s>` (play, print pacing statistics after s seconds, exit), `novsync` (present
 //! without waiting for vblank, repaint on a 60 Hz timer: for a compositor that sends no frame callbacks, e.g. with the
 //! display off), `full` (no automatic switch to the proxy), `stab=off|free|horizon|direction` (default horizon),
-//! `smooth=<s>` (the stabilisation's σ, default 0.5), `camera[=album|downloads|settings|wireless]` (start on the Camera screen;
-//! with `X5DESK_SHOT` the shot waits for the album's thumbnails), `dl=<camera URI>` (queue a download, repeatable),
+//! `smooth=<s>` (the stabilisation's σ, default 0.5), `camera[=album|downloads|settings|wireless]` (follow the USB bus
+//! and connect; `camera` and `camera=album` start on the Library's Album source, the others on that pane of the Camera
+//! screen; with `X5DESK_SHOT` the shot waits for the album's thumbnails), `dl=<camera URI>` (queue a download, repeatable),
 //! `live` (start on the Live screen), `end` (show the Live screen scrolled to its end), `rtmp=<url>` (stream there once
 //! the file shows a picture; the key is the URL's last segment), `res=1080|1440|360`, `fps=<n>`, `kbps=<n>`, `obs`
 //! (serve the OBS source), `pwcam` (publish the PipeWire camera), `grab=<file.png>` (once the player is idle, e.g. a
@@ -26,8 +27,9 @@
 //! settings, and the live output thread prints its state every 5 s. Capture: `capture` (start on the Capture screen
 //! with the live preview running),
 //! `replay=<rec.h264>` (a simulated camera streaming that `x5 live` recording in real time instead of the X5, with
-//! the calibration of `$X5_SAMPLES/v635.insv` and `/CONF` from `conf=<file>` or `$X5_CONF`; `battery=<%>`: the level it
-//! reports), `webcam[=1920|<file.mjpg>]`
+//! the calibration of `$X5_SAMPLES/v635.insv` and `/CONF` from `conf=<file>` or `$X5_CONF`, and an album of a fake
+//! card (`replay::album`: recordings, a photo, an AEB shot) whose thumbnails are `$X5_SAMPLES`' clips'; `battery=<%>`:
+//! the level it reports), `webcam[=1920|<file.mjpg>]`
 //! (the Webcam Mode instead, 2880 × 1440, 1920 × 1080 or a capture replayed), `cstats=<s>` (print the preview's
 //! statistics after s seconds of pictures, exit), `view=` / `yaw=<deg>` (its view), `level=off`, `pace=off` (the viewer shows the newest
 //! picture instead of going at the camera's pace; the live outputs keep it), `src=preview|webcam`
@@ -47,7 +49,8 @@
 //! Export screen and the editor's sound settings remember; still no thumbnail cache), `xset=<export= tokens>` (the
 //! Export screen's settings at start, set to these as the user would: remembered). Other camera links:
 //! `camera=wireless` (the Bluetooth and Wi-Fi pane), `mount=<dir>` (a directory with a camera's `DCIM` counts as a
-//! mounted X5; repeatable; the real mount table is not read then; starts on the album unless `camera=` says otherwise),
+//! mounted X5; repeatable; the real mount table is not read then; starts on the Library's Card source unless `camera=`
+//! or `lib=` says otherwise),
 //! `import` (import the mounted card's whole album once listed), `ble=sim` (a simulated Bluetooth adapter with one X5
 //! that scans, connects, pairs, reads its access point and joins `HomeNet` in station mode at once; starts on the
 //! Wireless pane), `ble=sta` (the same X5 on `HomeNet` from an earlier session: scans, connects, pairs and reads its
@@ -69,7 +72,10 @@
 //! and for the subject effects the `box=` run, is there; the run ends with the queue). GPU: `gpu-open-fail` (the
 //! first adapter tried doesn't open, `video::FAIL`: in the window's process and `x5desk mcp`'s and its child's).
 //! Window: `zoom=<factor>` (the interface's size, as Ctrl+Minus and Ctrl+Plus set it: a window lower than the rail's
-//! full height, e.g. on a host without a monitor, shows the rail's names at 0.75).
+//! full height, e.g. on a host without a monitor, shows the rail's names at 0.75). Library: `lib=folder|exports|recent|
+//! album|new|card` (the browser's source at start; `album` and `new` follow no USB bus: with `replay=` the simulated
+//! camera's), `pick=<text>` (select the first tile with a file whose name holds this, once it shows), `find=<words>`
+//! (the picture search's words), `tag=<name>` (its tag filter, e.g. `city`).
 
 mod ai;
 mod bt;
@@ -126,6 +132,8 @@ pub struct Test {
     pub stab: Option<gyro::Mode>,
     pub smooth: Option<f64>,
     pub camera: Option<camera::Pane>,
+    /// `camera` in any form: follow the USB bus and connect
+    pub usb: bool,
     pub dl: Vec<String>,
     pub live: bool,
     pub end: bool,
@@ -161,6 +169,11 @@ pub struct Test {
     pub autoedit: Option<String>,
     pub lab: lab::Hook,
     pub zoom: Option<f32>,
+    /// the Library browser's source, the tile to select, the picture search's words and tag
+    pub lib: Option<library::Src>,
+    pub pick: Option<String>,
+    pub find: Option<String>,
+    pub tag: Option<String>,
 }
 
 /// `x0/y0/x1/y1`.
@@ -213,7 +226,17 @@ impl Test {
                 }
                 "stab" => t.stab = gyro::parse(v),
                 "smooth" => t.smooth = v.parse().ok(),
-                "camera" => t.camera = camera::Pane::parse(v),
+                "camera" => {
+                    t.usb = true;
+                    match v {
+                        "" | "album" => t.lib = Some(library::Src::Album),
+                        v => t.camera = camera::Pane::parse(v),
+                    }
+                }
+                "lib" => t.lib = library::Src::parse(v),
+                "pick" => t.pick = Some(v.into()),
+                "find" => t.find = Some(v.into()),
+                "tag" => t.tag = Some(v.into()),
                 "dl" => t.dl.push(v.into()),
                 "live" => t.live = true,
                 "end" => t.end = true,
@@ -625,7 +648,7 @@ impl App {
             t.out.pick == live::Pick::Preview
                 || ch.as_ref().is_some_and(|h| h.on && h.webcam.is_none())
         });
-        let usb = test.is_none() || pane.is_some() || preview;
+        let usb = test.as_ref().is_none_or(|t| t.usb) || preview;
         let sim = test.as_ref().and_then(|t| t.replay.as_ref()).and_then(|r| {
             let s = std::env::var_os("X5_SAMPLES").map(PathBuf::from)?;
             let c = test
@@ -635,6 +658,7 @@ impl App {
             match replay::Replay::open(r, &s.join("v635.insv"), c.as_deref()) {
                 Ok(mut x) => {
                     x.battery = test.as_ref().and_then(|t| t.battery).unwrap_or(x.battery);
+                    x.card = Some((replay::album(), replay::pics(&s)));
                     Some(replay::connect(Arc::new(x)))
                 }
                 Err(e) => {
@@ -668,9 +692,15 @@ impl App {
             Some(s) => bt::sim(s),
             None => Box::new(::ble::Ble::open),
         };
-        pane = pane
-            .or(ble.map(|_| camera::Pane::Wireless))
-            .or((!mount.is_empty()).then_some(camera::Pane::Album));
+        pane = pane.or(ble.map(|_| camera::Pane::Wireless));
+        // a mounted card shows in the Library unless another screen or source is asked for
+        let mut test = test;
+        if let Some(t) = test
+            .as_mut()
+            .filter(|t| !t.mount.is_empty() && t.camera.is_none())
+        {
+            t.lib = t.lib.or(Some(library::Src::Card))
+        }
         let mut cam = camera::Cam::new(
             &cc.egui_ctx,
             pane,
@@ -715,6 +745,7 @@ impl App {
             _ if pane.is_some() => Tab::Camera,
             _ => Tab::Library,
         };
+        let thumbs = prefs.thumbs();
         let (grab, min, max, end) = test.as_ref().map_or((None, None, None, false), |t| {
             (
                 t.grab.clone(),
@@ -725,7 +756,7 @@ impl App {
         });
         let help = help::Help::new(&g, test.as_ref().and_then(|t| t.help));
         let set = settings::Settings::new(&g, prefs);
-        let mut lib = library::Library::new(&g, &cx, &cc.egui_ctx, still, test);
+        let mut lib = library::Library::new(&g, &cx, &cc.egui_ctx, still, thumbs, test);
         for p in cam.done() {
             lib.downloaded(&p);
         }
@@ -798,9 +829,13 @@ impl eframe::App for App {
                 }
             }
         }
-        self.lib.tick();
+        self.lib.tick([self.cam.dest(), &self.exp.dest]);
         for p in self.cam.tick() {
             self.lib.downloaded(&p);
+        }
+        if std::mem::take(&mut self.cam.show) {
+            self.tab = Tab::Library;
+            self.lib.album();
         }
         self.cap.tick();
         self.exp.tick();
@@ -949,7 +984,7 @@ impl eframe::App for App {
             }
             match self.tab {
                 Tab::Library => match frame.wgpu_render_state() {
-                    Some(rs) => self.lib.ui(ui, rs),
+                    Some(rs) => self.lib.ui(ui, rs, &mut self.cam),
                     None => {
                         ui.label("No wgpu renderer.");
                     }
@@ -1013,7 +1048,7 @@ impl eframe::App for App {
         let maxed = ctx.input(|i| i.viewport().maximized) == Some(true);
         let ready = self.t0.elapsed() >= self.shot.as_ref().map_or(Duration::ZERO, |s| s.after)
             && self.lib.idle()
-            && (self.tab != Tab::Camera || self.cam.idle())
+            && (!matches!(self.tab, Tab::Camera | Tab::Library) || self.cam.idle())
             && self.cap.idle()
             && (self.tab != Tab::Editor || self.ed.idle())
             && self.ed.ask.is_none()
@@ -1282,6 +1317,25 @@ mod tests {
         assert_eq!(
             (ble("ble=sim"), ble("ble=sta"), ble("ble=x")),
             (Some(false), Some(true), None)
+        );
+        // the album is the Library's: `camera` and `camera=album` start there, on the bus; `lib=` follows none
+        use super::{camera::Pane, library::Src};
+        let cam = |v| {
+            let t = super::Test::parse(v);
+            (t.usb, t.lib, t.camera)
+        };
+        assert_eq!(cam("camera"), (true, Some(Src::Album), None));
+        assert_eq!(cam("camera=album"), (true, Some(Src::Album), None));
+        assert_eq!(cam("camera=downloads"), (true, None, Some(Pane::Downloads)));
+        assert_eq!(cam("lib=new"), (false, Some(Src::New), None));
+        let t = super::Test::parse("pick=VID_1,find=a dog,tag=city");
+        assert_eq!(
+            (t.pick, t.find, t.tag),
+            (
+                Some("VID_1".into()),
+                Some("a dog".into()),
+                Some("city".into())
+            )
         );
     }
 

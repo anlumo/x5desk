@@ -34,8 +34,9 @@ signing-identity = "Apple Development: Andreas Monitzer (SEVVD2J45G)"
 
 [dependencies]
 proto.workspace = true
-# the camera and capture workers, album, downloads, cards, `/CONF`, folders, App Nap: shared with a headless host
-cam.workspace = true
+# the camera and capture workers, album, downloads, cards, `/CONF`, folders, App Nap: shared with a headless host;
+# `sim`: the fake card the `replay=` hook's camera lists as its album, and the Camera screen's tests run the worker on
+cam = { workspace = true, features = ["sim"] }
 # `x5desk mcp`: the MCP server, dispatched first thing in `main`
 mcp.workspace = true
 # `sim`: the simulated camera that replays a recorded live preview (the `replay=` hook, the capture tests)
@@ -81,8 +82,6 @@ objc2-foundation = { version = "0.3", default-features = false, features = ["std
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication"] }
 
 [dev-dependencies]
-# `sim`: the simulated camera with a fake card the Camera screen's tests run the worker on
-cam = { workspace = true, features = ["sim"] }
 # Already in the tree through eframe: the UI test runs its event loop off the main thread.
 winit = { version = "0.30", default-features = false }
 # `synth`: the synthetic X5 recording the MCP server's GPU tools render in the process tests (`tests/mcp.rs`)

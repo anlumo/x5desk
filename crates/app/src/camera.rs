@@ -8,11 +8,13 @@
 //!
 //! The album can show a mounted card instead (`disk`: the X5 in USB mass-storage mode, or its card in a reader): the
 //! worker watches the mount table, lists the card's DCIM with the same grouping, reads thumbnails from the trailers,
-//! and imports through the download queue. The Wireless pane is Bluetooth and Wi-Fi (`bt`); a camera that joined the
-//! user's network (station mode) connects here over Wi-Fi.
+//! and imports through the download queue. The album shows in the Library's browser (`library::browse`), which draws
+//! it through the album's state and actions here: its items, thumbnail textures, download, delete, favourite and the
+//! confirmations. The Wireless pane is Bluetooth and Wi-Fi (`bt`); a camera that joined the user's network (station
+//! mode) connects here over Wi-Fi.
 
 use crate::{
-    album::{self, Cache, Item, Kind, Sort, View},
+    album::{self, Cache, Item, Kind},
     bt, disk,
     dl::{self, St},
 };
@@ -34,8 +36,72 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-/// Thumbnail textures the album keeps (320 × 160 RGBA, 200 KB each): the least recently drawn go first.
+/// Thumbnail textures a [`Shelf`] keeps (320 × 160 RGBA, 200 KB each): the least recently drawn go first.
 const TEX: usize = 512;
+
+/// Thumbnail textures by item key (`None`: the item has none) and the frame they were last drawn in: past [`TEX`], one
+/// not asked for is not kept, and at the end of a frame the least recently drawn go, never one drawn in it.
+#[derive(Default)]
+pub struct Shelf {
+    map: HashMap<String, (Option<egui::TextureHandle>, Cell<u64>)>,
+    frame: u64,
+}
+
+impl Shelf {
+    /// The texture once its answer came (`Some(None)`: the item has none); counts as drawn in this frame.
+    pub fn get(&self, k: &str) -> Option<Option<&egui::TextureHandle>> {
+        let t = self.map.get(k)?;
+        t.1.set(self.frame);
+        Some(t.0.as_ref())
+    }
+
+    /// An answer for `k`; past the cap kept only when `asked` (on screen).
+    pub fn put(
+        &mut self,
+        ctx: &egui::Context,
+        k: String,
+        t: Option<(u32, u32, Vec<u8>)>,
+        asked: bool,
+    ) {
+        if t.is_some() && self.map.len() >= TEX && !asked {
+            return;
+        }
+        let t = t.map(|(w, h, px)| {
+            let img = egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &px);
+            ctx.load_texture(format!("thumb {k}"), img, egui::TextureOptions::LINEAR)
+        });
+        self.map.insert(k, (t, Cell::new(self.frame)));
+    }
+
+    /// After a frame that drew thumbnails: past the cap the least recently drawn go, down to three quarters of it.
+    pub fn end(&mut self) {
+        let f = self.frame;
+        if self.map.len() > TEX {
+            let mut s: Vec<(u64, String)> = (self.map.iter())
+                .filter(|t| t.1.1.get() < f)
+                .map(|(k, t)| (t.1.get(), k.clone()))
+                .collect();
+            s.sort_unstable();
+            for (_, k) in s.iter().take(self.map.len() - TEX * 3 / 4) {
+                self.map.remove(k);
+            }
+        }
+        self.frame += 1;
+    }
+
+    #[cfg(test)]
+    pub fn count(&self) -> usize {
+        self.map.len()
+    }
+
+    pub fn has(&self, k: &str) -> bool {
+        self.map.contains_key(k)
+    }
+
+    pub fn clear(&mut self) {
+        self.map.clear()
+    }
+}
 
 /// Destination folder and auto-connect, as `key=value` lines in `<config>/x5desk/camera`.
 struct Set {
@@ -81,9 +147,9 @@ impl Set {
     }
 }
 
+/// The screen's panes; the album is the Library's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Pane {
-    Album,
     Downloads,
     Settings,
     Wireless,
@@ -92,7 +158,6 @@ pub enum Pane {
 impl Pane {
     pub fn parse(s: &str) -> Option<Pane> {
         Some(match s {
-            "" | "album" => Pane::Album,
             "downloads" => Pane::Downloads,
             "settings" => Pane::Settings,
             "wireless" => Pane::Wireless,
@@ -110,14 +175,14 @@ enum Ask {
     Time,
 }
 
-fn mb(b: u64) -> String {
+pub fn mb(b: u64) -> String {
     match b {
         0..1_000_000_000 => format!("{:.1} MB", b as f64 / 1e6),
         _ => format!("{:.2} GB", b as f64 / 1e9),
     }
 }
 
-fn dur(ms: u64) -> String {
+pub fn dur(ms: u64) -> String {
     let s = ms / 1000;
     match s {
         0..3600 => format!("{}:{:02}", s / 60, s % 60),
@@ -133,7 +198,7 @@ fn skew(s: i64) -> String {
     }
 }
 
-fn storage(s: &pb::Storage) -> String {
+pub fn storage(s: &pb::Storage) -> String {
     use pb::Card::*;
     match s.card() {
         Ok => format!("{} free of {}", mb(s.free), mb(s.total)),
@@ -153,18 +218,18 @@ pub struct Cam {
     set: Set,
     pub info: Info,
     items: Vec<Item>,
-    shown: Vec<usize>,
-    view: View,
-    dirty: bool,
-    sel: HashSet<String>,
-    anchor: Option<usize>,
-    /// thumbnail textures by item key (`None`: the item has none) and the album frame they were last drawn in
-    tex: HashMap<String, (Option<egui::TextureHandle>, Cell<u64>)>,
-    frame: u64,
+    /// the album's thumbnail textures
+    tex: Shelf,
     /// items whose files are all in the destination folder
     have: HashSet<String>,
+    /// counts changes of the album and of what is downloaded (the Library redoes its tiles)
+    pub rev: u64,
     stats: Option<Stats>,
     pub pane: Pane,
+    /// the Library is to show the album (a Wireless pane's connect)
+    pub show: bool,
+    /// test hook: say which camera connected (the runs must never reach the real one)
+    log: bool,
     ask: Option<Ask>,
     typed: String,
     pw: bool,
@@ -196,17 +261,17 @@ pub fn status(i: &Info) -> String {
         (_, Some(Plug::App), _) => "X5 found".into(),
         (_, p, _) => match (i.disk.iter().find(|v| v.cam.is_some()), &i.src) {
             (Some(v), Some(r)) if *r == v.root => {
-                format!("Camera in U-disk mode: the Album shows its card; {app}")
+                format!("Camera in U-disk mode: the Library shows its card; {app}")
             }
-            (Some(_), _) => format!("Camera in U-disk mode: pick its card in the Album; {app}"),
+            (Some(_), _) => format!("Camera in U-disk mode: pick its card in the Library; {app}"),
             _ if p == Some(Plug::Disk) => format!(
-                "Camera in U-disk mode (or starting): its card shows in the Album once mounted; {app}"
+                "Camera in U-disk mode (or starting): its card shows in the Library once mounted; {app}"
             ),
             _ if p == Some(Plug::Other) => {
                 "Insta360 camera in another USB mode: choose Android App on its USB menu".into()
             }
             (_, Some(_)) => {
-                "No camera: the Album shows a card; connect the X5 by USB in app mode".into()
+                "No camera: the Library shows a card; connect the X5 by USB in app mode".into()
             }
             _ => "No camera: connect the X5 by USB in app mode".into(),
         },
@@ -258,6 +323,7 @@ impl Cam {
         }
         c.id.clone_from(&p.id);
         c.bt = Some(bt::Bt::new(ctx, ble.0, p.id.clone(), ble.1));
+        c.log = !keep;
         c
     }
 
@@ -273,7 +339,7 @@ impl Cam {
         } else {
             self.set.file = None
         }
-        self.have();
+        self.mark();
     }
 
     /// Asks for another download folder (the portal dialog blocks: off the UI thread); [`Cam::tick`] takes it.
@@ -318,16 +384,13 @@ impl Cam {
             set,
             info: Info::default(),
             items: vec![],
-            shown: vec![],
-            view: View::default(),
-            dirty: false,
-            sel: HashSet::new(),
-            anchor: None,
-            tex: HashMap::new(),
-            frame: 0,
+            tex: Shelf::default(),
             have: HashSet::new(),
+            rev: 0,
             stats: None,
-            pane: pane.unwrap_or(Pane::Album),
+            pane: pane.unwrap_or(Pane::Downloads),
+            show: false,
+            log: false,
             ask: None,
             typed: String::new(),
             pw: false,
@@ -374,6 +437,117 @@ impl Cam {
         v.into_iter().rev().map(|x| x.1).collect()
     }
 
+    /// A Camera screen whose worker is the caller: reports go in through the sender, commands come out of the receiver.
+    #[cfg(test)]
+    pub fn headless(dest: PathBuf, q: dl::Shared) -> (Cam, mpsc::Sender<Up>, Receiver<Cmd>) {
+        let set = Set {
+            dest,
+            auto: false,
+            file: None,
+        };
+        let none: Connect = Box::new(|| Err(link::Error::NoDevice).into());
+        let ctx = egui::Context::default();
+        let mut c = Cam::with(&ctx, None, set, q, none, Cache::at(None), false);
+        let ((tx, crx), (utx, rx)) = (mpsc::channel(), mpsc::channel());
+        c.w = Worker::fake(tx, rx);
+        (c, utx, crx)
+    }
+
+    /// The album: the camera's items, or the card's ([`Cam::card`]).
+    pub fn items(&self) -> &[Item] {
+        &self.items
+    }
+
+    /// The card the album shows (its mount point); none: the camera's album.
+    pub fn card(&self) -> Option<&Path> {
+        self.info.src.as_deref()
+    }
+
+    /// The album's commands that change the camera work: it is connected and the album is its own.
+    pub fn on(&self) -> bool {
+        self.info.conn == Conn::On && self.info.src.is_none()
+    }
+
+    /// All of the item's files are in the download folder.
+    pub fn have(&self, k: &str) -> bool {
+        self.have.contains(k)
+    }
+
+    /// The item's thumbnail once its answer came (`Some(None)`: it has none); counts as drawn in this frame.
+    pub fn thumb(&self, k: &str) -> Option<Option<&egui::TextureHandle>> {
+        self.tex.get(k)
+    }
+
+    /// After a frame that drew the album: the thumbnails it lacked go first (`want`, as shown), and the textures past
+    /// the cap go, the least recently drawn first, never one drawn in this frame.
+    pub fn drawn(&mut self, want: Vec<String>) {
+        self.tex.end();
+        if !want.is_empty() && want != self.wanted {
+            let _ = self.w.tx.send(Cmd::Want(want.clone()));
+            self.wanted = want;
+        }
+    }
+
+    /// Shows a card's album (its mount point), or the camera's.
+    pub fn source(&self, r: Option<PathBuf>) {
+        if r != self.info.src {
+            let _ = self.w.tx.send(Cmd::Source(r));
+        }
+    }
+
+    pub fn refresh(&self) {
+        let _ = self.w.tx.send(Cmd::Refresh);
+    }
+
+    /// Copies the items' files into the download folder: from the camera, or a card's imported.
+    pub fn download(&self, its: &[&Item]) {
+        let mut q = self.q.lock().unwrap();
+        for u in its.iter().flat_map(|it| &it.uris) {
+            let dst = self.set.dest.join(album::name(u));
+            match &self.info.src {
+                Some(r) => q.add(&format!("file://{}", r.join(&u[1..]).display()), dst),
+                None => q.add(u, dst),
+            }
+        }
+        q.save();
+    }
+
+    /// Asks to delete the items from the camera.
+    pub fn delete(&mut self, its: &[&Item]) {
+        let u: Vec<String> = its.iter().flat_map(|it| it.uris.clone()).collect();
+        let not = its.iter().filter(|it| !self.have.contains(&it.key)).count();
+        self.ask = Some(Ask::Delete(u, its.len(), not));
+    }
+
+    /// Asks to mark the items as favourites on the camera, or to unmark them.
+    pub fn fav(&mut self, its: &[&Item], on: bool) {
+        self.ask = Some(Ask::Fav(
+            its.iter().map(|it| (it.flag().to_owned(), on)).collect(),
+        ));
+    }
+
+    /// Any of the item's files waits in the download queue or is on its way.
+    pub fn queued(&self, it: &Item) -> bool {
+        let q = self.q.lock().unwrap();
+        let d: Vec<PathBuf> = (it.uris.iter())
+            .map(|u| self.set.dest.join(album::name(u)))
+            .collect();
+        q.v.iter().any(|x| x.st != St::Done && d.contains(&x.dst))
+    }
+
+    /// The file an item opens from: the downloaded one, else straight from the card; none for what opens nowhere or
+    /// a camera item not downloaded.
+    pub fn file(&self, it: &Item) -> Option<PathBuf> {
+        let have = self.have.contains(&it.key);
+        let ok = it.kind == Kind::Video || crate::photo::is(Path::new(&it.uris[0]));
+        match (&self.info.src, have) {
+            _ if !ok => None,
+            (Some(r), false) => Some(r.join(&it.uris[0][1..])),
+            (_, true) => Some(self.set.dest.join(album::name(&it.uris[0]))),
+            _ => None,
+        }
+    }
+
     /// Nothing pending: the bus was looked at, an automatic connection was tried, an album has its thumbnails, a
     /// card's too, the Wireless pane's flows are done (test hook).
     pub fn idle(&self) -> bool {
@@ -388,7 +562,8 @@ impl Cam {
             }
     }
 
-    fn have(&mut self) {
+    /// Which items' files are all in the download folder.
+    fn mark(&mut self) {
         let d: HashSet<std::ffi::OsString> = std::fs::read_dir(&self.set.dest)
             .into_iter()
             .flatten()
@@ -404,6 +579,7 @@ impl Cam {
             })
             .map(|it| it.key.clone())
             .collect();
+        self.rev += 1;
     }
 
     /// Every frame: takes what the worker reported. Returns files that finished downloading.
@@ -419,16 +595,16 @@ impl Cam {
                         (self.items, self.stats) = (vec![], None);
                         self.tex.clear();
                         self.wanted.clear();
-                        self.dirty = true;
+                        self.rev += 1;
+                    }
+                    if let Some(id) = i.id.as_ref().filter(|_| self.log && self.info.id.is_none()) {
+                        eprintln!("x5desk: camera {} serial {} connected", id.model, id.serial)
                     }
                     self.info = i
                 }
                 Up::Album(v, _) => {
                     self.items = v;
-                    self.sel
-                        .retain(|k| self.items.iter().any(|it| it.key == *k));
-                    self.dirty = true;
-                    self.have();
+                    self.mark();
                     if let Some(r) = self.info.src.as_ref().filter(|_| self.import) {
                         self.import = false;
                         let mut q = self.q.lock().unwrap();
@@ -441,22 +617,11 @@ impl Cam {
                 }
                 Up::Thumb(k, t) => {
                     // a big card: the ones off screen wait until they are shown, the worker sends them again then
-                    if t.is_some() && self.tex.len() >= TEX && !self.wanted.contains(&k) {
-                        continue;
-                    }
-                    let t = t.map(|(w, h, px)| {
-                        let img =
-                            egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &px);
-                        self.ctx.load_texture(
-                            format!("thumb {k}"),
-                            img,
-                            egui::TextureOptions::LINEAR,
-                        )
-                    });
-                    self.tex.insert(k, (t, Cell::new(self.frame)));
+                    let w = self.wanted.contains(&k);
+                    self.tex.put(&self.ctx, k, t, w)
                 }
                 Up::Done(p) => {
-                    self.have();
+                    self.mark();
                     done.push(p)
                 }
                 Up::Note(s, e) => {
@@ -503,7 +668,6 @@ impl Cam {
         self.dialog(ui.ctx());
         let mut open = None;
         egui::CentralPanel::default_margins().show(ui, |ui| match self.pane {
-            Pane::Album => open = self.album(ui),
             Pane::Downloads => open = self.downloads(ui),
             Pane::Settings => self.settings(ui),
             Pane::Wireless => self.wireless(ui),
@@ -520,7 +684,7 @@ impl Cam {
             .inner;
         match a {
             Some(bt::Act::Usb) => {
-                self.pane = Pane::Album;
+                self.show = true;
                 if self.info.conn == Conn::Off && usb {
                     let _ = self.w.tx.send(Cmd::Connect { clock: true });
                 }
@@ -528,7 +692,7 @@ impl Cam {
             Some(bt::Act::Wifi(ip)) => {
                 let (id, clock) = (self.id.clone(), true);
                 let _ = self.w.tx.send(Cmd::Wifi { ip, id, clock });
-                self.pane = Pane::Album;
+                self.show = true;
             }
             None => {}
         }
@@ -599,7 +763,6 @@ impl Cam {
                 .filter(|d| d.st != St::Done)
                 .count();
             for (p, s) in [
-                (Pane::Album, format!("Album ({})", self.items.len())),
                 (Pane::Downloads, format!("Downloads ({n})")),
                 (Pane::Settings, "Camera".into()),
                 (Pane::Wireless, "Wireless".into()),
@@ -615,348 +778,6 @@ impl Cam {
             }
         });
         ui.add_space(2.0);
-    }
-
-    fn album(&mut self, ui: &mut egui::Ui) -> Option<PathBuf> {
-        // the camera's commands work on the camera's album only
-        let card = self.info.src.clone();
-        let on = self.info.conn == Conn::On && card.is_none();
-        let v0 = (
-            self.view.sort,
-            self.view.desc,
-            self.view.kind,
-            self.view.fav,
-            self.view.find.clone(),
-        );
-        ui.horizontal_wrapped(|ui| {
-            if !self.info.disk.is_empty() {
-                let name = |r: &Option<PathBuf>| match r {
-                    Some(r) => (self.info.disk.iter().find(|v| v.root == *r))
-                        .map_or("Card".into(), disk::Vol::name),
-                    None => "Camera".into(),
-                };
-                let mut pick = card.clone();
-                egui::ComboBox::from_id_salt("album src")
-                    .selected_text(name(&card))
-                    .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut pick, None, "Camera");
-                        for v in &self.info.disk {
-                            ui.selectable_value(&mut pick, Some(v.root.clone()), v.name())
-                                .on_hover_text(format!("{} on {}", v.root.display(), v.dev));
-                        }
-                    });
-                if pick != card {
-                    let _ = self.w.tx.send(Cmd::Source(pick));
-                }
-            }
-            if ui
-                .add_enabled(on || card.is_some(), egui::Button::new("Refresh"))
-                .clicked()
-            {
-                let _ = self.w.tx.send(Cmd::Refresh);
-            }
-            let k = &mut self.view.kind;
-            egui::ComboBox::from_id_salt("kind")
-                .selected_text(match k {
-                    None => "All",
-                    Some(Kind::Video) => "Videos",
-                    Some(Kind::Photo) => "Photos",
-                    Some(Kind::Other) => "Other",
-                })
-                .show_ui(ui, |ui| {
-                    ui.selectable_value(k, None, "All");
-                    ui.selectable_value(k, Some(Kind::Video), "Videos");
-                    ui.selectable_value(k, Some(Kind::Photo), "Photos");
-                });
-            ui.toggle_value(&mut self.view.fav, "★ Favourites");
-            ui.add(
-                egui::TextEdit::singleline(&mut self.view.find)
-                    .hint_text("Search names")
-                    .desired_width(140.0),
-            );
-            let s = &mut self.view.sort;
-            egui::ComboBox::from_id_salt("sort")
-                .selected_text(Sort::ALL.iter().find(|x| x.0 == *s).map_or("", |x| x.1))
-                .show_ui(ui, |ui| {
-                    for (x, n) in Sort::ALL {
-                        ui.selectable_value(s, x, n);
-                    }
-                });
-            let d = &mut self.view.desc;
-            if ui
-                .button(if *d { "Descending" } else { "Ascending" })
-                .clicked()
-            {
-                *d = !*d;
-            }
-            ui.separator();
-            if ui.button("Select all").clicked() {
-                self.sel = self
-                    .shown
-                    .iter()
-                    .map(|&i| self.items[i].key.clone())
-                    .collect();
-            }
-            if ui.button("Select none").clicked() {
-                self.sel.clear();
-            }
-            ui.label(format!("{} selected", self.sel.len()));
-            let any = !self.sel.is_empty();
-            let picked: Vec<&Item> = self
-                .items
-                .iter()
-                .filter(|it| self.sel.contains(&it.key))
-                .collect();
-            let b = egui::Button::new(if card.is_some() { "Import" } else { "Download" });
-            if ui
-                .add_enabled(any, b)
-                .on_hover_text("Copy the selected items into the download folder")
-                .clicked()
-            {
-                let mut q = self.q.lock().unwrap();
-                for u in picked.iter().flat_map(|it| &it.uris) {
-                    let dst = self.set.dest.join(album::name(u));
-                    match &card {
-                        Some(r) => q.add(&format!("file://{}", r.join(&u[1..]).display()), dst),
-                        None => q.add(u, dst),
-                    }
-                }
-                q.save();
-            }
-            let fav = |f: bool| picked.iter().map(|it| (it.flag().to_owned(), f)).collect();
-            if ui
-                .add_enabled(any && on, egui::Button::new("★ Favourite"))
-                .clicked()
-            {
-                self.ask = Some(Ask::Fav(fav(true)));
-            }
-            if ui
-                .add_enabled(any && on, egui::Button::new("☆ Unfavourite"))
-                .clicked()
-            {
-                self.ask = Some(Ask::Fav(fav(false)));
-            }
-            if ui
-                .add_enabled(any && on, egui::Button::new("Delete…"))
-                .clicked()
-            {
-                let u: Vec<String> = picked.iter().flat_map(|it| it.uris.clone()).collect();
-                let not = picked
-                    .iter()
-                    .filter(|it| !self.have.contains(&it.key))
-                    .count();
-                self.ask = Some(Ask::Delete(u, picked.len(), not));
-            }
-        });
-        let v = &self.view;
-        if self.dirty || v0 != (v.sort, v.desc, v.kind, v.fav, v.find.clone()) {
-            self.view.apply(&self.items, &mut self.shown);
-            self.dirty = false;
-        }
-        if self.items.is_empty() {
-            ui.centered_and_justified(|ui| {
-                ui.label(match self.info.conn {
-                    _ if card.is_some() => "No camera files on this card.",
-                    Conn::On if self.info.busy => "The camera is capturing.",
-                    Conn::On => "No files on the camera.",
-                    _ => "Connect the camera to see its files: by USB in app mode, by USB as a disk (mass storage), \
-                          or over Wi-Fi (the Wireless tab).",
-                })
-            });
-            return None;
-        }
-        ui.add_space(4.0);
-        let (tw, gap) = (200.0, 10.0);
-        let th = tw / 2.0 + 40.0;
-        let cols = ((ui.available_width() + gap) / (tw + gap)).floor().max(1.0) as usize;
-        let rows = self.shown.len().div_ceil(cols);
-        let mods = ui.input(|i| i.modifiers);
-        let (mut open, mut want, mut click) = (None, vec![], None);
-        self.frame += 1;
-        ui.spacing_mut().item_spacing = egui::vec2(gap, gap);
-        egui::ScrollArea::vertical()
-            .auto_shrink(false)
-            .show_rows(ui, th, rows, |ui, rr| {
-                for r in rr {
-                    ui.horizontal(|ui| {
-                        for k in r * cols..((r + 1) * cols).min(self.shown.len()) {
-                            let it = &self.items[self.shown[k]];
-                            let (rect, resp) =
-                                ui.allocate_exact_size(egui::vec2(tw, th), egui::Sense::click());
-                            self.tile(ui, rect, it);
-                            if !self.tex.contains_key(&it.key) {
-                                want.push(it.key.clone());
-                            }
-                            let resp = resp.on_hover_text(
-                                it.uris
-                                    .iter()
-                                    .map(|u| album::name(u))
-                                    .collect::<Vec<_>>()
-                                    .join("\n"),
-                            );
-                            if resp.double_clicked()
-                                && (it.kind == Kind::Video
-                                    || crate::photo::is(Path::new(&it.uris[0])))
-                                && (self.have.contains(&it.key) || card.is_some())
-                            {
-                                // what was downloaded, else straight from the card
-                                open = Some(match (&card, self.have.contains(&it.key)) {
-                                    (Some(r), false) => r.join(&it.uris[0][1..]),
-                                    _ => self.set.dest.join(album::name(&it.uris[0])),
-                                });
-                            } else if resp.clicked() {
-                                click = Some(k);
-                            }
-                        }
-                    });
-                }
-            });
-        if let Some(k) = click {
-            let key = self.items[self.shown[k]].key.clone();
-            match (mods.command, mods.shift, self.anchor) {
-                (true, ..) => {
-                    if !self.sel.remove(&key) {
-                        self.sel.insert(key);
-                    }
-                }
-                (_, true, Some(a)) => {
-                    let (a, b) = (a.min(k), a.max(k).min(self.shown.len() - 1));
-                    self.sel
-                        .extend((a..=b).map(|j| self.items[self.shown[j]].key.clone()));
-                }
-                _ => self.sel = HashSet::from([key]),
-            }
-            if !mods.shift {
-                self.anchor = Some(k);
-            }
-        }
-        if self.tex.len() > TEX {
-            // least recently drawn first, never what is on screen
-            let f = self.frame;
-            let mut s: Vec<(u64, String)> = self
-                .tex
-                .iter()
-                .filter(|t| t.1.1.get() < f)
-                .map(|(k, t)| (t.1.get(), k.clone()))
-                .collect();
-            s.sort_unstable();
-            for (_, k) in s.iter().take(self.tex.len() - TEX * 3 / 4) {
-                self.tex.remove(k);
-            }
-        }
-        if !want.is_empty() && want != self.wanted {
-            let _ = self.w.tx.send(Cmd::Want(want.clone()));
-            self.wanted = want;
-        }
-        open
-    }
-
-    fn tile(&self, ui: &egui::Ui, rect: egui::Rect, it: &Item) {
-        let p = ui.painter_at(rect.expand(3.0));
-        let v = ui.visuals();
-        let img = egui::Rect::from_min_size(rect.min, egui::vec2(rect.width(), rect.width() / 2.0));
-        let t = self.tex.get(&it.key).map(|t| {
-            t.1.set(self.frame);
-            &t.0
-        });
-        match t {
-            Some(Some(t)) => {
-                let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
-                // flat photos (4096 × 4096, 5056 × 2144) keep their aspect inside the 2:1 box
-                let s = t.size_vec2();
-                let fit = egui::Rect::from_center_size(
-                    img.center(),
-                    s * (img.width() / s.x).min(img.height() / s.y),
-                );
-                p.rect_filled(img, 4.0, v.faint_bg_color);
-                p.image(t.id(), fit, uv, egui::Color32::WHITE);
-            }
-            t => {
-                p.rect_filled(img, 4.0, v.faint_bg_color);
-                let s = if t.is_some() { "no thumbnail" } else { "…" };
-                p.text(
-                    img.center(),
-                    egui::Align2::CENTER_CENTER,
-                    s,
-                    egui::FontId::proportional(13.0),
-                    v.weak_text_color(),
-                );
-            }
-        }
-        let small = egui::FontId::proportional(12.0);
-        let badge = |at: egui::Pos2, a: egui::Align2, s: &str, c: egui::Color32| {
-            let r = p.text(at, a, s, small.clone(), c);
-            p.rect_filled(r.expand(2.0), 3.0, crate::theme::SCRIM);
-            p.text(at, a, s, small.clone(), c);
-        };
-        let pad = egui::vec2(5.0, 4.0);
-        if it.kind == Kind::Video && it.ms > 0 {
-            badge(
-                img.left_bottom() + egui::vec2(pad.x, -pad.y),
-                egui::Align2::LEFT_BOTTOM,
-                &dur(it.ms),
-                crate::theme::TEXT,
-            );
-        }
-        if it.brackets > 0 {
-            badge(
-                img.left_bottom() + egui::vec2(pad.x, -pad.y),
-                egui::Align2::LEFT_BOTTOM,
-                &format!("AEB · {} brackets", it.brackets),
-                crate::theme::TEXT,
-            );
-        }
-        if it.fav {
-            badge(
-                img.right_top() + egui::vec2(-pad.x, pad.y),
-                egui::Align2::RIGHT_TOP,
-                "★",
-                egui::Color32::GOLD,
-            );
-        }
-        if self.have.contains(&it.key) {
-            badge(
-                img.left_top() + pad,
-                egui::Align2::LEFT_TOP,
-                "✔ downloaded",
-                egui::Color32::LIGHT_GREEN,
-            );
-        }
-        let mut y = img.bottom() + 4.0;
-        for (s, c) in [
-            (album::date(it.date), v.strong_text_color()),
-            (
-                [
-                    (it.dim[0] > 0).then(|| format!("{} × {}", it.dim[0], it.dim[1])),
-                    (it.size > 0).then(|| mb(it.size)),
-                    (it.uris.len() > 1).then(|| format!("{} files", it.uris.len())),
-                ]
-                .into_iter()
-                .flatten()
-                .collect::<Vec<_>>()
-                .join(" · "),
-                v.text_color(),
-            ),
-        ] {
-            y = p
-                .text(
-                    egui::pos2(rect.left() + 2.0, y),
-                    egui::Align2::LEFT_TOP,
-                    s,
-                    small.clone(),
-                    c,
-                )
-                .bottom()
-                + 2.0;
-        }
-        if self.sel.contains(&it.key) {
-            p.rect_stroke(
-                rect.expand(1.0),
-                4.0,
-                egui::Stroke::new(2.5, crate::theme::AMBER),
-                egui::StrokeKind::Outside,
-            );
-        }
     }
 
     fn downloads(&mut self, ui: &mut egui::Ui) -> Option<PathBuf> {
@@ -978,7 +799,7 @@ impl Cam {
         let mut q = self.q.lock().unwrap();
         if q.v.is_empty() {
             ui.label(
-                "Nothing queued. Select files in the album and press Download (Import for a card).",
+                "Nothing queued. Select files of the camera or a card in the Library and press Download (Import for a card).",
             );
             return None;
         }
@@ -1134,8 +955,8 @@ impl Cam {
         }
     }
 
-    /// The confirmation of a camera change.
-    fn dialog(&mut self, ctx: &egui::Context) {
+    /// The confirmation of a camera change (the Library's too).
+    pub fn dialog(&mut self, ctx: &egui::Context) {
         let Some(a) = &self.ask else { return };
         let mut go = None;
         let r = egui::Modal::new(egui::Id::unique("cam ask")).show(ctx, |ui| {
@@ -1207,7 +1028,6 @@ impl Cam {
                     Ask::Time => Cmd::Time,
                 };
                 let _ = self.w.tx.send(c);
-                self.sel.clear();
             }
         }
     }

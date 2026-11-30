@@ -88,21 +88,21 @@ const KEYS: [(&str, &str, &str); 22] = [
         "Redo",
     ),
     ("Editor", "← / →", "Playhead one frame back / forward"),
-    ("Album", "Click", "Select an item"),
+    ("Library", "Click", "Select an item"),
     (
-        "Album",
+        "Library",
         concat!(cmd!(), "+click"),
         "Add an item to the selection or take it out",
     ),
     (
-        "Album",
+        "Library",
         "Shift+click",
         "Select the range from the last click",
     ),
     (
-        "Album",
+        "Library",
         "Double-click",
-        "Open a downloaded video (on a card: straight from the card)",
+        "Open the item (a camera's once downloaded, a card's straight from the card)",
     ),
     (
         "Window",
@@ -125,9 +125,16 @@ const KEYS: [(&str, &str, &str); 22] = [
 fn guide(p: Page) -> &'static [&'static str] {
     match p {
         Page::Library => &[
-            "Open an X5 recording (.insv, .lrv) or photo (.jpg, .insp) with Open…, by dropping it on the window, or \
-             from the Recent and Downloaded lists on the left. The files of one recording (both lenses, the proxy) \
-             open together, whichever you pick.",
+            concat!(
+                "The Library shows the recordings and photos of the x5desk folder, the export folder and the recent \
+                 list, and those on the camera (all, or those not downloaded) and on a mounted card, by day. Pick one \
+                 for its details and actions on the right (",
+                cmd!(),
+                "+click and Shift+click pick several); a file's menu (right click) exports it or adds it to the \
+                 editor. Double-click or Open shows it, and ‹ Library goes back. Open file… or a drop on the window \
+                 opens any X5 recording (.insv, .lrv) or photo (.jpg, .insp); the files of one recording (both \
+                 lenses, the proxy) open together, whichever you pick."
+            ),
             "The viewer stitches the two lenses live. Pick the view below it: perspective, Panini, equirect or tiny \
              planet. Stabilisation follows the camera's gyro: off, free, horizon lock, direction lock or forward, \
              with a smoothing time. Forward looks along the direction of travel rather than where the camera points \
@@ -137,7 +144,7 @@ fn guide(p: Page) -> &'static [&'static str] {
              AI seam (RAFT); while playing too, every few frames as the GPU allows (RAFT seam, below the viewer; the \
              template seam once the GPU can't keep up).",
             "Export… takes the file and the current view to the Export screen; Grab 360 and Grab view make a JPEG of \
-             the frame shown there. A file's menu in the lists exports it or adds it to the editor.",
+             the frame shown there.",
             "Track a subject: turn it on and draw a box around a subject in the perspective view, or pause on a frame: \
              its people and animals show boxed in any view, and a click on one picks it (a click elsewhere looks \
              closer around it for a person or animal the boxes missed). It is tracked from that \
@@ -151,11 +158,12 @@ fn guide(p: Page) -> &'static [&'static str] {
             "Blur faces and Blur license plates preview the export's privacy blur on the paused frame. Auto edit makes \
              an editor timeline of the clip's highlights, framed automatically; every highlight mark set while \
              recording is among them. The marks show as yellow ticks on the seek bar.",
-            "Search pictures (above the lists) ranks the recordings of both lists by how well their pictures match the \
-             words, best first, with the match beside each; Any tag keeps only those with a tag (night, ride, road, \
-             city, forest, water, snow, indoor, people). The first search looks at a few frames of every recording on \
-             the AI models (under a second each, once: the result is kept in the cache); from then on the lists show \
-             each recording's tags, and ≈ marks one that looks like another (hover for which).",
+            "Search pictures ranks the recordings of the x5desk folder and the recent list by how well their pictures \
+             match the words, best first, with the match beside each; Any tag keeps only those with a tag (night, \
+             ride, road, city, forest, water, snow, indoor, people). The first search looks at a few frames of every \
+             recording on the AI models (under a second each, once: the result is kept in the cache); from then on the \
+             tiles show each recording's tags, and ≈ marks one that looks like another (hover for which). With the \
+             camera's or a card's items showing, the field searches their names.",
         ],
         Page::Editor => &[
             "The Editor is under Edit on the rail, beside Effects. Drag recordings from the media list onto the \
@@ -198,17 +206,13 @@ fn guide(p: Page) -> &'static [&'static str] {
              automatically (Auto-connect); battery and card space show at the top. The camera chip at the foot of \
              the rail shows the link and battery on every screen, the battery in red when low. Capture is beside this \
              screen, under Camera on the rail.",
-            concat!(
-                "Album: the camera's files with thumbnails, each recording or photo one item (its lens files, proxy \
-                 and raw together). Select with click, ",
-                cmd!(),
-                "+click and Shift+click; Download copies the files into the download folder, four connections at a \
-                 time; a stopped download resumes where it stopped, also after a restart. Favourite and Delete act on \
-                 the camera after a confirmation."
-            ),
+            "The camera's album is in the Library (Insta360 X5: Album, Not downloaded), each recording or photo one \
+             item (its lens files, proxy and raw together; an AEB shot's brackets too). Download copies the picked \
+             items into the download folder, four connections at a time; a stopped download resumes where it stopped, \
+             also after a restart (Downloads, here). Favourite and Delete act on the camera after a confirmation.",
             "Mass storage: when the X5 is plugged in as a USB disk (or its card is in a reader) and the desktop mounts \
-             it, the album offers it as a source. Import copies the selected items into the download folder; an \
-             interrupted import resumes.",
+             it, it shows in the Library under Card reader. Import copies the picked items into the download folder; \
+             an interrupted import resumes.",
             "Camera: model, firmware, serial, clock (every USB or Wi-Fi connect sets it to this computer's, Sync time \
              on demand), the camera's Wi-Fi name and password, and the SD card format.",
             "Wireless: Bluetooth (scan, connect, pair, wake from standby, read the access point) and Wi-Fi station \
@@ -618,7 +622,7 @@ mod tests {
             assert!(!t.contains(off), "{t}");
         }
         assert!(
-            guide(Page::Camera)
+            guide(Page::Library)
                 .iter()
                 .any(|t| t.contains(&format!("{on}click")))
         );

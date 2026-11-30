@@ -3,9 +3,12 @@
 //! live calibration and the media clock, capture status, params, `/CONF`) and, on START_PREVIEW, streams a recorded
 //! live preview (`x5 live` output: `<p>.h264` with `<p>.timestamps.txt`, IMU in `<p>.30`) at its recorded timestamps in
 //! real time, looping, on its own camera clock, in pairs as the X5 sends it over USB. Writes and capture commands are
-//! logged and answered 200, nothing more.
+//! logged and answered 200, nothing more. Its album is empty unless it is given one ([`Replay::card`], the `replay=`
+//! hook's [`album`]): cam's fake card answers the album's requests and serves its files, the thumbnails are the sample
+//! clips' trailer pictures.
 
 use crate::camera::Connect;
+use cam::sim::{self, Fake};
 use link::{Camera, Sim, code, pb, stream};
 use prost::Message;
 use std::{
@@ -70,6 +73,77 @@ pub struct Replay {
     pub log: Mutex<Vec<(u16, Vec<u8>)>>,
     /// the battery level it reports, %
     pub battery: u32,
+    /// the album: a fake card and the thumbnails (trailer NV12 records) its files show, by URI
+    pub card: Option<(Fake, Vec<Vec<u8>>)>,
+}
+
+/// The `replay=` hook's album: recordings over two days (each with its proxy), a photo, an AEB shot of three brackets
+/// with their raws, two favourites; files of an X5's sizes, one zeroed buffer per kind. `VID_20260117_141148_00_635`
+/// is the sample v635's name (a download folder with v635 under it has it downloaded).
+pub fn album() -> Fake {
+    let mut n: Vec<String> = [
+        ("VID", "20260116_152935", "603"),
+        ("VID", "20260116_154751", "605"),
+        ("VID", "20260117_135131", "631"),
+        ("VID", "20260117_141148", "635"),
+    ]
+    .iter()
+    .flat_map(|(_, t, k)| {
+        [
+            format!("VID_{t}_00_{k}.insv"),
+            format!("LRV_{t}_01_{k}.lrv"),
+        ]
+    })
+    .collect();
+    n.push("IMG_20260116_174103_00_620.jpg".into());
+    for k in 640..643 {
+        n.extend(["insp", "dng"].map(|e| format!("IMG_20260117_163412_00_{k}.{e}")));
+    }
+    let f = sim::card(&n.iter().map(String::as_str).collect::<Vec<_>>());
+    {
+        let mut c = f.lock().unwrap();
+        let sized = |m: usize| std::sync::Arc::new(vec![0u8; m << 20]);
+        let by = [
+            ("insv", sized(900)),
+            ("lrv", sized(60)),
+            ("jpg", sized(12)),
+            ("insp", sized(21)),
+            ("dng", sized(78)),
+        ];
+        for u in c.uris.clone() {
+            let b = by.iter().find(|b| u.ends_with(b.0)).unwrap();
+            c.data.insert(u, b.1.clone());
+        }
+        let first = c.uris[9].clone();
+        for (i, u) in c
+            .uris
+            .clone()
+            .iter()
+            .filter(|u| u.ends_with(".insp"))
+            .enumerate()
+        {
+            let g = pb::metadata::Group {
+                kind: 4,
+                index: 2 * i as u32,
+                identify: first.clone(),
+            };
+            c.groups.insert(u.clone(), g);
+        }
+        c.favs = vec![(c.uris[4].clone(), true), (first, true)];
+    }
+    f
+}
+
+/// The trailer thumbnails of the sample clips in `dir` that are there (`v606`, `v627`, `v635`).
+pub fn pics(dir: &Path) -> Vec<Vec<u8>> {
+    ["v606", "v627", "v635"]
+        .iter()
+        .filter_map(|v| {
+            let t = media::insv::Trailer::open(dir.join(format!("{v}.insv"))).ok()?;
+            let mut b = vec![];
+            t.get(media::insv::THUMBNAIL, &mut b).ok()?.then_some(b)
+        })
+        .collect()
 }
 
 impl Replay {
@@ -93,6 +167,7 @@ impl Replay {
                 .transpose()?,
             log: Mutex::new(vec![]),
             battery: 80,
+            card: None,
         })
     }
 }
@@ -177,9 +252,21 @@ fn handler(
     sim: Arc<Mutex<Option<Sim>>>,
 ) -> impl FnMut(u16, &[u8]) -> (u16, Vec<u8>) + Send + 'static {
     let (e, mut live) = (Instant::now(), None::<Arc<AtomicBool>>);
+    let mut album = r.card.as_ref().map(|c| sim::handler(c.0.clone()));
     move |c, b| {
         r.log.lock().unwrap().push((c, b.to_vec()));
         let ok = |m: &dyn Fn() -> Vec<u8>| (200, m());
+        use code::*;
+        let files = [
+            LIST_FILES,
+            LIST_ENTRIES,
+            READ_FAVORITES,
+            DELETE_FILES,
+            SET_FAVORITES,
+        ];
+        if let Some(h) = album.as_mut().filter(|_| files.contains(&c)) {
+            return h(c, b);
+        }
         match c {
             code::READ_SETTINGS => ok(&|| {
                 let o = pb::Settings {
@@ -234,6 +321,15 @@ fn handler(
             }),
             code::LOCATE_FILE => (500, vec![]),
             code::LIST_FILES => ok(&|| pb::ListFilesReply::default().encode_to_vec()),
+            // a sample's picture per file
+            code::READ_EXTRA if r.card.as_ref().is_some_and(|c| !c.1.is_empty()) => {
+                let p = &r.card.as_ref().unwrap().1;
+                let u = pb::ReadExtra::decode(b).map(|q| q.uri).unwrap_or_default();
+                let h = u
+                    .bytes()
+                    .fold(7usize, |a, x| a.wrapping_mul(31) ^ x as usize);
+                (200, p[h % p.len()].clone())
+            }
             code::START_PREVIEW => {
                 if let Some(s) = sim.lock().unwrap().clone()
                     && live.is_none()
@@ -264,10 +360,9 @@ pub fn connect(r: Arc<Replay>) -> Connect {
     Box::new(move || {
         let s = Arc::new(Mutex::new(None));
         let rr = r.clone();
-        let files = move |u: &str| {
-            (u == "/CONF")
-                .then(|| rr.conf.clone().map(Arc::new))
-                .flatten()
+        let files = move |u: &str| match u {
+            "/CONF" => rr.conf.clone().map(Arc::new),
+            _ => rr.card.as_ref()?.0.lock().unwrap().data.get(u).cloned(),
         };
         match Camera::sim(handler(r.clone(), s.clone()), files, 50_000_000) {
             Ok((c, ev, sim)) => {
@@ -303,6 +398,7 @@ mod tests {
             conf: None,
             log: Mutex::new(vec![]),
             battery: 80,
+            card: None,
         };
         let (c, ev) = connect(Arc::new(r))().wait().unwrap();
         c.live_start().wait().unwrap();

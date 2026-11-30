@@ -9,10 +9,12 @@ x5desk is a personal project. It is not affiliated with, endorsed by or supporte
 
 ## What it does
 
-- **Library and player.** Opens X5 recordings (`.insv`, `.lrv`) and photos (`.insp`, `.jpg`) and stitches the two
-  lenses live. Views: perspective, Panini, equirect, tiny planet. Stabilisation from the camera's gyro: free, horizon
-  lock, direction lock, or a forward view along the direction of travel. The seam is aligned by optical flow (RAFT).
-  Frame grabs as JPEG, with noise reduction on night footage.
+- **Library and player.** One browser of the recordings and photos in your x5desk folder, exports and recent files, on
+  the connected camera and on a card, by day, with details and the next action beside them. Opens X5 recordings
+  (`.insv`, `.lrv`) and photos (`.insp`, `.jpg`) and stitches the two lenses live. Views: perspective, Panini,
+  equirect, tiny planet. Stabilisation from the camera's gyro: free, horizon lock, direction lock, or a forward view
+  along the direction of travel. The seam is aligned by optical flow (RAFT). Frame grabs as JPEG, with noise reduction
+  on night footage.
 - **Tracking and framing.** Follow a subject you box or click on a paused frame, or let auto framing pick the clip's
   main subject. Faces and licence plates can be blurred. Highlights become an auto edit, cut to a music
   track's beats if you give it one.
@@ -23,9 +25,9 @@ x5desk is a personal project. It is not affiliated with, endorsed by or supporte
   denoise; text, stickers, watermark and a nadir patch; undo and project files.
 - **Effects.** Passes over a clip: Empty Scene, Light Trails, Frame Stack, Frame Delay, Freeze Trail, Echo Trail,
   Planet Pair, New Sky, and editing presets such as Dolly Zoom, Pull Out or Passing Vehicle.
-- **Camera.** Over USB, Wi-Fi or Bluetooth: the album with thumbnails and resumable downloads, import from the card,
-  camera information and clock, and capture with the live preview, the camera's modes and settings, the shutter and
-  timelapse. The X5's Webcam Mode works as a source as well.
+- **Camera.** Over USB, Wi-Fi or Bluetooth: the album in the Library with thumbnails and resumable downloads, import
+  from the card, camera information and clock, and capture with the live preview, the camera's modes and settings, the
+  shutter and timelapse. The X5's Webcam Mode works as a source as well.
 - **Live.** Send the player, the live preview or the webcam picture to an RTMP server, to OBS (a source plugin) or to
   other apps as a PipeWire camera.
 - **Export.** H.265 (8 or 10 bit) and H.264, as 360 video with spherical metadata or flat along the view, with the

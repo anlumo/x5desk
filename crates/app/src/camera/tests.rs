@@ -1,10 +1,9 @@
 //! The Camera screen on the camera worker (`cam::camera`), against cam's simulated camera (`cam::sim`) or with the
-//! test standing in for the worker: the album's textures and tiles, the Library's list, the Downloads pane, a card's
-//! album and the bar, the Clock row; the real X5; the screen in a window. The worker's own tests are cam's.
+//! test standing in for the worker: the album's textures, the Library's list, the Downloads pane, a card's album and
+//! the bar, the Clock row; the real X5; the screen in a window. The album's tiles are the Library's (its tests). The worker's own tests are cam's.
 
 use super::*;
 use cam::sim::*;
-use link::Error;
 use std::{
     sync::mpsc::Sender,
     time::{Instant, UNIX_EPOCH},
@@ -74,21 +73,12 @@ fn clock_row() {
 
 /// A Camera screen whose worker is the test: reports go in through the sender, commands come out of the receiver.
 fn headless(dest: PathBuf, q: dl::Shared) -> (Cam, Sender<Up>, Receiver<Cmd>) {
-    let set = Set {
-        dest,
-        auto: false,
-        file: None,
-    };
-    let none: Connect = Box::new(|| Err(Error::NoDevice).into());
-    let ctx = egui::Context::default();
-    let mut c = Cam::with(&ctx, None, set, q, none, Cache::at(None), false);
-    let ((tx, crx), (utx, rx)) = (mpsc::channel(), mpsc::channel());
-    c.w = Worker::fake(tx, rx);
-    (c, utx, crx)
+    Cam::headless(dest, q)
 }
 
-/// The album keeps [`TEX`] thumbnail textures: past that, ones off screen are not kept and come again when they are
-/// shown; the least recently drawn go first, never the ones on screen.
+/// The album keeps [`TEX`] thumbnail textures: past that, ones not asked for are not kept and come again when they are
+/// shown; the least recently drawn go first, never the ones on screen. A frame as the Library draws the album: the
+/// newest first, the thumbnails it lacks asked for.
 #[test]
 fn texture_cap() {
     let d = dir("tex");
@@ -102,151 +92,36 @@ fn texture_cap() {
             ..Default::default()
         })
         .collect();
-    c.dirty = true;
     let th = || Some((2, 1, vec![255u8; 8]));
     for it in &c.items {
         up.send(Up::Thumb(it.key.clone(), th())).unwrap();
     }
     c.tick();
-    assert_eq!(c.tex.len(), TEX);
+    assert_eq!(c.tex.count(), TEX);
+    // 24 on screen
     let frame = |c: &mut Cam| {
-        let r = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 800.0));
-        let i = egui::RawInput {
-            screen_rect: Some(r),
-            ..Default::default()
-        };
-        let mut o = c.ctx.clone().run_ui(i, |ui| {
-            c.album(ui);
-        });
-        // no renderer takes them
-        o.textures_delta.clear();
+        let ks: Vec<String> = (c.items.iter().rev().take(24))
+            .map(|it| it.key.clone())
+            .collect();
+        let want = ks.into_iter().filter(|k| c.thumb(k).is_none()).collect();
+        c.drawn(want);
     };
-    // newest first: what is on screen came last, past the cap
     frame(&mut c);
     let Ok(Cmd::Want(ks)) = cmd.try_recv() else {
         panic!("nothing asked for")
     };
-    assert!(
-        ks.len() >= 12 && ks.iter().all(|k| !c.tex.contains_key(k)),
-        "{ks:?}"
-    );
+    assert!(ks.len() == 24 && ks.iter().all(|k| !c.tex.has(k)), "{ks:?}");
     assert_eq!(ks[0], "k1999");
     for k in &ks {
         up.send(Up::Thumb(k.clone(), th())).unwrap();
     }
     c.tick();
-    assert_eq!(c.tex.len(), TEX + ks.len());
+    assert_eq!(c.tex.count(), TEX + ks.len());
     frame(&mut c);
-    assert_eq!(c.tex.len(), TEX * 3 / 4);
-    assert!(ks.iter().all(|k| c.tex.contains_key(k)));
+    assert_eq!(c.tex.count(), TEX * 3 / 4);
+    assert!(ks.iter().all(|k| c.tex.has(k)));
     frame(&mut c);
     assert!(cmd.try_recv().is_err(), "all on screen have their textures");
-    drop(c);
-    std::fs::remove_dir_all(&d).unwrap();
-}
-
-/// A card's album tiles: a flat photo's thumbnail (square, or wider than 2:1) keeps its aspect centred in the 2:1 box,
-/// a 360 one fills it; a double click opens a photo from the card as it does a video.
-#[test]
-fn tiles() {
-    let d = dir("tiles");
-    let card = d.join("X5");
-    let (mut c, up, _cmd) = headless(d.join("dl"), Arc::new(Mutex::new(dl::Queue::load(None))));
-    c.info.src = Some(card.clone());
-    let it = |k: &str, kind, n: &str, date| Item {
-        key: k.into(),
-        kind,
-        uris: vec![format!("/DCIM/Camera01/{n}")],
-        date,
-        ..Default::default()
-    };
-    c.items = vec![
-        it("sq", Kind::Photo, "IMG_20260118_124432_00_659.jpg", 3),
-        it("wide", Kind::Photo, "IMG_20260118_124433_00_660.jpg", 2),
-        it("pano", Kind::Video, "VID_20260118_124434_00_661.insv", 1),
-    ];
-    c.dirty = true;
-    for (k, w, h) in [("sq", 160, 160), ("wide", 320, 135), ("pano", 320, 160)] {
-        up.send(Up::Thumb(
-            k.into(),
-            Some((w, h, vec![200u8; (w * h * 4) as usize])),
-        ))
-        .unwrap();
-    }
-    c.tick();
-    let mut t = 0.0;
-    let mut frame = |c: &mut Cam, ev: Vec<egui::Event>| {
-        t += 0.05;
-        let i = egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(
-                egui::Pos2::ZERO,
-                egui::vec2(1280.0, 800.0),
-            )),
-            time: Some(t),
-            events: ev,
-            ..Default::default()
-        };
-        let mut open = None;
-        let mut o = c.ctx.clone().run_ui(i, |ui| open = c.album(ui));
-        o.textures_delta.clear();
-        (o.shapes, open)
-    };
-    fn meshes(s: &egui::Shape, v: &mut Vec<(egui::TextureId, egui::Rect)>) {
-        match s {
-            egui::Shape::Mesh(m) => v.push((
-                m.texture_id,
-                egui::Rect::from_points(&m.vertices.iter().map(|x| x.pos).collect::<Vec<_>>()),
-            )),
-            egui::Shape::Vec(x) => x.iter().for_each(|s| meshes(s, v)),
-            _ => {}
-        }
-    }
-    let (shapes, _) = frame(&mut c, vec![]);
-    let mut m = vec![];
-    shapes.iter().for_each(|x| meshes(&x.shape, &mut m));
-    let at = |k: &str| {
-        let id = c.tex[k].0.as_ref().unwrap().id();
-        m.iter().find(|x| x.0 == id).expect(k).1
-    };
-    let (sq, wide, pano) = (at("sq"), at("wide"), at("pano"));
-    println!("thumbnails drawn at: square {sq:?}, wide {wide:?}, 360 {pano:?}");
-    // the tiles are 200 wide, the box 200 × 100
-    let near = |a: f32, b: f32| (a - b).abs() < 0.5;
-    assert!(near(pano.width(), 200.0) && near(pano.height(), 100.0));
-    assert!(near(sq.width(), 100.0) && near(sq.height(), 100.0));
-    assert!(near(wide.width(), 200.0) && near(wide.height(), 200.0 * 135.0 / 320.0));
-    // centred in a box of the same top as the 360 one's
-    for r in [sq, wide] {
-        assert!(near(r.center().y - pano.min.y, 50.0), "{r:?}");
-    }
-    assert!(
-        near(sq.center().x - (pano.min.x - 210.0 * 2.0), 100.0),
-        "{sq:?}"
-    );
-
-    // double click on the square photo: opened from the card
-    let p = sq.center();
-    let btn = |pressed| egui::Event::PointerButton {
-        pos: p,
-        button: egui::PointerButton::Primary,
-        pressed,
-        modifiers: Default::default(),
-    };
-    let mut open = vec![];
-    for ev in [
-        vec![egui::Event::PointerMoved(p)],
-        vec![btn(true)],
-        vec![btn(false)],
-        vec![btn(true)],
-        vec![btn(false)],
-        vec![],
-    ] {
-        open.extend(frame(&mut c, ev).1);
-    }
-    assert_eq!(
-        open,
-        [card.join("DCIM/Camera01/IMG_20260118_124432_00_659.jpg")]
-    );
     drop(c);
     std::fs::remove_dir_all(&d).unwrap();
 }
@@ -383,18 +258,18 @@ fn card_album() {
     assert_eq!(i.plug, None);
     assert_eq!(
         status(&i),
-        format!("Camera in U-disk mode: the Album shows its card; {full}")
+        format!("Camera in U-disk mode: the Library shows its card; {full}")
     );
     let mut j = i.clone();
     j.src = None;
     assert_eq!(
         status(&j),
-        format!("Camera in U-disk mode: pick its card in the Album; {full}")
+        format!("Camera in U-disk mode: pick its card in the Library; {full}")
     );
     (j.src, j.disk[0].cam) = (Some(r.clone()), None);
     assert_eq!(
         status(&j),
-        "No camera: the Album shows a card; connect the X5 by USB in app mode"
+        "No camera: the Library shows a card; connect the X5 by USB in app mode"
     );
     // the X5 on the bus as a disk (070a:4027) not mounted yet, or the first seconds of app mode
     let k = Info {
@@ -404,7 +279,7 @@ fn card_album() {
     assert_eq!(
         status(&k),
         format!(
-            "Camera in U-disk mode (or starting): its card shows in the Album once mounted; {full}"
+            "Camera in U-disk mode (or starting): its card shows in the Library once mounted; {full}"
         )
     );
     let v = album(&w);
@@ -439,7 +314,7 @@ fn card_album() {
     });
     assert_eq!(
         status(&i),
-        "Camera in U-disk mode: the Album shows its card; choose Android App on its USB menu for the full features \
+        "Camera in U-disk mode: the Library shows its card; choose Android App on its USB menu for the full features \
          (settings, capture, live preview)"
     );
 
@@ -706,8 +581,8 @@ fn real_camera() {
 }
 
 /// The Camera screen in a window against the fake card, through the screenshots of `X5DESK_UI_SIM=<dir>` (thumbnails
-/// from wave 1's real captures in `X5_LINK` if set): album with a selection, downloads in flight, the camera page, the
-/// delete and format confirmations. Under XWayland when the display is off (no frame callbacks on Wayland then).
+/// from wave 1's real captures in `X5_LINK` if set): downloads of the album's newest three in flight, the camera page,
+/// the delete and format confirmations. Under XWayland when the display is off (no frame callbacks on Wayland then).
 /// Linux only: elsewhere winit runs its event loop on the main thread alone.
 #[cfg(target_os = "linux")]
 #[test]
@@ -801,29 +676,22 @@ fn ui_sim() {
             if self.frames % 100 == 0 {
                 eprintln!("ui_sim: step {} frame {}", self.step, self.frames);
             }
-            const STEPS: [&str; 5] = ["album", "downloads", "camera", "delete", "format"];
+            const STEPS: [&str; 4] = ["downloads", "camera", "delete", "format"];
             let Some(name) = STEPS.get(self.step) else {
                 return ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             };
+            // the album's newest three, as the Library shows it
+            let mut picked: Vec<Item> = c.items.clone();
+            picked.sort_by_key(|it| std::cmp::Reverse(it.date));
+            picked.truncate(3);
+            let picked: Vec<&Item> = picked.iter().collect();
             let ready = match self.step {
-                0 if self.frames == 1 => false,
-                0 => c.stats.is_some() && self.t.elapsed() > Duration::from_millis(600),
-                1 if self.frames == 1 => {
-                    // what the Download button does for the first three items shown
-                    let picked: Vec<String> = c.shown[..3]
-                        .iter()
-                        .map(|&i| c.items[i].key.clone())
-                        .collect();
-                    c.sel = picked.iter().cloned().collect();
-                    let mut q = c.q.lock().unwrap();
-                    for it in c.items.iter().filter(|it| c.sel.contains(&it.key)) {
-                        for u in &it.uris {
-                            q.add(u, c.set.dest.join(album::name(u)));
-                        }
+                0 if picked.is_empty() || self.frames == 1 => false,
+                0 => {
+                    // what the Library's Download does for them
+                    if c.q.lock().unwrap().v.is_empty() {
+                        c.download(&picked)
                     }
-                    false
-                }
-                1 => {
                     c.pane = Pane::Downloads;
                     c.q.lock()
                         .unwrap()
@@ -832,20 +700,13 @@ fn ui_sim() {
                         .any(|x| x.st == St::Running && x.rate > 0.0)
                         && self.frames > 30
                 }
-                2 => {
+                1 => {
                     c.pane = Pane::Settings;
                     self.t.elapsed() > Duration::from_millis(600)
                 }
-                3 => {
-                    c.pane = Pane::Album;
+                2 => {
                     if self.frames == 1 {
-                        let u: Vec<String> = c
-                            .items
-                            .iter()
-                            .filter(|it| c.sel.contains(&it.key))
-                            .flat_map(|it| it.uris.clone())
-                            .collect();
-                        c.ask = Some(Ask::Delete(u, c.sel.len(), 2));
+                        c.delete(&picked);
                     }
                     self.t.elapsed() > Duration::from_millis(600)
                 }

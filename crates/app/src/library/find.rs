@@ -175,6 +175,13 @@ impl Find {
         }
     }
 
+    /// Nothing pending: every clip asked for answered, the tags' and the query's embeddings in (test hook).
+    pub fn done(&self) -> bool {
+        self.wait.is_empty()
+            && self.tags.is_some()
+            && (self.q.is_empty() || self.qe.as_ref().is_some_and(|e| e.0 == self.q))
+    }
+
     /// Takes what the worker finished; a new clip's tags and near-duplicates with it.
     pub fn tick(&mut self) {
         while let Ok(u) = self.rx.try_recv() {
