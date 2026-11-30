@@ -442,10 +442,10 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
      bitrate over the length, audio left out; the disk's free space; a time only after a like export this session).
      Export queues the job and closes the sheet; Grab still grabs at once and stays in the Viewer. Activity lists the
      exports running, waiting and finished (progress, frames/s, time left; Cancel, Retry, Remove, Show in folder,
-     Open; Clear finished); the Export screen went. Cancel keeps what was changed, as the screen did. Left:
-     Activity's downloads and agents' jobs, its kind filter and disk bar; a timeline's codec limits are checked only
-     as it queues; in a low window at zoom 1 the sheet's body is about a row tall; Change…, Show in folder, Open,
-     Clear finished and Escape not tried in a real window; "licence" in the sheet, "license" in help. Edit: done
+     Open; Clear finished); the Export screen went. Cancel kept what was changed, as the screen did (until the
+     decisions below). Left: Activity's downloads and agents' jobs, its kind filter and disk bar; a timeline's codec
+     limits are checked only as it queues; in a low window at zoom 1 the sheet's body is about a row tall; Change…, Show
+     in folder, Open, Clear finished and Escape not tried in a real window. Edit: done
      2026-11-30 (`editor.rs`, `lab.rs`): the bar (the project's name with its menu: New, Open, Save, Save as; undo /
      redo; Flat | 360; the preset the viewer frames for, with the RAFT seam; Export… to the sheet); Media (the
      timeline's and the Library's recordings with the camera's thumbnail and length; Auto edit music); the viewer's
@@ -462,6 +462,21 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
      double-click, the menus, the large preview, Replace the clip and Add to timeline not tried in a real window; the
      `lab=…,box=…` flow, playback with the new transport, `tlexport=` and `xsheet` over the editor not run; at zoom 1
      in a 948 × 463 window the picture is about 140 points tall; In / Out text centred (egui's field).
+     The user's decisions of 2026-11-30: done the same day (`ui-polish`). The Export sheet's Cancel, ✕ and Escape put
+     every setting back as it was when it opened (`Sheet::was`: the settings, the kept settings with the default preset
+     rule, the range, the folder; a folder dialog's late answer dropped; opening another sheet counts as Cancel); only
+     Export keeps them, and the settings file is written once no sheet is open; the backdrop never closed the sheet.
+     Grab still confirms over the Viewer once the JPEG is written (`viewer::toast`: its name and Show in folder, or the
+     failure in the danger colour; 4 s, 7 s for a failure, longer while hovered). The estimate includes the audio as
+     written: the source's AAC rate when copied (`sheet::aac`; v606 about 189 kbit/s), `ABR` (192 kbit/s) when the wind
+     filter or denoise mix it, a timeline's soundtrack (`sheet::soundtrack`, through `export::plain`); a real 1080p
+     export came out about 9 % over its video bitrate on a 5.8 s clip (encoder and container, not the audio). Shift+← /
+     → move the editor's playhead a second. US English in what people read: the app's strings, help, README, the MCP
+     server's descriptions (`help::tests::us_spelling`); identifiers, hook tokens, settings keys, project and MCP field
+     names and values unchanged. Left: Shift+arrows in the Viewer (about four lines in `Player::ui`); "cancelled" (also
+     an MCP job state); MCP errors naming `stabilisation`, the catalog's "Licence plates" (an input value), the camera's
+     "favourite flag set" note (the MCP server parses it); `camera.rs` and `capture.rs` (the Camera stage), then their
+     exclusion in `us_spelling` goes; Show in folder, Escape and Close not tried in a real window.
   GPUI was weighed and set aside for now: its Linux renderer is wgpu since Zed's PR #46758 (2026-02), but it makes
   its own device, and ours carries the decode and encode queues, so zero-copy needs GPUI patched to take our device (a
   fork, its wgpu version ours) or each frame handed across as a DMA-BUF with a fence; macOS has no path yet (its

@@ -345,30 +345,33 @@ code uses them.
   in folder, Open and Clear finished; its running and waiting jobs counted on the rail, `Exp::busy`), Settings (download
   folder, default export preset, audio output of the player and the editor's preview, thumbnail cache, GPU info, client
   id; `settings::Prefs` keeps them in `<config>/x5desk/settings`, with the Export sheet's settings as last left,
-  `export.<key>` lines, absent until the user changes one there (`Exp::kept`; a timeline's or an effect's sheet keeps
-  only what the user changed in it, `sheet::merge`; one table, `settings::vals`, turns a `Set` into lines and back; a
-  missing or unreadable key keeps its default, a preset whose format the lines changed reads as custom, `Set::settle`),
-  and the editor's wind filter and denoise for new projects, `editor.<key>` (`Editor::last`), and the export folder
-  picked last, `export_dest` (`Exp::picked`; taken at start while it is a directory), written at the end of the frame in
-  which one changes, once a slider is released; the range, view, subject and stabilisation come with each clip, and a
-  blur the player previews adds to the user's) and Help (keys, a guide per screen, About with the licences of the models
-  and the fonts). Under 530 points of window height the rail shows icons only, the names as tooltips. The camera chip at
-  its foot shows the link and battery on every screen, the battery in the danger colour at 20 % or less and not charging
-  (`camera::low`).
+  `export.<key>` lines, absent until the user exports with one changed there (`Exp::kept`; Cancel, the close button and
+  Escape put it back with the settings, range and folder as the sheet opened with them, `Sheet::was`; a timeline's or an
+  effect's sheet keeps only what the user changed in it, `sheet::merge`; one table, `settings::vals`, turns a `Set` into
+  lines and back; a missing or unreadable key keeps its default, a preset whose format the lines changed reads as
+  custom, `Set::settle`), and the editor's wind filter and denoise for new projects, `editor.<key>` (`Editor::last`),
+  and the export folder picked last, `export_dest` (`Exp::picked`; taken at start while it is a directory), written at
+  the end of the frame in which one changes, once a slider is released and no sheet is open; the range, view, subject
+  and stabilisation come with each clip, and a blur the player previews adds to the user's) and Help (keys, a guide per
+  screen, About with the licences of the models and the fonts). Under 530 points of window height the rail shows icons
+  only, the names as tooltips. The camera chip at its foot shows the link and battery on every screen, the battery in
+  the danger colour at 20 % or less and not charging (`camera::low`).
 - One module per screen: `library.rs` (`browse.rs`: the browser's sources, tiles and details; the album through
   `camera::Cam`: `items`, `have`, `thumb` / `drawn` on a `camera::Shelf`, `download`, `delete`, `fav`, `file`, `source`,
   no copy of its logic; the local folders looked at every 2 s on a thread with the recent list's files, each file's
   trailer read once per size and mtime, grouped by `album::group`, a file without one dated by its mtime; local
   thumbnails from trailers, lens file then proxy, or a decoded photo, on a thread, in the thumbnail cache; a plain
-  export has none) / `player.rs`, `photo.rs`, `movie.rs`, drawn as the Viewer (`viewer.rs`: the side panel, the View
-  section, seek bar, transport, overlays and the Darkroom controls they use; `player::Lens` and `Eye` for the lens
-  presets on edit's projection axis, `Eye::view` giving the projection that `Spec.view` carries into exports);
-  `editor.rs` (the Edit place; `deck.rs`, `sound.rs` with the timeline's waveforms `peaks` / `Waves`, `thumbs.rs` with
-  the Media list's rows `Rows`, `doc.rs`); `lab.rs` (the effects on crate effects, drawn as the editor's Effects tab:
-  `Editor::spec` hands it the selected clip's recording and source span, its range until changed; main hands it the
-  editor's, else the Viewer's, finished tracking and auto framing runs of that recording); `export.rs`
-  (`sheet.rs`: the Export sheet every Export… opens, an `egui::Modal` over the screen it came from, which takes no keys
-  meanwhile: `Exp::open`, `open_tl`, `open_lab`; its estimate the size at a constant bitrate over the length, the
+  export has none; Grab still's job, `Library::shot`, confirmed over the player's picture by `viewer::toast`) /
+  `player.rs`, `photo.rs`, `movie.rs`, drawn as the Viewer (`viewer.rs`: the side panel, the View section, seek bar,
+  transport, overlays and the Darkroom controls they use; `player::Lens` and `Eye` for the lens presets on edit's
+  projection axis, `Eye::view` giving the projection that `Spec.view` carries into exports); `editor.rs` (the Edit
+  place; `deck.rs`, `sound.rs` with the timeline's waveforms `peaks` / `Waves`, `thumbs.rs` with the Media list's rows
+  `Rows`, `doc.rs`); `lab.rs` (the effects on crate effects, drawn as the editor's Effects tab: `Editor::spec` hands it
+  the selected clip's recording and source span, its range until changed; main hands it the editor's, else the Viewer's,
+  finished tracking and auto framing runs of that recording); `export.rs` (`sheet.rs`: the Export sheet every Export…
+  opens, an `egui::Modal` over the screen it came from, which takes no keys meanwhile: `Exp::open`, `open_tl`,
+  `open_lab`; its estimate the size at a constant bitrate plus the audio as written (the source's AAC rate when copied,
+  `ABR` when the wind filter or denoise mix it, a timeline's soundtrack through `export::plain`) over the length, the
   folder's disk's free space through `media::part::avail`, a time only from an export with the same `Key` finished in
   the session; `activity.rs`: the queue in Activity's rows, `Exp::ui`; `agent.rs`: the agents' engine); `camera.rs` (its
   worker, `cam::camera`, connects in this order: identity, settings, capture status, then the clock's two WRITE_SETTINGS
@@ -600,12 +603,15 @@ code uses them.
     `webcam[=1920|<file.mjpg>]`, `cstats=<s>`, `yaw=<deg>`, `level=off`, `pace=off` (viewer only), `src=preview|webcam`;
   - live: `live`, `end` (Live screen scrolled to its end), `rtmp=<url>`, `res=`, `fps=`, `kbps=`, `obs`, `pwcam`,
     `grab=`, `min=`;
-  - export: `export=<preset>[:faces][:plates][:name=<text>]` (`name=`, last: its Save as name), `frame=`, `dest=`,
-    `xsheet[=custom|end]` (the Export sheet over the first file, or over the editor's timeline with its tokens;
-    Custom… open, or scrolled to its end), `xover=<n>` (the run is ready once n jobs are over, not the whole queue);
+  - export: `export=<preset>[:faces][:plates][:mbps=<n>][:name=<text>]` (`name=`, last: its Save as name), `frame=`,
+    `dest=`, `xsheet[=custom|end]` (the Export sheet over the first file, or over the editor's timeline with its tokens;
+    Custom… open, or scrolled to its end; `xsheet=cancel|export:<export= tokens>` over a file: those set, then Cancel or
+    Export, the sheet opened again), `xgrab` (the Viewer's Grab still once the shot is otherwise ready; it waits for the
+    confirmation), `xover=<n>` (the run is ready once n jobs are over, not the whole queue);
   - editor: `editor`, `project=<file>`, `clip=<file>` (repeatable), `undo=<n>`, `redo=<n>`, `at=<s>`, `sel=<k>`,
-    `etab=clip|reframe|colour|audio|effects|overlays` (overlays: the Effects tab's), `e360`, `epreset=<preset>`,
-    `esave=<file>`, `tlexport=<preset>[:noraft][:qp=<n>]` (queued at once, no sheet), `eplay`;
+    `etab=clip|reframe|colour|audio|effects|overlays` (or a tab's label, e.g. `color`; overlays: the Effects tab's),
+    `e360`, `epreset=<preset>`, `esave=<file>`, `tlexport=<preset>[:noraft][:qp=<n>]` (queued at once, no sheet),
+    `eplay`;
   - AI and Effects: `box=<x0>/<y0>/<x1>/<y1>`, `restab=off|free|horizon|direction[/<σ>]`, `ebox=<x0>/<y0>/<x1>/<y1>`,
     `blur`, `plates` (the player's plate blur preview), `autoedit[=<preset>[:faces][:plates]]`, `lab=<effect>` (the
     Effects tab; the first file the timeline's clip unless `clip=` or `project=` set it up), `lrange=<a>/<b>` (instead
