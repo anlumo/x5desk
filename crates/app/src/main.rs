@@ -68,7 +68,10 @@
 //! scrolled to that section: `general`, `audio`, `cache`, `camera`, `graphics`, `gpu` (Graphics' GPU to use),
 //! `agents`, `add` (AI agents from the agent folder on)), `passed=<adapter name>` (Settings' Graphics shows it passed
 //! over, its device not opened, as a fallback at the start would),
-//! `help[=<page>]` (the Help screen at `keys`, `about`, or a screen's guide, e.g. `camera`), `prefs=<file>` (the app's
+//! `help[=<page>]` (the Help screen at `keys`, a place's page: `library`, `viewer`, `edit`, `camera`, `stream`,
+//! `activity`, `settings` (the old names `editor` and `lab` open Edit, `capture` Camera, `live` Stream, `export` the
+//! Viewer), or `about[:<name>]`: About with the first model or font whose name holds `<name>` open, its licence text
+//! shown, scrolled to), `prefs=<file>` (the app's
 //! settings read from and saved to that file, as a run without the hook keeps them: the default preset, what the
 //! Export sheet and the editor's sound settings remember; still no thumbnail cache), `xset=<export= tokens>` (the
 //! Export sheet's settings at start, set to these as the user would: remembered). Other camera links:
@@ -202,7 +205,7 @@ pub struct Test {
     pub settings: bool,
     pub sec: Option<usize>,
     pub passed: Option<String>,
-    pub help: Option<help::Page>,
+    pub help: Option<String>,
     /// the app's settings file; the Export sheet's settings at start, as the user would set them
     pub prefs: Option<PathBuf>,
     pub xset: Option<String>,
@@ -364,7 +367,7 @@ impl Test {
                     (t.settings, t.sec) = (true, settings::SECS.iter().position(|s| *s == v))
                 }
                 "passed" => t.passed = Some(v.into()),
-                "help" => t.help = Some(help::Page::parse(v).unwrap_or(help::Page::Keys)),
+                "help" => t.help = Some(v.into()),
                 "prefs" => t.prefs = Some(v.into()),
                 "xset" => t.xset = Some(v.into()),
                 "xsheet" => t.xsheet = Some(v.into()),
@@ -901,7 +904,7 @@ impl App {
         let (xsheet, xover) = test
             .as_ref()
             .map_or((None, None), |t| (t.xsheet.clone(), t.xover));
-        let help = help::Help::new(&g, test.as_ref().and_then(|t| t.help));
+        let help = help::Help::new(&g, test.as_ref().and_then(|t| t.help.as_deref()));
         let (sec, passed) = test
             .as_ref()
             .map_or((None, None), |t| (t.sec, t.passed.clone()));

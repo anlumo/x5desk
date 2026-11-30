@@ -119,48 +119,6 @@
 > Find licence plates first (a plate detector on the vehicles YOLOX finds), then blur them in every frame
 
 # app/help
-< The viewer stitches the two lenses live. View: pick Tiny Planet, Wide, Linear or Narrow, or show the whole sphere
-< (equirect). Drag to look around, scroll or use Zoom for the field of view, double-click to reset. Dewarp, on the
-< picture, straightens the lines that bend at the edges of Wide and Linear; Narrow is always straight. Stabilization
-< follows the camera's gyro: off, free, horizon lock, direction lock or forward, with a smoothing time. Forward looks
-< along the direction of travel rather than where the camera points (on a helmet, where the head turns); it first
-< analyzes the whole clip's motion (the line says how far), and keeps the horizon lock's heading while standing.
-> The viewer stitches the two lenses live. View: pick Tiny Planet, Wide, Linear or Narrow, or show the whole sphere
-> (equirect). Drag to look around, scroll or use Zoom for the field of view, double-click to reset. Dewarp, on the
-> picture, straightens the lines that bend at the edges of Wide and Linear; Narrow is always straight. Stabilisation
-> follows the camera's gyro: off, free, horizon lock, direction lock or forward, with a smoothing time. Forward looks
-> along the direction of travel rather than where the camera points (on a helmet, where the head turns); it first
-> analyses the whole clip's motion (the line says how far), and keeps the horizon lock's heading while standing.
-
-< Follow a subject: Pick a subject, then click a person or animal on a paused frame (those found show boxed; a click
-< elsewhere looks closer around it for one the boxes missed), or draw a box around a subject in Narrow or in Linear
-< with Dewarp. It is tracked from that frame to the end on the AI models (loaded on first use, a minute's warm-up the
-< first time); the band under the seek bar shows it followed (light gray), missing (dimmer, dashed) or lost (red: draw
-< a new box); hover it for tracked, checked by the detector or found again. Then the view follows it, and a flat
-< export takes that follow view.
-> Follow a subject: Pick a subject, then click a person or animal on a paused frame (those found show boxed; a click
-> elsewhere looks closer around it for one the boxes missed), or draw a box around a subject in Narrow or in Linear
-> with Dewarp. It is tracked from that frame to the end on the AI models (loaded on first use, a minute's warm-up the
-> first time); the band under the seek bar shows it followed (light grey), missing (dimmer, dashed) or lost (red: draw
-> a new box); hover it for tracked, checked by the detector or found again. Then the view follows it, and a flat
-> export takes that follow view.
-
-< Auto framing: the view follows the clip's main subject (people first, then animals, sports gear, vehicles; never the
-< rider or whoever holds the camera; while riding, only people close by), and where none wins the direction of travel.
-< The first time it analyzes the whole clip (the line says how far); untick it and tick it again without a new
-< analysis. A flat export takes it too.
-> Auto framing: the view follows the clip's main subject (people first, then animals, sports gear, vehicles; never the
-> rider or whoever holds the camera; while riding, only people close by), and where none wins the direction of travel.
-> The first time it analyses the whole clip (the line says how far); untick it and tick it again without a new
-> analysis. A flat export takes it too.
-
-< Blur faces and Blur license plates preview the export's privacy blur on the paused frame. Auto edit makes an editor
-< timeline of the clip's highlights, framed automatically; every highlight mark set while recording is among them. The
-< marks show as white ticks on the seek bar.
-> Blur faces and Blur licence plates preview the export's privacy blur on the paused frame. Auto edit makes an editor
-> timeline of the clip's highlights, framed automatically; every highlight mark set while recording is among them. The
-> marks show as white ticks on the seek bar.
-
 < The inspector's tabs work on the selected clip. Clip: in and out, speed and its ramps, a freeze frame, reverse.
 < Reframe: a lens preset (Tiny Planet, Wide, Linear, Narrow) with Dewarp, yaw, pitch, roll and zoom, as in the Viewer;
 < K or Add key at playhead keeps the view as a key, and keys ease between views. Under them: keys on the clip or the
@@ -196,15 +154,6 @@
 > (Follow a subject) or in the Viewer; Passing Vehicle takes the vehicles overtaking close by that auto framing found
 > (Key the clip by auto framing, or Auto framing in the Viewer). With Blur faces or Blur licence plates on in the
 > Export sheet, a pass blurs them before the effect runs.
-
-< The camera's album is in the Library (Insta360 X5: Album, Not downloaded), each recording or photo one item (its
-< lens files, proxy and raw together; an AEB shot's brackets too). Download copies the picked items into the download
-< folder, four connections at a time; a stopped download resumes where it stopped, also after a restart (in
-< Activity). Favorite and Delete act on the camera after a confirmation.
-> The camera's album is in the Library (Insta360 X5: Album, Not downloaded), each recording or photo one item (its
-> lens files, proxy and raw together; an AEB shot's brackets too). Download copies the picked items into the download
-> folder, four connections at a time; a stopped download resumes where it stopped, also after a restart (in
-> Activity). Favourite and Delete act on the camera after a confirmation.
 
 < The outputs keep running while the window is hidden or minimized.
 > The outputs keep running while the window is hidden or minimised.
@@ -260,6 +209,71 @@
 
 < {name} license text
 > {name} licence text
+
+< Views, stabilization, seams, tracking, auto framing, blur, auto edit, grabs, export
+> Views, stabilisation, seams, tracking, auto framing, blur, auto edit, grabs, export
+
+< Timeline, reframing, color, audio, overlays, effects
+> Timeline, reframing, colour, audio, overlays, effects
+
+< Versions, and the licenses of the bundled models
+> Versions, and the licences of the bundled models
+
+< With the X5 connected its album shows here (Insta360 X5: Album, Not downloaded), each recording or photo one item (its
+< lens files, proxy and raw together; an AEB shot's brackets too). Download copies the picked items into the download
+< folder, four connections at a time; a stopped download resumes where it stopped, also after a restart (in Activity).
+< Favorite and Delete act on the camera after a confirmation.
+> With the X5 connected its album shows here (Insta360 X5: Album, Not downloaded), each recording or photo one item (its
+> lens files, proxy and raw together; an AEB shot's brackets too). Download copies the picked items into the download
+> folder, four connections at a time; a stopped download resumes where it stopped, also after a restart (in Activity).
+> Favourite and Delete act on the camera after a confirmation.
+
+< Stabilization follows the camera's gyro: its switch turns it off or on, then Free, Horizon (horizon lock), Direction
+< (direction lock) or Forward, with a smoothing time. Forward looks along the direction of travel rather than where the
+< camera points (on a helmet, where the head turns); it first analyzes the whole clip's motion (the line says how far),
+< and keeps the horizon lock's heading while standing.
+> Stabilisation follows the camera's gyro: its switch turns it off or on, then Free, Horizon (horizon lock), Direction
+> (direction lock) or Forward, with a smoothing time. Forward looks along the direction of travel rather than where the
+> camera points (on a helmet, where the head turns); it first analyses the whole clip's motion (the line says how far),
+> and keeps the horizon lock's heading while standing.
+
+< Pick a subject, then click a person or animal on a paused frame (those found show boxed; a click elsewhere looks
+< closer around it for one the boxes missed), or draw a box around a subject in Narrow or in Linear with Dewarp. It is
+< tracked from that frame to the end on the AI models (loaded on first use, a minute's warm-up the first time); the band
+< under the seek bar shows it followed (light gray), missing (dimmer, dashed) or lost (red: draw a new box); hover it
+< for tracked, checked by the detector or found again. Then the view follows it, and a flat export takes that follow
+< view; Follow switches that off and on, Clear forgets the subject.
+> Pick a subject, then click a person or animal on a paused frame (those found show boxed; a click elsewhere looks
+> closer around it for one the boxes missed), or draw a box around a subject in Narrow or in Linear with Dewarp. It is
+> tracked from that frame to the end on the AI models (loaded on first use, a minute's warm-up the first time); the band
+> under the seek bar shows it followed (light grey), missing (dimmer, dashed) or lost (red: draw a new box); hover it
+> for tracked, checked by the detector or found again. Then the view follows it, and a flat export takes that follow
+> view; Follow switches that off and on, Clear forgets the subject.
+
+< The view follows the clip's main subject (people first, then animals, sports gear, vehicles; never the rider or
+< whoever holds the camera; while riding, only people close by), and where none wins the direction of travel. The first
+< time it analyzes the whole clip (the line says how far); switch it off and on again without a new analysis. A flat
+< export takes it too.
+> The view follows the clip's main subject (people first, then animals, sports gear, vehicles; never the rider or
+> whoever holds the camera; while riding, only people close by), and where none wins the direction of travel. The first
+> time it analyses the whole clip (the line says how far); switch it off and on again without a new analysis. A flat
+> export takes it too.
+
+< Blur faces and Blur license plates preview the export's privacy blur on the paused frame, and the file's export then
+< starts with that blur on. A face that stays as close as the camera holder's for the whole shot is taken for the
+< holder's and may stay sharp.
+> Blur faces and Blur licence plates preview the export's privacy blur on the paused frame, and the file's export then
+> starts with that blur on. A face that stays as close as the camera holder's for the whole shot is taken for the
+> holder's and may stay sharp.
+
+< Color, Audio and Overlays
+> Colour, Audio and Overlays
+
+< open datasets, own footage, and one dataset without a stated license
+> open datasets, own footage, and one dataset without a stated licence
+
+< License
+> Licence
 
 # app/library/browse
 < Favorite
