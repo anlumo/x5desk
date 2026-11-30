@@ -397,7 +397,8 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
   in a slim icon rail: Library (files and the camera's album in one browser), Viewer (one side panel), Export as a sheet
   over it, Edit (inspector tabs; the Effects screen in one), Camera with Capture, Stream (a card per output); the
   "Darkroom" look (graphite, one amber accent, Inter and JetBrains Mono); the X5's lens presets (Tiny Planet, MegaView,
-  Linear, Narrow) with Dewarp; following a person on Stream. Built so far: the look and the rail, the Library. Order:
+  Linear, Narrow) with Dewarp; following a person on Stream. Built so far: the look and the rail, the Library, the
+  Viewer. Order:
   1. the mockup brought up to date (2026-11-29): Activity, Settings, Help (About and a Viewer how-to page), Library's
      picture search and Edit's Audio tab drawn; highlight-mark ticks, AEB groups, the wind filter and the GPU fallback
      added. The user's decisions on it (2026-11-29): MegaView gets a name of our own (Linear, Narrow, Tiny Planet and
@@ -415,14 +416,24 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
      rail with the camera chip; today's screens behind it until their stages: Edit = Editor | Effects, Camera = Camera
      | Capture, Stream = Live, Activity = Export, its queue being today's only activity). Left for the screens'
      stages: one amber button per view, switches in place of checkboxes, the 30 px controls crowding a small window,
-     the tracking-state and highlight-mark colours, the music lane and speed curve, the album tile's star and tick,
+     the music lane and speed curve, the album tile's star and tick,
      Activity's downloads and agent jobs. The Library: done 2026-11-30 (`library/browse.rs`): one browser of the
      x5desk folder, Exports, Recent, the camera's album (all, Not downloaded) and a mounted card, by day, with the
      album's filters and sorts, today's picture search and tags, details and actions on the right (one amber button:
      Open, or Download / Import); Open shows the item in place of the browser with "‹ Library" to go back, as the
      Viewer will have it; the Camera screen's Album pane went. Left: thumbnails of plain exports (nothing decodes them
      without the GPU player); a camera video's size is shown from its lens's square (3840² as 8K 360), unchecked
-     against the real X5's listing; the picture search over photos and the album (LibrarySearch).
+     against the real X5's listing; the picture search over photos and the album (LibrarySearch). The Viewer: done
+     2026-11-30 (`viewer.rs`, the player, photo and plain-video viewers): the bar (‹ Library, name, date, length,
+     picture; Grab still, the frame as shown; Add to edit; Export… to today's Export screen), chips for the lens,
+     seam, stabilisation and proxy, yaw / pitch, Dewarp on the picture; the seek bar with white highlight marks and the
+     tracking band in its three looks; frame step, timecodes, Loop, volume, a ⋯ menu (proxy, flow seams while
+     playing, statistics), full screen; one side panel: View, Stabilise, Follow a subject, Privacy, Auto edit. Lens
+     presets on edit's projection axis, our values: Tiny Planet stereographic 280° looking down; Wide general
+     perspective d 0.5 at 150°, with Dewarp Panini 1; Linear d 0.25 at 100°, with Dewarp rectilinear (the default,
+     the old view); Narrow rectilinear 70°; the whole sphere; a flat export gets the same projection. Left: the
+     presets in the MCP catalog (agents still choose perspective, panini or planet); a box can be drawn only in
+     Narrow or Linear with Dewarp (the tracker's subject comes from a rectilinear camera).
   GPUI was weighed and set aside for now: its Linux renderer is wgpu since Zed's PR #46758 (2026-02), but it makes
   its own device, and ours carries the decode and encode queues, so zero-copy needs GPUI patched to take our device (a
   fork, its wgpu version ours) or each frame handed across as a DMA-BUF with a fence; macOS has no path yet (its

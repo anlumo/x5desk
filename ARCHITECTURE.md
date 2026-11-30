@@ -358,35 +358,38 @@ code uses them.
   no copy of its logic; the local folders looked at every 2 s on a thread with the recent list's files, each file's
   trailer read once per size and mtime, grouped by `album::group`, a file without one dated by its mtime; local
   thumbnails from trailers, lens file then proxy, or a decoded photo, on a thread, in the thumbnail cache; a plain
-  export has none) / `player.rs`; `editor.rs` (`deck.rs`, `sound.rs`, `thumbs.rs`, `doc.rs`);
-  `lab.rs` (Effects on crate effects); `camera.rs` (its worker, `cam::camera`, connects in this order: identity,
-  settings, capture status, then the clock's two WRITE_SETTINGS on every USB and Wi-Fi connect, not waited for: polled
-  in its tick; once both were answered, a refusal too, the settings are read again, so the Clock row shows the clock as
-  the camera has it (set, even when only the zone was refused); not when an answer never came or came garbled (timeout:
-  READ_SETTINGS would hold the worker; link lost; undecodable reply); then the connect note and a low-battery note come;
-  a refusal or timeout adds an error note and the session stays; then the Capture screen's tap and the listing; Sync
-  time takes the same path; at quit only the running download's end is collected (`dl::end`), nothing new starts;
-  `cam`'s `album`, `dl`; `disk`: a mounted card found through the mount table and the sysfs product string, listed with
-  one trailer per item (its first file, an AEB shot's per bracket, whose group joins them; empty files left out),
-  imported as `file://` download entries; the bar takes U-disk mode from a mounted disk of the camera's own, else from
-  the scan's `Plug::Disk` (`070a:4027`, also the first seconds of app mode); `bt.rs`: Bluetooth and station-mode Wi-Fi:
-  join, a read of the camera's existing station connection over BLE, a typed camera address; the scan row says when
-  Bluetooth is off or not allowed, macOS: System Settings > Privacy & Security > Bluetooth); `capture.rs` (worker
-  `cam::capture` on the camera session through `camera::Tap`; its reports carry the session (`Tap::sid`) they belong to,
-  and the screen drops those of an earlier one; the shutter sends a photo, or the start or stop its button shows;
-  `cam::conf`: the `/CONF` model and its wire values, the lists of what ran on an X5, which the screen marks ⚠ when not
-  in them; `feed.rs`: live preview decode thread, pictures handed over under one lock and taken as they fall due, paced
-  on the camera clock from the slowest of the last 32 deliveries, IMU levelling; `webcam.rs`: Webcam Mode via
-  `media::uvc` + MJPEG; `replay.rs`: link's simulated camera streaming a recorded preview, every loop from its first IDR
-  (leading packets stamped 0 are sent again a frame apart)); `live.rs` (sources `live::Pick {Player, Preview, Webcam}`;
-  `live::Source::tick(at)` takes the tick's scheduled `CLOCK_MONOTONIC` time); `export.rs` (an output name is numbered
-  past one on disk, a dangling link too, one whose `.part` a job in any process is writing, and one a queued job will
-  write, `media::part::free`; a clip's job built by `span` and `clip_job` and named by `stem_tag`, which the agents'
-  engine `export/agent.rs` shares, so both build the same job; `Keep::video` runs it through `export::run_into`,
-  `Task.dest` a reserved `.part`'s place, M4) with the `photo.rs` and `movie.rs` viewers (`movie.rs`: plain videos such
-  as our exports or B-frame MP4s, NV12 or P010 to RGBA through BT.709 limited range); `ai.rs`; `settings.rs`; `help.rs`;
-  `gpu.rs` (the process's one GPU setup, the window's and the MCP server's: below). Work runs on the threads in PLAN.md
-  §2; the UI thread only reads the newest state and draws.
+  export has none) / `player.rs`, `photo.rs`, `movie.rs`, drawn as the Viewer (`viewer.rs`: the side panel, the View
+  section, seek bar, transport, overlays and the Darkroom controls they use; `player::Lens` and `Eye` for the lens
+  presets on edit's projection axis, `Eye::view` giving the projection that `Spec.view` carries into exports);
+  `editor.rs` (`deck.rs`, `sound.rs`, `thumbs.rs`, `doc.rs`); `lab.rs` (Effects on crate effects); `camera.rs` (its
+  worker, `cam::camera`, connects in this order: identity, settings, capture status, then the clock's two WRITE_SETTINGS
+  on every USB and Wi-Fi connect, not waited for: polled in its tick; once both were answered, a refusal too, the
+  settings are read again, so the Clock row shows the clock as the camera has it (set, even when only the zone was
+  refused); not when an answer never came or came garbled (timeout: READ_SETTINGS would hold the worker; link lost;
+  undecodable reply); then the connect note and a low-battery note come; a refusal or timeout adds an error note and the
+  session stays; then the Capture screen's tap and the listing; Sync time takes the same path; at quit only the running
+  download's end is collected (`dl::end`), nothing new starts; `cam`'s `album`, `dl`; `disk`: a mounted card found
+  through the mount table and the sysfs product string, listed with one trailer per item (its first file, an AEB shot's
+  per bracket, whose group joins them; empty files left out), imported as `file://` download entries; the bar takes
+  U-disk mode from a mounted disk of the camera's own, else from the scan's `Plug::Disk` (`070a:4027`, also the first
+  seconds of app mode); `bt.rs`: Bluetooth and station-mode Wi-Fi: join, a read of the camera's existing station
+  connection over BLE, a typed camera address; the scan row says when Bluetooth is off or not allowed, macOS: System
+  Settings > Privacy & Security > Bluetooth); `capture.rs` (worker `cam::capture` on the camera session through
+  `camera::Tap`; its reports carry the session (`Tap::sid`) they belong to, and the screen drops those of an earlier
+  one; the shutter sends a photo, or the start or stop its button shows; `cam::conf`: the `/CONF` model and its wire
+  values, the lists of what ran on an X5, which the screen marks ⚠ when not in them; `feed.rs`: live preview decode
+  thread, pictures handed over under one lock and taken as they fall due, paced on the camera clock from the slowest of
+  the last 32 deliveries, IMU levelling; `webcam.rs`: Webcam Mode via `media::uvc` + MJPEG; `replay.rs`: link's
+  simulated camera streaming a recorded preview, every loop from its first IDR (leading packets stamped 0 are sent again
+  a frame apart)); `live.rs` (sources `live::Pick {Player, Preview, Webcam}`; `live::Source::tick(at)` takes the tick's
+  scheduled `CLOCK_MONOTONIC` time); `export.rs` (an output name is numbered past one on disk, a dangling link too, one
+  whose `.part` a job in any process is writing, and one a queued job will write, `media::part::free`; a clip's job
+  built by `span` and `clip_job` and named by `stem_tag`, which the agents' engine `export/agent.rs` shares, so both
+  build the same job; `Keep::video` runs it through `export::run_into`, `Task.dest` a reserved `.part`'s place, M4) with
+  the `photo.rs` and `movie.rs` viewers (`movie.rs`: plain videos such as our exports or B-frame MP4s, NV12 or P010 to
+  RGBA through BT.709 limited range); `ai.rs`; `settings.rs`; `help.rs`; `gpu.rs` (the process's one GPU setup, the
+  window's and the MCP server's: below). Work runs on the threads in PLAN.md §2; the UI thread only reads the newest
+  state and draws.
 - GPU choice: `main` takes `--gpu <which>` / `--gpu=<which>` (mcp's `cli::value`; the last one counts) out of the
   arguments, wherever it is, before the MCP dispatch, and sets `video::PICK`, which every `video::Gpu::new` of the
   process then opens: an index in the list, else a case-insensitive part of one adapter's name (none or several: the
@@ -431,7 +434,9 @@ code uses them.
   overtaking close by (`Framer::passes`, linked on their own): the run keeps them (`Track::passes`) for the effect
   Passing Vehicle (the player's run, as the subject effects take its tracking run), auto edit scores them (`Sig::Pass`).
   Auto edit keeps a highlight around each highlight mark (`effects::Clip::marks` into `Scorer::marks`); the player's
-  seek bar and the editor's clips tick them (`player::MARK`).
+  seek bar and the editor's clips tick them in white on a halo (`player::MARK`). The tracking band and boxes, the
+  player's and the editor's, take three looks (`ai::look`: followed light grey, missing dimmer and dashed, lost the
+  danger red; the finer state in the band's tooltip, `ai::named`).
   The privacy blur also covers editor timelines (one face pass per clip) and Effects passes (before the effect). The
   privacy pass (the export's `Keep::privacy` over `export::privacy_pass`, the player's preview `ai::privacy`) finds
   faces and/or licence plates every 3rd frame, each linked by a `Hide` of its own; with plates it stitches 7680 wide
@@ -563,14 +568,16 @@ code uses them.
   run a settings file of its own (read and saved as the user's would be, still no thumbnail cache) and `xset=<export=
   tokens>` sets the Export screen's settings at start as the user would, and `dest=` is also the download folder.
   Tokens:
-  - player: `play`, `loop`, `vol=`, `view=`, `seek=`, `proxy`, `stats=<s>`, `novsync`, `full`,
-    `stab=off|free|horizon|direction`, `smooth=<s>`, `aim=<yaw>/<pitch>/<fov>`, `max` (`play`, `seek=` and `vol=`
-    also drive the viewer of plain videos, `movie.rs`. `max` maximises the window, asked every 250 ms whenever it is
-    not maximised, 12 times in all (about 3 s): an X11 window manager ignores a maximise for a window it has not mapped
-    (eframe maps it after its first frame), and COSMIC un-maximises it when another window opens on the workspace.
-    Under XWayland on COSMIC's tiling the window is otherwise tiled, 602 × 996 here; with `max` it fills the output's
-    work area, 2488 × 1012 on a 2560 × 1080 output. The screenshot is taken in a frame the window is maximised in;
-    once the asks are spent the run logs the size it got and goes on);
+  - player: `play`, `loop`, `vol=`, `view=` (in the Viewer a preset: perspective Linear with Dewarp, panini Wide with
+    Dewarp, equirect the whole sphere, planet Tiny Planet), `lens=planet|wide|linear|narrow`, `dewarp=on|off`,
+    `marks=<s>[/<s>…]` (highlight marks shown in place of the file's, display only), `seek=`, `proxy`, `stats=<s>`,
+    `novsync`, `full`, `stab=off|free|horizon|direction`, `smooth=<s>`, `aim=<yaw>/<pitch>/<fov>`, `max` (`play`,
+    `seek=` and `vol=` also drive the viewer of plain videos, `movie.rs`. `max` maximises the window, asked every 250 ms
+    whenever it is not maximised, 12 times in all (about 3 s): an X11 window manager ignores a maximise for a window it
+    has not mapped (eframe maps it after its first frame), and COSMIC un-maximises it when another window opens on the
+    workspace. Under XWayland on COSMIC's tiling the window is otherwise tiled, 602 × 996 here; with `max` it fills the
+    output's work area, 2488 × 1012 on a 2560 × 1080 output. The screenshot is taken in a frame the window is maximised
+    in; once the asks are spent the run logs the size it got and goes on);
   - camera: `camera[=album]` (follow the USB bus and connect; start on the Library's Album),
     `camera=downloads|settings|wireless`, `dl=<uri>`, `mount=<dir>` (repeatable fake card, the Library starting on its
     Card source; neither the mount table nor what is mounted, `/Volumes` on macOS, is read: `disk::Watch::hook`),
