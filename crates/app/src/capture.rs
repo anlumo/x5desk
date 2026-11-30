@@ -1,20 +1,29 @@
-//! Capture screen (milestone 3): the camera's live preview ([`Feed`]) or its Webcam Mode ([`Webcam`]) in the 360
-//! viewer; the capture controls generated from the camera's `/CONF` (`conf`) for its current mode, with the values
-//! it reports; the shutter (photo, recording, timelapse, the self-timer the app counts down itself), highlight marks;
-//! the status from the notifications. The capture worker (`cam::capture`) runs the requests on the camera worker's
-//! session (`camera::Tap`). On an X5 (fw v1.13.21, `tests::real_writes` / `real_ilog`) these ran, each read back:
-//! switches to the modes in [`conf::SWITCHED`], the settings in [`conf::CHECKED`], the photo and the normal video
-//! shutter, highlight marks. The screen marks the rest ⚠.
+//! The Camera place's capture side (milestone 3): the camera's live preview ([`Feed`]) or its Webcam Mode ([`Webcam`])
+//! in the 360 viewer, with the Viewer's lens presets, Dewarp, the level and the pace over it; the panel's shooting
+//! face: the camera's modes as cards, the shutter (photo, recording, timelapse, the self-timer the app counts down
+//! itself; the Space bar), highlight marks, and the settings generated from the camera's `/CONF` (`conf`) for its
+//! current mode with the values it reports. The capture worker (`cam::capture`) runs the requests on the camera
+//! worker's session (`camera::Tap`). On an X5 (fw v1.13.21, `tests::real_writes` / `real_ilog`) these ran, each read
+//! back: switches to the modes in [`conf::SWITCHED`], the settings in [`conf::CHECKED`], the photo and the normal video
+//! shutter, highlight marks. The screen marks the rest "untested". The header, the not-connected state and the
+//! camera's details are the Camera screen's (`camera.rs`), which draws these pieces.
 
 use crate::{
     camera::{self, Taps},
-    conf::{self, CHECKED, SWITCHED, Shot, show},
+    conf::{self, CHECKED, SWITCHED, Shot, Slot, show},
     feed::Feed,
-    player::Look,
+    player::{Eye, Lens},
+    theme::*,
+    viewer,
     webcam::{self, Webcam},
 };
 pub use cam::capture::{Cmd, St, Worker, running};
-use eframe::{egui, egui_wgpu::RenderState};
+use eframe::{
+    egui::{
+        self, Align2, Color32, FontId, Rect, Response, Role, Sense, Ui, WidgetInfo, pos2, vec2,
+    },
+    egui_wgpu::RenderState,
+};
 use link::{Note, pb};
 use std::{
     path::PathBuf,
@@ -24,15 +33,29 @@ use std::{
 use stitch::Ctx;
 use video::Gpu;
 
-const UNV: &str = "⚠ Not run on an X5 yet: its request is unit-tested";
-
-/// Mode `m` as the camera's app names it, marked ⚠ when the switch to it did not run on an X5.
-fn mlabel(m: &str) -> String {
-    match SWITCHED.contains(&m) {
-        true => conf::label(m).into(),
-        false => format!("{} ⚠", conf::label(m)),
-    }
-}
+/// The "untested" mark's tooltip.
+const UNV: &str = "Untested: not run on an X5 yet; its request is unit-tested";
+/// Highlight's flag (the design's icon).
+const FLAG: &str = "M6 21V4 M6 4h11l-2.5 4L17 12H6";
+/// The settings in the panel's rows, as the design has them: resolution, exposure, ISO, shutter, EV, white balance,
+/// the HDR switches and I-Log, and what makes a mode what it is (TimeShift's speed, the burst, the brackets, a single
+/// lens's field of view). The mode's others go under More settings, the self-timer with the shutter.
+const MAIN: [Slot; 14] = [
+    Slot::Res,
+    Slot::PhotoRes,
+    Slot::Prog,
+    Slot::Iso,
+    Slot::Shutter,
+    Slot::Ev,
+    Slot::Wb,
+    Slot::Hdr,
+    Slot::ILog,
+    Slot::PhotoHdr,
+    Slot::Accel,
+    Slot::Burst,
+    Slot::Aeb,
+    Slot::Fov,
+];
 
 /// What the test hook asks of this screen (`X5DESK_TEST`).
 #[derive(Clone, Debug, Default)]
@@ -42,10 +65,16 @@ pub struct Hook {
     pub webcam: Option<webcam::Input>,
     /// print the statistics after this many seconds of pictures, then end the run
     pub stats: Option<f64>,
-    pub look: Option<Look>,
+    /// the lens preset (`view=`, `lens=`, `dewarp=`)
+    pub eye: Option<Eye>,
     pub yaw: Option<f32>,
     pub level: Option<bool>,
     pub pace: Option<bool>,
+    /// switch to this `/CONF` mode once the session is read (`cmode=`), then start capturing in it (`crec`), as their
+    /// clicks would; More settings open (`cmore`)
+    pub mode: Option<String>,
+    pub rec: bool,
+    pub more: bool,
 }
 
 /// Which picture the screen shows.
@@ -72,7 +101,11 @@ pub struct Capture {
     want: bool,
     timer: Option<Instant>,
     stats: bool,
+    /// More settings open
+    more: bool,
     hook: Option<Hook>,
+    /// the test hook sent its mode switch (1), its shutter (2)
+    went: u8,
     done: bool,
 }
 
@@ -110,7 +143,9 @@ impl Capture {
             want: h.on,
             timer: None,
             stats: h.stats.is_some(),
+            more: h.more,
             hook,
+            went: 0,
             done: false,
         }
     }
@@ -123,22 +158,22 @@ impl Capture {
         }
     }
 
-    fn view<R>(&self, f: impl FnOnce(&mut Look, &mut stitch::View, &mut bool) -> R) -> Option<R> {
+    fn view<R>(&self, f: impl FnOnce(&mut Eye, &mut stitch::View, &mut bool) -> R) -> Option<R> {
         let mut lv = true;
         match self.src {
             Src::Preview => self.feed.as_ref().map(|x| {
                 let mut x = x.lock().unwrap();
-                let (mut l, mut v) = (x.look, x.view);
+                let (mut e, mut v) = (x.eye, x.view);
                 lv = x.level;
-                let r = f(&mut l, &mut v, &mut lv);
-                (x.look, x.view, x.level) = (l, v, lv);
+                let r = f(&mut e, &mut v, &mut lv);
+                (x.eye, x.view, x.level) = (e, v, lv);
                 r
             }),
             Src::Webcam => self.web.as_ref().map(|x| {
                 let mut x = x.lock().unwrap();
-                let (mut l, mut v) = (x.look, x.view);
-                let r = f(&mut l, &mut v, &mut lv);
-                (x.look, x.view) = (l, v);
+                let (mut e, mut v) = (x.eye, x.view);
+                let r = f(&mut e, &mut v, &mut lv);
+                (x.eye, x.view) = (e, v);
                 r
             }),
         }
@@ -186,10 +221,10 @@ impl Capture {
                     c.request_repaint()
                 });
                 if let Some(h) = &self.hook {
-                    f.look = h.look.unwrap_or(f.look);
+                    f.eye = h.eye.unwrap_or(f.eye);
                     f.view = stitch::View {
                         yaw: h.yaw.unwrap_or(0.0),
-                        ..f.look.view()
+                        ..f.eye.view()
                     };
                     f.level = h.level.unwrap_or(true);
                     f.pace(h.pace.unwrap_or(true));
@@ -220,10 +255,10 @@ impl Capture {
                     c.request_repaint()
                 });
                 if let Some(h) = &self.hook {
-                    w.look = h.look.unwrap_or(w.look);
+                    w.eye = h.eye.unwrap_or(w.eye);
                     w.view = stitch::View {
                         yaw: h.yaw.unwrap_or(0.0),
-                        ..w.look.view()
+                        ..w.eye.view()
                     };
                 }
                 self.web = Some(Arc::new(Mutex::new(w)));
@@ -241,6 +276,7 @@ impl Capture {
             }
         }
         self.measure();
+        self.hooked();
         if self.timer.is_some() || self.st.since.is_some() {
             self.ctx.request_repaint_after(Duration::from_millis(100));
         }
@@ -270,7 +306,33 @@ impl Capture {
         };
         let stats = self.hook.as_ref().is_none_or(|h| h.stats.is_none()) || self.done;
         let cam = self.tap.lock().unwrap().cam.is_some();
-        (!self.want || shown) && (!cam || self.st.on) && stats
+        // the hook's mode and capture reached
+        let s = &self.st;
+        let hk = self.hook.as_ref().is_none_or(|h| {
+            h.mode.as_ref().is_none_or(|m| s.mode.as_ref() == Some(m)) && (!h.rec || running(s.cap))
+        });
+        (!self.want || shown) && (!cam || s.on && hk) && stats
+    }
+
+    /// Test hook: `cmode=`'s switch once the session's `/CONF` and mode are read, then `crec`'s start in it, each sent
+    /// once, as a click on the mode's card and on the shutter would.
+    fn hooked(&mut self) {
+        let (Some(h), s) = (&self.hook, &self.st) else {
+            return;
+        };
+        let Some(cur) = s.mode.clone().filter(|_| s.on && s.conf.is_some()) else {
+            return;
+        };
+        let want = h.mode.clone().unwrap_or_else(|| cur.clone());
+        if self.went == 0 && want != cur {
+            let _ = self.w.tx.send(Cmd::Mode(want));
+            self.went = 1;
+        } else if want == cur && h.rec && self.went < 2 && !running(s.cap) {
+            if let Some(c) = press(conf::shot(&cur), false) {
+                let _ = self.w.tx.send(c);
+            }
+            self.went = 2;
+        }
     }
 
     /// The Webcam Mode's picture is flat (1920 × 1080; before its first picture: the size asked for), where views of
@@ -323,299 +385,610 @@ impl Capture {
         }
     }
 
-    pub fn ui(&mut self, ui: &mut egui::Ui, rs: &RenderState) {
-        egui::Panel::top("cap bar").show(ui, |ui| self.bar(ui));
-        egui::Panel::right("cap side")
-            .default_size(330.0)
-            .show(ui, |ui| {
-                egui::ScrollArea::vertical().show(ui, |ui| self.side(ui));
-            });
-        let (pv, flat) = (self.src == Src::Preview, self.flat());
-        egui::Panel::bottom("cap view").show(ui, |ui| {
-            ui.add_space(3.0);
-            ui.horizontal_wrapped(|ui| {
-                self.view(|l, v, lv| {
-                    if !flat {
-                        for (x, name) in Look::ALL {
-                            if ui.selectable_label(*l == x, name).clicked() && *l != x {
-                                *l = x;
-                                *v = stitch::View {
-                                    yaw: v.yaw,
-                                    ..x.view()
-                                };
-                            }
-                        }
-                    }
-                    if pv {
-                        ui.separator();
-                        ui.checkbox(lv, "Level")
-                            .on_hover_text("Level the horizon with the camera's IMU");
-                    }
-                });
-                if let Some(f) = self.feed.as_ref().filter(|_| self.src == Src::Preview) {
-                    let f = f.lock().unwrap();
-                    let mut p = f.paced();
-                    if ui
-                        .checkbox(&mut p, "Smooth")
-                        .on_hover_text(
-                            "Show the pictures at the camera's pace (the X5 sends them in pairs): about a frame of \
-                             latency. Off: always the newest picture. The Live screen's outputs always go at the \
-                             camera's pace, and while they run this view shows what they send",
-                        )
-                        .changed()
-                    {
-                        f.pace(p);
-                    }
-                }
-                ui.separator();
-                ui.toggle_value(&mut self.stats, "Stats");
-            });
-            ui.add_space(2.0);
-        });
-        egui::CentralPanel::no_frame().show(ui, |ui| self.viewer(ui, rs));
+    /// A camera session to capture on (the camera connected in app mode).
+    pub fn on(&self) -> bool {
+        self.tap.lock().unwrap().cam.is_some()
     }
 
-    fn bar(&mut self, ui: &mut egui::Ui) {
-        ui.add_space(4.0);
-        ui.horizontal_wrapped(|ui| {
-            ui.strong("Capture");
-            ui.separator();
-            ui.selectable_value(&mut self.src, Src::Preview, "Live preview")
-                .on_hover_text("The camera in app mode (USB): its preview, stitched here");
-            ui.selectable_value(&mut self.src, Src::Webcam, "Webcam Mode")
-                .on_hover_text(
-                    "The camera in Webcam Mode (UVC): its own 360° equirect or flat picture",
-                );
-            if self.src == Src::Webcam {
-                let mut w = self.web_in.clone();
-                if matches!(w, webcam::Input::Uvc(..)) {
-                    egui::ComboBox::from_id_salt("uvc size")
-                        .selected_text(match w {
-                            webcam::Input::Uvc(2880, _) => "2880 × 1440 equirect",
-                            _ => "1920 × 1080 flat",
-                        })
-                        .show_ui(ui, |ui| {
-                            ui.selectable_value(
-                                &mut w,
-                                webcam::Input::Uvc(2880, 1440),
-                                "2880 × 1440 equirect",
-                            );
-                            ui.selectable_value(
-                                &mut w,
-                                webcam::Input::Uvc(1920, 1080),
-                                "1920 × 1080 flat",
-                            );
-                        });
-                }
-                if w != self.web_in {
-                    self.web_in = w;
-                    self.web_off();
-                }
-            }
-            let on = self.tap.lock().unwrap().cam.is_some();
-            let can = self.src == Src::Webcam || on;
-            if ui
-                .add_enabled(
-                    can || self.want,
-                    egui::Button::new(if self.want { "Stop" } else { "Start" }),
-                )
-                .clicked()
-            {
-                self.want = !self.want;
-            }
-            ui.separator();
-            let s = match self.src {
-                Src::Preview if !on => {
-                    "Connect the camera (Camera screen) for its live preview.".into()
-                }
-                Src::Preview => match (&self.st.cal, &self.st.params) {
-                    (Some((_, n)), Some(p)) => {
-                        format!(
-                            "{} × {} at {} fps, calibration {n} from the camera",
-                            p.width, p.height, p.fps
-                        )
-                    }
-                    (Some((_, n)), None) => format!("calibration {n} from the camera"),
-                    _ if self.want => "starting…".into(),
-                    _ => String::new(),
-                },
-                Src::Webcam => match &self.web_in {
-                    webcam::Input::File(p) => format!("replaying {}", p.display()),
-                    _ => "The camera in Webcam Mode: on the X5, USB mode, then Webcam Mode".into(),
-                },
-            };
-            ui.label(s);
-        });
-        ui.add_space(2.0);
-    }
-
-    fn viewer(&mut self, ui: &mut egui::Ui, rs: &RenderState) {
-        let (rect, resp) =
-            ui.allocate_exact_size(ui.available_size(), egui::Sense::click_and_drag());
+    /// The picture: the preview or the Webcam Mode in the view of the lens preset, its size and state over it, and the
+    /// lens presets, Dewarp, the level and the pace at its foot; off, what starts it.
+    pub fn picture(&mut self, ui: &mut Ui, rs: &RenderState) {
+        let (rect, resp) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
         let p = ui.painter_at(rect);
-        p.rect_filled(rect, 0.0, crate::theme::VIDEO);
+        p.rect_filled(rect, 0.0, VIDEO);
         let ppp = ui.ctx().pixels_per_point();
         // a flat picture is shown as it is: no view to fit or steer
         let flat = self.flat();
-        let tex = self.view(|l, v, _| {
-            let r = if flat { rect } else { l.fit(rect) };
-            (r, !flat && l.steer(ui, &resp, r, v))
+        let pv = self.src == Src::Preview;
+        let tex = self.view(|e, v, _| {
+            let r = if flat { rect } else { e.fit(rect) };
+            (r, !flat && e.steer(ui, &resp, r, v))
         });
+        let Some((r, dirty)) = tex else {
+            return self.off(ui, rect);
+        };
+        let size = [r.width(), r.height()].map(|x| ((x * ppp).round() as u32).max(1));
         let (mut lines, stats) = (vec![], self.stats);
-        if let Some((r, dirty)) = tex {
-            let size = [r.width(), r.height()].map(|x| ((x * ppp).round() as u32).max(1));
-            let (id, rep, err) = match self.src {
-                Src::Preview => {
-                    let mut f = self.feed.as_ref().unwrap().lock().unwrap();
-                    let id = f.render(rs, size, dirty).filter(|_| f.ready());
-                    if !f.ready() {
-                        lines.push(match &self.st.cal {
-                            None => "Waiting for the camera's calibration…".into(),
-                            Some(_) => "Waiting for the camera's picture…".into(),
-                        });
-                    }
-                    (id, stats.then(|| f.report()), f.err())
+        let (id, rep, err, ready) = match self.src {
+            Src::Preview => {
+                let mut f = self.feed.as_ref().unwrap().lock().unwrap();
+                let id = f.render(rs, size, dirty).filter(|_| f.ready());
+                if !f.ready() {
+                    lines.push(match &self.st.cal {
+                        None => "Waiting for the camera's calibration…".into(),
+                        Some(_) => "Waiting for the camera's picture…".into(),
+                    });
                 }
-                Src::Webcam => {
-                    let mut w = self.web.as_ref().unwrap().lock().unwrap();
-                    let id = w.render(rs, size, dirty).filter(|_| w.pano().is_some());
-                    if w.pano().is_none() {
-                        lines.push("Waiting for the Webcam Mode's picture…".into());
-                    }
-                    (id, stats.then(|| w.report()), w.err().or(w.note()))
-                }
-            };
-            if let Some(id) = id {
-                let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
-                p.image(id, r, uv, egui::Color32::WHITE);
+                (id, stats.then(|| f.report()), f.err(), f.ready())
             }
-            lines.extend(err);
-            lines.extend(rep);
-            self.ctx.request_repaint_after(Duration::from_millis(250));
+            Src::Webcam => {
+                let mut w = self.web.as_ref().unwrap().lock().unwrap();
+                let id = w.render(rs, size, dirty).filter(|_| w.pano().is_some());
+                if w.pano().is_none() {
+                    lines.push("Waiting for the Webcam Mode's picture…".into());
+                }
+                let ready = w.pano().is_some();
+                (id, stats.then(|| w.report()), w.err().or(w.note()), ready)
+            }
+        };
+        if let Some(id) = id {
+            let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+            p.image(id, r, uv, Color32::WHITE);
+        }
+        lines.extend(err);
+        self.ctx.request_repaint_after(Duration::from_millis(250));
+        // its state and size at the top left
+        let mut chips: Vec<(Option<Color32>, String)> = vec![];
+        match self.src {
+            Src::Preview => {
+                chips.push((ready.then_some(GREEN), "Live".into()));
+                if let Some(x) = &self.st.params {
+                    chips.push((None, format!("{} × {} · {} fps", x.width, x.height, x.fps)));
+                }
+            }
+            Src::Webcam => {
+                chips.push((ready.then_some(GREEN), "Webcam Mode".into()));
+                chips.push((
+                    None,
+                    match &self.web_in {
+                        webcam::Input::File(f) => format!(
+                            "replaying {}",
+                            f.file_name().unwrap_or_default().to_string_lossy()
+                        ),
+                        webcam::Input::Uvc(w, h) => format!("{w} × {h}"),
+                    },
+                ));
+            }
+        }
+        if let Some(t) = self.st.since.filter(|_| running(self.st.cap)) {
+            chips.push((Some(RECORD), clock(t.elapsed().as_secs())));
+        }
+        let mut y = rect.top() + 16.0;
+        let mut x = rect.left() + 16.0;
+        for (dot, s) in &chips {
+            let mono = dot.is_none();
+            let f = if mono { mono_f() } else { semibold(12.0) };
+            let g = p.layout_no_wrap(s.clone(), f, TEXT);
+            let lead = if dot.is_some() { 13.0 } else { 0.0 };
+            let c = Rect::from_min_size(pos2(x, y), vec2(g.size().x + lead + 18.0, 24.0));
+            p.rect_filled(c, 6.0, SCRIM);
+            if let Some(d) = dot {
+                p.circle_filled(pos2(c.left() + 12.5, c.center().y), 3.5, *d);
+            }
+            p.galley(
+                pos2(c.left() + 9.0 + lead, c.center().y - g.size().y / 2.0),
+                g,
+                TEXT,
+            );
+            x = c.right() + 6.0;
+        }
+        y += 30.0;
+        // what it waits for, its errors and statistics under them
+        for (l, mono) in (lines.into_iter().map(|l| (l, false))).chain(rep.map(|r| (r, true))) {
+            let f = if mono {
+                FontId::monospace(12.0)
+            } else {
+                FontId::proportional(12.0)
+            };
+            let g = p.layout(l, f, TEXT, rect.width() - 50.0);
+            let c = Rect::from_min_size(pos2(rect.left() + 16.0, y), g.size() + vec2(18.0, 8.0));
+            p.rect_filled(c, 6.0, SCRIM);
+            p.galley(c.min + vec2(9.0, 4.0), g, TEXT);
+            y = c.bottom() + 6.0;
+        }
+        let (e, level) = self.view(|e, _, lv| (*e, *lv)).unwrap_or_default();
+        // the level line where the horizon sits once levelled
+        if pv && level && ready && !e.sphere && e.lens != Lens::Planet {
+            let (c, k) = (r.center(), TEXT.gamma_multiply(0.55));
+            p.hline((c.x - 80.0)..=(c.x + 80.0), c.y, (1.0, k));
+            p.vline(c.x, (c.y - 7.0)..=(c.y + 7.0), (1.0, k));
+        }
+        self.controls(ui, rect, e, flat);
+    }
+
+    /// The picture's foot: the lens presets and the whole sphere at the left; Dewarp, the level, the pace and the menu
+    /// (statistics, stop) at the right, a row higher when they don't fit beside them.
+    fn controls(&mut self, ui: &mut Ui, rect: Rect, e: Eye, flat: bool) {
+        let pv = self.src == Src::Preview;
+        let (b, mut x) = (rect.bottom() - 16.0, rect.left() + 16.0);
+        let names = Lens::ALL.map(Lens::name);
+        let mut to = e;
+        if !flat {
+            let w = pills_w(ui, &names, 12.0);
+            let r = Rect::from_min_size(pos2(x, b - 34.0), vec2(w, 34.0));
+            let cur = (!e.sphere).then_some(e.lens as usize);
+            if let Some(i) = pills(ui, r, "lens", &names, cur, true, &[], 12.0) {
+                (to.lens, to.sphere) = (Lens::ALL[i], false);
+            }
+            let s = "Whole sphere";
+            let r = Rect::from_min_size(pos2(r.right() + 8.0, b - 34.0), vec2(over_w(ui, s), 34.0));
+            let tip =
+                "The whole frame flat, 360° across and 180° high, centered where the view looks";
+            if over(ui, r, s, e.sphere, tip).clicked() {
+                to.sphere = !e.sphere;
+            }
+            x = r.right();
+        }
+        if to != e {
+            self.view(|e, v, _| (*v, *e) = (e.turn(to, v), to));
+        }
+        // right to left
+        let lv = |o: bool| if o { "Level: on" } else { "Level: off" };
+        let sm = |o: bool| if o { "Smooth: on" } else { "Smooth: off" };
+        let paced = (self.feed.as_ref()).is_some_and(|f| f.lock().unwrap().paced());
+        let level = self.view(|_, _, l| *l).unwrap_or(true);
+        let dw = match e.sphere || e.lens == Lens::Planet || flat {
+            true => 0.0,
+            false => dewarp_w(ui) + 8.0,
+        };
+        let opts = if pv && !flat {
+            over_w(ui, lv(level)) + over_w(ui, sm(paced)) + 16.0
         } else {
-            lines.push(match self.src {
-                Src::Preview => "Live preview off.".into(),
-                Src::Webcam => "Webcam Mode off.".into(),
-            });
+            0.0
+        };
+        let w = 34.0 + dw + opts;
+        let up = x + 8.0 > rect.right() - 16.0 - w;
+        let b = if up { b - 42.0 } else { b };
+        let mut at = rect.right() - 16.0;
+        let r = Rect::from_min_max(pos2(at - 34.0, b - 34.0), pos2(at, b));
+        ui.painter().rect_filled(r, 8.0, SCRIM);
+        let m = ui
+            .scope_builder(egui::UiBuilder::new().max_rect(r), |ui| {
+                viewer::more(ui, "The picture's statistics; stop it")
+            })
+            .inner;
+        egui::Popup::menu(&m).show(|ui| {
+            if viewer::row(
+                ui,
+                "Statistics",
+                self.stats,
+                "Its pacing and decoding over the picture",
+            ) {
+                self.stats = !self.stats;
+            }
+            let s = match self.src {
+                Src::Preview => "Stop the live preview",
+                Src::Webcam => "Stop Webcam Mode",
+            };
+            if ui.button(s).clicked() {
+                self.want = false;
+                ui.close();
+            }
+        });
+        at = r.left() - 8.0;
+        if pv && !flat {
+            for (s, tip, k) in [
+                (
+                    sm(paced),
+                    "Show the pictures at the camera's pace (the X5 sends them in pairs): about a frame of latency. \
+                     Off: always the newest picture. The Stream place's outputs always go at the camera's pace, and \
+                     while they run this view shows what they send",
+                    0,
+                ),
+                (lv(level), "Level the horizon with the camera's IMU", 1),
+            ] {
+                let w = over_w(ui, s);
+                let r = Rect::from_min_max(pos2(at - w, b - 34.0), pos2(at, b));
+                if over(ui, r, s, true, tip).clicked() {
+                    match k {
+                        0 => {
+                            if let Some(f) = &self.feed {
+                                f.lock().unwrap().pace(!paced)
+                            }
+                        }
+                        _ => drop(self.view(|_, _, l| *l = !*l)),
+                    }
+                }
+                at = r.left() - 8.0;
+            }
         }
-        let mut y = rect.top() + 6.0;
-        for l in lines {
-            let g = p.layout(
-                l,
-                egui::FontId::monospace(12.0),
-                crate::theme::TEXT,
-                rect.width() - 12.0,
-            );
-            let at = egui::pos2(rect.left() + 6.0, y);
-            p.rect_filled(
-                egui::Rect::from_min_size(at, g.size()).expand(3.0),
-                3.0,
-                crate::theme::SCRIM,
-            );
-            y += g.size().y + 8.0;
-            p.galley(at, g, crate::theme::TEXT);
+        if dw > 0.0 {
+            // the Dewarp button sits 16 inside its rect's corner
+            let r = Rect::from_min_max(rect.left_top(), pos2(at + 16.0, b + 16.0));
+            self.view(|e, v, _| viewer::flip(ui, r, e, v));
         }
     }
 
-    /// The current value of setting `k` of mode `m` as `/CONF` spells it, if the camera reported it.
-    fn cur(&self, m: &conf::Mode, k: &str) -> Option<String> {
-        self.st.cur(m, k)
+    /// The picture off: what starts it, amber (the view's one main action then).
+    fn off(&mut self, ui: &mut Ui, rect: Rect) {
+        let (s, b) = match (self.src, self.want) {
+            // asked for: the camera's session not read yet
+            (_, true) => ("Starting the live preview…", ""),
+            (Src::Preview, _) => ("Live preview off", "Start live preview"),
+            (Src::Webcam, _) => ("Webcam Mode off", "Start Webcam Mode"),
+        };
+        let can = self.src == Src::Webcam || self.on();
+        let p = ui.painter();
+        p.text(
+            rect.center() - vec2(0.0, 30.0),
+            Align2::CENTER_CENTER,
+            s,
+            semibold(15.0),
+            SECOND,
+        );
+        if b.is_empty() {
+            return;
+        }
+        let w = ui
+            .painter()
+            .layout_no_wrap(b.into(), semibold(13.0), TEXT)
+            .size()
+            .x
+            + 28.0;
+        let r = Rect::from_center_size(rect.center() + vec2(0.0, 8.0), vec2(w, 38.0));
+        let res = ui
+            .scope_builder(egui::UiBuilder::new().max_rect(r), |ui| {
+                btn(ui, None, b, true, false, Some(w), can)
+            })
+            .inner;
+        if res.clicked() {
+            self.want = true;
+        }
     }
 
-    fn side(&mut self, ui: &mut egui::Ui) {
-        let s = self.st.clone();
+    /// The panel's Webcam Mode section: what it is, the picture size asked for.
+    pub fn webcam(&mut self, ui: &mut Ui) {
+        viewer::section(ui, false, |ui| {
+            caps(ui, "Webcam Mode");
+            let mut w = self.web_in.clone();
+            match &w {
+                webcam::Input::File(p) => {
+                    viewer::text(ui, &format!("Replaying {}.", p.display()), 12.0, SECOND)
+                }
+                webcam::Input::Uvc(..) => {
+                    viewer::text(
+                        ui,
+                        "The camera as a USB webcam (UVC): its own 360° equirect or a flat picture. On the X5: its \
+                         USB mode, then Webcam Mode.",
+                        12.0,
+                        SECOND,
+                    );
+                    let items = ["2880 × 1440 equirect", "1920 × 1080 flat"];
+                    let cur = matches!(w, webcam::Input::Uvc(1920, _)) as usize;
+                    if let Some(i) = viewer::seg(ui, "uvc size", &items, Some(cur), 1, 12.0, &[]) {
+                        w = [
+                            webcam::Input::Uvc(2880, 1440),
+                            webcam::Input::Uvc(1920, 1080),
+                        ][i]
+                            .clone();
+                    }
+                }
+            }
+            if w != self.web_in {
+                self.web_in = w;
+                self.web_off();
+            }
+        });
+    }
+
+    /// What the capture worker knows beyond the panel, for the camera's details: label, value, a warning.
+    pub fn facts(&self) -> Vec<(&'static str, String, bool)> {
+        let s = &self.st;
         if !s.on {
-            ui.label("Connect the camera on the Camera screen for its capture controls.");
-            return;
+            return vec![];
         }
-        ui.weak("⚠: not run on an X5 yet (its requests are unit-tested)");
-        ui.add_space(4.0);
-        self.status(ui, &s);
-        ui.add_space(6.0);
+        let st = pb::CaptureState::try_from(s.cap).unwrap_or(pb::CaptureState::Idle);
+        let t = s.since.map_or(String::new(), |t| {
+            format!(" {}", clock(t.elapsed().as_secs()))
+        });
+        let mut v = vec![(
+            "Capture",
+            match st {
+                pb::CaptureState::Idle => "idle".into(),
+                x => format!("{}{t}", x.as_str_name().to_lowercase().replace('_', " ")),
+            },
+            false,
+        )];
+        match (&s.temp, s.o.temp) {
+            (Some(t), _) => v.push((
+                "Temperature",
+                format!(
+                    "{} ({} °C)",
+                    t.level()
+                        .as_str_name()
+                        .trim_start_matches("TEMP_")
+                        .to_lowercase(),
+                    t.celsius
+                ),
+                t.level >= pb::Temp::High as i32,
+            )),
+            (None, x) if x != 0 => v.push(("Temperature", format!("{x} °C"), false)),
+            _ => {}
+        }
+        if let Some((_, n)) = &s.cal {
+            v.push(("Live calibration", format!("{n}, from the camera"), false));
+        }
+        if let Some(cf) = &s.conf {
+            let b = cf
+                .block(s.both)
+                .map_or("no block for this lens setting", |b| &b.name);
+            v.push(("/CONF", format!("version {}, {b}", cf.version), false));
+        }
+        v.push(("Notifications", format!("{} · {}", s.notes, s.last), false));
+        v
+    }
+
+    /// The panel's shooting face: MODE, the shutter, SETTINGS.
+    pub fn shoot(&mut self, ui: &mut Ui) {
+        let s = self.st.clone();
+        let say = |ui: &mut Ui, t: &str| {
+            viewer::section(ui, true, |ui| {
+                viewer::text(ui, t, 13.0, SECOND);
+                if let Some((n, e)) = &s.note {
+                    viewer::text(ui, n, 12.0, if *e { DANGER } else { QUIET });
+                }
+            })
+        };
         // the worker reports a session only once it tried to read /CONF
+        if !s.on {
+            return say(ui, "Reading the camera's modes and settings…");
+        }
         let Some(cf) = &s.conf else {
-            ui.label("The camera's /CONF could not be read: no capture controls.");
-            return;
+            return say(
+                ui,
+                "The camera's /CONF could not be read: no capture controls.",
+            );
         };
         let Some(b) = cf.block(s.both) else {
-            ui.label("/CONF has no block for this lens setting.");
-            return;
+            return say(ui, "/CONF has no block for this lens setting.");
         };
-        ui.horizontal(|ui| {
-            ui.heading("Mode");
-            ui.weak(format!("/CONF version {}, {}", cf.version, b.name));
-        });
         let m = s.mode.clone().unwrap_or_default();
-        egui::ComboBox::from_id_salt("cap mode")
-            .selected_text(conf::label(&m))
-            .width(200.0)
-            .show_ui(ui, |ui| {
-                for (h, l) in [("Photo", &b.photo), ("Video", &b.video), ("Live", &b.live)] {
-                    ui.label(egui::RichText::new(h).weak());
-                    for x in l {
-                        let mut r = ui.selectable_label(*x == m, mlabel(x));
-                        if !SWITCHED.contains(&&**x) {
-                            r = r.on_hover_text(UNV);
-                        }
-                        if r.clicked() && *x != m {
-                            let _ = self.w.tx.send(Cmd::Mode(x.clone()));
-                        }
-                    }
+        let small = ui.ctx().content_rect().height() < 600.0;
+        viewer::section(ui, false, |ui| {
+            let groups = cards(b);
+            ui.horizontal(|ui| {
+                caps(ui, "Mode");
+                if !small && groups.iter().flat_map(|g| &g.1).any(|c| !c.2) {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        untested(
+                            ui,
+                            "Untested: the switch to the modes marked so has not run on an X5 yet",
+                        );
+                        let (r, _) = ui.allocate_exact_size(vec2(6.0, 12.0), Sense::hover());
+                        ui.painter().circle_filled(r.center(), 3.0, AMBER);
+                    });
                 }
             });
-        let Some(md) = b.mode(&m) else {
-            ui.label(format!("/CONF has no mode {m}"));
-            return;
-        };
-        self.shutter(ui, &s, &m);
-        ui.add_space(6.0);
-        ui.heading("Settings");
-        let cur = |k: &str| self.cur(md, k);
-        egui::Grid::new("cap set")
-            .num_columns(2)
-            .spacing([10.0, 4.0])
-            .show(ui, |ui| {
-                for (k, sl, label) in conf::KEYS {
-                    let Some(key) = md.keys.iter().find(|x| x.name == k) else {
-                        continue;
-                    };
-                    let al = key.allowed(&cur);
-                    if al.is_empty() {
-                        continue;
-                    }
-                    // a single value allowed is the one the camera uses now (e.g. ISO Auto with HDR on), whatever
-                    // manual value it keeps for later
-                    let c = match al {
-                        [v] => Some(v.clone()),
-                        _ => cur(k),
-                    };
-                    let (wired, ok) = (conf::wired(sl), CHECKED.contains(&(&m, k)));
-                    ui.label(match wired && !ok {
-                        true => format!("{label} ⚠"),
-                        false => label.into(),
-                    });
-                    let tip = match (wired, ok) {
-                        (false, _) => "Read only here: its encoding is not known for sure",
-                        (_, false) => UNV,
-                        _ => "",
-                    };
-                    let mut pick = None;
-                    ui.add_enabled_ui(wired, |ui| {
-                        let r = if al.iter().all(|v| v == "true" || v == "false") {
-                            let mut b = c.as_deref() == Some("true");
-                            // a single value: shown, nothing to choose
-                            let r = ui.add_enabled(al.len() == 2, egui::Checkbox::new(&mut b, ""));
-                            if r.changed() {
-                                pick = Some(b.to_string());
+            // a low window: the modes in a list, so the shutter and the settings stay in sight
+            if small {
+                let cur = (groups.iter().flat_map(|g| &g.1)).find(|c| c.0 == m);
+                let t = cur.map_or(conf::label(&m).to_owned(), |c| c.1.clone());
+                let new = cur.is_some_and(|c| !c.2);
+                ui.horizontal(|ui| {
+                    let w = ui.available_width() - if new { 60.0 } else { 0.0 };
+                    egui::ComboBox::from_id_salt("modes")
+                    .width(w)
+                    .selected_text(t)
+                    .show_ui(ui, |ui| {
+                        for (name, l) in &groups {
+                            ui.label(egui::RichText::new(*name).size(11.0).color(QUIET));
+                            for (x, label, tested) in l {
+                                let mut j = egui::text::LayoutJob::default();
+                                let f = |c| egui::TextFormat::simple(medium(13.0), c);
+                                j.append(label, 0.0, f(TEXT));
+                                if !tested {
+                                    j.append(" untested", 0.0, egui::TextFormat::simple(FontId::proportional(11.0), AMBER));
+                                }
+                                if ui.selectable_label(*x == m, j).clicked() && *x != m {
+                                    let _ = self.w.tx.send(Cmd::Mode(x.clone()));
+                                }
                             }
-                            r
-                        } else {
-                            egui::ComboBox::from_id_salt(k)
-                                .selected_text(c.as_deref().map_or("?".into(), |v| show(sl, v)))
+                        }
+                    });
+                    if new {
+                        untested(ui, "Untested: the switch to this mode has not run on an X5 yet; its request is unit-tested");
+                    }
+                });
+                return;
+            }
+            let w = ui.available_width();
+            let cols = if w >= 300.0 { 3 } else { 2 };
+            let (h, gap) = (32.0, 6.0);
+            let cw = (w - gap * (cols - 1) as f32) / cols as f32;
+            for (name, l) in groups {
+                ui.add_space(-4.0);
+                ui.label(egui::RichText::new(name).size(11.0).color(QUIET));
+                ui.add_space(-6.0);
+                let n = l.len().div_ceil(cols);
+                let (rr, _) =
+                    ui.allocate_exact_size(vec2(w, n as f32 * (h + gap) - gap), Sense::hover());
+                for (i, (x, label, tested)) in l.iter().enumerate() {
+                    let c = Rect::from_min_size(
+                        rr.min
+                            + vec2(
+                                (i % cols) as f32 * (cw + gap),
+                                (i / cols) as f32 * (h + gap),
+                            ),
+                        vec2(cw, h),
+                    );
+                    let on = *x == m;
+                    let mut res =
+                        ui.interact(c, ui.make_persistent_id(("mode", x)), Sense::click());
+                    res.widget_info(|| WidgetInfo::selected(Role::RadioButton, true, on, label));
+                    let hot = res.hovered() || res.has_focus();
+                    let p = ui.painter();
+                    let (fill, line) = match (on, hot) {
+                        (true, _) => (AMBER.gamma_multiply(0.10), AMBER),
+                        (_, true) => (LINE, QUIET),
+                        _ => (RAISED, LINE),
+                    };
+                    p.rect(c, 9.0, fill, (2.0, line), egui::StrokeKind::Inside);
+                    let f = match (on, cols) {
+                        (true, 3) => semibold(12.0),
+                        (true, _) => semibold(13.0),
+                        (_, 3) => medium(12.0),
+                        _ => medium(13.0),
+                    };
+                    p.text(c.center(), Align2::CENTER_CENTER, label, f, TEXT);
+                    if !tested {
+                        p.circle_filled(c.right_top() + vec2(-8.0, 8.0), 3.0, AMBER);
+                        res = res.on_hover_text(
+                            "Untested: the switch to this mode has not run on an X5 yet; its request is unit-tested",
+                        );
+                    }
+                    if res
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                        .clicked()
+                        && !on
+                    {
+                        let _ = self.w.tx.send(Cmd::Mode(x.clone()));
+                    }
+                }
+            }
+        });
+        let Some(md) = b.mode(&m) else {
+            return say(ui, &format!("/CONF has no mode {m}"));
+        };
+        let ([main, more], timer, other) = rows(&s, md, &m);
+        viewer::section(ui, false, |ui| self.shutter(ui, &s, &m, timer, small));
+        let show = self.hook.as_ref().is_some_and(|h| h.more);
+        viewer::section(ui, true, |ui| {
+            caps(ui, "Settings");
+            for r in &main {
+                self.setting(ui, r);
+            }
+            if more.is_empty() && other.is_empty() {
+                return;
+            }
+            let s = format!("More settings of this mode ({})", more.len());
+            let d = if self.more {
+                "M6 9l6 6 6-6"
+            } else {
+                "M9 6l6 6-6 6"
+            };
+            let b = viewer::quiet(ui, Some(d), &s, false);
+            // the test hook's More settings in sight
+            if show {
+                b.scroll_to_me(Some(egui::Align::Center));
+            }
+            if b.clicked() {
+                self.more = !self.more;
+            }
+            if self.more {
+                for r in &more {
+                    self.setting(ui, r);
+                }
+                if !other.is_empty() {
+                    let t = "In /CONF too, read only here:";
+                    viewer::text(ui, t, 11.0, QUIET);
+                    for (k, v) in &other {
+                        viewer::text(ui, &format!("{k}: {v}"), 11.0, QUIET);
+                    }
+                }
+            }
+        });
+    }
+
+    /// A row of SETTINGS: its label, the control for its values (a switch, the EV's steps, a choice of two, a list,
+    /// or the one value it has now), "untested" when its write has not run on an X5.
+    fn setting(&self, ui: &mut Ui, r: &Row) {
+        let c = r.cur.as_deref();
+        let tag = r.wired && !r.ok;
+        let tip = match (r.wired, tag) {
+            (false, _) => "Read only here: its encoding is not known for sure",
+            (_, true) => UNV,
+            _ => "",
+        };
+        let mut pick = None;
+        // the design's 110-point label column, narrower in a narrow panel
+        let lw = if ui.available_width() >= 300.0 {
+            110.0
+        } else {
+            96.0
+        };
+        ui.horizontal(|ui| {
+            let g = ui.painter().layout(
+                r.label.into(),
+                FontId::proportional(13.0),
+                if r.wired { SECOND } else { OFF },
+                lw - 6.0,
+            );
+            let (lr, _) = ui.allocate_exact_size(vec2(lw, g.size().y.max(30.0)), Sense::hover());
+            ui.painter()
+                .galley(pos2(lr.left(), lr.center().y - g.size().y / 2.0), g, SECOND);
+            let tw = if tag { 58.0 } else { 0.0 };
+            let w = (ui.available_width() - tw).max(60.0);
+            let bools = r.al.iter().all(|v| v == "true" || v == "false");
+            let res = ui
+                .add_enabled_ui(r.wired, |ui| {
+                    if bools {
+                        let on = c == Some("true");
+                        let s = viewer::switch(ui, on, r.wired && r.al.len() == 2, r.label);
+                        if s.clicked() {
+                            pick = Some((!on).to_string());
+                        }
+                        s
+                    } else if r.sl == Slot::Ev && r.al.len() > 2 {
+                        let i = c.and_then(|c| r.al.iter().position(|v| v == c));
+                        let step = |ui: &mut Ui, s: &str, to: Option<usize>| {
+                            let b = ui.add_enabled_ui(to.is_some(), |ui| {
+                                ui.add_sized([28.0, 28.0], egui::Button::new(s))
+                            });
+                            (b.inner.clicked()).then_some(to).flatten()
+                        };
+                        let lo = step(ui, "−", i.and_then(|i| i.checked_sub(1)));
+                        let (vr, res) = ui.allocate_exact_size(vec2(30.0, 30.0), Sense::hover());
+                        let v = c.map_or("?".into(), |v| show(r.sl, v));
+                        ui.painter()
+                            .text(vr.center(), Align2::CENTER_CENTER, v, mono(13.0), TEXT);
+                        let hi = step(ui, "+", i.map(|i| i + 1).filter(|&i| i < r.al.len()));
+                        pick = lo.or(hi).map(|i| r.al[i].clone());
+                        res
+                    } else if r.al.len() == 1 {
+                        let (vr, res) =
+                            ui.allocate_exact_size(vec2(w.min(160.0), 30.0), Sense::hover());
+                        ui.painter().text(
+                            pos2(vr.left(), vr.center().y),
+                            Align2::LEFT_CENTER,
+                            shown(r.sl, &r.al[0]),
+                            mono(12.0),
+                            TEXT,
+                        );
+                        res
+                    } else if r.al.len() == 2 && {
+                        let items: Vec<String> = r.al.iter().map(|v| shown(r.sl, v)).collect();
+                        let items: Vec<&str> = items.iter().map(String::as_str).collect();
+                        pills_w(ui, &items, 12.0) <= w
+                    } {
+                        let items: Vec<String> = r.al.iter().map(|v| shown(r.sl, v)).collect();
+                        let items: Vec<&str> = items.iter().map(String::as_str).collect();
+                        let cur = c.and_then(|c| r.al.iter().position(|v| v == c));
+                        let (pr, res) = ui.allocate_exact_size(vec2(w, 32.0), Sense::hover());
+                        if let Some(i) = pills(ui, pr, &r.k, &items, cur, false, &[], 12.0) {
+                            pick = Some(r.al[i].clone());
+                        }
+                        res
+                    } else {
+                        // `w` wide at most: its value cut short, "untested" beside it
+                        ui.allocate_ui(vec2(w, 30.0), |ui| {
+                            egui::ComboBox::from_id_salt(&r.k)
+                                .width(w)
+                                .truncate()
+                                .selected_text(c.map_or("?".into(), |v| shown(r.sl, v)))
                                 .show_ui(ui, |ui| {
-                                    for v in al {
+                                    for v in &r.al {
                                         if ui
-                                            .selectable_label(c.as_deref() == Some(v), show(sl, v))
+                                            .selectable_label(c == Some(v), shown(r.sl, v))
                                             .clicked()
                                         {
                                             pick = Some(v.clone());
@@ -623,116 +996,26 @@ impl Capture {
                                     }
                                 })
                                 .response
-                        };
-                        if !tip.is_empty() {
-                            r.on_hover_text(tip);
-                        }
-                    });
-                    if let Some(v) = pick.filter(|v| Some(v) != c.as_ref()) {
-                        let _ = self.w.tx.send(Cmd::Set(k.into(), v));
+                        })
+                        .inner
                     }
-                    ui.end_row();
-                }
-            });
-        let other: Vec<&conf::Key> = md
-            .keys
-            .iter()
-            .filter(|k| conf::slot(&k.name).is_none() && !k.all().is_empty())
-            .collect();
-        if !other.is_empty() {
-            ui.collapsing(
-                format!("Other /CONF settings of this mode ({})", other.len()),
-                |ui| {
-                    for k in other {
-                        ui.label(format!("{}: {}", k.name, k.allowed(&cur).join(", ")));
-                    }
-                },
-            );
+                })
+                .inner;
+            if !tip.is_empty() {
+                res.on_hover_text(tip);
+            }
+            if tag {
+                untested(ui, UNV);
+            }
+        });
+        if let Some(v) = pick.filter(|v| Some(v.as_str()) != c) {
+            let _ = self.w.tx.send(Cmd::Set(r.k.clone(), v));
         }
     }
 
-    fn status(&self, ui: &mut egui::Ui, s: &St) {
-        egui::Grid::new("cap st")
-            .num_columns(2)
-            .spacing([10.0, 3.0])
-            .show(ui, |ui| {
-                let mut row = |k: &str, v: String, warn: bool| {
-                    ui.label(k);
-                    match warn {
-                        true => ui.colored_label(ui.visuals().warn_fg_color, v),
-                        false => ui.label(v),
-                    };
-                    ui.end_row();
-                };
-                let st = pb::CaptureState::try_from(s.cap).unwrap_or(pb::CaptureState::Idle);
-                let t = s.since.map_or(String::new(), |t| {
-                    let x = t.elapsed().as_secs();
-                    format!(" {}:{:02}", x / 60, x % 60)
-                });
-                row(
-                    "State",
-                    match st {
-                        pb::CaptureState::Idle => "idle".into(),
-                        x => format!("{}{t}", x.as_str_name().to_lowercase().replace('_', " ")),
-                    },
-                    false,
-                );
-                let photo = s.mode.as_deref().is_some_and(conf::photo);
-                let x = s.o.video_left.max(s.po.time_left);
-                match (photo, s.o.photos_left, x) {
-                    (true, n, _) if n > 0 => row("Remaining", format!("{n} photos"), false),
-                    (false, _, x) if x > 0 => row(
-                        "Remaining",
-                        format!("{}:{:02} h of video", x / 3600, x / 60 % 60),
-                        false,
-                    ),
-                    _ => {}
-                }
-                if let Some(x) = &s.o.storage {
-                    row(
-                        "Storage",
-                        format!(
-                            "{:.1} GB free of {:.1} GB",
-                            x.free as f64 / 1e9,
-                            x.total as f64 / 1e9
-                        ),
-                        x.free < 2_000_000_000,
-                    );
-                }
-                if let Some(b) = &s.o.battery {
-                    row("Battery", camera::battery(b), camera::low(b));
-                }
-                let temp = match (&s.temp, s.o.temp) {
-                    (Some(t), _) => Some((
-                        format!(
-                            "{} ({} °C)",
-                            t.level()
-                                .as_str_name()
-                                .trim_start_matches("TEMP_")
-                                .to_lowercase(),
-                            t.celsius
-                        ),
-                        t.level >= pb::Temp::High as i32,
-                    )),
-                    (None, v) if v != 0 => Some((format!("{v} °C"), false)),
-                    _ => None,
-                };
-                if let Some((t, w)) = temp {
-                    row("Temperature", t, w);
-                }
-                ui.label("Notifications");
-                ui.add(egui::Label::new(format!("{} · {}", s.notes, s.last)).truncate());
-                ui.end_row();
-            });
-        if let Some((n, e)) = &s.note {
-            match e {
-                true => ui.colored_label(ui.visuals().error_fg_color, n),
-                false => ui.label(n),
-            };
-        }
-    }
-
-    fn shutter(&mut self, ui: &mut egui::Ui, s: &St, m: &str) {
+    /// The shutter: its button and words, Highlight while recording in a mode that marks, the self-timer, the worker's
+    /// last word, the battery too low to record. The Space bar presses it.
+    fn shutter(&mut self, ui: &mut Ui, s: &St, m: &str, timer: Option<Row>, small: bool) {
         let shot = conf::shot(m);
         let run = running(s.cap);
         // what ran on an X5: a photo, a normal recording
@@ -743,63 +1026,411 @@ impl Capture {
                 | Shot::None
         );
         let low = s.o.battery.as_ref().is_some_and(camera::empty);
-        ui.add_space(4.0);
-        ui.horizontal_wrapped(|ui| {
-            let (txt, can) = match shot {
-                Shot::Photo(_) => ("Take photo", true),
-                Shot::Rec(_) | Shot::Lapse(_) if run => ("Stop", true),
-                // no recording at 5 % unless charging
-                Shot::Rec(_) | Shot::Lapse(_) => ("Start recording", !low),
-                Shot::None => ("Streamed by this app (Live screen)", false),
-            };
-            let txt = match (self.timer, ok) {
-                (Some(t), _) => format!(
-                    "Cancel ({:.0} s)",
-                    (t - Instant::now()).as_secs_f64().ceil()
-                ),
-                (_, true) => txt.into(),
-                (_, false) => format!("{txt} ⚠"),
-            };
-            let mut b = ui.add_enabled(
-                can,
-                egui::Button::new(egui::RichText::new(txt).size(16.0))
-                    .min_size(egui::vec2(150.0, 32.0)),
-            );
-            if !ok {
-                b = b.on_hover_text(UNV);
-            }
-            if b.clicked() {
-                // the mode's own self-timer: its values read (another mode's stay after a failed read)
-                let timer = if conf::photo(m) && s.vals.as_deref() == Some(m) {
-                    s.po.timer
-                } else {
-                    0
-                };
-                self.timer = match (self.timer, timer, run) {
-                    (Some(_), ..) => None,
-                    // the X5 leaves the self-timer to the client
-                    (None, t, false) if t > 0 => {
-                        Some(Instant::now() + Duration::from_secs(t as u64))
+        // no recording at 5 % unless charging
+        let can = match shot {
+            Shot::None => false,
+            Shot::Photo(_) => true,
+            _ => run || !low,
+        };
+        let left = (s.o.photos_left, s.o.video_left.max(s.po.time_left));
+        let t = (self.timer).map(|t| {
+            t.saturating_duration_since(Instant::now())
+                .as_secs_f64()
+                .ceil() as u64
+        });
+        let since = s.since.filter(|_| run).map(|x| x.elapsed().as_secs());
+        let (txt, sub) = words(m, since.or(run.then_some(0)), t, left);
+        let (mut hit, mut mark) = (false, false);
+        let d = if small { 52.0 } else { 64.0 };
+        // Highlight at the right of the words when they fit beside it on their lines, else under them
+        let tw = ui
+            .painter()
+            .layout_no_wrap(txt.clone(), semibold(15.0), TEXT)
+            .size()
+            .x;
+        let tw = tw + if ok { 0.0 } else { 60.0 };
+        let sw = (ui.painter())
+            .layout_no_wrap(sub.clone(), FontId::proportional(12.0), TEXT)
+            .size()
+            .x;
+        let tw = tw.max(sw);
+        let marks = conf::marks(m);
+        let beside = marks && ui.available_width() - d - 12.0 >= tw + 116.0;
+        let hl = |ui: &mut Ui| {
+            let tip =
+                "While recording: flags this moment in the recording. Auto edit always keeps it.";
+            btn(ui, Some(FLAG), "Highlight", false, false, None, run)
+                .on_hover_text(tip)
+                .clicked()
+        };
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 12.0;
+            hit = disc(ui, d, shot, run, t, can, &txt).clicked();
+            let hw = if beside { 116.0 } else { 0.0 };
+            ui.vertical(|ui| {
+                ui.set_max_width(ui.available_width() - hw);
+                ui.spacing_mut().item_spacing.y = 2.0;
+                ui.horizontal(|ui| {
+                    ui.label(
+                        egui::RichText::new(&txt)
+                            .font(semibold(15.0))
+                            .color(if can { TEXT } else { OFF }),
+                    );
+                    if !ok {
+                        untested(ui, UNV);
                     }
-                    _ => {
-                        if let Some(c) = press(shot, run) {
-                            let _ = self.w.tx.send(c);
-                        }
-                        None
-                    }
-                };
-            }
-            if run && conf::marks(m) && ui.button("Highlight").clicked() {
-                let _ = self.w.tx.send(Cmd::Mark);
+                });
+                viewer::text(ui, &sub, 12.0, SECOND);
+            });
+            if beside {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    mark = hl(ui)
+                });
             }
         });
+        if marks && !beside {
+            // a row of its own: a right-to-left layout in the panel would take all the height below
+            let size = vec2(ui.available_width(), 34.0);
+            let at = egui::Layout::right_to_left(egui::Align::Center);
+            ui.allocate_ui_with_layout(size, at, |ui| mark = hl(ui));
+        }
+        if mark {
+            let _ = self.w.tx.send(Cmd::Mark);
+        }
+        // the Space bar, unless a field or a button has the keys
+        if can && ui.memory(|x| x.focused().is_none()) {
+            hit |= ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Space));
+        }
+        if hit {
+            // the mode's own self-timer: its values read (another mode's stay after a failed read)
+            let timer = if conf::photo(m) && s.vals.as_deref() == Some(m) {
+                s.po.timer
+            } else {
+                0
+            };
+            self.timer = match (self.timer, timer, run) {
+                (Some(_), ..) => None,
+                // the X5 leaves the self-timer to the client
+                (None, t, false) if t > 0 => Some(Instant::now() + Duration::from_secs(t as u64)),
+                _ => {
+                    if let Some(c) = press(shot, run) {
+                        let _ = self.w.tx.send(c);
+                    }
+                    None
+                }
+            };
+        }
+        if let Some(r) = &timer {
+            self.setting(ui, r);
+        }
         if low {
-            ui.colored_label(
-                ui.visuals().warn_fg_color,
+            viewer::text(
+                ui,
                 "Battery at 5 % or less: charge the camera to record.",
+                12.0,
+                DANGER,
             );
         }
+        if let Some((n, e)) = &s.note {
+            viewer::text(ui, n, 12.0, if *e { DANGER } else { QUIET });
+        }
     }
+}
+
+/// JetBrains Mono 500 at 12: the picture's size and time.
+fn mono_f() -> FontId {
+    mono(12.0)
+}
+
+/// "untested" in amber, with its tooltip.
+pub fn untested(ui: &mut Ui, tip: &str) {
+    ui.label(egui::RichText::new("untested").size(11.0).color(AMBER))
+        .on_hover_text(tip);
+}
+
+/// The width of a choice in [`pills`] of `s`.
+fn pill_w(ui: &Ui, s: &str, f: f32) -> f32 {
+    ui.painter()
+        .layout_no_wrap(s.into(), medium(f), TEXT)
+        .size()
+        .x
+        + 20.0
+}
+
+/// The width of [`pills`] of `items`.
+pub fn pills_w(ui: &Ui, items: &[&str], f: f32) -> f32 {
+    4.0 + items.iter().map(|s| pill_w(ui, s, f) + 2.0).sum::<f32>()
+}
+
+/// Choices in one pill in `r` (at least as wide as [`pills_w`]), each as wide as its name and an even share of the
+/// rest, the picked one (`cur`) raised: on the footage (`over`) on its scrim, else on the surface with a line;
+/// `tips[i]` on hover. The one clicked.
+#[allow(clippy::too_many_arguments)]
+pub fn pills(
+    ui: &mut Ui,
+    r: Rect,
+    id: &str,
+    items: &[&str],
+    cur: Option<usize>,
+    over: bool,
+    tips: &[&str],
+    f: f32,
+) -> Option<usize> {
+    match over {
+        true => ui.painter().rect_filled(r, 9.0, SCRIM),
+        false => ui
+            .painter()
+            .rect(r, 9.0, SURFACE, (1.0, LINE), egui::StrokeKind::Inside),
+    };
+    let (mut x, mut hit) = (r.left() + 3.0, None);
+    let more = ((r.width() - pills_w(ui, items, f)) / items.len() as f32).max(0.0);
+    for (i, s) in items.iter().enumerate() {
+        let w = pill_w(ui, s, f) + more;
+        let c = Rect::from_min_size(pos2(x, r.top() + 3.0), vec2(w, r.height() - 6.0));
+        x += w + 2.0;
+        let on = cur == Some(i);
+        let mut res = ui.interact(c, ui.make_persistent_id((id, i)), Sense::click());
+        res.widget_info(|| WidgetInfo::selected(Role::RadioButton, true, on, *s));
+        let hot = res.hovered() || res.has_focus();
+        let p = ui.painter();
+        if on || hot {
+            p.rect_filled(c, 6.0, if on { LINE } else { RAISED });
+        }
+        let fg = match (on || hot, over) {
+            (true, _) => TEXT,
+            (_, true) => Color32::from_rgb(0xC4, 0xC9, 0xD0),
+            _ => SECOND,
+        };
+        p.text(c.center(), Align2::CENTER_CENTER, s, medium(f), fg);
+        if let Some(t) = tips.get(i).filter(|t| !t.is_empty()) {
+            res = res.on_hover_text(*t);
+        }
+        if res
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .clicked()
+        {
+            hit = Some(i);
+        }
+    }
+    hit
+}
+
+/// The width of an [`over`] button of `s`.
+fn over_w(ui: &Ui, s: &str) -> f32 {
+    ui.painter()
+        .layout_no_wrap(s.into(), medium(12.0), TEXT)
+        .size()
+        .x
+        + 24.0
+}
+
+/// The Dewarp button's width ([`viewer::dewarp`]).
+fn dewarp_w(ui: &Ui) -> f32 {
+    ui.painter()
+        .layout_no_wrap("Dewarp".into(), semibold(13.0), TEXT)
+        .size()
+        .x
+        + 51.0
+}
+
+/// A button on the footage in `r`, on its scrim: `s` bright while `on`.
+fn over(ui: &mut Ui, r: Rect, s: &str, on: bool, tip: &str) -> Response {
+    let res = ui.interact(r, ui.make_persistent_id(("over", s)), Sense::click());
+    res.widget_info(|| WidgetInfo::selected(Role::Button, true, on, s));
+    let hot = res.hovered() || res.has_focus();
+    let p = ui.painter();
+    p.rect_filled(r, 8.0, if hot { RAISED } else { SCRIM });
+    let fg = if on || hot {
+        TEXT
+    } else {
+        Color32::from_rgb(0xC4, 0xC9, 0xD0)
+    };
+    p.text(r.center(), Align2::CENTER_CENTER, s, medium(12.0), fg);
+    res.on_hover_text(tip)
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// The shutter button, `d` across: a ring around a red disc (a recording to start), a red square (one to stop), a
+/// white disc (a photo) or the self-timer's seconds (`timer`); greyed when it can't be used.
+fn disc(
+    ui: &mut Ui,
+    d: f32,
+    shot: Shot,
+    run: bool,
+    timer: Option<u64>,
+    can: bool,
+    s: &str,
+) -> Response {
+    let (r, res) = ui.allocate_exact_size(
+        vec2(d, d),
+        if can { Sense::click() } else { Sense::hover() },
+    );
+    res.widget_info(|| WidgetInfo::labeled(Role::Button, can, s));
+    let hot = can && (res.hovered() || res.has_focus());
+    let (p, c, a) = (ui.painter(), r.center(), if can { 1.0 } else { 0.4 });
+    p.circle_stroke(c, d / 2.0 - 1.5, (3.0, TEXT.gamma_multiply(a)));
+    let fill = |x: Color32| match hot {
+        true => x.gamma_multiply(0.85),
+        false => x.gamma_multiply(a),
+    };
+    let k = d * 23.0 / 64.0;
+    match (shot, run, timer) {
+        (_, _, Some(t)) => {
+            p.text(
+                c,
+                Align2::CENTER_CENTER,
+                t.to_string(),
+                semibold(d * 0.4),
+                AMBER,
+            );
+        }
+        (Shot::None, ..) => drop(p.circle_filled(c, k, OFF)),
+        (Shot::Photo(_), ..) => drop(p.circle_filled(c, k, fill(TEXT))),
+        (_, true, _) => {
+            let sq = Rect::from_center_size(c, vec2(d * 0.375, d * 0.375));
+            p.rect_filled(sq, 5.0, fill(RECORD));
+        }
+        _ => drop(p.circle_filled(c, k, fill(RECORD))),
+    }
+    match can {
+        true => res.on_hover_cursor(egui::CursorIcon::PointingHand),
+        false => res,
+    }
+}
+
+/// `2:00 h`: a time left, s.
+fn hm(s: u32) -> String {
+    format!("{}:{:02} h", s / 3600, s / 60 % 60)
+}
+
+/// `0:42`, `1:02:03`: a running time, s.
+fn clock(s: u64) -> String {
+    camera::dur(s * 1000)
+}
+
+/// The shutter's label and the line under it in mode `m`: `run`, the camera captures, for this many s; `timer`, the
+/// self-timer's seconds left; `left`, the photos and the seconds of video that fit.
+fn words(m: &str, run: Option<u64>, timer: Option<u64>, left: (u32, u32)) -> (String, String) {
+    use pb::LapseMode as L;
+    let shot = conf::shot(m);
+    let fit = match (shot, left) {
+        (Shot::Photo(_) | Shot::Lapse(L::Interval | L::Starlapse), (n, _)) if n > 0 => {
+            format!(" · {n} photos fit")
+        }
+        (Shot::Rec(_) | Shot::Lapse(L::Video), (_, s)) if s > 0 => {
+            format!(" · {} fit at this resolution", hm(s))
+        }
+        _ => String::new(),
+    };
+    let what = match shot {
+        Shot::Lapse(L::Interval) => "interval",
+        Shot::Lapse(L::Starlapse) => "starlapse",
+        Shot::Lapse(_) => "timelapse",
+        _ => "recording",
+    };
+    match (shot, run, timer) {
+        (_, _, Some(t)) => (
+            "Cancel self-timer".into(),
+            format!("Photo in {t} s · Space bar"),
+        ),
+        (Shot::None, ..) => (
+            "Streamed by this app".into(),
+            "Stream, on the rail, sends it".into(),
+        ),
+        (Shot::Photo(_), ..) => ("Take photo".into(), format!("Space bar{fit}")),
+        (_, Some(t), _) => (format!("Stop {what}"), format!("{} · Space bar", clock(t))),
+        _ => (format!("Start {what}"), format!("Space bar{fit}")),
+    }
+}
+
+/// A `/CONF` value as the panel shows it: [`show`]'s words with a capital (ISO in capitals).
+fn shown(sl: Slot, v: &str) -> String {
+    let s = show(sl, v).replace("iso", "ISO");
+    let mut c = s.chars();
+    match c.next() {
+        Some(f) => f.to_uppercase().chain(c).collect(),
+        None => s,
+    }
+}
+
+/// Modes as the cards show them, in groups by name: mode, name, whether the switch to it ran on an X5.
+type Cards = Vec<(&'static str, Vec<(String, String, bool)>)>;
+
+/// The block's modes as the cards show them, grouped photo, video, live.
+fn cards(b: &conf::Block) -> Cards {
+    [("Photo", &b.photo), ("Video", &b.video), ("Live", &b.live)]
+        .into_iter()
+        .filter(|g| !g.1.is_empty())
+        .map(|(h, l)| {
+            let c = l.iter().map(|m| {
+                (
+                    m.clone(),
+                    conf::label(m).to_owned(),
+                    SWITCHED.contains(&m.as_str()),
+                )
+            });
+            (h, c.collect())
+        })
+        .collect()
+}
+
+/// A setting of the mode as the panel shows it: the `/CONF` key, slot, label, the values allowed now, the current one;
+/// `wired`: the app writes it; `ok`: its write ran on an X5.
+#[derive(Debug)]
+struct Row {
+    k: String,
+    sl: Slot,
+    label: &'static str,
+    al: Vec<String>,
+    cur: Option<String>,
+    wired: bool,
+    ok: bool,
+}
+
+/// A mode's settings: the panel's rows and More settings', the self-timer, the `/CONF` keys this app doesn't know with
+/// their values.
+type Rows = ([Vec<Row>; 2], Option<Row>, Vec<(String, String)>);
+
+/// The settings of mode `md` (`m`) with values allowed now, in the app's order: the panel's rows ([`MAIN`]) and the
+/// rest (More settings); the self-timer (the shutter's); the mode's `/CONF` keys this app doesn't know, with their
+/// values allowed now.
+fn rows(s: &St, md: &conf::Mode, m: &str) -> Rows {
+    let cur = |k: &str| s.cur(md, k);
+    let (mut sets, mut timer) = ([vec![], vec![]], None);
+    for (k, sl, label) in conf::KEYS {
+        let Some(key) = md.keys.iter().find(|x| x.name == k) else {
+            continue;
+        };
+        let al = key.allowed(&cur).to_vec();
+        if al.is_empty() {
+            continue;
+        }
+        // a single value allowed is the one the camera uses now (e.g. ISO Auto with HDR on), whatever manual value it
+        // keeps for later
+        let c = match &al[..] {
+            [v] => Some(v.clone()),
+            _ => cur(k),
+        };
+        let ok = CHECKED.contains(&(m, k));
+        let r = Row {
+            k: k.into(),
+            sl,
+            label,
+            al,
+            cur: c,
+            wired: conf::wired(sl),
+            ok,
+        };
+        match sl {
+            Slot::Timer => timer = Some(r),
+            sl => sets[!MAIN.contains(&sl) as usize].push(r),
+        }
+    }
+    let other = (md.keys.iter())
+        .filter(|k| conf::slot(&k.name).is_none() && !k.all().is_empty())
+        .map(|k| (k.name.clone(), k.allowed(&cur).join(", ")))
+        .collect();
+    (sets, timer, other)
 }
 
 /// What the shutter sends in a mode whose shutter does `shot`, the camera capturing (`run`) or not as the screen shows

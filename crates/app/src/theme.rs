@@ -35,6 +35,8 @@ pub const INK: Color32 = rgb(0x1B1300);
 pub const DANGER: Color32 = rgb(0xFF8A80);
 /// connected; the audio's waveform
 pub const GREEN: Color32 = rgb(0x3DD68C);
+/// the shutter of a recording, and a recording's running time
+pub const RECORD: Color32 = rgb(0xFF4D4D);
 /// around video
 pub const VIDEO: Color32 = rgb(0x08090A);
 /// under labels over footage: the ground at 80 %

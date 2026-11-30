@@ -15,7 +15,7 @@
 //! delivery (arrival and decode) of the last 32 pictures, at most two frame periods behind the fastest: every picture
 //! is there when it is due, evenly spaced. The outputs always go at this pace; the viewer can show the newest picture instead.
 
-use crate::player::{Look, Tgt};
+use crate::player::{Eye, Tgt};
 use eframe::{egui, egui_wgpu::RenderState};
 use glam::{DQuat, DVec3};
 use link::stream;
@@ -479,7 +479,8 @@ pub struct Feed {
     pub level: bool,
     /// the camera frames its videos on lens 1
     frame: Pose,
-    pub look: Look,
+    /// the lens preset the screen shows it in
+    pub eye: Eye,
     pub view: View,
     tgt: Option<Tgt>,
     stamp: Option<Stamp>,
@@ -559,8 +560,8 @@ impl Feed {
             shown: None,
             level: true,
             frame: Pose::euler(0.0, 0.0, 180.0),
-            look: Look::Perspective,
-            view: Look::Perspective.view(),
+            eye: Eye::default(),
+            view: Eye::default().view(),
             tgt: None,
             stamp,
             stats: Stats::default(),
@@ -888,7 +889,7 @@ impl crate::live::Source for Feed {
 
     fn draw(&mut self, t: &wgpu::TextureView, [w, h]: [u32; 2], pano: bool) {
         let (w, h) = (w as f32, h as f32);
-        let (v, r) = match (pano, self.look) {
+        let (v, r) = match (pano, self.eye.sphere) {
             (true, _) => (
                 View {
                     mode: Mode::Equirect,
@@ -896,8 +897,8 @@ impl crate::live::Source for Feed {
                 },
                 [0.0, 0.0, w, h],
             ),
-            // the equirect look keeps its 2:1 in a flat picture
-            (false, Look::Equirect) => {
+            // the whole sphere keeps its 2:1 in a flat picture
+            (false, true) => {
                 let (a, b) = (w.min(2.0 * h), h.min(w / 2.0));
                 (self.view, [(w - a) / 2.0, (h - b) / 2.0, a, b])
             }

@@ -182,7 +182,7 @@ fn cancel_and_loss() {
     until(&mut b, 3.0, |s| s.busy.is_some());
     b.tx.send(Cmd::Cancel).unwrap();
     until(&mut b, 3.0, |s| s.busy.is_none());
-    assert_eq!(b.st.note, Some(("pairing cancelled".into(), false)));
+    assert_eq!(b.st.note, Some(("pairing canceled".into(), false)));
     until(&mut b, 3.0, |_| codes(&log).contains(&code::DEAUTHORIZE));
     assert!(!b.st.paired);
     sim.lock().unwrap().as_ref().unwrap().lose();

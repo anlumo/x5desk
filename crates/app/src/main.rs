@@ -17,8 +17,9 @@
 //! without waiting for vblank, repaint on a 60 Hz timer: for a compositor that sends no frame callbacks, e.g. with the
 //! display off), `full` (no automatic switch to the proxy), `stab=off|free|horizon|direction` (default horizon),
 //! `smooth=<s>` (the stabilisation's σ, default 0.5), `camera[=album|downloads|settings|wireless]` (follow the USB bus
-//! and connect; `camera` and `camera=album` start on the Library's Album source, the others on that pane of the Camera
-//! screen; with `X5DESK_SHOT` the shot waits for the album's thumbnails), `dl=<camera URI>` (queue a download, repeatable),
+//! and connect; `camera` and `camera=album` start on the Library's Album source, `downloads` on Activity's Downloads,
+//! `settings` on the Camera place with the camera's details in its panel, `wireless` with Bluetooth and Wi-Fi there;
+//! with `X5DESK_SHOT` the shot waits for the album's thumbnails), `dl=<camera URI>` (queue a download, repeatable),
 //! `live` (start on the Live screen), `end` (show the Live screen scrolled to its end), `rtmp=<url>` (stream there once
 //! the file shows a picture; the key is the URL's last segment), `res=1080|1440|360`, `fps=<n>`, `kbps=<n>`, `obs`
 //! (serve the OBS source), `pwcam` (publish the PipeWire camera), `grab=<file.png>` (once the player is idle, e.g. a
@@ -27,14 +28,18 @@
 //! run on), `max` (maximise the window: a tiling compositor gives it some size of its own otherwise, and may tile it
 //! again later; asked again whenever it is not, 3 s in all, and the screenshot is taken while it is maximised, or at
 //! the size it got once the asks are spent). Under the hook the Live screen neither reads nor writes the user's live
-//! settings, and the live output thread prints its state every 5 s. Capture: `capture` (start on the Capture screen
-//! with the live preview running),
+//! settings, and the live output thread prints its state every 5 s. Capture: `capture` (start on the Camera place
+//! with the live preview running), `cmode=<mode>` (once the camera's `/CONF` is read, switch to this mode of it, e.g.
+//! `PHOTO_SINGLE`, as a click on its card would; the shot waits for it), `crec` (then press the shutter of its
+//! recording or timelapse; the shot waits for the capture), `cmore` (More settings open),
 //! `replay=<rec.h264>` (a simulated camera streaming that `x5 live` recording in real time instead of the X5, with
 //! the calibration of `$X5_SAMPLES/v635.insv` and `/CONF` from `conf=<file>` or `$X5_CONF`, and an album of a fake
 //! card (`replay::album`: recordings, a photo, an AEB shot) whose thumbnails are `$X5_SAMPLES`' clips'; `battery=<%>`:
-//! the level it reports), `webcam[=1920|<file.mjpg>]`
+//! the level it reports; `chold`: it never answers, so the Camera place shows the connection waiting, then failing, and
+//! the screenshot waits for neither), `webcam[=1920|<file.mjpg>]`
 //! (the Webcam Mode instead, 2880 × 1440, 1920 × 1080 or a capture replayed), `cstats=<s>` (print the preview's
-//! statistics after s seconds of pictures, exit), `view=` / `yaw=<deg>` (its view), `level=off`, `pace=off` (the viewer shows the newest
+//! statistics after s seconds of pictures, exit), `view=`, `lens=`, `dewarp=` / `yaw=<deg>` (its view, as the Viewer's;
+//! default Linear with Dewarp), `level=off`, `pace=off` (the viewer shows the newest
 //! picture instead of going at the camera's pace; the live outputs keep it), `src=preview|webcam`
 //! (the Live screen's source). Export:
 //! `export=<preset>[:<look>][:faces][:plates][:noraft][:qp=<n>][:mbps=<n>][:name=<text>]`
@@ -165,6 +170,8 @@ pub struct Test {
     pub replay: Option<PathBuf>,
     pub conf: Option<PathBuf>,
     pub battery: Option<u32>,
+    /// the simulated camera never answers
+    pub hold: bool,
     pub export: Vec<String>,
     pub frame: Vec<bool>,
     /// the player's (or photo's) view: yaw, pitch, field of view (°)
@@ -242,11 +249,15 @@ impl Test {
                 }
                 "cstats" => t.cap.get_or_insert_default().stats = v.parse().ok(),
                 "yaw" => t.cap.get_or_insert_default().yaw = v.parse().ok(),
+                "cmode" => t.cap.get_or_insert_default().mode = Some(v.into()),
+                "crec" => t.cap.get_or_insert_default().rec = true,
+                "cmore" => t.cap.get_or_insert_default().more = true,
                 "level" => t.cap.get_or_insert_default().level = Some(v != "off"),
                 "pace" => t.cap.get_or_insert_default().pace = Some(v != "off"),
                 "replay" => t.replay = Some(v.into()),
                 "conf" => t.conf = Some(v.into()),
                 "battery" => t.battery = v.parse().ok(),
+                "chold" => t.hold = true,
                 "src" => {
                     t.out.pick = match v {
                         "preview" => live::Pick::Preview,
@@ -262,12 +273,7 @@ impl Test {
                 "vol" => t.vol = v.parse().ok(),
                 "seek" => t.seek = v.parse().ok(),
                 "stats" => t.stats = v.parse().ok(),
-                "view" => {
-                    t.look = player::Look::parse(v);
-                    if let Some(h) = &mut t.cap {
-                        h.look = t.look
-                    }
-                }
+                "view" => t.look = player::Look::parse(v),
                 "lens" => t.lens = player::Lens::parse(v),
                 "dewarp" => t.dewarp = Some(v != "off"),
                 "marks" => {
@@ -361,6 +367,11 @@ impl Test {
                 _ => eprintln!("X5DESK_TEST: unknown token {w}"),
             }
         }
+        // the preview's lens preset, as the Viewer's
+        let eye = t.eye();
+        if let Some(h) = &mut t.cap {
+            h.eye = eye
+        }
         t
     }
 }
@@ -435,12 +446,13 @@ fn race(e: &wgpu::Error) -> bool {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Tab {
     Library,
     Editor,
     Camera,
-    Capture,
+    /// the downloads, in Activity's place until its own stage
+    Downloads,
     Live,
     Export,
     Settings,
@@ -465,7 +477,7 @@ const PLACES: [Place; 7] = [
         "Camera",
         "M8 3h8a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z \
          M12 7.5a2.5 2.5 0 1 0 0 5a2.5 2.5 0 1 0 0-5z",
-        &[(Tab::Camera, "Camera"), (Tab::Capture, "Capture")],
+        &[(Tab::Camera, "Camera")],
     ),
     (
         "Stream",
@@ -473,11 +485,11 @@ const PLACES: [Place; 7] = [
          M5.4 5.4a9.3 9.3 0 0 0 0 13.2 M18.6 5.4a9.3 9.3 0 0 1 0 13.2",
         &[(Tab::Live, "Live")],
     ),
-    // the export queue; the downloads stay on the Camera screen
+    // the exports; the downloads behind its switch until Activity's own stage lists them together
     (
         "Activity",
         "M12 4v10 M7.5 9.5L12 14l4.5-4.5 M4 19h16",
-        &[(Tab::Export, "Activity")],
+        &[(Tab::Export, "Exports"), (Tab::Downloads, "Downloads")],
     ),
     (
         "Settings",
@@ -632,6 +644,8 @@ struct App {
     max: Option<(Duration, u8)>,
     /// the test hook shows the Live screen scrolled to its end
     end: bool,
+    /// the test hook's simulated camera never answers: the screenshot doesn't wait for its connection
+    hold: bool,
     t0: Instant,
 }
 
@@ -726,6 +740,7 @@ impl App {
             match replay::Replay::open(r, &s.join("v635.insv"), c.as_deref()) {
                 Ok(mut x) => {
                     x.battery = test.as_ref().and_then(|t| t.battery).unwrap_or(x.battery);
+                    x.mute = test.as_ref().is_some_and(|t| t.hold);
                     x.card = Some((replay::album(), replay::pics(&s)));
                     Some(replay::connect(Arc::new(x)))
                 }
@@ -809,11 +824,13 @@ impl App {
             // a tracking box is drawn in the player's view: the Library first, the Effects tab once its preview starts
             _ if lab.first() && test.as_ref().is_some_and(|t| t.tbox.is_some()) => Tab::Library,
             _ if ed.first() || lab.first() => Tab::Editor,
-            _ if ch.as_ref().is_some_and(|h| h.on) => Tab::Capture,
+            _ if ch.as_ref().is_some_and(|h| h.on) => Tab::Camera,
+            _ if pane == Some(camera::Pane::Downloads) => Tab::Downloads,
             _ if pane.is_some() => Tab::Camera,
             _ => Tab::Library,
         };
         let thumbs = prefs.thumbs();
+        let hold = test.as_ref().is_some_and(|t| t.hold);
         let (grab, min, max, end) = test.as_ref().map_or((None, None, None, false), |t| {
             (
                 t.grab.clone(),
@@ -869,6 +886,7 @@ impl App {
             min,
             max,
             end,
+            hold,
             t0: Instant::now(),
         }
     }
@@ -1114,18 +1132,18 @@ impl eframe::App for App {
                         ui.label("No wgpu renderer.");
                     }
                 },
-                Tab::Camera => {
-                    if let Some(p) = self.cam.ui(ui) {
-                        self.tab = Tab::Library;
-                        self.lib.open(&p);
-                    }
-                }
-                Tab::Capture => match frame.wgpu_render_state() {
-                    Some(rs) => self.cap.ui(ui, rs),
+                Tab::Camera => match frame.wgpu_render_state() {
+                    Some(rs) => self.cam.ui(ui, rs, &mut self.cap),
                     None => {
                         ui.label("No wgpu renderer.");
                     }
                 },
+                Tab::Downloads => {
+                    if let Some(p) = self.cam.queue(ui) {
+                        self.tab = Tab::Library;
+                        self.lib.open(&p);
+                    }
+                }
                 Tab::Editor => match frame.wgpu_render_state() {
                     Some(rs) => {
                         let media = self.lib.videos();
@@ -1166,7 +1184,9 @@ impl eframe::App for App {
         let maxed = ctx.input(|i| i.viewport().maximized) == Some(true);
         let ready = self.t0.elapsed() >= self.shot.as_ref().map_or(Duration::ZERO, |s| s.after)
             && self.lib.idle()
-            && (!matches!(self.tab, Tab::Camera | Tab::Library) || self.cam.idle())
+            && (!matches!(self.tab, Tab::Camera | Tab::Downloads | Tab::Library)
+                || self.cam.idle()
+                || self.hold)
             && self.cap.idle()
             && (self.tab != Tab::Editor || self.ed.idle())
             && self.ed.ask.is_none()
@@ -1413,14 +1433,10 @@ mod tests {
             t.replay.as_deref(),
             Some(std::path::Path::new("/r/live.h264"))
         );
+        let sphere = super::player::Eye::of(super::player::Look::Equirect);
         assert_eq!(
-            (h.on, h.look, h.yaw, h.stats),
-            (
-                true,
-                Some(super::player::Look::Equirect),
-                Some(90.0),
-                Some(30.0)
-            )
+            (h.on, h.eye, h.yaw, h.stats),
+            (true, Some(sphere), Some(90.0), Some(30.0))
         );
         assert_eq!(t.out.pick, super::live::Pick::Preview);
     }
@@ -1448,6 +1464,10 @@ mod tests {
         assert_eq!(cam("camera"), (true, Some(Src::Album), None));
         assert_eq!(cam("camera=album"), (true, Some(Src::Album), None));
         assert_eq!(cam("camera=downloads"), (true, None, Some(Pane::Downloads)));
+        // the downloads are Activity's, behind its switch; the Camera place is one screen
+        use super::{PLACES, Tab, place};
+        assert_eq!(place(Tab::Downloads), place(Tab::Export));
+        assert_eq!(PLACES[place(Tab::Camera)].2.len(), 1);
         assert_eq!(cam("lib=new"), (false, Some(Src::New), None));
         let t = super::Test::parse("pick=VID_1,find=a dog,tag=city");
         assert_eq!(

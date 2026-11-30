@@ -1,27 +1,38 @@
-//! Camera screen: the X5 over USB or Wi-Fi. The camera worker (`cam::camera`) owns the link: it follows USB hotplug,
+//! The Camera place: the X5 over USB or Wi-Fi. The camera worker (`cam::camera`) owns the link: it follows USB hotplug,
 //! connects (automatically if wanted; the sync runs on the link's thread and a disconnect or quit cancels it), reads
 //! identity, battery, storage, Wi-Fi and clock, sets the camera clock (on every connect of the app's own, its answers
 //! not waited for), lists the album, fetches thumbnails (disk cache first, the ones on screen first), runs the download
 //! queue and the camera commands, and follows the camera's notifications. The UI sends it commands and draws what it
-//! reports. The Capture screen shares the session through [`cam::camera::Tap`]: the handle, and the live-preview
-//! packets and notifications, which the events thread hands it directly.
+//! reports. The capture side (`capture.rs`) shares the session through [`cam::camera::Tap`]: the handle, and the
+//! live-preview packets and notifications, which the events thread hands it directly.
+//!
+//! One screen: the header (the camera's name and state; link, firmware and clock; battery, card, time left; Live
+//! preview | Webcam Mode; the camera's details; Disconnect), the picture and one side panel of faces: shooting (the
+//! capture side's), the camera's details (identity, clock and Sync time, the capture worker's state, the camera's
+//! Wi-Fi, Format), connecting (USB and Auto-connect, Bluetooth and Wi-Fi: `bt`; a camera that joined the user's
+//! network, station mode, connects here over Wi-Fi). Not connected, the picture's place says what is happening and how
+//! to connect, and the panel shows the connecting face. The downloads list sits in Activity's place until Activity's
+//! own stage takes the downloads in.
 //!
 //! The album can show a mounted card instead (`disk`: the X5 in USB mass-storage mode, or its card in a reader): the
 //! worker watches the mount table, lists the card's DCIM with the same grouping, reads thumbnails from the trailers,
 //! and imports through the download queue. The album shows in the Library's browser (`library::browse`), which draws
-//! it through the album's state and actions here: its items, thumbnail textures, download, delete, favourite and the
-//! confirmations. The Wireless pane is Bluetooth and Wi-Fi (`bt`); a camera that joined the user's network (station
-//! mode) connects here over Wi-Fi.
+//! it through the album's state and actions here: its items, thumbnail textures, download, delete, favorite and the
+//! confirmations.
 
 use crate::{
     album::{self, Cache, Item, Kind},
-    bt, disk,
+    bt,
+    capture::{Capture, Src, pills, pills_w},
+    conf, disk,
     dl::{self, St},
+    theme::*,
+    viewer,
 };
 pub use cam::camera::{
     Cmd, Conn, Connect, Info, Stats, Taps, Up, Worker, battery, clock, empty, level, low,
 };
-use eframe::egui;
+use eframe::{egui, egui_wgpu::RenderState};
 use link::{Camera, Plug, pb};
 use std::{
     cell::Cell,
@@ -147,12 +158,21 @@ impl Set {
     }
 }
 
-/// The screen's panes; the album is the Library's.
+/// What the `camera=` hook asks to start on: the downloads (Activity's place), the camera's details, its connection
+/// (Bluetooth and Wi-Fi). The album is the Library's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Pane {
     Downloads,
     Settings,
     Wireless,
+}
+
+/// The side panel's faces: shooting (the capture controls), the camera's details, connecting (USB, Bluetooth, Wi-Fi).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Face {
+    Shoot,
+    Info,
+    Link,
 }
 
 impl Pane {
@@ -163,6 +183,16 @@ impl Pane {
             "wireless" => Pane::Wireless,
             _ => return None,
         })
+    }
+
+    /// The panel's face a start on `p` shows: the camera's details for `settings`, Bluetooth and Wi-Fi for `wireless`,
+    /// else shooting (the downloads are Activity's).
+    pub fn face(p: Option<Pane>) -> Face {
+        match p {
+            Some(Pane::Settings) => Face::Info,
+            Some(Pane::Wireless) => Face::Link,
+            _ => Face::Shoot,
+        }
     }
 }
 
@@ -225,8 +255,8 @@ pub struct Cam {
     /// counts changes of the album and of what is downloaded (the Library redoes its tiles)
     pub rev: u64,
     stats: Option<Stats>,
-    pub pane: Pane,
-    /// the Library is to show the album (a Wireless pane's connect)
+    pub face: Face,
+    /// the Library is to show the album (a connect from Bluetooth and Wi-Fi)
     pub show: bool,
     /// test hook: say which camera connected (the runs must never reach the real one)
     log: bool,
@@ -237,7 +267,7 @@ pub struct Cam {
     dlg: Option<Receiver<Option<PathBuf>>>,
     wanted: Vec<String>,
     ctx: egui::Context,
-    /// the Wireless pane (none in tests of the rest)
+    /// Bluetooth and Wi-Fi (none in tests of the rest)
     pub bt: Option<bt::Bt>,
     /// the client id the camera authorizes
     id: String,
@@ -388,7 +418,7 @@ impl Cam {
             have: HashSet::new(),
             rev: 0,
             stats: None,
-            pane: pane.unwrap_or(Pane::Downloads),
+            face: Pane::face(pane),
             show: false,
             log: false,
             ask: None,
@@ -519,7 +549,7 @@ impl Cam {
         self.ask = Some(Ask::Delete(u, its.len(), not));
     }
 
-    /// Asks to mark the items as favourites on the camera, or to unmark them.
+    /// Asks to mark the items as favorites on the camera, or to unmark them.
     pub fn fav(&mut self, its: &[&Item], on: bool) {
         self.ask = Some(Ask::Fav(
             its.iter().map(|it| (it.flag().to_owned(), on)).collect(),
@@ -549,12 +579,13 @@ impl Cam {
     }
 
     /// Nothing pending: the bus was looked at, an automatic connection was tried, an album has its thumbnails, a
-    /// card's too, the Wireless pane's flows are done (test hook).
+    /// card's too, Bluetooth and Wi-Fi's flows are done while shown (test hook).
     pub fn idle(&self) -> bool {
         let i = &self.info;
+        let link = self.face == Face::Link || i.conn != Conn::On;
         (i.plug.is_some() || !self.usb)
             && (i.src.is_none() || self.stats.is_some())
-            && (self.pane != Pane::Wireless || self.bt.as_ref().is_none_or(bt::Bt::idle))
+            && (!link || self.bt.as_ref().is_none_or(bt::Bt::idle))
             && match i.conn {
                 Conn::Connecting => false,
                 Conn::On => i.busy || self.stats.is_some(),
@@ -662,26 +693,355 @@ impl Cam {
         done
     }
 
-    /// Returns a downloaded file to open in the Library.
-    pub fn ui(&mut self, ui: &mut egui::Ui) -> Option<PathBuf> {
-        egui::Panel::top("cam bar").show(ui, |ui| self.bar(ui));
+    /// The Camera place: the header; with the camera connected (or Webcam Mode) the picture and the panel's face, without
+    /// it the way to connect beside the panel's connection face.
+    pub fn ui(&mut self, ui: &mut egui::Ui, rs: &RenderState, cap: &mut Capture) {
+        egui::Panel::top("cam head")
+            .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(20, 12)))
+            .show(ui, |ui| self.head(ui, cap));
         self.dialog(ui.ctx());
-        let mut open = None;
-        egui::CentralPanel::default_margins().show(ui, |ui| match self.pane {
-            Pane::Downloads => open = self.downloads(ui),
-            Pane::Settings => self.settings(ui),
-            Pane::Wireless => self.wireless(ui),
+        let on = self.info.conn == Conn::On;
+        let web = cap.src == Src::Webcam;
+        let face = if on { self.face } else { Face::Link };
+        let w = if ui.available_width() >= 1100.0 {
+            340.0
+        } else {
+            300.0
+        };
+        egui::Panel::right("cam side")
+            .resizable(false)
+            .exact_size(w)
+            .frame(egui::Frame::new().fill(PANEL))
+            .show(ui, |ui| {
+                egui::ScrollArea::vertical()
+                    .auto_shrink(false)
+                    .show(ui, |ui| {
+                        ui.spacing_mut().item_spacing.y = 0.0;
+                        if web {
+                            cap.webcam(ui);
+                        }
+                        if face != Face::Shoot && on {
+                            viewer::section(ui, false, |ui| {
+                                if viewer::quiet(ui, Some(BACK), "Shooting", false).clicked() {
+                                    self.face = Face::Shoot
+                                }
+                            });
+                        }
+                        match face {
+                            Face::Shoot => cap.shoot(ui),
+                            Face::Info => self.info(ui, cap.facts()),
+                            Face::Link => self.link(ui),
+                        }
+                    })
+            });
+        egui::CentralPanel::no_frame().show(ui, |ui| match on || web {
+            true => cap.picture(ui, rs),
+            false => self.empty(ui),
         });
-        open
     }
 
-    fn wireless(&mut self, ui: &mut egui::Ui) {
-        let usb = self.info.plug == Some(Plug::App);
-        let Some(b) = &mut self.bt else { return };
-        let a = egui::ScrollArea::vertical()
+    /// The header's second line: link, firmware and clock, or what the bus shows; its tooltip.
+    fn line(&self) -> (String, String) {
+        let i = &self.info;
+        let auto = match self.set.auto {
+            true => "auto-connect on",
+            false => "auto-connect off",
+        };
+        let s = match (i.conn, &i.id, i.plug) {
+            (Conn::On, Some(id), p) => {
+                let via = if p == Some(Plug::App) { "USB" } else { "Wi-Fi" };
+                let c = i.skew.map_or("clock set to this computer's".into(), |s| {
+                    format!("clock {}", skew(s))
+                });
+                let s = format!("{via} · firmware {} · {c}", id.firmware);
+                let t = "x5desk sets the camera's clock and time zone to this computer's on every connect (Sync time, \
+                         in the camera's details, sets it again); the X5 doesn't report its clock back (fw v1.13.21)";
+                return (s, t.into());
+            }
+            (Conn::Connecting, ..) => match i.since.map_or(0, |t| t.elapsed().as_secs()) {
+                s @ 3.. => format!("no answer for {s} s (gives up at 30 s)"),
+                _ => "asking the camera…".into(),
+            },
+            (_, _, Some(Plug::App)) => format!("on USB in app mode · {auto}"),
+            (_, _, Some(Plug::Disk)) => "on USB in U-disk mode".into(),
+            (_, _, Some(Plug::Other)) => "on USB in another mode".into(),
+            _ => format!("not on USB · {auto}"),
+        };
+        (s, status(i))
+    }
+
+    /// The header: the camera's name, state and line; battery, card, time left; Live preview | Webcam Mode, the
+    /// camera's details, Disconnect (Cancel while connecting).
+    fn head(&mut self, ui: &mut egui::Ui, cap: &mut Capture) {
+        let (line, tip) = self.line();
+        let i = &self.info;
+        let (on, st) = (i.conn == Conn::On, &cap.st);
+        let since = st.since.filter(|_| on && crate::capture::running(st.cap));
+        let (state, c) = match i.conn {
+            Conn::On => match since {
+                Some(t) => (
+                    format!("Recording {}", dur(t.elapsed().as_millis() as u64)),
+                    RECORD,
+                ),
+                None => ("Connected".into(), GREEN),
+            },
+            Conn::Connecting => ("Connecting…".into(), SECOND),
+            Conn::Off if i.plug == Some(Plug::App) => ("Found on USB".into(), SECOND),
+            Conn::Off => ("Not connected".into(), QUIET),
+        };
+        if i.conn == Conn::Connecting || since.is_some() {
+            ui.ctx().request_repaint_after(Duration::from_secs(1));
+        }
+        let model = (i.id.as_ref().filter(|_| on)).map_or("Insta360 X5", |x| &x.model);
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
+            tile(ui, 36.0);
+            ui.add_space(2.0);
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 1.0;
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new(model).font(semibold(15.0)).color(TEXT));
+                    let (r, _) =
+                        ui.allocate_exact_size(egui::vec2(7.0, 14.0), egui::Sense::hover());
+                    ui.painter().circle_filled(r.center(), 3.5, c);
+                    ui.add_space(-3.0);
+                    ui.label(egui::RichText::new(state).font(medium(12.0)).color(c));
+                });
+                ui.label(egui::RichText::new(line).size(12.0).color(QUIET))
+                    .on_hover_text(tip);
+            });
+            ui.add_space(6.0);
+            if on {
+                if let Some(b) = st.o.battery.as_ref().or(i.battery.as_ref()) {
+                    let ((l, chg), lo) = (level(b), low(b));
+                    let s = format!("{l} %{}", if chg { " · charging" } else { "" });
+                    let tip = match lo {
+                        true => "Charge the camera: it shuts down when the battery is empty",
+                        false => "The camera's battery",
+                    };
+                    chip(
+                        ui,
+                        Lead::Battery(l, lo),
+                        &s,
+                        if lo { DANGER } else { TEXT },
+                        tip,
+                    );
+                }
+                if let Some(s) = st.o.storage.as_ref().or(i.storage.as_ref()) {
+                    match s.card() {
+                        pb::Card::Ok => {
+                            let used = 1.0 - s.free as f32 / s.total.max(1) as f32;
+                            let c = if s.free < 2_000_000_000 { DANGER } else { TEXT };
+                            let f = format!("{} free", mb(s.free));
+                            chip(
+                                ui,
+                                Lead::Bar(used),
+                                &f,
+                                c,
+                                &format!("SD card: {}", storage(s)),
+                            )
+                        }
+                        _ => chip(ui, Lead::No, &storage(s), DANGER, ""),
+                    }
+                }
+                let photo = st.mode.as_deref().is_some_and(conf::photo);
+                match (
+                    photo,
+                    st.o.photos_left,
+                    st.o.video_left.max(st.po.time_left),
+                ) {
+                    (true, n, _) if n > 0 => {
+                        chip(ui, Lead::No, &format!("{n} photos left"), TEXT, "")
+                    }
+                    (false, _, x) if x > 0 => {
+                        let s = format!("{}:{:02} h of video left", x / 3600, x / 60 % 60);
+                        chip(ui, Lead::No, &s, TEXT, "At the current resolution")
+                    }
+                    _ => {}
+                }
+                if let Some(t) = st
+                    .temp
+                    .as_ref()
+                    .filter(|t| t.level >= pb::Temp::High as i32)
+                {
+                    let s = format!("Hot · {} °C", t.celsius);
+                    chip(
+                        ui,
+                        Lead::No,
+                        &s,
+                        DANGER,
+                        "The camera is hot: it may stop recording",
+                    )
+                }
+                if let Some((n, true)) = &self.note {
+                    let s: String = n.chars().take(40).collect();
+                    chip(ui, Lead::No, &s, DANGER, n)
+                }
+            }
+            // at the right: on this row, or right-aligned on the next one when it doesn't fit
+            let items = ["Live preview", "Webcam Mode"];
+            let tips = [
+                "The camera in app mode (USB): its preview, stitched here",
+                "The camera in Webcam Mode (UVC): its own 360° equirect or flat picture",
+            ];
+            // Cancel here only over Webcam Mode: the not-connected state has its own
+            let b = match i.conn {
+                Conn::On => Some("Disconnect"),
+                Conn::Connecting if cap.src == Src::Webcam => Some("Cancel"),
+                _ => None,
+            };
+            let pw = pills_w(ui, &items, 13.0);
+            let bw = b.map_or(0.0, |s| {
+                ui.painter()
+                    .layout_no_wrap(s.into(), medium(13.0), TEXT)
+                    .size()
+                    .x
+                    + 36.0
+            });
+            let w = pw + bw + if on { 42.0 } else { 0.0 };
+            if ui.available_size_before_wrap().x < w {
+                ui.end_row();
+            }
+            ui.add_space((ui.available_size_before_wrap().x - w).max(0.0));
+            let (r, _) = ui.allocate_exact_size(egui::vec2(pw, 34.0), egui::Sense::hover());
+            if let Some(k) = pills(
+                ui,
+                r,
+                "src",
+                &items,
+                Some(cap.src as usize),
+                false,
+                &tips,
+                13.0,
+            ) {
+                cap.src = [Src::Preview, Src::Webcam][k];
+            }
+            if on {
+                let tip = "This camera: its details, clock, Wi-Fi, SD card, connection";
+                if viewer::ghost(ui, INFO, tip, self.face != Face::Shoot).clicked() {
+                    self.face = match self.face {
+                        Face::Shoot => Face::Info,
+                        _ => Face::Shoot,
+                    };
+                }
+            }
+            if let Some(s) = b
+                && btn(ui, None, s, false, false, None, true).clicked()
+            {
+                let _ = self.w.tx.send(Cmd::Disconnect);
+            }
+        });
+    }
+
+    /// Auto-connect's switch.
+    fn auto(&mut self, ui: &mut egui::Ui) {
+        let tip = "Connect as soon as the X5 shows up on USB in app mode";
+        if viewer::row(ui, "Auto-connect", self.set.auto, tip) {
+            self.set.auto = !self.set.auto;
+            self.auto.store(self.set.auto, Relaxed);
+            self.set.save();
+            // a camera already plugged in gets no plug event
+            if self.set.auto && self.info.conn == Conn::Off && self.info.plug == Some(Plug::App) {
+                let _ = self.w.tx.send(Cmd::Connect { clock: true });
+            }
+        }
+    }
+
+    /// Not connected: what is happening, the last error, the next step, the ways to connect.
+    fn empty(&mut self, ui: &mut egui::Ui) {
+        let r = ui.available_rect_before_wrap();
+        ui.painter().rect_filled(r, 0.0, VIDEO);
+        let i = &self.info;
+        let title = match (i.conn, i.plug) {
+            (Conn::Connecting, _) => "Connecting to the X5…",
+            (_, Some(Plug::App)) => "X5 found on USB",
+            (_, Some(Plug::Disk)) => "Camera in U-disk mode",
+            (_, Some(Plug::Other)) => "Camera in another USB mode",
+            _ => "No camera connected",
+        };
+        let s = match (i.conn, i.plug) {
+            (Conn::Off, Some(Plug::App)) => {
+                "The X5 is on USB in app mode: connect for its live preview, modes and settings."
+                    .into()
+            }
+            _ => status(i),
+        };
+        let err = self.note.clone().filter(|n| n.1);
+        let act = match (i.conn, i.plug) {
+            (Conn::Off, Some(Plug::App)) => Some(("Connect", true)),
+            (Conn::Connecting, _) => Some(("Cancel", false)),
+            _ => None,
+        };
+        let cw = (r.width() - 48.0).min(480.0);
+        egui::ScrollArea::vertical()
             .auto_shrink(false)
-            .show(ui, |ui| b.ui(ui, usb))
-            .inner;
+            .show(ui, |ui| {
+                ui.add_space(((r.height() - 400.0) / 2.0).max(24.0));
+                ui.horizontal(|ui| {
+                    ui.add_space((r.width() - cw) / 2.0);
+                    ui.vertical(|ui| {
+                        ui.set_width(cw);
+                        ui.spacing_mut().item_spacing.y = 8.0;
+                        tile(ui, 48.0);
+                        ui.label(egui::RichText::new(title).font(semibold(20.0)).color(TEXT));
+                        viewer::text(ui, &s, 13.0, SECOND);
+                        if let Some((e, _)) = &err {
+                            viewer::text(ui, e, 13.0, DANGER);
+                        }
+                        if let Some((a, main)) = act {
+                            ui.add_space(4.0);
+                            if btn(ui, None, a, main, false, None, true).clicked() {
+                                let c = match main {
+                                    true => Cmd::Connect { clock: true },
+                                    false => Cmd::Disconnect,
+                                };
+                                let _ = self.w.tx.send(c);
+                            }
+                        }
+                        ui.add_space(14.0);
+                        caps(ui, "Ways to connect");
+                        for (k, v) in [
+                            (
+                                "USB",
+                                "Plug the X5 in and choose Android App on its USB menu: settings, capture and the live \
+                                 preview. With Auto-connect on, x5desk connects by itself.",
+                            ),
+                            (
+                                "Wi-Fi",
+                                "A camera that joined your network (station mode) connects at its address: under \
+                                 Bluetooth and Wi-Fi, at the side.",
+                            ),
+                            (
+                                "Bluetooth",
+                                "Wakes a camera in standby, pairs, reads its own network, and has it join yours.",
+                            ),
+                        ] {
+                            ui.add_space(-4.0);
+                            ui.label(egui::RichText::new(k).font(semibold(13.0)).color(TEXT));
+                            ui.add_space(-6.0);
+                            viewer::text(ui, v, 12.0, SECOND);
+                        }
+                    });
+                });
+            });
+    }
+
+    /// The panel's connection face: USB with Auto-connect, then Bluetooth and Wi-Fi (`bt`).
+    fn link(&mut self, ui: &mut egui::Ui) {
+        let usb = self.info.plug == Some(Plug::App);
+        viewer::section(ui, false, |ui| {
+            caps(ui, "USB");
+            let s = "Plug the X5 in and choose Android App on its USB menu.";
+            viewer::text(ui, s, 12.0, SECOND);
+            self.auto(ui);
+        });
+        let mut a = None;
+        viewer::section(ui, true, |ui| {
+            caps(ui, "Bluetooth and Wi-Fi");
+            if let Some(b) = &mut self.bt {
+                a = b.ui(ui, usb)
+            }
+        });
         match a {
             Some(bt::Act::Usb) => {
                 self.show = true;
@@ -698,86 +1058,115 @@ impl Cam {
         }
     }
 
-    fn bar(&mut self, ui: &mut egui::Ui) {
-        let i = &self.info;
-        ui.add_space(4.0);
-        ui.horizontal_wrapped(|ui| {
-            ui.strong(status(i));
-            let on = i.conn == Conn::On;
-            if i.conn == Conn::Connecting {
-                ui.ctx().request_repaint_after(Duration::from_secs(1));
-            }
-            if on || i.conn == Conn::Connecting {
-                if ui
-                    .button(if on { "Disconnect" } else { "Cancel" })
-                    .clicked()
-                {
-                    let _ = self.w.tx.send(Cmd::Disconnect);
-                }
-            } else if ui
-                .add_enabled(
-                    i.conn == Conn::Off && i.plug == Some(Plug::App),
-                    egui::Button::new("Connect"),
-                )
+    /// The panel's face of the camera's details: identity, battery, card, clock (Sync time), what the capture worker
+    /// knows, the camera's Wi-Fi, Format, Auto-connect and the way to Bluetooth and Wi-Fi.
+    fn info(&mut self, ui: &mut egui::Ui, facts: Vec<(&'static str, String, bool)>) {
+        let i = self.info.clone();
+        let Some(id) = i.id.as_ref().filter(|_| i.conn == Conn::On) else {
+            return;
+        };
+        viewer::section(ui, false, |ui| {
+            caps(ui, "This camera");
+            ui.spacing_mut().item_spacing.y = 6.0;
+            let unknown = || "unknown".to_string();
+            kv(ui, "Model", &id.model, TEXT);
+            kv(ui, "Firmware", &id.firmware, TEXT);
+            kv(ui, "Serial number", &id.serial, TEXT);
+            kv(
+                ui,
+                "Battery",
+                &i.battery.as_ref().map_or_else(unknown, battery),
+                TEXT,
+            );
+            kv(
+                ui,
+                "Storage",
+                &i.storage.as_ref().map_or_else(unknown, storage),
+                TEXT,
+            );
+            // the X5 leaves the clock out of its answer (fw v1.13.21)
+            let c = i.skew.map_or("not reported by the camera".into(), skew);
+            kv(ui, "Clock", &c, TEXT);
+            ui.add_space(4.0);
+            if btn(ui, None, "Sync time…", false, false, None, true)
+                .on_hover_text("Set the camera clock and time zone to this computer's")
                 .clicked()
             {
-                let _ = self.w.tx.send(Cmd::Connect { clock: true });
+                self.ask = Some(Ask::Time);
             }
-            if ui.checkbox(&mut self.set.auto, "Auto-connect").changed() {
-                self.auto.store(self.set.auto, Relaxed);
-                self.set.save();
-                // a camera already plugged in gets no plug event
-                if self.set.auto && i.conn == Conn::Off && i.plug == Some(Plug::App) {
-                    let _ = self.w.tx.send(Cmd::Connect { clock: true });
+        });
+        if !facts.is_empty() {
+            viewer::section(ui, false, |ui| {
+                caps(ui, "Capture");
+                ui.spacing_mut().item_spacing.y = 6.0;
+                for (k, v, w) in facts {
+                    kv(ui, k, &v, if w { DANGER } else { TEXT });
                 }
+            });
+        }
+        viewer::section(ui, false, |ui| {
+            caps(ui, "Camera Wi-Fi");
+            ui.spacing_mut().item_spacing.y = 6.0;
+            match &i.wifi {
+                Some((ssid, pw)) => {
+                    kv(ui, "Name", ssid, TEXT);
+                    let p = match self.pw {
+                        true => pw.clone(),
+                        false => "•".repeat(pw.chars().count()),
+                    };
+                    kv(ui, "Password", &p, TEXT);
+                    let s = if self.pw { "Hide" } else { "Show" };
+                    if viewer::quiet(ui, None, s, self.pw).clicked() {
+                        self.pw = !self.pw;
+                    }
+                }
+                None => viewer::text(ui, "The camera did not report its Wi-Fi.", 12.0, QUIET),
             }
-            if let Some(b) = &i.battery {
-                ui.separator();
-                let s = format!("Battery {}", battery(b));
-                match low(b) {
-                    true => ui
-                        .colored_label(ui.visuals().warn_fg_color, s)
-                        .on_hover_text(
-                            "Charge the camera: it shuts down when the battery is empty",
-                        ),
-                    false => ui.label(s),
-                };
+        });
+        viewer::section(ui, false, |ui| {
+            caps(ui, "SD card");
+            if btn(ui, None, "Format SD card…", false, true, None, true).clicked() {
+                self.typed.clear();
+                self.ask = Some(Ask::Format);
             }
-            if let Some(s) = &i.storage {
-                ui.separator();
-                let used = 1.0 - s.free as f32 / s.total.max(1) as f32;
-                ui.add(
-                    egui::ProgressBar::new(used)
-                        .desired_width(220.0)
-                        .text(storage(s)),
+        });
+        viewer::section(ui, true, |ui| {
+            caps(ui, "Connection");
+            self.auto(ui);
+            if viewer::quiet(ui, Some(NEXT), "Bluetooth and Wi-Fi", false).clicked() {
+                self.face = Face::Link;
+            }
+            if let Some((n, e)) = &self.note {
+                viewer::text(ui, n, 12.0, if *e { DANGER } else { QUIET });
+            }
+        });
+    }
+
+    /// The downloads, in Activity's place until Activity's own stage lists them with the exports. Returns a downloaded
+    /// file to open in the Library.
+    pub fn queue(&mut self, ui: &mut egui::Ui) -> Option<PathBuf> {
+        let n = (self.q.lock().unwrap().v.iter())
+            .filter(|d| d.st != St::Done)
+            .count();
+        egui::Frame::new()
+            .inner_margin(egui::Margin::symmetric(20, 14))
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+                ui.label(
+                    egui::RichText::new("Downloads")
+                        .font(semibold(20.0))
+                        .color(TEXT),
                 );
-            }
-        });
-        ui.horizontal(|ui| {
-            let n = self
-                .q
-                .lock()
-                .unwrap()
-                .v
-                .iter()
-                .filter(|d| d.st != St::Done)
-                .count();
-            for (p, s) in [
-                (Pane::Downloads, format!("Downloads ({n})")),
-                (Pane::Settings, "Camera".into()),
-                (Pane::Wireless, "Wireless".into()),
-            ] {
-                ui.selectable_value(&mut self.pane, p, s);
-            }
-            if let Some((s, e)) = &self.note {
-                ui.separator();
-                match e {
-                    true => ui.colored_label(ui.visuals().error_fg_color, s),
-                    false => ui.label(s),
+                let s = match n {
+                    0 => "Nothing waiting · from the camera and cards".into(),
+                    n => format!("{n} waiting or running · from the camera and cards"),
                 };
-            }
-        });
-        ui.add_space(2.0);
+                ui.label(egui::RichText::new(s).size(12.0).color(QUIET));
+                ui.add_space(10.0);
+                ui.spacing_mut().item_spacing.y = 6.0;
+                self.downloads(ui)
+            })
+            .inner
     }
 
     fn downloads(&mut self, ui: &mut egui::Ui) -> Option<PathBuf> {
@@ -881,80 +1270,6 @@ impl Cam {
         open
     }
 
-    fn settings(&mut self, ui: &mut egui::Ui) {
-        let i = &self.info;
-        let Some(id) = i.id.as_ref().filter(|_| i.conn == Conn::On) else {
-            ui.label("Connect the camera to see its settings.");
-            return;
-        };
-        egui::Grid::new("cam info")
-            .num_columns(2)
-            .striped(true)
-            .spacing([16.0, 6.0])
-            .show(ui, |ui| {
-                let mut row = |k: &str, v: String| {
-                    ui.label(k);
-                    ui.label(v);
-                    ui.end_row();
-                };
-                row("Model", id.model.clone());
-                row("Firmware", id.firmware.clone());
-                row("Serial number", id.serial.clone());
-                row(
-                    "Battery",
-                    i.battery.as_ref().map_or("unknown".into(), battery),
-                );
-                row(
-                    "Storage",
-                    i.storage.as_ref().map_or("unknown".into(), storage),
-                );
-                row(
-                    "Clock",
-                    // the X5 leaves the clock out of its answer (fw v1.13.21)
-                    i.skew.map_or("not reported by the camera".into(), skew),
-                );
-            });
-        ui.add_space(8.0);
-        if ui
-            .button("Sync time…")
-            .on_hover_text("Set the camera clock and time zone to this computer's")
-            .clicked()
-        {
-            self.ask = Some(Ask::Time);
-        }
-        ui.add_space(12.0);
-        ui.heading("Wi-Fi");
-        match &i.wifi {
-            Some((ssid, pw)) => {
-                egui::Grid::new("wifi")
-                    .num_columns(3)
-                    .spacing([16.0, 6.0])
-                    .show(ui, |ui| {
-                        ui.label("Name");
-                        ui.monospace(ssid);
-                        ui.end_row();
-                        ui.label("Password");
-                        ui.monospace(if self.pw {
-                            pw.clone()
-                        } else {
-                            "•".repeat(pw.chars().count())
-                        });
-                        ui.toggle_value(&mut self.pw, "Show");
-                        ui.end_row();
-                    });
-            }
-            None => {
-                ui.label("The camera did not report its Wi-Fi.");
-            }
-        }
-        ui.add_space(12.0);
-        ui.heading("SD card");
-        if ui.button("Format SD card…").clicked() {
-            self.typed.clear();
-            self.ask = Some(Ask::Format);
-        }
-    }
-
     /// The confirmation of a camera change (the Library's too).
     pub fn dialog(&mut self, ctx: &egui::Context) {
         let Some(a) = &self.ask else { return };
@@ -963,7 +1278,7 @@ impl Cam {
             ui.set_max_width(420.0);
             ui.heading(match a {
                 Ask::Delete(..) => "Delete",
-                Ask::Fav(..) => "Favourites",
+                Ask::Fav(..) => "Favorites",
                 Ask::Format => "Format SD card",
                 Ask::Time => "Sync time",
             });
@@ -982,7 +1297,7 @@ impl Cam {
                 Ask::Fav(v) => {
                     let on = v.first().is_some_and(|f| f.1);
                     ui.label(format!(
-                        "{} {} item{} as favourite on the camera?",
+                        "{} {} item{} as favorite on the camera?",
                         if on { "Mark" } else { "Unmark" },
                         v.len(),
                         if v.len() == 1 { "" } else { "s" }
@@ -1031,6 +1346,83 @@ impl Cam {
             }
         }
     }
+}
+
+/// The design's icons (24 × 24 grid): the camera, back, onward, information.
+const CAMERA: &str = "M8 3h8a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z \
+                      M12 7.5a2.5 2.5 0 1 0 0 5a2.5 2.5 0 1 0 0-5z";
+const BACK: &str = "M15 6l-6 6 6 6";
+const NEXT: &str = "M9 6l6 6-6 6";
+const INFO: &str = "M12 21a9 9 0 1 0 0-18a9 9 0 0 0 0 18z M12 11v5 M12 7.5v.5";
+
+/// The camera's tile, `s` square.
+fn tile(ui: &mut egui::Ui, s: f32) {
+    let (r, _) = ui.allocate_exact_size(egui::vec2(s, s), egui::Sense::hover());
+    let p = ui.painter();
+    p.rect(r, s / 4.0, RAISED, (1.0, LINE), egui::StrokeKind::Inside);
+    let i = egui::Rect::from_center_size(r.center(), egui::vec2(s / 2.0, s / 2.0));
+    icon(p, i, CAMERA, 1.75, TEXT);
+}
+
+/// What leads a header chip: nothing, the battery at its level (low: the danger colour), a bar filled this far.
+enum Lead {
+    No,
+    Battery(u32, bool),
+    Bar(f32),
+}
+
+/// A chip of the header, 30 tall: its lead and `s` in `c`.
+fn chip(ui: &mut egui::Ui, lead: Lead, s: &str, c: egui::Color32, tip: &str) {
+    let g = (ui.painter()).layout_no_wrap(s.into(), egui::FontId::proportional(12.0), c);
+    let lw = match lead {
+        Lead::No => 0.0,
+        Lead::Battery(..) => 22.0,
+        Lead::Bar(_) => 56.0,
+    };
+    let size = egui::vec2(g.size().x + lw + 20.0, 30.0);
+    let (r, res) = ui.allocate_exact_size(size, egui::Sense::hover());
+    let p = ui.painter();
+    p.rect(r, 8.0, SURFACE, (1.0, DIVIDER), egui::StrokeKind::Inside);
+    let (x, y) = (r.left() + 10.0, r.center().y);
+    match lead {
+        Lead::No => {}
+        Lead::Battery(l, lo) => {
+            // the design's battery on its 24 grid, 16 points
+            let o = egui::pos2(x, y - 8.0);
+            let at = |a: f32, b: f32| o + egui::vec2(a, b) * (16.0 / 24.0);
+            let body = egui::Rect::from_min_max(at(3.0, 7.0), at(19.0, 17.0));
+            p.rect_stroke(body, 1.5, (1.2, SECOND), egui::StrokeKind::Middle);
+            p.line_segment([at(21.0, 10.5), at(21.0, 13.5)], (1.2, SECOND));
+            let f = l.min(100) as f32 / 100.0;
+            let fill = egui::Rect::from_min_max(at(5.0, 9.0), at(5.0 + 12.0 * f, 15.0));
+            p.rect_filled(fill, 0.5, if lo { DANGER } else { GREEN });
+        }
+        Lead::Bar(f) => {
+            let rail = egui::Rect::from_min_size(egui::pos2(x, y - 2.0), egui::vec2(48.0, 4.0));
+            p.rect_filled(rail, 2.0, LINE);
+            let w = 48.0 * f.clamp(0.0, 1.0);
+            p.rect_filled(
+                egui::Rect::from_min_size(rail.min, egui::vec2(w, 4.0)),
+                2.0,
+                SECOND,
+            );
+        }
+    }
+    p.galley(egui::pos2(x + lw, y - g.size().y / 2.0), g, c);
+    if !tip.is_empty() {
+        res.on_hover_text(tip);
+    }
+}
+
+/// A row of the camera's details: `k`, and `v` in `c` wrapped beside it.
+fn kv(ui: &mut egui::Ui, k: &str, v: &str, c: egui::Color32) {
+    ui.horizontal_top(|ui| {
+        let (r, _) = ui.allocate_exact_size(egui::vec2(104.0, 16.0), egui::Sense::hover());
+        let f = egui::FontId::proportional(12.0);
+        ui.painter()
+            .text(r.left_top(), egui::Align2::LEFT_TOP, k, f, QUIET);
+        ui.add(egui::Label::new(egui::RichText::new(v).size(12.0).color(c)).wrap());
+    });
 }
 
 #[cfg(test)]

@@ -13,7 +13,7 @@
 
 use crate::{
     feed::{self, IDLE, LATE, Samples, mono},
-    player::{FMT, Look, Tgt},
+    player::{Eye, FMT, Tgt},
 };
 use eframe::{egui, egui_wgpu::RenderState};
 use media::{
@@ -263,7 +263,8 @@ pub struct Webcam {
     pv: Preview,
     blit: wgpu::RenderPipeline,
     smp: wgpu::Sampler,
-    pub look: Look,
+    /// the lens preset the screen shows it in
+    pub eye: Eye,
     pub view: View,
     tgt: Option<Tgt>,
     drawn: u64,
@@ -337,8 +338,8 @@ impl Webcam {
             pv: Preview::pano(cx, FMT),
             blit,
             smp,
-            look: Look::Perspective,
-            view: Look::Perspective.view(),
+            eye: Eye::default(),
+            view: Eye::default().view(),
             tgt: None,
             drawn: 0,
             start: false,

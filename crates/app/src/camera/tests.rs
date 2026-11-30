@@ -71,6 +71,18 @@ fn clock_row() {
     drop(w);
 }
 
+/// The `camera=` hook's names: `downloads` starts on Activity's Downloads (main's tab) with the panel shooting,
+/// `settings` on the camera's details, `wireless` on Bluetooth and Wi-Fi; others are no pane.
+#[test]
+fn pane_faces() {
+    let f = |s| Pane::face(Pane::parse(s));
+    assert_eq!(
+        ["downloads", "settings", "wireless", "album"].map(f),
+        [Face::Shoot, Face::Info, Face::Link, Face::Shoot]
+    );
+    assert_eq!(Pane::parse("album"), None);
+}
+
 /// A Camera screen whose worker is the test: reports go in through the sender, commands come out of the receiver.
 fn headless(dest: PathBuf, q: dl::Shared) -> (Cam, Sender<Up>, Receiver<Cmd>) {
     Cam::headless(dest, q)
@@ -581,8 +593,8 @@ fn real_camera() {
 }
 
 /// The Camera screen in a window against the fake card, through the screenshots of `X5DESK_UI_SIM=<dir>` (thumbnails
-/// from wave 1's real captures in `X5_LINK` if set): downloads of the album's newest three in flight, the camera page,
-/// the delete and format confirmations. Under XWayland when the display is off (no frame callbacks on Wayland then).
+/// from wave 1's real captures in `X5_LINK` if set): downloads of the album's newest three in flight (Activity's
+/// Downloads), the camera's details, the delete and format confirmations. Under XWayland when the display is off (no frame callbacks on Wayland then).
 /// Linux only: elsewhere winit runs its event loop on the main thread alone.
 #[cfg(target_os = "linux")]
 #[test]
@@ -663,7 +675,12 @@ fn ui_sim() {
             }
             let c = self.c.as_mut().unwrap();
             c.tick();
-            c.ui(ui);
+            c.dialog(&ctx);
+            let step = self.step;
+            egui::CentralPanel::default_margins().show(ui, |ui| match step {
+                0 => drop(c.queue(ui)),
+                _ => drop(egui::ScrollArea::vertical().show(ui, |ui| c.info(ui, vec![]))),
+            });
             ctx.request_repaint_after(Duration::from_millis(20));
             if self.busy {
                 if self.shot.swap(false, Relaxed) {
@@ -692,7 +709,6 @@ fn ui_sim() {
                     if c.q.lock().unwrap().v.is_empty() {
                         c.download(&picked)
                     }
-                    c.pane = Pane::Downloads;
                     c.q.lock()
                         .unwrap()
                         .v
@@ -700,10 +716,7 @@ fn ui_sim() {
                         .any(|x| x.st == St::Running && x.rate > 0.0)
                         && self.frames > 30
                 }
-                1 => {
-                    c.pane = Pane::Settings;
-                    self.t.elapsed() > Duration::from_millis(600)
-                }
+                1 => self.t.elapsed() > Duration::from_millis(600),
                 2 => {
                     if self.frames == 1 {
                         c.delete(&picked);

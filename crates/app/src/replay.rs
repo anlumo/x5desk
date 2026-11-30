@@ -3,7 +3,9 @@
 //! live calibration and the media clock, capture status, params, `/CONF`) and, on START_PREVIEW, streams a recorded
 //! live preview (`x5 live` output: `<p>.h264` with `<p>.timestamps.txt`, IMU in `<p>.30`) at its recorded timestamps in
 //! real time, looping, on its own camera clock, in pairs as the X5 sends it over USB. Writes and capture commands are
-//! logged and answered 200, nothing more. Its album is empty unless it is given one ([`Replay::card`], the `replay=`
+//! logged and answered 200; a mode switch and a recording's or timelapse's start and stop are remembered, so the
+//! settings, the capture state and its notification report them (the Camera screen's shots in those states), nothing
+//! more. Its album is empty unless it is given one ([`Replay::card`], the `replay=`
 //! hook's [`album`]): cam's fake card answers the album's requests and serves its files, the thumbnails are the sample
 //! clips' trailer pictures.
 
@@ -75,6 +77,9 @@ pub struct Replay {
     pub battery: u32,
     /// the album: a fake card and the thumbnails (trailer NV12 records) its files show, by URI
     pub card: Option<(Fake, Vec<Vec<u8>>)>,
+    /// answers nothing: a camera in app mode that never answers (the `chold` hook: the Camera screen connecting, then
+    /// its error)
+    pub mute: bool,
 }
 
 /// The `replay=` hook's album: recordings over two days (each with its proxy), a photo, an AEB shot of three brackets
@@ -168,6 +173,7 @@ impl Replay {
             log: Mutex::new(vec![]),
             battery: 80,
             card: None,
+            mute: false,
         })
     }
 }
@@ -252,9 +258,17 @@ fn handler(
     sim: Arc<Mutex<Option<Sim>>>,
 ) -> impl FnMut(u16, &[u8]) -> (u16, Vec<u8>) + Send + 'static {
     let (e, mut live) = (Instant::now(), None::<Arc<AtomicBool>>);
+    // the sub-modes a switch set (video, photo: VIDEO_NONE in a photo mode) and the capture a start began
+    let (mut sub, mut cap) = (
+        (pb::VideoMode::VideoNormal as i32, 0),
+        None::<(i32, Instant)>,
+    );
     let mut album = r.card.as_ref().map(|c| sim::handler(c.0.clone()));
     move |c, b| {
         r.log.lock().unwrap().push((c, b.to_vec()));
+        if r.mute {
+            return (0, vec![]);
+        }
         let ok = |m: &dyn Fn() -> Vec<u8>| (200, m());
         use code::*;
         let files = [
@@ -284,7 +298,8 @@ fn handler(
                     }),
                     calib_v3: r.cal.clone(),
                     media_clock: clock(e) as i64,
-                    video_mode: pb::VideoMode::VideoNormal as i32,
+                    video_mode: sub.0,
+                    photo_mode: sub.1,
                     lens: pb::Lens::Both as i32,
                     stitching: true,
                     video_left: 7200,
@@ -329,6 +344,43 @@ fn handler(
                     .bytes()
                     .fold(7usize, |a, x| a.wrapping_mul(31) ^ x as usize);
                 (200, p[h % p.len()].clone())
+            }
+            code::WRITE_SETTINGS => {
+                let q = pb::WriteSettings::decode(b).unwrap_or_default();
+                let (has, v) = (
+                    |t: pb::Setting| q.keys.contains(&(t as i32)),
+                    q.settings.unwrap_or_default(),
+                );
+                if has(pb::Setting::PhotoMode) {
+                    sub = (pb::VideoMode::VideoNone as i32, v.photo_mode)
+                }
+                if has(pb::Setting::VideoMode) {
+                    sub.0 = v.video_mode
+                }
+                (200, vec![])
+            }
+            code::CAPTURE_STATUS => ok(&|| {
+                let s = cap.map(|(state, t)| pb::CaptureStatus {
+                    state,
+                    elapsed: t.elapsed().as_secs() as u32,
+                });
+                pb::CaptureStatusReply { status: s }.encode_to_vec()
+            }),
+            code::START_RECORDING | code::START_LAPSE | code::STOP_RECORDING | code::STOP_LAPSE => {
+                use pb::CaptureState as C;
+                cap = match c {
+                    code::START_RECORDING => Some((C::Recording as i32, Instant::now())),
+                    code::START_LAPSE => Some((C::TimelapseRecording as i32, Instant::now())),
+                    _ => None,
+                };
+                let n = pb::CaptureNote {
+                    state: cap.map_or(0, |x| x.0),
+                    elapsed: 0,
+                };
+                if let Some(s) = sim.lock().unwrap().as_ref() {
+                    s.note(8208, &n.encode_to_vec())
+                }
+                (200, vec![])
             }
             code::START_PREVIEW => {
                 if let Some(s) = sim.lock().unwrap().clone()
@@ -399,6 +451,7 @@ mod tests {
             log: Mutex::new(vec![]),
             battery: 80,
             card: None,
+            mute: false,
         };
         let (c, ev) = connect(Arc::new(r))().wait().unwrap();
         c.live_start().wait().unwrap();
@@ -414,5 +467,49 @@ mod tests {
         assert_eq!(ids, [[0, 1, 2, 3, 4, 5]; 3].concat(), "{got:?}");
         assert!(got[..3].iter().all(|g| g.1 == 0), "{got:?}");
         assert!(got[3..].windows(2).all(|w| w[1].1 > w[0].1), "{got:?}");
+    }
+
+    /// A mode switch and a timelapse's start and stop are remembered: the settings report the mode, the capture status
+    /// the timelapse (and its notification goes out), then idle again.
+    #[test]
+    fn modes_and_capture() {
+        let r = Replay {
+            rec: Rec {
+                aus: vec![],
+                es: vec![],
+                imu: vec![],
+            },
+            cal: String::new(),
+            crop: (0, [0; 2]),
+            conf: None,
+            log: Mutex::new(vec![]),
+            battery: 80,
+            card: None,
+            mute: false,
+        };
+        let (c, ev) = connect(Arc::new(r))().wait().unwrap();
+        use pb::{CaptureState as C, Setting::*};
+        let mode =
+            |c: &Camera| crate::conf::current(&c.settings(&[PhotoMode, VideoMode]).wait().unwrap());
+        assert_eq!(mode(&c).as_deref(), Some("VIDEO_NORMAL"));
+        c.set_mode(link::Mode::Photo(pb::PhotoMode::PhotoSingle))
+            .wait()
+            .unwrap();
+        assert_eq!(mode(&c).as_deref(), Some("PHOTO_SINGLE"));
+        c.set_mode(link::Mode::Video(pb::VideoMode::VideoTimelapse))
+            .wait()
+            .unwrap();
+        assert_eq!(mode(&c).as_deref(), Some("VIDEO_TIMELAPSE"));
+        let st = |c: &Camera| c.capture_status().wait().unwrap().state;
+        assert_eq!(st(&c), C::Idle as i32);
+        c.start_timelapse(pb::LapseMode::Video).wait().unwrap();
+        assert_eq!(st(&c), C::TimelapseRecording as i32);
+        let n = (0..50).find_map(|_| match ev.recv_timeout(Duration::from_secs(5)) {
+            Ok(link::Event::Note(link::Note::Capture(x))) => Some(x.state),
+            _ => None,
+        });
+        assert_eq!(n, Some(C::TimelapseRecording as i32));
+        c.stop_timelapse(pb::LapseMode::Video).wait().unwrap();
+        assert_eq!(st(&c), C::Idle as i32);
     }
 }

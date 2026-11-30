@@ -1,8 +1,8 @@
-//! Bluetooth and Wi-Fi in the Camera screen's Wireless pane (crate ble): scan for X5s, connect, pair (the camera asks
+//! Bluetooth and Wi-Fi in the Camera place's panel (crate ble): scan for X5s, connect, pair (the camera asks
 //! its user to allow this computer), wake one from standby, read its access point's name and password, and station
 //! mode (the camera joins the user's network; the camera worker then connects over it, `link::Camera::wifi`, at the
 //! address the join or a read of the camera's existing station connection reports, or one typed in). The X5 ignores
-//! Bluetooth while it is connected by USB in app mode (2026-10-24): the pane says so and offers USB first.
+//! Bluetooth while it is connected by USB in app mode (2026-10-24): the panel says so and offers USB first.
 //!
 //! A worker thread owns the adapter (opened on first use) and the camera handle and runs one flow at a time; commands
 //! that come meanwhile wait for it. The UI sends commands and draws the state the worker reports.
@@ -269,7 +269,7 @@ impl W {
                         drop(c.deauthorize())
                     }
                     (self.flow, self.st.busy) = (None, None);
-                    self.note("pairing cancelled", false)
+                    self.note("pairing canceled", false)
                 }
             }
             Cmd::Wake(s) => {
@@ -488,7 +488,7 @@ impl W {
     }
 }
 
-/// What the pane asks of the Camera screen.
+/// What Bluetooth and Wi-Fi ask of the Camera place.
 pub enum Act {
     /// Show the camera over USB.
     Usb,
@@ -574,103 +574,104 @@ impl Bt {
         s.busy.is_none() && s.queued == 0 && s.conn != Conn::Connecting
     }
 
-    /// `usb`: an X5 is plugged in in app mode.
+    /// Bluetooth and Wi-Fi in a column of the Camera place's panel; `usb`: an X5 is plugged in in app mode.
     pub fn ui(&mut self, ui: &mut egui::Ui, usb: bool) -> Option<Act> {
+        use crate::{capture::untested, theme::*, viewer};
         let mut act = None;
         let (s, tx) = (&self.st, self.tx.clone());
         let send = |c| drop(tx.send(c));
-        let (warn, weak) = (ui.visuals().warn_fg_color, ui.visuals().weak_text_color());
+        let quiet = |ui: &mut egui::Ui, t: &str| viewer::text(ui, t, 12.0, QUIET);
+        let head = |ui: &mut egui::Ui, t: &str| {
+            ui.add_space(4.0);
+            ui.label(egui::RichText::new(t).font(semibold(13.0)).color(TEXT));
+        };
         if usb {
-            egui::Frame::group(ui.style()).show(ui, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    ui.colored_label(warn, "⚠ The X5 is connected by USB.");
-                    ui.label(
-                        "While the cable is in it ignores Bluetooth: it accepts what is sent and never answers. Use USB: \
-                         it is faster and needs no pairing. To use Bluetooth or Wi-Fi, unplug the cable.",
-                    );
-                    if ui.button("Use USB").clicked() {
-                        act = Some(Act::Usb);
-                    }
-                });
-            });
-            ui.add_space(8.0);
+            viewer::text(
+                ui,
+                "The X5 is connected by USB. While the cable is in it ignores Bluetooth: it accepts what is sent and \
+                 never answers. Use USB: it is faster and needs no pairing. To use Bluetooth or Wi-Fi, unplug the cable.",
+                12.0,
+                DANGER,
+            );
+            if ui.button("Use USB").clicked() {
+                act = Some(Act::Usb);
+            }
         }
         let free = s.busy.is_none();
         let on = s.conn == Conn::On;
-        ui.heading("Bluetooth");
-        ui.horizontal_wrapped(|ui| {
-            let mut sc = s.scan;
-            if ui.toggle_value(&mut sc, "Scan").changed() {
-                send(Cmd::Scan(sc));
-            }
-            match (&s.err, s.scan, s.seen.len()) {
-                (Some(e), ..) => {
-                    ui.colored_label(ui.visuals().error_fg_color, e);
-                }
-                (_, true, 0) => {
-                    ui.label("Looking for cameras…");
-                    ui.spinner();
-                }
-                (_, true, n) => {
-                    ui.label(format!("{n} camera{} found", if n == 1 { "" } else { "s" }));
-                }
-                _ => {
-                    ui.colored_label(weak, "Press Scan to look for cameras nearby.");
-                }
-            }
-        });
-        if !s.seen.is_empty() {
-            egui::Grid::new("bt seen")
-                .num_columns(4)
-                .striped(true)
-                .spacing([16.0, 6.0])
-                .show(ui, |ui| {
-                    for x in &s.seen {
-                        ui.strong(format!("X5 {}", x.token));
-                        let age = x.at.elapsed().as_secs();
-                        ui.label(match (age, x.rssi) {
-                            (5.., _) => format!("seen {age} s ago"),
-                            (_, Some(r)) => format!("{r} dBm"),
-                            _ => "".into(),
-                        })
-                        .on_hover_text("Signal strength");
-                        ui.label(match x.ap.map(|p| p.wifi) {
-                            None | Some(0) => "Wi-Fi off".into(),
-                            Some(255) => "Wi-Fi not started".into(),
-                            Some(t) => format!("Wi-Fi on for {t} s more"),
-                        });
-                        ui.horizontal(|ui| {
-                            let me = s.dev.as_ref() == Some(&x.dev);
-                            if ui
-                                .add_enabled(free && !(me && on), egui::Button::new("Connect"))
-                                .clicked()
-                            {
-                                send(Cmd::Connect(x.dev.clone()));
-                            }
-                            if ui
-                                .add_enabled(free && x.token != "?", egui::Button::new("Wake"))
-                                .on_hover_text(
-                                    "Connect to a camera in standby (screen dark after a short press of its power \
-                                     button), pair and switch its Wi-Fi on. Needs the camera's Bluetooth wake-up \
-                                     setting on. The X5's screen stays dark.",
-                                )
-                                .clicked()
-                            {
-                                send(Cmd::Wake(x.token.clone()));
-                            }
-                        });
-                        ui.end_row();
-                    }
-                });
+        head(ui, "Bluetooth");
+        if viewer::row(ui, "Scan for cameras", s.scan, "Look for X5s nearby") {
+            send(Cmd::Scan(!s.scan));
         }
-        ui.add_space(6.0);
+        match (&s.err, s.scan, s.seen.len()) {
+            (Some(e), ..) => viewer::text(ui, e, 12.0, DANGER),
+            (_, true, 0) => {
+                ui.horizontal(|ui| {
+                    quiet(ui, "Looking for cameras…");
+                    ui.spinner();
+                });
+            }
+            (_, true, n) => quiet(
+                ui,
+                &format!("{n} camera{} found", if n == 1 { "" } else { "s" }),
+            ),
+            _ => quiet(ui, "Switch Scan on to look for cameras nearby."),
+        }
+        for x in &s.seen {
+            let age = x.at.elapsed().as_secs();
+            let sig = match (age, x.rssi) {
+                (5.., _) => format!("seen {age} s ago"),
+                (_, Some(r)) => format!("{r} dBm"),
+                _ => "".into(),
+            };
+            let wifi = match x.ap.map(|p| p.wifi) {
+                None | Some(0) => "Wi-Fi off".into(),
+                Some(255) => "Wi-Fi not started".into(),
+                Some(t) => format!("Wi-Fi on for {t} s more"),
+            };
+            ui.horizontal_wrapped(|ui| {
+                ui.label(egui::RichText::new(format!("X5 {}", x.token)).font(semibold(13.0)));
+                ui.label(
+                    egui::RichText::new(format!("{sig} · {wifi}"))
+                        .size(12.0)
+                        .color(QUIET),
+                )
+                .on_hover_text("Signal strength, and the camera's own Wi-Fi");
+            });
+            ui.horizontal(|ui| {
+                let me = s.dev.as_ref() == Some(&x.dev);
+                if ui
+                    .add_enabled(free && !(me && on), egui::Button::new("Connect"))
+                    .clicked()
+                {
+                    send(Cmd::Connect(x.dev.clone()));
+                }
+                if ui
+                    .add_enabled(free && x.token != "?", egui::Button::new("Wake"))
+                    .on_hover_text(
+                        "Connect to a camera in standby (screen dark after a short press of its power button), pair \
+                         and switch its Wi-Fi on. Needs the camera's Bluetooth wake-up setting on. The X5's screen \
+                         stays dark.",
+                    )
+                    .clicked()
+                {
+                    send(Cmd::Wake(x.token.clone()));
+                }
+            });
+        }
         ui.horizontal_wrapped(|ui| {
             match (s.conn, &s.dev) {
                 (Conn::On, Some(d)) => {
                     let t = s.seen.iter().find(|x| x.dev == *d).map_or("", |x| &x.token);
-                    ui.strong(format!("Connected to X5 {t}"));
+                    ui.label(
+                        egui::RichText::new(format!("Connected to X5 {t}")).font(semibold(13.0)),
+                    );
                     if let Some(l) = &s.link {
-                        ui.colored_label(weak, format!("MTU {}", l.mtu));
+                        ui.label(
+                            egui::RichText::new(format!("MTU {}", l.mtu))
+                                .size(12.0)
+                                .color(QUIET),
+                        );
                     }
                     if ui.button("Disconnect").clicked() {
                         send(Cmd::Close);
@@ -680,12 +681,9 @@ impl Bt {
                     ui.label("Connecting…");
                     ui.spinner();
                 }
-                _ => {
-                    ui.colored_label(weak, "Not connected over Bluetooth.");
-                }
+                _ => quiet(ui, "Not connected over Bluetooth."),
             }
             if let Some(b) = s.busy {
-                ui.separator();
                 ui.label(b);
                 ui.spinner();
                 if b.starts_with("Pairing") && ui.button("Cancel").clicked() {
@@ -694,10 +692,7 @@ impl Bt {
             }
         });
         if let Some((n, e)) = &s.note {
-            match e {
-                true => ui.colored_label(ui.visuals().error_fg_color, n),
-                false => ui.label(n),
-            };
+            viewer::text(ui, n, 12.0, if *e { DANGER } else { SECOND });
         }
         if !s.steps.is_empty() {
             ui.collapsing("Wake-up steps", |ui| {
@@ -706,120 +701,120 @@ impl Bt {
                 }
             });
         }
-        ui.add_space(8.0);
-        egui::Grid::new("bt acts")
-            .num_columns(2)
-            .spacing([16.0, 8.0])
-            .show(ui, |ui| {
-                if ui
-                    .add_enabled(on && free, egui::Button::new(if s.paired { "Paired ✔" } else { "Pair…" }))
-                    .clicked()
-                {
-                    send(Cmd::Pair);
-                }
-                ui.label(
-                    "Allows this computer on the camera: the camera asks on its screen, confirm there. It remembers \
-                     the computer for Bluetooth and Wi-Fi.",
-                );
-                ui.end_row();
-                if ui
-                    .add_enabled(on && free, egui::Button::new("Read access point"))
-                    .clicked()
-                {
-                    send(Cmd::Ap);
-                }
-                ui.vertical(|ui| {
-                    match &s.ap {
-                        Some((ssid, pw)) => {
-                            ui.horizontal(|ui| {
-                                ui.label("Name");
-                                ui.monospace(ssid);
-                                ui.label("Password");
-                                ui.monospace(if self.show {
-                                    pw.clone()
-                                } else {
-                                    "•".repeat(pw.chars().count())
-                                });
-                                ui.toggle_value(&mut self.show, "Show");
-                            });
-                        }
-                        None => {
-                            ui.label("The name and password of the camera's own Wi-Fi network.");
-                        }
-                    }
-                    ui.colored_label(
-                        weak,
-                        "Joining the camera's network takes this computer off its current one; x5desk does not \
-                         switch networks for you. Station mode below keeps both on your network.",
-                    );
+        if ui
+            .add_enabled(
+                on && free,
+                egui::Button::new(if s.paired { "Paired ✔" } else { "Pair…" }),
+            )
+            .clicked()
+        {
+            send(Cmd::Pair);
+        }
+        quiet(
+            ui,
+            "Allows this computer on the camera: the camera asks on its screen, confirm there. It remembers the \
+             computer for Bluetooth and Wi-Fi.",
+        );
+        if ui
+            .add_enabled(on && free, egui::Button::new("Read access point"))
+            .clicked()
+        {
+            send(Cmd::Ap);
+        }
+        match &s.ap {
+            Some((ssid, pw)) => {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label("Name");
+                    ui.monospace(ssid);
                 });
-                ui.end_row();
-            });
-        ui.add_space(12.0);
-        ui.heading("Wi-Fi: station mode");
-        ui.label(
+                ui.horizontal_wrapped(|ui| {
+                    ui.label("Password");
+                    ui.monospace(if self.show {
+                        pw.clone()
+                    } else {
+                        "•".repeat(pw.chars().count())
+                    });
+                    ui.toggle_value(&mut self.show, "Show");
+                });
+            }
+            None => quiet(
+                ui,
+                "The name and password of the camera's own Wi-Fi network.",
+            ),
+        }
+        quiet(
+            ui,
+            "Joining the camera's network takes this computer off its current one; x5desk does not switch networks \
+             for you. Station mode below keeps both on your network.",
+        );
+        head(ui, "Wi-Fi: station mode");
+        quiet(
+            ui,
             "The camera joins your Wi-Fi network, and x5desk connects to it there. The network's name and password go \
              to the camera over Bluetooth: connect and pair first. This changes the camera's Wi-Fi setting.",
         );
-        ui.horizontal_wrapped(|ui| {
-            ui.label("Network");
-            ui.add(egui::TextEdit::singleline(&mut self.ssid).desired_width(160.0));
-            ui.label("Password");
+        let field = |ui: &mut egui::Ui, t: &mut String, hint: &str, pw: bool| {
             ui.add(
-                egui::TextEdit::singleline(&mut self.pw)
-                    .password(true)
-                    .desired_width(160.0),
-            );
+                egui::TextEdit::singleline(t)
+                    .hint_text(hint)
+                    .password(pw)
+                    .desired_width(f32::INFINITY),
+            )
+        };
+        field(ui, &mut self.ssid, "Network", false);
+        field(ui, &mut self.pw, "Password", true);
+        if ui
+            .add_enabled(
+                on && free && !self.ssid.is_empty(),
+                egui::Button::new("Join…"),
+            )
+            .clicked()
+        {
+            self.ask = true;
+        }
+        let tip = "Asks the camera over Bluetooth for its Wi-Fi mode and the network and address it has in station mode \
+                   (from an earlier join); changes nothing. Untested: not run on an X5 yet; its messages are tested on \
+                   a simulated camera";
+        ui.horizontal(|ui| {
             if ui
-                .add_enabled(
-                    on && free && !self.ssid.is_empty(),
-                    egui::Button::new("Join…"),
-                )
-                .clicked()
-            {
-                self.ask = true;
-            }
-        });
-        ui.horizontal_wrapped(|ui| {
-            if ui
-                .add_enabled(on && free, egui::Button::new("Read station connection ⚠"))
-                .on_hover_text(
-                    "Asks the camera over Bluetooth for its Wi-Fi mode and the network and address it has in station \
-                     mode (from an earlier join); changes nothing.\n⚠ Not run on an X5 yet: its messages are \
-                     tested on a simulated camera",
-                )
+                .add_enabled(on && free, egui::Button::new("Read station connection"))
+                .on_hover_text(tip)
                 .clicked()
             {
                 send(Cmd::Sta);
             }
-            if let Some((k, ssid, ip)) = &s.sta {
-                let t = format!("The camera {} {ssid}", joined(*k));
-                match k {
-                    0 | 5 => ui.label(format!("{t}: its address there is {ip}.")),
-                    _ => ui.colored_label(ui.visuals().error_fg_color, format!("{t} (result {k}).")),
-                };
-            }
+            untested(ui, tip);
         });
-        ui.horizontal_wrapped(|ui| {
-            ui.label("Camera address");
-            ui.add(
-                egui::TextEdit::singleline(&mut self.addr)
-                    .hint_text("e.g. 192.168.1.57")
-                    .desired_width(160.0),
-            )
-            .on_hover_text(
-                "Filled in by a join or a read; or type the address your router gave the camera",
-            );
-            let a = self.addr.trim().parse::<IpAddr>();
-            if ui
-                .add_enabled(a.is_ok(), egui::Button::new("Connect over Wi-Fi"))
-                .on_hover_text("The Camera screen connects to the camera at this address")
-                .clicked()
-                && let Ok(a) = a
-            {
-                act = Some(Act::Wifi(a));
+        if let Some((k, ssid, ip)) = &s.sta {
+            let t = format!("The camera {} {ssid}", joined(*k));
+            match k {
+                0 | 5 => viewer::text(
+                    ui,
+                    &format!("{t}: its address there is {ip}."),
+                    12.0,
+                    SECOND,
+                ),
+                _ => viewer::text(ui, &format!("{t} (result {k})."), 12.0, DANGER),
             }
-        });
+        }
+        field(
+            ui,
+            &mut self.addr,
+            "Camera address, e.g. 192.168.1.57",
+            false,
+        )
+        .on_hover_text(
+            "Filled in by a join or a read; or type the address your router gave the camera",
+        );
+        let a = self.addr.trim().parse::<IpAddr>();
+        if ui
+            .add_enabled(a.is_ok(), egui::Button::new("Connect over Wi-Fi"))
+            .on_hover_text("The Camera place connects to the camera at this address")
+            .clicked()
+            && let Ok(a) = a
+        {
+            act = Some(Act::Wifi(a));
+        }
         if self.ask {
             let mut go = None;
             let r = egui::Modal::new(egui::Id::unique("bt join")).show(ui.ctx(), |ui| {

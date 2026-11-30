@@ -11,6 +11,7 @@ use crate::{
     conf::{Slot, Write},
     dl,
     feed::mono,
+    player::Look,
     replay::{self, Replay},
 };
 use link::{Camera, code};
@@ -125,8 +126,8 @@ fn replay_path() {
     drop(f);
     {
         let mut f = c.feed.as_ref().unwrap().lock().unwrap();
-        f.look = Look::Equirect;
-        f.view = Look::Equirect.view();
+        f.eye = Eye::of(Look::Equirect);
+        f.view = f.eye.view();
         f.show(&v, [1280, 720], true);
     }
     let eq = stitch::read_texture(&g.device, &g.queue, &t);
@@ -356,8 +357,8 @@ fn commands() {
     }
     // WRITE_SETTINGS {video_mode: VIDEO_PURE (11)}
     assert_eq!(body(7, 0), [0x08, 0x29, 0x12, 0x03, 0xc8, 0x02, 0x0b]);
-    // START_RECORDING {RECORD_MODE_NORMAL}: the simulated camera stays in VIDEO_NORMAL
-    assert_eq!(body(4, 0), [0x08, 0x01]);
+    // START_RECORDING {RECORD_MODE_PURE (11)}: the simulated camera took the switch to VIDEO_PURE
+    assert_eq!(body(4, 0), [0x08, 0x0b]);
     let k = pb::Mark::decode(&body(60, 0)[..]).unwrap();
     assert_eq!(k.tag, "com.insta360.keyTime.highlight");
 }
@@ -497,7 +498,7 @@ fn real_camera() {
         ] {
             {
                 let mut f = c.feed.as_ref().unwrap().lock().unwrap();
-                (f.look, f.level) = (look, false);
+                (f.eye, f.level) = (Eye::of(look), false);
                 f.view = stitch::View { yaw, ..look.view() };
                 f.show(&v, [tw, th], true);
             }
@@ -690,6 +691,7 @@ impl Real {
     fn cur(&self, k: &str) -> Option<String> {
         let s = &self.c.st;
         self.c
+            .st
             .cur(s.conf.as_ref()?.block(s.both)?.mode(s.mode.as_ref()?)?, k)
     }
 
@@ -973,11 +975,139 @@ fn ours_only() {
     assert_eq!((&del[..], &other[..]), (&now[1..5], &now[5..]));
 }
 
-/// The Mode list marks every mode but the two whose switch ran on an X5 (`real_writes`).
+/// The mode cards from a `/CONF` (cam's simulated X5's): its 360 block's modes grouped photo, video, live in its order,
+/// by the camera app's names, every one marked untested but the two whose switch ran on an X5 (`real_writes`).
 #[test]
 fn modes_marked() {
-    let l = ["PHOTO_SINGLE", "PHOTO_BURST", "VIDEO_NORMAL", "VIDEO_PURE"].map(mlabel);
-    assert_eq!(l, ["Photo", "Burst ⚠", "Video", "PureVideo ⚠"]);
+    let cf = conf::Conf::parse(71, cam::sim::CONF.as_bytes()).unwrap();
+    let c = cards(cf.block(true).unwrap());
+    let got: Vec<(&str, Vec<(&str, bool)>)> = (c.iter())
+        .map(|(g, l)| (*g, l.iter().map(|x| (x.1.as_str(), x.2)).collect()))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            ("Photo", vec![("Photo", true), ("PHOTO_HDR", false)]),
+            (
+                "Video",
+                vec![("Video", true), ("PureVideo", false), ("Timelapse", false)]
+            ),
+            ("Live", vec![("360° Live", false)]),
+        ]
+    );
+    assert!(
+        cards(cf.block(false).unwrap())
+            .iter()
+            .all(|g| g.0 != "Live")
+    );
+}
+
+/// The settings of a mode from a `/CONF` (cam's simulated X5's VIDEO_NORMAL, in FULL_AUTO as the replay reports it):
+/// the panel's rows in the app's order (ISO with the one value FULL_AUTO allows, Auto), the read-only duration under
+/// More settings; the self-timer apart in PHOTO_SINGLE; untested only where the write has not run on an X5.
+#[test]
+fn settings_rows() {
+    let cf = conf::Conf::parse(71, cam::sim::CONF.as_bytes()).unwrap();
+    let x = pb::params::Exposure {
+        program: pb::params::exposure::Program::FullAuto as i32,
+        ..Default::default()
+    };
+    let st = |m: &str| St {
+        on: true,
+        conf: Some(Arc::new(cf.clone())),
+        both: true,
+        mode: Some(m.into()),
+        po: pb::Params {
+            video_exposure: Some(x),
+            photo_exposure: Some(x),
+            resolution: conf::val(Slot::Res, "5760_2880_30").unwrap() as i32,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let b = cf.block(true).unwrap();
+    let s = st("VIDEO_NORMAL");
+    let ([main, more], timer, other) = rows(&s, b.mode("VIDEO_NORMAL").unwrap(), "VIDEO_NORMAL");
+    let names = |v: &[Row]| v.iter().map(|r| r.label).collect::<Vec<_>>();
+    assert_eq!(
+        names(&main),
+        ["Resolution", "Exposure", "ISO", "EV", "White balance"]
+    );
+    assert_eq!(names(&more), ["Duration"]);
+    assert!(timer.is_none() && other.is_empty());
+    let r = |l: &str| main.iter().find(|r| r.label == l).unwrap();
+    assert_eq!(
+        (r("ISO").al.as_slice(), r("ISO").cur.as_deref()),
+        (&["0".to_string()][..], Some("0"))
+    );
+    assert_eq!(r("Resolution").cur.as_deref(), Some("5760_2880_30"));
+    assert_eq!(r("Exposure").cur.as_deref(), Some("FULL_AUTO"));
+    // untested: EV's write (not in CHECKED); the duration is read only, not untested
+    let tags: Vec<(&str, bool)> = (main.iter().chain(&more))
+        .map(|r| (r.label, r.wired && !r.ok))
+        .collect();
+    assert_eq!(
+        tags,
+        [
+            ("Resolution", false),
+            ("Exposure", false),
+            ("ISO", false),
+            ("EV", true),
+            ("White balance", false),
+            ("Duration", false)
+        ]
+    );
+    assert!(!more[0].wired);
+    let s = st("PHOTO_SINGLE");
+    let ([main, more], timer, _) = rows(&s, b.mode("PHOTO_SINGLE").unwrap(), "PHOTO_SINGLE");
+    assert_eq!(names(&main), ["EV", "White balance"]);
+    assert!(more.is_empty());
+    let t = timer.unwrap();
+    assert_eq!((t.label, t.al.len(), t.ok), ("Self-timer", 2, true));
+    assert_eq!(shown(Slot::Prog, "ISO_PRIORITY"), "ISO priority");
+    assert_eq!(shown(Slot::Prog, "FULL_AUTO"), "Full auto");
+}
+
+/// The shutter's words: its label and line per kind of mode, running, the self-timer, what fits.
+#[test]
+fn shutter_words() {
+    let w = |m, run, t, left| words(m, run, t, left);
+    let s = |a: &str, b: &str| (a.to_string(), b.to_string());
+    assert_eq!(
+        w("VIDEO_NORMAL", None, None, (0, 16860)),
+        s(
+            "Start recording",
+            "Space bar · 4:41 h fit at this resolution"
+        )
+    );
+    assert_eq!(
+        w("VIDEO_NORMAL", Some(42), None, (0, 16860)),
+        s("Stop recording", "0:42 · Space bar")
+    );
+    assert_eq!(
+        w("VIDEO_TIMELAPSE", None, None, (0, 0)),
+        s("Start timelapse", "Space bar")
+    );
+    assert_eq!(
+        w("VIDEO_TIMELAPSE", Some(3725), None, (0, 0)),
+        s("Stop timelapse", "1:02:05 · Space bar")
+    );
+    assert_eq!(
+        w("PHOTO_SINGLE", None, None, (812, 7200)),
+        s("Take photo", "Space bar · 812 photos fit")
+    );
+    assert_eq!(
+        w("PHOTO_SINGLE", None, Some(3), (812, 0)),
+        s("Cancel self-timer", "Photo in 3 s · Space bar")
+    );
+    assert_eq!(
+        w("PHOTO_INTERVAL", None, None, (90, 7200)),
+        s("Start interval", "Space bar · 90 photos fit")
+    );
+    assert_eq!(
+        w("VIDEO_LIVING_MODE_PANO", None, None, (0, 7200)).0,
+        "Streamed by this app"
+    );
 }
 
 /// The shutter sends what its button says: a photo in a photo mode, a start while the screen shows no capture, a stop
@@ -1354,7 +1484,8 @@ fn render(g: &Gpu) -> RenderState {
     }
 }
 
-/// The views of the 360 picture on offer in one frame of the screen (`ctx` with AccessKit on), by name.
+/// The views of the 360 picture on offer in one frame of the picture (`ctx` with AccessKit on), by name: the lens
+/// presets and the whole sphere.
 fn looks(c: &mut Capture, ctx: &egui::Context, rs: &RenderState) -> usize {
     let raw = egui::RawInput {
         screen_rect: Some(egui::Rect::from_min_size(
@@ -1363,17 +1494,17 @@ fn looks(c: &mut Capture, ctx: &egui::Context, rs: &RenderState) -> usize {
         )),
         ..Default::default()
     };
-    let mut o = ctx.run_ui(raw, |ui| c.ui(ui, rs));
+    let mut o = ctx.run_ui(raw, |ui| c.picture(ui, rs));
     o.textures_delta.clear();
     let u = o.platform_output.accesskit_update.expect("AccessKit is on");
-    (Look::ALL.iter())
-        .filter(|(_, n)| u.nodes.iter().any(|(_, x)| x.label() == Some(n)))
+    (Lens::ALL.map(Lens::name).iter().chain(&["Whole sphere"]))
+        .filter(|n| u.nodes.iter().any(|(_, x)| x.label() == Some(n)))
         .count()
 }
 
 /// Webcam Mode pictures replayed (`webcam::tests::synth`; skipped without ffmpeg): with a flat
 /// 1920 × 1080 one the screen offers none of the views of the 360 picture (they would do nothing to it), with a 2:1
-/// one all four. (A replay's size is known with its first picture; the camera's from the size asked: `real_webcam`.)
+/// one all five. (A replay's size is known with its first picture; the camera's from the size asked: `real_webcam`.)
 #[test]
 fn webcam_looks() {
     let t = crate::clip::tests::Tmp::new("webcam-looks");
@@ -1381,7 +1512,7 @@ fn webcam_looks() {
     let cx = Ctx::new(&g.device, &g.queue);
     let (ctx, rs) = (egui::Context::default(), render(&g));
     ctx.enable_accesskit();
-    for (w, h, n) in [(1920, 1080, 0), (2880, 1440, 4)] {
+    for (w, h, n) in [(1920, 1080, 0), (2880, 1440, 5)] {
         let Some(f) = webcam::tests::synth(&t.0, w, h, 3) else {
             eprintln!("ffmpeg made no MJPEG: skipping");
             return;
@@ -1483,7 +1614,7 @@ fn real_webcam() {
         }
     };
     assert_eq!(show(&mut c, 60, "2880 × 1440"), Some(true));
-    assert_eq!(looks(&mut c), 4);
+    assert_eq!(looks(&mut c), 5);
     // the size combo's switch, timed: the UI thread waits for the reader to stop
     let size = |c: &mut Capture, w| {
         let t0 = Instant::now();
