@@ -473,7 +473,7 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
      export came out about 9 % over its video bitrate on a 5.8 s clip (encoder and container, not the audio). Shift+← /
      → move the editor's playhead a second. US English in what people read: the app's strings, help, README, the MCP
      server's descriptions (`help::tests::us_spelling`); identifiers, hook tokens, settings keys, project and MCP field
-     names and values unchanged. Left: Shift+arrows in the Viewer (about four lines in `Player::ui`); "cancelled" (also
+     names and values unchanged. Left: "cancelled" (also
      an MCP job state); MCP errors naming `stabilisation`, the catalog's "Licence plates" (an input value), the camera's
      "favourite flag set" note (the MCP server parses it); the Camera stage then wrote its own text in US English
      (`us_spelling` covers it); Show in folder, Escape and Close not tried in a real window.
@@ -494,6 +494,17 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
      switches, Space, ⋯, Connect, Sync time, Format, Highlight and the Bluetooth actions not tried in a real window or
      on the real X5; the simulated camera's photo modes report no resolution ("?"); the cam worker's British notes
      ("connection cancelled", "favourites"; "favourite flag set" the MCP server parses).
+     The user's answers on the Camera stage (2026-11-30): done the same day (`ui-camera2`). The mode cards: at most two
+     rows (the design's Video, PureVideo, Photo and Timelapse, then the camera's next in its order; the current mode in
+     the last place when not among them; the rest under More modes, `capture::pick`, `fits`), one row when the shutter,
+     the mode's main settings and its More settings line would not fit without scrolling; under 600 points the list
+     only. AdaptiveTone is a main row (Video's More settings: 3). Exposure, ISO and shutter stay lists. The Export
+     sheet's footer says how much of the size is audio (`sheet::size_text`); Shift+← / → move a second in the Viewer's
+     player too (`player::hop`). Localization (UK and US English, a Language choice) went to its own branch. Left: the
+     cards and More modes not clicked in a real window; no real window taller than 463 points tried;
+     `live::tests::rtmp_reconnect` failed in two of five full runs today and passed alone, with the live, capture and
+     replay tests, and beside heavy exports (nothing of the Camera stage shares a port, thread or the GPU with it;
+     guess: the second ffmpeg or the encoder slow under the suite's load).
   3. README screenshots (the user, 2026-11-30: "When you're done with the UI updates, add some (simulated) action
      screenshots to the readme file, so a user discovering this project on github knows what it looks like before
      downloading it"), once the redesign's stages are built: the places in use, the camera's on the simulated X5
