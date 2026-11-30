@@ -42,8 +42,8 @@ x5desk is a personal project. It is not affiliated with, endorsed by or supporte
   run exports, in tiers you enable in Settings › AI agents (or `x5desk mcp enable`); the command that adds x5desk to
   Claude Code is there too (`x5desk mcp --print-config` also prints Claude Desktop's entry).
 
-The app's Help page describes each screen. Settings x5desk has not been run with on a real X5 are marked ⚠ in the
-app. `ARCHITECTURE.md` describes the code, `TODO.md` what is open.
+The app's Help has a page for each place, with its keys. Settings x5desk has not been run with on a real X5 are marked
+untested in the app. `ARCHITECTURE.md` describes the code, `TODO.md` what is open.
 
 ## Requirements
 

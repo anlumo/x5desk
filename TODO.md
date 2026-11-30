@@ -399,7 +399,7 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
   "Darkroom" look (graphite, one amber accent, Inter and JetBrains Mono); the X5's lens presets (Tiny Planet, MegaView,
   Linear, Narrow) with Dewarp; following a person on Stream. Built so far: the look and the rail, the Library, the
   Viewer, the Export sheet with Activity's exports, Edit, Camera with Capture, Stream, Activity, Settings, the picture
-  search. Order:
+  search, Help. Order:
   1. the mockup brought up to date (2026-11-29): Activity, Settings, Help (About and a Viewer how-to page), Library's
      picture search and Edit's Audio tab drawn; highlight-mark ticks, AEB groups, the wind filter and the GPU fallback
      added. The user's decisions on it (2026-11-29): MegaView gets a name of our own (Linear, Narrow, Tiny Planet and
@@ -410,7 +410,8 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
      of five colours (the user, 2026-11-30; built in the Viewer stage, on the timeline's band and the viewer's box):
      followed (tracked, checked, found again) light grey and solid, kept darker than the white marks; unsure (missing)
      dimmer and dashed; lost red, the one to act on (draw a new box); the finer state in a tooltip; amber stays the
-     selection's. Not drawn yet: Edit's Effects tab, the tracking states, the other help pages;
+     selection's. Not drawn yet: Edit's Effects tab, the tracking states, the other help pages (built in HelpViewer's
+     form);
   2. built in egui (the user, 2026-11-29), in stages, one agent at a time, each reviewed on screenshots: the look and
      the rail; Library and Viewer (lens presets, Dewarp) with the Export sheet; Edit; Camera with Capture; Stream.
      The look and the rail: done 2026-11-29 (`theme.rs`; Inter 4.001 and JetBrains Mono 2.304 bundled, 1.13 MiB; the
@@ -576,6 +577,18 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
      stand-ins at zoom 0.3 and 0.47 laid out as 948 × 463 at 0.6 and 1; clicks in a real window;
      `capture::tests::replay_path` failed again in the full suite (77 packets lost) and passed alone twice: it fails
      under the suite's load whenever `X5_LIVE` is set (two of two such runs).
+     Help by places: done 2026-11-30 (`help.rs`): the list with the design's lines; Keyboard and mouse as a card per
+     place from `KEYS` (the window's keys last; Ctrl+Plus, Minus and 0 are egui's keyboard zoom, on by default); a page
+     per place as HelpViewer draws it (headed paragraphs, its keys beside them, under them in a narrow window); today's
+     text moved to its place and checked against the code (the Library page's viewer paragraphs to the Viewer, Editor
+     and Effects into Edit, the Export page's to the Viewer's export paragraphs and Activity, the album and cards to the
+     Library; corrected: Stabilize and Auto framing are switches, a blur previewed in the Viewer turns that blur on for
+     the export, the holder's face only may stay sharp, Shift+← / → jump a second only in X5 recordings; new: AEB
+     photos, Activity's downloads, exports and agents); About as Help draws it (the models' table with ⚠ and a row
+     opened for its source, data and licence text; the fonts in the same table). `help=` takes the new names, maps the
+     old ones (`editor`, `lab` → Edit, `capture` → Camera, `live` → Stream, `export` → Viewer), and `about:<name>` opens
+     a row. ⋯ and ⓘ, which no bundled font draws in text, became words. Left: clicks in a real window; a real 948 px
+     window (stand-ins at zoom 0.3 and 0.47); macOS; the unused `NOT` entry in `l10n/tests.rs`.
   3. README screenshots (the user, 2026-11-30: "When you're done with the UI updates, add some (simulated) action
      screenshots to the readme file, so a user discovering this project on github knows what it looks like before
      downloading it"), once the redesign's stages are built: the places in use, the camera's on the simulated X5

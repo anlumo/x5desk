@@ -360,10 +360,11 @@ code uses them.
   and the export folder picked last, `export_dest` (`Exp::picked`; taken at start while it is a directory), and the
   text's locale, `lang` (a tag of `l10n::LOCALES`; none: the system's), written at the end of the frame in which one
   changes, once a slider is released and no sheet is open; the range, view, subject and stabilisation come with each
-  clip, and a blur the player previews adds to the user's) and Help (keys, a guide per screen, About with the licences
-  of the models and the fonts). Under 530 points of window height the rail shows icons only, the names as tooltips. The
-  camera chip at its foot shows the link and battery on every screen, the battery in the danger colour at 20 % or less
-  and not charging (`camera::low`).
+  clip, and a blur the player previews adds to the user's) and Help (by the rail's places: every place's keys from one
+  table, `KEYS`, a page per place of headed paragraphs with its keys beside them, About with the licences of the models
+  and the fonts in the design's table). Under 530 points of window height the rail shows icons only, the names as
+  tooltips. The camera chip at its foot shows the link and battery on every screen, the battery in the danger colour at
+  20 % or less and not charging (`camera::low`).
 - One module per screen: `library.rs` (`browse.rs`: the browser's sources, tiles and details; the album through
   `camera::Cam`: `items`, `have`, `thumb` / `drawn` on a `camera::Shelf`, `download`, `delete`, `fav`, `file`, `source`,
   no copy of its logic; the local folders looked at every 2 s on a thread with the recent list's files, each file's
@@ -662,8 +663,10 @@ code uses them.
     is 0..1 of the `epreset=` export preset's flat frame, whatever the window: a flat preset's own, as the viewer
     letterboxes it, 16:9 for a 360 one as for `box=`; it prints its subject as `x5desk editor: box: …`);
   - other screens: `settings[=general|audio|cache|camera|graphics|gpu|agents|add]` (scrolled to that section),
-    `passed=<adapter name>` (Graphics shows it passed over, display only), `help[=keys|about|<screen>]`; `agents=<dir>`
-    also points Settings' AI agents at `<dir>/mcp`;
+    `passed=<adapter name>` (Graphics shows it passed over, display only), `help[=<page>]` (a place's page; the old
+    names mapped, `editor` and `lab` to Edit, `capture` to Camera, `live` to Stream, `export` to the Viewer;
+    `about:<name>` opens a model's or font's row with its licence text, scrolled to); `agents=<dir>` also points
+    Settings' AI agents at `<dir>/mcp`;
   - window: `zoom=<factor>` (the interface's size, as Ctrl+Plus and Ctrl+Minus set it; a window lower than the rail's
     full height, as on a host without a monitor, shows the rail's names at 0.75).
 
