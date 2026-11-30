@@ -38,6 +38,25 @@ pub fn load(p: &Path) -> Result<(Vec<u8>, u32, u32), String> {
     Ok((px, w as u32, h as u32))
 }
 
+/// `px` (`w` × `h` RGBA) scaled down by the whole factor `k` (box filter): width, height, RGBA.
+pub fn shrink(px: &[u8], w: u32, h: u32, k: u32) -> (u32, u32, Vec<u8>) {
+    let (ow, oh) = (w / k, h / k);
+    let mut o = Vec::with_capacity((ow * oh * 4) as usize);
+    for j in 0..oh {
+        for i in 0..ow {
+            let mut s = [0u32; 4];
+            for y in j * k..(j + 1) * k {
+                let a = ((y * w + i * k) * 4) as usize;
+                for x in px[a..a + (k * 4) as usize].chunks(4) {
+                    (0..4).for_each(|c| s[c] += x[c] as u32);
+                }
+            }
+            o.extend(s.map(|v| (v / (k * k)) as u8));
+        }
+    }
+    (ow, oh, o)
+}
+
 /// Why the picture (`w` × `h`) is not an equirect, if it is not. The Insta360 trailer's file category decides (6
 /// equirect; an `.insp` taken with the camera's stitching off is a dual fisheye, 2, possibly 2:1 too); without one (our
 /// grabs) a 2:1 picture is an equirect.

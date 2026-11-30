@@ -4,8 +4,8 @@
 //! pairing of a recording's files by name (`cam::work`: lens files `_00_` / `_10_`, proxies `_01_` / `_11_`); the
 //! player of the open work, shared with the live output thread, the viewer of the open photo, or of a plain video (an
 //! export), shown in place of the browser with a way back to it. Export jobs start here: from the player or the photo
-//! (its view), or from an item of the browser. The lists' recordings can be searched by what their pictures show,
-//! tagged and their near-duplicates marked (`find`).
+//! (its view), or from an item of the browser. The recordings and photos on this computer, the camera and a card can
+//! be searched by what their pictures show, tagged and their near-duplicates marked (`find`).
 
 use crate::{
     Test,
@@ -350,9 +350,11 @@ impl Library {
         if let Some(m) = &mut self.movie {
             m.tick(&self.ctx);
         }
-        if let Some(f) = &mut self.find {
-            f.tick();
-        }
+    }
+
+    /// Where the camera worker's thumbnails go for the picture search, once it is made.
+    pub fn sink(&self) -> Option<mpsc::Sender<(String, crate::camera::Px)>> {
+        Some(self.find.as_ref()?.tap.clone())
     }
 
     /// The open work or photo as an export takes it (None: nothing open, or a proxy without its main file).

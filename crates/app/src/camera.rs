@@ -49,6 +49,9 @@ use std::{
     time::{Duration, SystemTime},
 };
 
+/// A thumbnail: width, height, RGBA rows.
+pub type Px = (u32, u32, Vec<u8>);
+
 /// Thumbnail textures a [`Shelf`] keeps (320 × 160 RGBA, 200 KB each): the least recently drawn go first.
 const TEX: usize = 512;
 
@@ -256,6 +259,8 @@ pub struct Cam {
     items: Vec<Item>,
     /// the album's thumbnail textures
     tex: Shelf,
+    /// the picture search, which judges the album's items by their thumbnails: each one handed over as it comes
+    pub sink: Option<mpsc::Sender<(String, Px)>>,
     /// items whose files are all in the destination folder
     have: HashSet<String>,
     /// counts changes of the album and of what is downloaded (the Library redoes its tiles)
@@ -452,6 +457,7 @@ impl Cam {
             info: Info::default(),
             items: vec![],
             tex: Shelf::default(),
+            sink: None,
             have: HashSet::new(),
             rev: 0,
             stats: None,
@@ -685,6 +691,11 @@ impl Cam {
                     }
                 }
                 Up::Thumb(k, t) => {
+                    if let (Some(s), Some(p)) = (&self.sink, &t)
+                        && s.send((k.clone(), p.clone())).is_err()
+                    {
+                        self.sink = None
+                    }
                     // a big card: the ones off screen wait until they are shown, the worker sends them again then
                     let w = self.wanted.contains(&k);
                     self.tex.put(&self.ctx, k, t, w)

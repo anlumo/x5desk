@@ -100,8 +100,9 @@
 //! Window: `zoom=<factor>` (the interface's size, as Ctrl+Minus and Ctrl+Plus set it: a window lower than the rail's
 //! full height, e.g. on a host without a monitor, shows the rail's names at 0.75). Library: `lib=folder|exports|recent|
 //! album|new|card` (the browser's source at start; `album` and `new` follow no USB bus: with `replay=` the simulated
-//! camera's), `pick=<text>` (select the first tile with a file whose name holds this, once it shows), `find=<words>`
-//! (the picture search's words), `tag=<name>` (its tag filter, e.g. `city`). Locale: `lang=en-US|en-GB` (the text's
+//! camera's), `pick=<text>` (select the first tile with a file whose name holds this, once it shows; among the picture
+//! search's matches once the search has settled), `find=<words>` (the picture search's words, over this computer's
+//! files and the album shown), `tag=<name>` (its tag filter, e.g. `city`). Locale: `lang=en-US|en-GB` (the text's
 //! locale, picked as in Settings' Language; without it the `prefs=` file's choice, else en-US: under the hook never
 //! the system's). Activity: `activity[=downloads|exports|agents]` (start on Activity showing that kind, else all),
 //! `agents=<dir>` (the agents' jobs from the MCP host's files in `dir`, as `x5desk mcp --sim` with
@@ -980,6 +981,9 @@ impl eframe::App for App {
             }
         }
         self.lib.tick([self.cam.dest(), &self.exp.dest]);
+        if self.cam.sink.is_none() {
+            self.cam.sink = self.lib.sink()
+        }
         for p in self.cam.tick() {
             self.lib.downloaded(&p);
         }

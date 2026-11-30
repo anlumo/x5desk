@@ -289,6 +289,175 @@ fn merge() {
     );
 }
 
+/// The search's entries: an item two local sources list once, in both; its camera twin with it (also Not downloaded
+/// while some of its files are not here); an AEB shot one entry, its first bracket the file judged; the album's items
+/// not here after them, a card's as the card's; the matches per source and scope.
+#[test]
+fn search_entries() {
+    let loc = |n: &str, kind, date| Item {
+        key: format!("/home/x5desk/{}", key(n)),
+        uris: vec![format!("/home/x5desk/{n}")],
+        ..item(n, kind, date, 1, false)
+    };
+    let vid = loc(
+        "VID_20260116_152935_00_603.insv",
+        Kind::Video,
+        20260116152935,
+    );
+    let ph = loc(
+        "IMG_20260116_174103_00_620.jpg",
+        Kind::Photo,
+        20260116174103,
+    );
+    let aeb = Item {
+        uris: [
+            "640.insp", "642.insp", "641.insp", "640.dng", "642.dng", "641.dng",
+        ]
+        .map(|x| format!("/home/x5desk/IMG_20260117_163412_00_{x}"))
+        .into(),
+        brackets: 3,
+        ..loc(
+            "IMG_20260117_163412_00_640.insp",
+            Kind::Photo,
+            20260117163412,
+        )
+    };
+    let album = [
+        item(
+            "VID_20260116_152935_00_603.insv",
+            Kind::Video,
+            20260116152935,
+            9,
+            false,
+        ),
+        item(
+            "VID_20260117_135131_00_631.insv",
+            Kind::Video,
+            20260117135131,
+            9,
+            false,
+        ),
+        Item {
+            brackets: 3,
+            ..item(
+                "IMG_20260117_163412_00_640.insp",
+                Kind::Photo,
+                20260117163412,
+                9,
+                false,
+            )
+        },
+    ];
+    let have = |k: &str| k == album[0].key;
+    let items = [
+        vec![vid.clone(), aeb.clone()],
+        vec![],
+        vec![vid.clone(), ph.clone()],
+    ];
+    let (cur, v) = hits(&items, &album, &have, false);
+    assert_eq!(cur, [vid, aeb, ph]);
+    let e = |loc: Option<usize>, cam: Option<usize>| Ent { loc, cam };
+    let b = |s: &[Src]| s.iter().fold(0, |b, s| b | s.bit());
+    use Src::*;
+    assert_eq!(
+        v,
+        [
+            (e(Some(0), Some(0)), b(&[Folder, Recent, Album])),
+            (e(Some(1), Some(2)), b(&[Folder, Album, New])),
+            (e(Some(2), None), b(&[Recent])),
+            (e(None, Some(1)), b(&[Album, New])),
+        ]
+    );
+    assert_eq!(
+        file(&cur[1]),
+        Some(PathBuf::from(
+            "/home/x5desk/IMG_20260117_163412_00_640.insp"
+        ))
+    );
+    assert_eq!(counts(v.iter().map(|x| x.1)), [2, 0, 2, 3, 2, 0, 4, 3, 3]);
+    let (_, v) = hits(&items, &album, &have, true);
+    let bits: Vec<u8> = v.iter().map(|x| x.1).collect();
+    assert_eq!(
+        bits,
+        [
+            b(&[Folder, Recent, Card]),
+            b(&[Folder, Card]),
+            b(&[Recent]),
+            b(&[Card])
+        ]
+    );
+    assert_eq!(counts(bits.into_iter()), [2, 0, 2, 0, 0, 3, 4, 3, 3]);
+}
+
+/// What an entry is judged by: a local file by its own pictures, asked for at once; an album item with none here by
+/// its thumbnail, none while it has none; a downloaded one by its thumbnail's (from before the download) until its
+/// file's are in, the thumbnail not asked for again; a file with none (not a recording, not a 360 photo) by its
+/// twin's thumbnail; with no twin, never.
+#[test]
+fn judged() {
+    let it = item(
+        "VID_20260117_141148_00_635.insv",
+        Kind::Video,
+        20260117141148,
+        9,
+        false,
+    );
+    let p = PathBuf::from("/home/x5desk/VID_20260117_141148_00_635.insv");
+    let (fi, ti) = (Id::File(p.clone()), Id::Thumb(it.key.clone()));
+    let cam = || Some((&it, "SIM0001", None));
+    let asked = |f: &find::Find| {
+        let mut v: Vec<Id> = f.wait.keys().cloned().collect();
+        v.sort_by_key(|i| matches!(i, Id::Thumb(_)));
+        v
+    };
+    let mut f = find::Find::fake();
+    assert_eq!(judge(&mut f, Some(p.clone()), None), Some(None));
+    assert_eq!(asked(&f), std::slice::from_ref(&fi));
+    let mut f = find::Find::fake();
+    assert_eq!(judge(&mut f, None, cam()), Some(None));
+    assert_eq!(asked(&f), std::slice::from_ref(&ti));
+    f.wait.clear();
+    f.emb.insert(ti.clone(), Err("no thumbnail yet".into()));
+    assert_eq!(judge(&mut f, None, cam()), None);
+    f.emb.insert(ti.clone(), Ok(vec![]));
+    assert_eq!(judge(&mut f, None, cam()), Some(Some(ti.clone())));
+    assert_eq!(
+        judge(&mut f, Some(p.clone()), cam()),
+        Some(Some(ti.clone()))
+    );
+    assert_eq!(asked(&f), std::slice::from_ref(&fi));
+    f.emb.insert(fi.clone(), Ok(vec![]));
+    assert_eq!(
+        judge(&mut f, Some(p.clone()), cam()),
+        Some(Some(fi.clone()))
+    );
+    let mut f = find::Find::fake();
+    f.emb.insert(fi.clone(), Err("not a 360 photo".into()));
+    assert_eq!(judge(&mut f, Some(p.clone()), cam()), Some(None));
+    assert_eq!(asked(&f), std::slice::from_ref(&ti));
+    let mut f = find::Find::fake();
+    f.emb.insert(fi.clone(), Err("not a 360 photo".into()));
+    assert_eq!(judge(&mut f, Some(p), None), None);
+    assert!(f.wait.is_empty());
+}
+
+/// Ranks as English writes them.
+#[test]
+fn ranks() {
+    let v: Vec<String> = [1, 2, 3, 4, 11, 12, 13, 21, 22, 23, 100, 101, 111]
+        .map(nth)
+        .into();
+    let w = [
+        "1st", "2nd", "3rd", "4th", "11th", "12th", "13th", "21st", "22nd", "23rd", "100th",
+        "101st", "111th",
+    ];
+    assert_eq!(v, w);
+    assert_eq!(
+        (cs(21_860), cs(3_723_400)),
+        ("0:21.86".into(), "1:02:03.40".into())
+    );
+}
+
 /// The sources by their hook names; the local ones' places among a look's items.
 #[test]
 fn sources() {

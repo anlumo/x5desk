@@ -6,10 +6,14 @@
 //! ([`Library::tick`]), each file's trailer read once (date, length, picture, AEB group, highlight marks) and the files
 //! grouped as the album groups them; their thumbnails are the trailers' pictures (a photo without one decoded), kept in
 //! the thumbnail cache. A downloaded camera item is one tile: the folder's item, its camera twin's favourite flag and
-//! commands with it. The search field is today's picture search over the lists' recordings (`find`); while the camera's
-//! or a card's items show, it searches their names as the album did.
+//! commands with it. The search field and the tags start the picture search (`find`) over everything the sources
+//! show: its matches in place of the tiles, with their counts per source, the details of a match.
 
-use super::{Library, Spec, find, photo};
+use super::{
+    Library, Spec,
+    find::{self, Id},
+    photo,
+};
 use crate::{
     album::{self, Cache, Item, Kind, Sort, View},
     camera::{self, Cam, Conn, Shelf},
@@ -64,7 +68,17 @@ impl Src {
             .iter()
             .position(|&s| s == self)
     }
+
+    /// The source's bit among the search's scopes and an entry's sources.
+    fn bit(self) -> u8 {
+        1 << self as u8
+    }
 }
+
+/// The search's scopes as bits of [`Src::bit`]: every source, this computer's, the camera's or a card's.
+const ALL: u8 = 0b11_1111;
+const HERE: u8 = 0b111;
+const AWAY: u8 = 0b11_1000;
 
 /// What a local file's trailer says that the browser shows.
 #[derive(Clone, Debug, Default)]
@@ -78,7 +92,10 @@ pub struct Tr {
     stream: u32,
     /// kind, index, identify (an AEB shot's brackets)
     group: (u32, u32, String),
-    marks: Option<usize>,
+    /// a video's highlight marks, s
+    marks: Option<Vec<f64>>,
+    /// #132 1 H.264, 2 H.265, 3 MJPEG
+    codec: u32,
 }
 
 /// A local file: its size and modification time (a change reads it again), its trailer if it has one.
@@ -101,7 +118,8 @@ fn trailer(p: &Path) -> Option<Tr> {
         frames: m.frames,
         stream: m.stream,
         group: (m.group.kind, m.group.index, m.group.identify.clone()),
-        marks: video.then(|| t.marks().ok().map(|v| v.len())).flatten(),
+        marks: video.then(|| t.marks().ok()).flatten(),
+        codec: m.codec,
     })
 }
 
@@ -413,6 +431,25 @@ fn rate(f: f64) -> String {
     s.trim_end_matches('0').trim_end_matches('.').into()
 }
 
+/// `1st`, `2nd`, `3rd`, `4th`, `11th`, `21st`.
+fn nth(n: usize) -> String {
+    match (n % 10, n % 100) {
+        (_, 11..=13) | (0 | 4.., _) => tr!("{n}th", n),
+        (1, _) => tr!("{n}st", n),
+        (2, _) => tr!("{n}nd", n),
+        _ => tr!("{n}rd", n),
+    }
+}
+
+/// `0:21.86`, `1:02:03.40`.
+fn cs(ms: u64) -> String {
+    let (s, c) = (ms / 1000, ms % 1000 / 10);
+    match s {
+        0..3600 => format!("{}:{:02}.{c:02}", s / 60, s % 60),
+        _ => format!("{}:{:02}:{:02}.{c:02}", s / 3600, s / 60 % 60, s % 60),
+    }
+}
+
 /// The picture's size from the camera's (`dim`): a video's is a lens's, square (`RESOLUTION_2880_2880_30` is 5.7K),
 /// and its equirect twice as wide.
 fn size(it: &Item, dim: [u32; 2]) -> [u32; 2] {
@@ -530,6 +567,93 @@ pub fn ents(
     (main, vec![])
 }
 
+/// The search's entries: each local item once, whichever of `loc`'s sources list it, with its camera twin (by name),
+/// then the album's items with no twin here; per entry the sources it is in (bits of [`Src::bit`]), a twin's camera
+/// sources too (Not downloaded while some of its files are not here). `card`: the album is a card's. Returns the local
+/// items the entries' `loc` index.
+pub fn hits(
+    loc: &[Vec<Item>; 3],
+    cam: &[Item],
+    have: &dyn Fn(&str) -> bool,
+    card: bool,
+) -> (Vec<Item>, Vec<(Ent, u8)>) {
+    let away = |it: &Item| match card {
+        true => Src::Card.bit(),
+        false if have(&it.key) => Src::Album.bit(),
+        false => Src::Album.bit() | Src::New.bit(),
+    };
+    let (mut cur, mut v, mut at) = (vec![], vec![], HashMap::new());
+    for (s, l) in loc.iter().enumerate() {
+        for it in l {
+            let i = *at.entry(&it.key).or_insert_with(|| {
+                cur.push(it.clone());
+                v.push((
+                    Ent {
+                        loc: Some(cur.len() - 1),
+                        cam: None,
+                    },
+                    0,
+                ));
+                v.len() - 1
+            });
+            v[i].1 |= 1 << s;
+        }
+    }
+    let tw: HashMap<String, usize> = (cur.iter().enumerate())
+        .map(|(i, it)| (nk(it), i))
+        .collect();
+    for (j, it) in cam.iter().enumerate() {
+        match tw.get(&nk(it)) {
+            Some(&i) => (v[i].0.cam, v[i].1) = (Some(j), v[i].1 | away(it)),
+            None => v.push((
+                Ent {
+                    loc: None,
+                    cam: Some(j),
+                },
+                away(it),
+            )),
+        }
+    }
+    (cur, v)
+}
+
+/// A search entry: asks for the pictures of its file (`p`: one of this computer's that is there) and, while it has no
+/// file here or its file has none, for its album item's thumbnail's (`it`: the item, the camera's serial or `card`,
+/// the thumbnail cache's file of it). What it is judged by: its file's pictures once they are in, else its thumbnail's;
+/// `Some(None)` while neither is in, None when neither can be.
+fn judge(
+    f: &mut find::Find,
+    p: Option<PathBuf>,
+    it: Option<(&Item, &str, Option<PathBuf>)>,
+) -> Option<Option<Id>> {
+    let dead = |f: &find::Find, id: &Option<Id>| {
+        id.as_ref()
+            .is_none_or(|id| matches!(f.emb.get(id), Some(Err(_))))
+    };
+    let a = p.map(Id::File);
+    if let Some(Id::File(p)) = &a {
+        f.ask(p)
+    }
+    let b = it.as_ref().map(|x| Id::Thumb(x.0.key.clone()));
+    if let Some((it, sn, at)) = it.filter(|_| dead(f, &a)) {
+        f.thumb(it, sn, at)
+    }
+    let by = [&a, &b].into_iter().flatten().find(|id| f.ok(id)).cloned();
+    (by.is_some() || !dead(f, &a) || !dead(f, &b)).then_some(by)
+}
+
+/// The matches per source (`bits`: each match's, of [`Src::bit`]), then all, this computer's, the camera's or card's.
+fn counts(bits: impl Iterator<Item = u8>) -> [usize; 9] {
+    let mut n = [0; 9];
+    for b in bits {
+        (0..6).filter(|s| b >> s & 1 == 1).for_each(|s| n[s] += 1);
+        n[6] += 1;
+        n[7] += (b & HERE != 0) as usize;
+        n[8] += (b & AWAY != 0) as usize;
+    }
+    n
+}
+
 /// Where each day starts among `dates` (in order): the index and the day (YYYYMMDD); one run when `by` is false.
 fn runs(dates: &[u64], by: bool) -> Vec<(usize, u64)> {
     let mut r: Vec<(usize, u64)> = vec![];
@@ -546,21 +670,7 @@ fn runs(dates: &[u64], by: bool) -> Vec<(usize, u64)> {
 fn small(p: &Path) -> Option<(u32, u32, Vec<u8>)> {
     let (px, w, h) = photo::load(p).ok()?;
     let k = (w / album::TW).max(h / (album::TW / 2)).max(1);
-    let (ow, oh) = (w / k, h / k);
-    let mut o = Vec::with_capacity((ow * oh * 4) as usize);
-    for j in 0..oh {
-        for i in 0..ow {
-            let mut s = [0u32; 4];
-            for y in j * k..(j + 1) * k {
-                let a = ((y * w + i * k) * 4) as usize;
-                for x in px[a..a + (k * 4) as usize].chunks(4) {
-                    (0..4).for_each(|c| s[c] += x[c] as u32);
-                }
-            }
-            o.extend(s.map(|v| (v / (k * k)) as u8));
-        }
-    }
-    Some((ow, oh, o))
+    Some(photo::shrink(&px, w, h, k))
 }
 
 /// An item asked for (its key, its files, its cache entry), and the answer (its key, its thumbnail).
@@ -633,18 +743,17 @@ impl Pics {
     }
 }
 
-/// The inputs the tiles were made from.
+/// The inputs the tiles were made from; the search's: its words, tag, what came in, scope, order.
 type Sig = (
     Src,
     Sort,
     bool,
     Option<Kind>,
     bool,
-    String,
     u64,
     u64,
     Option<PathBuf>,
-    (String, Option<usize>, usize),
+    (String, Option<usize>, u64, u8, bool),
 );
 
 /// The browser's state.
@@ -676,6 +785,11 @@ pub struct Browse {
     pub shown: bool,
     /// the header controls' width (they right-align by it)
     cw: f32,
+    /// the search's scope (bits of [`Src::bit`]); best match first, else the view's order; its matches per source,
+    /// then all, this computer's and the camera's (or card's)
+    scope: u8,
+    best: bool,
+    n: [usize; 9],
 }
 
 impl Browse {
@@ -699,6 +813,9 @@ impl Browse {
             hid: false,
             shown: false,
             cw: 0.0,
+            scope: ALL,
+            best: true,
+            n: [0; 9],
         }
     }
 
@@ -737,8 +854,15 @@ fn file(it: &Item) -> Option<PathBuf> {
         .find(|p| matches!(ext(p).as_str(), "insv" | "lrv" | "mp4") || photo::is(p))
 }
 
-/// A label over footage: `s` on the scrim with its corner `a` at `at`, an icon (`d`) before it.
-fn badge(p: &egui::Painter, at: egui::Pos2, a: Align2, s: &str, f: FontId, d: Option<&str>) {
+/// A label over footage: `s` on the scrim with its corner `a` at `at`, an icon (`d`) before it; where it went.
+fn badge(
+    p: &egui::Painter,
+    at: egui::Pos2,
+    a: Align2,
+    s: &str,
+    f: FontId,
+    d: Option<&str>,
+) -> Rect {
     let g = p.layout_no_wrap(t(s).into(), f, TEXT);
     let iw = if d.is_some() { 16.0 } else { 0.0 };
     let r = a.anchor_size(at, vec2(g.size().x + iw + 12.0, g.size().y + 4.0));
@@ -748,6 +872,7 @@ fn badge(p: &egui::Painter, at: egui::Pos2, a: Align2, s: &str, f: FontId, d: Op
         icon(p, i, d, 2.0, TEXT);
     }
     p.galley(pos2(r.left() + 6.0 + iw, r.top() + 2.0), g, TEXT);
+    r
 }
 
 /// Text cut to `w` with an ellipsis.
@@ -767,6 +892,7 @@ const STAR: &str = "M12 3.5l2.6 5.3 5.9.9-4.2 4.1 1 5.8-5.3-2.8-5.3 2.8 1-5.8-4.
 const TICK: &str = "M5 12.5l4.5 4.5L19 7.5";
 const AGAIN: &str = "M19 12a7 7 0 1 1-2.05-4.95 M19 4.5v3.5h-3.5";
 const BACK: &str = "M15 5l-7 7 7 7";
+const CLEAR: &str = "M6 6l12 12 M18 6L6 18";
 
 /// A source's row: its name and count; true when clicked.
 fn row(ui: &mut Ui, w: f32, on: bool, name: &str, n: Option<usize>) -> bool {
@@ -840,7 +966,11 @@ impl Library {
             .resizable(false)
             .exact_size(if wide { 220.0 } else { 180.0 })
             .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(12, 16)))
-            .show(ui, |ui| self.sources(ui, cam));
+            .show(ui, |ui| {
+                egui::ScrollArea::vertical()
+                    .auto_shrink(false)
+                    .show(ui, |ui| self.sources(ui, cam))
+            });
         egui::Panel::right("lib info")
             .resizable(false)
             .exact_size(if wide { 320.0 } else { 270.0 })
@@ -907,14 +1037,20 @@ impl Library {
             };
             let v = &self.br.view;
             let o = SORTS.iter().find(|x| (x.0, x.1) == (v.sort, v.desc));
-            let l = format!("{s} · {}", t(o.map_or("", |x| x.2)).to_lowercase());
+            let l = match (self.search(), cam.card(), cam.items().is_empty()) {
+                (false, ..) => format!("{s} · {}", t(o.map_or("", |x| x.2)).to_lowercase()),
+                (_, Some(_), _) => t("Picture search · this computer and the card").into(),
+                (_, _, false) => t("Picture search · this computer and the camera").into(),
+                _ => t("Picture search · this computer").into(),
+            };
             ui.label(egui::RichText::new(l).size(12.0).color(QUIET));
         });
     }
 
-    /// The header's controls; true when the search or the tag filter was used (the search starts then).
+    /// The header's controls; true when the search or the tag filter was used (the search starts then). While the
+    /// search shows, its order in place of the kinds and the sorts.
     fn controls(&mut self, ui: &mut Ui) -> bool {
-        let local = self.br.src.local().is_some();
+        let search = self.search();
         let mut used = false;
         ui.spacing_mut().item_spacing.x = 12.0;
         egui::Frame::new()
@@ -928,76 +1064,86 @@ impl Library {
                     ui.spacing_mut().item_spacing.x = 8.0;
                     let (r, _) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
                     icon(ui.painter(), r, SEARCH, 2.0, QUIET);
-                    let (q, hint, tip) = match local {
-                        true => (
-                            &mut self.query,
-                            "Search pictures",
-                            "Ranks the recordings of the x5desk folder and the recent list by how well their \
-                             pictures match the words (an AI image-text model; the first search looks at every \
-                             recording once)",
-                        ),
-                        false => (
-                            &mut self.br.view.find,
-                            "Search names",
-                            "Shows the items with this in a file name",
-                        ),
-                    };
-                    let te = egui::TextEdit::singleline(q)
+                    let te = egui::TextEdit::singleline(&mut self.query)
                         .frame(egui::Frame::NONE)
-                        .hint_text(t(hint))
+                        .hint_text(t("Search pictures"))
                         .desired_width(210.0);
+                    let tip = "Ranks the recordings and photos on this computer, the camera and a card by how well \
+                               their pictures match the words (an AI image-text model; the camera's by their \
+                               thumbnails; the first search looks at each once); file names holding the words come \
+                               first";
                     let r = ui.add(te).on_hover_text(t(tip));
-                    used = local && (r.changed() || r.gained_focus());
-                });
-            });
-        if local {
-            egui::ComboBox::from_id_salt("tag")
-                .selected_text(t(self.tag.map_or("Any tag", |i| find::TAGS[i].0)))
-                .show_ui(ui, |ui| {
-                    used |= ui
-                        .selectable_value(&mut self.tag, None, t("Any tag"))
-                        .clicked();
-                    for (i, g) in find::TAGS.iter().enumerate() {
-                        used |= ui
-                            .selectable_value(&mut self.tag, Some(i), t(g.0))
-                            .clicked();
-                    }
-                });
-        }
-        let v = &mut self.br.view;
-        egui::Frame::new()
-            .fill(SURFACE)
-            .stroke((1.0, LINE))
-            .corner_radius(9)
-            .inner_margin(3)
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 2.0;
-                    for (k, f, s) in [
-                        (None, false, "All"),
-                        (Some(Kind::Video), false, "Videos"),
-                        (Some(Kind::Photo), false, "Photos"),
-                        (None, true, "Favorites"),
-                    ] {
-                        if ui
-                            .selectable_label((v.kind, v.fav) == (k, f), t(s))
-                            .clicked()
-                        {
-                            (v.kind, v.fav) = (k, f)
+                    used = r.changed() || r.gained_focus();
+                    if !self.query.is_empty() {
+                        let (r, res) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::click());
+                        let c = if res.hovered() { TEXT } else { SECOND };
+                        icon(ui.painter(), r.shrink(1.0), CLEAR, 2.0, c);
+                        res.widget_info(|| {
+                            egui::WidgetInfo::labeled(egui::Role::Button, true, t("Clear the search"))
+                        });
+                        if res.on_hover_text(t("Clear the search")).clicked() {
+                            self.query.clear()
                         }
                     }
-                })
+                });
             });
-        let o = SORTS.iter().find(|x| (x.0, x.1) == (v.sort, v.desc));
-        egui::ComboBox::from_id_salt("sort")
-            .selected_text(t(o.map_or("", |x| x.2)))
+        egui::ComboBox::from_id_salt("tag")
+            .selected_text(t(self.tag.map_or("Any tag", |i| find::TAGS[i].0)))
             .show_ui(ui, |ui| {
+                used |= ui
+                    .selectable_value(&mut self.tag, None, t("Any tag"))
+                    .clicked();
+                for (i, g) in find::TAGS.iter().enumerate() {
+                    used |= ui
+                        .selectable_value(&mut self.tag, Some(i), t(g.0))
+                        .clicked();
+                }
+            });
+        let b = &mut self.br;
+        let v = &mut b.view;
+        if !search {
+            egui::Frame::new()
+                .fill(SURFACE)
+                .stroke((1.0, LINE))
+                .corner_radius(9)
+                .inner_margin(3)
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 2.0;
+                        for (k, f, s) in [
+                            (None, false, "All"),
+                            (Some(Kind::Video), false, "Videos"),
+                            (Some(Kind::Photo), false, "Photos"),
+                            (None, true, "Favorites"),
+                        ] {
+                            if ui
+                                .selectable_label((v.kind, v.fav) == (k, f), t(s))
+                                .clicked()
+                            {
+                                (v.kind, v.fav) = (k, f)
+                            }
+                        }
+                    })
+                });
+        }
+        let best = search && b.best;
+        let o = SORTS.iter().find(|x| (x.0, x.1) == (v.sort, v.desc));
+        let n = if best {
+            "Best match first"
+        } else {
+            o.map_or("", |x| x.2)
+        };
+        egui::ComboBox::from_id_salt("sort")
+            .selected_text(t(n))
+            .show_ui(ui, |ui| {
+                if search && ui.selectable_label(best, t("Best match first")).clicked() {
+                    b.best = true
+                }
                 for (s, d, n) in SORTS {
-                    if ui
-                        .selectable_label((v.sort, v.desc) == (s, d), t(n))
-                        .clicked()
-                    {
-                        (v.sort, v.desc) = (s, d)
+                    let on = !best && (v.sort, v.desc) == (s, d);
+                    if ui.selectable_label(on, t(n)).clicked() {
+                        (v.sort, v.desc) = (s, d);
+                        b.best &= !search
                     }
                 }
             });
@@ -1007,14 +1153,28 @@ impl Library {
         used
     }
 
-    /// The sources: this computer's, the camera's (its state while it is not connected), the cards'.
+    /// The sources: this computer's, the camera's (its state while it is not connected), the cards'. While the search
+    /// shows: its matches first, each source's matches (a click shows those), the tags.
     fn sources(&mut self, ui: &mut Ui, cam: &mut Cam) {
         ui.spacing_mut().item_spacing.y = 2.0;
-        let (w, src) = (ui.available_width(), self.br.src);
+        let (w, src, search) = (ui.available_width(), self.br.src, self.search());
+        let (n, scope) = (self.br.n, self.br.scope);
+        let at = |s: Src| match search {
+            true => scope == s.bit(),
+            false => src == s,
+        };
         let mut go: Option<(Src, Option<PathBuf>)> = None;
+        if search {
+            group(ui, "Search");
+            if row(ui, w, scope == ALL, "Matches", Some(n[6])) {
+                self.br.scope = ALL
+            }
+            ui.add_space(18.0);
+        }
         group(ui, "This computer");
         for (s, i) in [(Src::Folder, 0), (Src::Exports, 1), (Src::Recent, 2)] {
-            if row(ui, w, src == s, s.name(), Some(self.br.items[i].len())) {
+            let k = if search { n[i] } else { self.br.items[i].len() };
+            if row(ui, w, at(s), s.name(), Some(k)) {
                 go = Some((s, None))
             }
         }
@@ -1048,18 +1208,16 @@ impl Library {
         ui.add_space(4.0);
         if on {
             let mine = cam.card().is_none();
-            let n = |new: bool| {
-                mine.then(|| {
-                    (cam.items().iter())
-                        .filter(|it| !new || !cam.have(&it.key))
-                        .count()
+            let k = |s: Src| {
+                mine.then(|| match search {
+                    true => n[s as usize],
+                    false => (cam.items().iter())
+                        .filter(|it| s == Src::Album || !cam.have(&it.key))
+                        .count(),
                 })
             };
-            for (s, name, new) in [
-                (Src::Album, "Album", false),
-                (Src::New, "Not downloaded", true),
-            ] {
-                if row(ui, w, src == s, name, n(new)) {
+            for (s, name) in [(Src::Album, "Album"), (Src::New, "Not downloaded")] {
+                if row(ui, w, at(s), name, k(s)) {
                     go = Some((s, None))
                 }
             }
@@ -1092,13 +1250,8 @@ impl Library {
         group(ui, "Card reader");
         for v in &cam.info.disk {
             let mine = cam.card() == Some(v.root.as_path());
-            if row(
-                ui,
-                w,
-                src == Src::Card && mine,
-                &v.name(),
-                mine.then(|| cam.items().len()),
-            ) {
+            let k = if search { n[5] } else { cam.items().len() };
+            if row(ui, w, at(Src::Card) && mine, &v.name(), mine.then_some(k)) {
                 go = Some((Src::Card, Some(v.root.clone())))
             }
         }
@@ -1106,8 +1259,36 @@ impl Library {
             ui.add_space(6.0);
             quiet(ui, "No card inserted");
         }
+        if search {
+            ui.add_space(18.0);
+            group(ui, "Tags");
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
+                ui.add_space(8.0);
+                for (i, g) in find::TAGS.iter().enumerate() {
+                    let on = self.tag == Some(i);
+                    let (c, f, l) = if on {
+                        (TEXT, RAISED, LINE)
+                    } else {
+                        (SECOND, SURFACE, DIVIDER)
+                    };
+                    let b =
+                        egui::Button::new(egui::RichText::new(t(g.0)).font(medium(11.0)).color(c))
+                            .fill(f)
+                            .stroke((1.0, l))
+                            .corner_radius(5)
+                            .min_size(vec2(0.0, 24.0));
+                    if ui.add(b).clicked() {
+                        self.tag = (!on).then_some(i)
+                    }
+                }
+            });
+        }
         if let Some((s, c)) = go {
-            self.pick_src(s, c, cam)
+            self.pick_src(s, c, cam);
+            if search {
+                self.br.scope = s.bit()
+            }
         }
     }
 
@@ -1129,13 +1310,14 @@ impl Library {
         (self.viewing, self.br.src) = (false, Src::Album);
     }
 
+    /// The search shows: words or a tag.
+    fn search(&self) -> bool {
+        !self.query.trim().is_empty() || self.tag.is_some()
+    }
+
     /// Makes the tiles again when what they come from changed: the source, the view, the album, a look, the search.
     fn tiles(&mut self, cam: &Cam) {
-        let local = self.br.src.local().is_some();
-        let search = local && (!self.query.trim().is_empty() || self.tag.is_some());
-        let fs = (self.find.as_ref()).map_or(0, |f| {
-            f.emb.len() + f.tag.len() + f.qe.as_ref().map_or(0, |e| e.0.len())
-        });
+        let search = self.search();
         let b = &self.br;
         let sig: Sig = (
             b.src,
@@ -1143,63 +1325,25 @@ impl Library {
             b.view.desc,
             b.view.kind,
             b.view.fav,
-            if local {
-                String::new()
-            } else {
-                b.view.find.clone()
-            },
             cam.rev,
             b.rev,
             cam.card().map(Path::to_path_buf),
-            match search {
-                true => (self.query.clone(), self.tag, fs),
-                false => Default::default(),
+            match (search, &self.find) {
+                (true, Some(f)) => (self.query.clone(), self.tag, f.rev, b.scope, b.best),
+                _ => Default::default(),
             },
         );
         if b.sig.as_ref() == Some(&sig) {
             return;
         }
-        let mut v = b.view.clone();
-        if local {
-            v.find.clear()
+        if search {
+            self.found(cam)
+        } else {
+            let b = &mut self.br;
+            b.cur = b.items[b.src.local().unwrap_or(0)].clone();
+            (b.ents, b.extra) = ents(b.src, &b.cur, cam.items(), &|k| cam.have(k), &b.view);
         }
-        let (vids, tag) = (self.videos(), self.tag);
-        let have = |k: &str| cam.have(k);
         let b = &mut self.br;
-        match (search, &self.find) {
-            (true, Some(f)) => {
-                // today's matches: the lists' recordings with the tag, best first
-                let t = tag.map_or(0, |t| 1 << t);
-                let mut m: Vec<(f32, Item)> = vec![];
-                for p in vids {
-                    if f.tag.get(&p).map_or(0, |m| m & t) != t {
-                        continue;
-                    }
-                    let s = p.to_string_lossy();
-                    let it = (b.items[0].iter().chain(&b.items[2]))
-                        .find(|it| it.uris.iter().any(|u| *u == s))
-                        .cloned()
-                        .unwrap_or_else(|| {
-                            album::group(&[s.into_owned()], &[], &Default::default()).remove(0)
-                        });
-                    m.push((f.score(&p).unwrap_or(-1.0), it));
-                }
-                m.sort_by(|a, b| b.0.total_cmp(&a.0));
-                b.cur = m.into_iter().map(|x| x.1).collect();
-                b.ents = (0..b.cur.len())
-                    .map(|i| Ent {
-                        loc: Some(i),
-                        cam: None,
-                    })
-                    .collect();
-                b.extra = vec![];
-            }
-            (true, None) => (b.cur, b.ents, b.extra) = Default::default(),
-            _ => {
-                b.cur = b.items[b.src.local().unwrap_or(0)].clone();
-                (b.ents, b.extra) = ents(b.src, &b.cur, cam.items(), &have, &v);
-            }
-        }
         let keys: HashSet<String> = (b.ents.iter().chain(&b.extra))
             .map(|&e| b.key(e, cam.items()).to_owned())
             .collect();
@@ -1207,34 +1351,135 @@ impl Library {
         b.sig = Some(sig);
     }
 
+    /// The search's tiles: its entries ([`hits`]) asked for, a local file by its pictures, an album item with none
+    /// here (or whose file has none) by its thumbnail; those judged, or still to be, with the tag, in the scope, best
+    /// match first (names holding the words before the rest) or in the view's order; the matches per source.
+    fn found(&mut self, cam: &Cam) {
+        let (items, card) = (cam.items(), cam.card().is_some());
+        let (cur, hs) = hits(&self.br.items, items, &|k| cam.have(k), card);
+        let sn = match (card, &cam.info.id) {
+            (true, _) => "card",
+            (_, Some(i)) => &i.serial[..],
+            _ => "",
+        };
+        let (q, t) = (
+            self.query.trim().to_lowercase(),
+            self.tag.map_or(0, |t| 1 << t),
+        );
+        let (b, gone) = (&mut self.br, &self.gone);
+        let Some(f) = &mut self.find else {
+            (b.cur, b.ents, b.extra) = Default::default();
+            return;
+        };
+        let mut m: Vec<(Ent, u8, Option<f32>, bool)> = vec![];
+        for (e, bits) in hs {
+            let here = e
+                .loc
+                .filter(|&i| cur[i].uris.iter().any(|u| !gone.contains(Path::new(u))));
+            let it = e
+                .cam
+                .map(|j| (&items[j], sn, b.pics.cache.path(sn, &items[j])));
+            let Some(by) = judge(f, here.and_then(|i| file(&cur[i])), it) else {
+                continue;
+            };
+            if by
+                .as_ref()
+                .map_or(0, |id| f.tag.get(id).copied().unwrap_or(0))
+                & t
+                != t
+            {
+                continue;
+            }
+            let it = match e.loc {
+                Some(i) => &cur[i],
+                None => &items[e.cam.unwrap_or_default()],
+            };
+            let named = !q.is_empty()
+                && (it.uris.iter()).any(|u| album::name(u).to_lowercase().contains(&q));
+            m.push((e, bits, by.and_then(|id| f.score(&id)), named));
+        }
+        let n = counts(m.iter().map(|x| x.1));
+        m.retain(|x| x.1 & b.scope != 0);
+        if b.best && !q.is_empty() {
+            let s = |x: &(Ent, u8, Option<f32>, bool)| x.2.unwrap_or(f32::MIN);
+            m.sort_by(|x, y| y.3.cmp(&x.3).then(s(y).total_cmp(&s(x))));
+        } else {
+            let its: Vec<Item> = (m.iter())
+                .map(|x| match x.0.loc {
+                    Some(i) => cur[i].clone(),
+                    None => items[x.0.cam.unwrap_or_default()].clone(),
+                })
+                .collect();
+            let v = View {
+                kind: None,
+                fav: false,
+                find: String::new(),
+                ..b.view.clone()
+            };
+            let mut o = vec![];
+            v.apply(&its, &mut o);
+            m = o.into_iter().map(|i| m[i]).collect();
+        }
+        (b.cur, b.ents, b.extra, b.n) = (cur, m.into_iter().map(|x| x.0).collect(), vec![], n);
+    }
+
+    /// What a match is judged by: its file's pictures once they are in, else its thumbnail's (None: neither yet).
+    fn by(&self, e: Ent, cam: &[Item]) -> Option<Id> {
+        let f = self.find.as_ref()?;
+        let a = e.loc.and_then(|i| file(&self.br.cur[i])).map(Id::File);
+        let b = e.cam.map(|j| Id::Thumb(cam[j].key.clone()));
+        [a, b].into_iter().flatten().find(|id| f.ok(id))
+    }
+
+    /// The name of what a match looks like (a near-duplicate's file or album item, without its extension), never
+    /// its own twin.
+    fn like(&self, e: Ent, cam: &[Item]) -> Option<String> {
+        let d = self.find.as_ref()?.dup.get(&self.by(e, cam)?)?;
+        let n = match d {
+            Id::File(p) if e.loc.and_then(|i| file(&self.br.cur[i])).as_ref() != Some(p) => {
+                p.file_name()?.to_str()?
+            }
+            Id::Thumb(k) if e.cam.is_none_or(|j| cam[j].key != *k) => album::name(
+                cam.iter()
+                    .find(|it| it.key == *k)
+                    .map_or(k, |it| &it.uris[0]),
+            ),
+            _ => return None,
+        };
+        Some(n.rsplit_once('.').map_or(n, |s| s.0).into())
+    }
+
     /// The tiles, grouped by day when sorted by date; the album's not downloaded after the download folder's.
     fn grid(&mut self, ui: &mut Ui, cam: &mut Cam) {
         self.tiles(cam);
-        let src = self.br.src;
-        let search = src.local().is_some() && (!self.query.trim().is_empty() || self.tag.is_some());
-        let vids = self.videos();
+        let search = self.search();
+        // after the tiles asked for the album's new items: their thumbnails that came this frame go to the worker
         if let Some(f) = &mut self.find {
-            vids.iter().for_each(|p| f.ask(p));
+            f.tick();
             f.text(&self.query);
         }
-        // test hook: the tile to select
-        if let Some(n) = self.br.pick.clone() {
+        // test hook: the tile to select; among the search's matches once it settled (until then a match can go); the
+        // details drew before it, so this frame counts as one it was out of view in
+        let mut picked = false;
+        if let Some(n) = (self.br.pick.clone())
+            .filter(|_| !search || self.find.as_ref().is_none_or(|f| f.done()))
+        {
             let b = &mut self.br;
             let at = (b.ents.iter().chain(&b.extra))
                 .find(|&&e| b.item(e, cam.items()).uris.iter().any(|u| u.contains(&n)))
                 .copied();
             if let Some(e) = at {
                 let k = b.key(e, cam.items()).to_owned();
-                (b.sel, b.pick, b.reveal) = (HashSet::from([k]), None, true);
+                (b.sel, b.pick, b.reveal, picked) = (HashSet::from([k]), None, true, true);
             }
         }
         let (ents, extra) = (self.br.ents.clone(), self.br.extra.clone());
         let mods = ui.input(|i| i.modifiers);
         let (mut click, mut open, mut exp, mut add) = (None, None, None, None);
-        let (mut want, mut order, mut show_new) = (vec![], vec![], false);
+        let (mut want, mut order, mut show_new, mut scope) = (vec![], vec![], false, None);
         let acted =
             ui.input(|i| i.pointer.any_pressed() || i.smooth_scroll_delta != egui::Vec2::ZERO);
-        let (reveal, mut hid) = (self.br.reveal && !acted, false);
+        let (reveal, mut hid) = (self.br.reveal && !acted, picked);
         let whole = search || self.br.view.sort != Sort::Date;
         let (gap, row_gap) = (14.0, 18.0);
         egui::ScrollArea::vertical()
@@ -1251,12 +1496,16 @@ impl Library {
                         let w = ui.available_width();
                         let cols = ((w + gap) / (200.0 + gap)).floor().max(1.0) as usize;
                         let tw = (w - gap * (cols - 1) as f32) / cols as f32;
-                        let f = self.find.as_ref();
-                        let tags = f.is_some() && src.local().is_some();
-                        let th = tw / 2.0 + 6.0 + 20.0 + 18.0 + if tags { 24.0 } else { 0.0 };
+                        let f = self.find.as_ref().filter(|_| search);
+                        let th = tw / 2.0 + 6.0 + 20.0 + 18.0 + if search { 24.0 } else { 0.0 };
+                        if search {
+                            scope = self.found_head(ui, cam);
+                        }
                         if let Some(f) = f.filter(|f| !f.wait.is_empty()) {
-                            ui.weak(tr!(
-                                "Looking at the pictures of {n} recordings…",
+                            ui.weak(trn!(
+                                f.wait.len(),
+                                "Looking at the pictures of {n} item…",
+                                "Looking at the pictures of {n} items…",
                                 n = f.wait.len()
                             ));
                             ui.add_space(8.0);
@@ -1281,19 +1530,24 @@ impl Library {
                                            more: Option<String>,
                                            es: &[Ent],
                                            away: bool| {
-                            ui.horizontal(|ui| {
-                                ui.label(egui::RichText::new(t(h)).font(semibold(14.0)).color(TEXT));
-                                ui.with_layout(
-                                    egui::Layout::right_to_left(egui::Align::Center),
-                                    |ui| match &more {
-                                        Some(l) => show_new |= link(ui, l, AMBER),
-                                        None => drop(ui.label(
-                                            egui::RichText::new(sum).size(12.0).color(QUIET),
-                                        )),
-                                    },
-                                );
-                            });
-                            ui.add_space(8.0);
+                            // the search's heading is its own
+                            if !h.is_empty() {
+                                ui.horizontal(|ui| {
+                                    ui.label(
+                                        egui::RichText::new(t(h)).font(semibold(14.0)).color(TEXT),
+                                    );
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| match &more {
+                                            Some(l) => show_new |= link(ui, l, AMBER),
+                                            None => drop(ui.label(
+                                                egui::RichText::new(sum).size(12.0).color(QUIET),
+                                            )),
+                                        },
+                                    );
+                                });
+                                ui.add_space(8.0);
+                            }
                             for line in es.chunks(cols) {
                                 ui.horizontal(|ui| {
                                     ui.spacing_mut().item_spacing.x = gap;
@@ -1342,7 +1596,8 @@ impl Library {
                                                 }
                                             };
                                             let s = b.sel.contains(&k);
-                                            let f = f.filter(|_| e.loc.is_some());
+                                            // the search's matches from the camera as its items not downloaded
+                                            let away = away || search && e.loc.is_none();
                                             self.tile(
                                                 ui,
                                                 r,
@@ -1399,7 +1654,7 @@ impl Library {
                         for (k, &(a, d)) in rs.iter().enumerate() {
                             let es = &ents[a..rs.get(k + 1).map_or(ents.len(), |x| x.0)];
                             let h = match (search, by) {
-                                (true, _) => t("Matches").into(),
+                                (true, _) => String::new(),
                                 (_, true) => day(d * 1_000_000),
                                 _ => tr!("{n} items", n = es.len()),
                             };
@@ -1431,6 +1686,9 @@ impl Library {
                         }
                     });
             });
+        if let Some(s) = scope {
+            self.br.scope = s
+        }
         if show_new {
             let s = if cam.card().is_some() {
                 Src::Card
@@ -1483,6 +1741,89 @@ impl Library {
         }
     }
 
+    /// The search's heading: what it looks for, its scopes with their matches (all, this computer's, the camera's or
+    /// the card's), how it orders and judges them; a scope picked.
+    fn found_head(&self, ui: &mut Ui, cam: &Cam) -> Option<u8> {
+        let (b, q) = (&self.br, self.query.trim());
+        let h = match (q, self.tag) {
+            ("", Some(i)) => tr!("Tagged “{tag}”", tag = t(find::TAGS[i].0)),
+            (q, _) => tr!("Matches for “{words}”", words = q),
+        };
+        let away = if cam.card().is_some() {
+            "Card"
+        } else {
+            "Camera"
+        };
+        let mut pick = None;
+        let mut segs = |ui: &mut Ui| {
+            egui::Frame::new()
+                .fill(SURFACE)
+                .stroke((1.0, LINE))
+                .corner_radius(9)
+                .inner_margin(3)
+                .show(ui, |ui| {
+                    // wrapped rather than wider than the column
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing.x = 2.0;
+                        let mut v = [
+                            (ALL, "All", b.n[6]),
+                            (HERE, "This computer", b.n[7]),
+                            (AWAY, away, b.n[8]),
+                        ];
+                        // right-aligned beside the heading: laid out from the right
+                        if ui.layout().prefer_right_to_left() {
+                            v.reverse()
+                        }
+                        for (s, name, n) in v {
+                            let on = b.scope == s;
+                            let mut j = egui::text::LayoutJob::default();
+                            let c = if on { TEXT } else { SECOND };
+                            j.append(t(name), 0.0, egui::TextFormat::simple(medium(12.0), c));
+                            let f = egui::TextFormat::simple(FontId::proportional(12.0), QUIET);
+                            j.append(&n.to_string(), 6.0, f);
+                            if ui.selectable_label(on, j).clicked() {
+                                pick = Some(s)
+                            }
+                        }
+                    })
+                });
+        };
+        let hl = |ui: &mut Ui| {
+            let r = egui::RichText::new(&h).font(semibold(14.0)).color(TEXT);
+            ui.add(egui::Label::new(r).truncate())
+        };
+        // beside the heading when there is room
+        if ui.available_width() >= 600.0 {
+            ui.horizontal(|ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    segs(ui);
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), hl);
+                });
+            });
+        } else {
+            hl(ui);
+            ui.add_space(4.0);
+            ui.horizontal(segs);
+        }
+        let o = SORTS
+            .iter()
+            .find(|x| (x.0, x.1) == (b.view.sort, b.view.desc));
+        let o = match b.best && !q.is_empty() {
+            true => t("Best match first; file names holding the words before the rest.").into(),
+            false => tr!("{order}.", order = t(o.map_or("", |x| x.2))),
+        };
+        let s = tr!(
+            "{order} On this computer each recording and photo is judged by a few of its pictures; on the camera \
+             or a card by its thumbnail, until it is downloaded. An AEB shot counts once. The number is how well the \
+             pictures match the words; ≈ marks one that looks like another.",
+            order = o
+        );
+        ui.add_space(6.0);
+        ui.add(egui::Label::new(egui::RichText::new(s).size(12.0).color(QUIET)).wrap());
+        ui.add_space(14.0);
+        pick
+    }
+
     /// What the grid says when it has no tiles.
     fn empty(&self, cam: &Cam, search: bool) -> String {
         let (i, v) = (&cam.info, &self.br.view);
@@ -1491,7 +1832,7 @@ impl Library {
         t(match self.br.src {
             _ if search => match &self.find {
                 Some(f) if !f.wait.is_empty() => "Looking at the pictures…",
-                _ => "No recordings match.",
+                _ => "Nothing matches.",
             },
             _ if filtered && any => "Nothing here matches the filter.",
             Src::Folder => {
@@ -1526,8 +1867,9 @@ impl Library {
     }
 
     /// A tile: the thumbnail (`t`: none while it comes, `Some(None)` when there is none) with its labels, time (with
-    /// the day when `away.1`: no day's heading above) and size, a line of what it is, the search's tags (`f`);
-    /// `away.0`: the album's item not downloaded, after the folder's; `on`: there.
+    /// the day when `away.1`: no day's heading above) and size, a line of what it is; a search's match (`f`) with its
+    /// score, where it is and what it was judged by, its tags and near-duplicate. `away.0`: the album's item not
+    /// downloaded, after the folder's (or among the matches); `on`: there.
     #[allow(clippy::too_many_arguments)]
     fn tile(
         &self,
@@ -1606,7 +1948,7 @@ impl Library {
                 medium(11.0),
                 Some(PHONE),
             );
-        } else if k.is_some() && e.loc.is_some() && self.br.src.local().is_none() {
+        } else if f.is_none() && k.is_some() && e.loc.is_some() && self.br.src.local().is_none() {
             badge(
                 &p,
                 img.left_top() + pad,
@@ -1616,10 +1958,25 @@ impl Library {
                 Some(TICK),
             );
         }
+        // a match's score, the favourite's star before it
+        let by = f.and_then(|_| self.by(e, cam.items()));
+        let mut corner = img.right_top() + vec2(-pad.x, pad.y);
+        if let Some(x) = f.zip(by.as_ref()).and_then(|(f, id)| f.score(id)) {
+            let mono = FontId::new(11.0, egui::FontFamily::Name("mono-medium".into()));
+            let b = badge(
+                &p,
+                corner,
+                Align2::RIGHT_TOP,
+                &format!("{x:.2}"),
+                mono,
+                None,
+            );
+            corner.x = b.left() - 4.0;
+        }
         if it.fav || k.is_some_and(|k| k.fav) {
             badge(
                 &p,
-                img.right_top() + vec2(-pad.x, pad.y),
+                corner,
                 Align2::RIGHT_TOP,
                 "★",
                 FontId::proportional(11.0),
@@ -1644,6 +2001,12 @@ impl Library {
             }
             (b, _) => camera::mb(b),
         };
+        // a match: what it is first
+        let sz = match (f, it.kind) {
+            (None, _) => sz,
+            (_, Kind::Video) => [t("video"), &sz].join(" · "),
+            _ => [t("photo"), &sz].join(" · "),
+        };
         let g = p.layout_no_wrap(sz, FontId::proportional(12.0), dim(QUIET));
         let sw = g.size().x;
         p.galley(pos2(r.right() - sw, y + 1.0), g, QUIET);
@@ -1653,33 +2016,32 @@ impl Library {
             TEXT,
         );
         y += 20.0;
-        let l = line(it, self.br.tr(it));
+        // a match: where it is and, if not by its file's pictures, by its thumbnail
+        let l = match (f, e.loc, &by) {
+            (None, ..) => line(it, self.br.tr(it)),
+            (_, Some(_), Some(Id::File(_)) | None) => {
+                [t("This computer"), &nick(album::name(&it.uris[0]))].join(" · ")
+            }
+            (_, Some(_), _) => [t("This computer"), t("by its thumbnail")].join(" · "),
+            _ if cam.card().is_some() => [t("On the card"), t("by its thumbnail")].join(" · "),
+            _ => [t("On camera"), t("by its thumbnail")].join(" · "),
+        };
         p.galley(
             pos2(r.left(), y),
             fit(ui, &l, FontId::proportional(12.0), dim(QUIET), r.width()),
             QUIET,
         );
         y += 22.0;
-        // the search's match, tags and near-duplicate, once known
-        let Some(f) = f else { return };
-        let Some(path) = (it.uris.iter().map(Path::new))
-            .find(|u| f.tag.contains_key(*u) || f.dup.contains_key(*u))
-        else {
+        // a match's tags and near-duplicate, once known
+        let (Some(f), Some(id)) = (f, &by) else {
             return;
         };
-        let m = f.tag.get(path).copied().unwrap_or(0);
-        let mut chips: Vec<(String, bool)> = (f.score(path).map(|x| format!("{x:.2}")).into_iter())
-            .chain(
-                (0..find::TAGS.len())
-                    .filter(|i| m >> i & 1 == 1)
-                    .map(|i| t(find::TAGS[i].0).into()),
-            )
-            .map(|s| (s, false))
+        let m = f.tag.get(id).copied().unwrap_or(0);
+        let mut chips: Vec<(String, bool)> = (0..find::TAGS.len())
+            .filter(|i| m >> i & 1 == 1)
+            .map(|i| (t(find::TAGS[i].0).into(), false))
             .collect();
-        if let Some(d) = f.dup.get(path) {
-            let n = d
-                .file_name()
-                .map_or("".into(), |n| n.to_string_lossy().into_owned());
+        if let Some(n) = self.like(e, cam.items()) {
             chips.push((
                 format!("≈ {}", nick(&n).rsplit(' ').next().unwrap_or("")),
                 true,
@@ -1851,56 +2213,63 @@ impl Library {
         ui.add_space(8.0);
         let have = k.as_ref().is_some_and(|k| cam.have(&k.key));
         let card = cam.card().is_some();
-        let mut rows: Vec<(&str, String)> = vec![(
-            "Shot",
-            match (it.brackets, it.kind) {
-                (n @ 1.., _) => tr!("AEB: {n} brackets, kept as one photo", n),
-                (_, Kind::Video) => (tr.as_ref().filter(|t| t.fps > 0.0))
-                    .map_or(t("Video").into(), |x| {
-                        tr!("Video at {n} fps", n = rate(x.fps))
-                    }),
-                _ => t("Photo").into(),
-            },
-        )];
-        if dw > 0 {
-            rows.push((
-                "Picture",
-                format!("{dw} × {dh}{}", if pano { ", 360" } else { "" }),
-            ));
-        }
-        if it.brackets > 0 {
-            rows.push(("Shown", t("Bracket 1, the EV 0 one").into()));
-        }
-        if it.kind == Kind::Video {
-            if it.ms > 0 {
-                rows.push(("Length", camera::dur(it.ms)));
-            }
-            if let Some(t) = tr.as_ref().filter(|t| t.frames > 0) {
-                rows.push(("Frames", t.frames.to_string()));
-            }
-            if e.loc.is_some() {
-                let main = (it.uris.iter())
-                    .filter(|u| matches!(ext(Path::new(u)).as_str(), "insv" | "mp4"))
-                    .count();
-                let lens = match (main, tr.as_ref().map(|t| t.stream)) {
-                    (0, _) => "The proxy only",
-                    (1, Some(3 | 4)) => "Both, in one file",
-                    (1, _) => "One file",
-                    _ => "Both, a file each",
-                };
-                rows.push(("Lenses", t(lens).into()));
-            }
-            if let Some(m) = tr.as_ref().and_then(|t| t.marks) {
-                rows.push((
-                    "Highlights",
-                    if m == 0 {
-                        t("None marked").into()
-                    } else {
-                        tr!("{m} marked", m)
+        let search = self.search();
+        let mut rows = match search {
+            true => self.facts(e, &it, tr.as_ref(), items, bytes),
+            false => {
+                let mut rows: Vec<(&str, String)> = vec![(
+                    "Shot",
+                    match (it.brackets, it.kind) {
+                        (n @ 1.., _) => tr!("AEB: {n} brackets, kept as one photo", n),
+                        (_, Kind::Video) => (tr.as_ref().filter(|t| t.fps > 0.0))
+                            .map_or(t("Video").into(), |x| {
+                                tr!("Video at {n} fps", n = rate(x.fps))
+                            }),
+                        _ => t("Photo").into(),
                     },
-                ));
+                )];
+                if dw > 0 {
+                    rows.push((
+                        "Picture",
+                        format!("{dw} × {dh}{}", if pano { ", 360" } else { "" }),
+                    ));
+                }
+                if it.brackets > 0 {
+                    rows.push(("Shown", t("Bracket 1, the EV 0 one").into()));
+                }
+                if it.kind == Kind::Video {
+                    if it.ms > 0 {
+                        rows.push(("Length", camera::dur(it.ms)));
+                    }
+                    if let Some(t) = tr.as_ref().filter(|t| t.frames > 0) {
+                        rows.push(("Frames", t.frames.to_string()));
+                    }
+                    if e.loc.is_some() {
+                        let main = (it.uris.iter())
+                            .filter(|u| matches!(ext(Path::new(u)).as_str(), "insv" | "mp4"))
+                            .count();
+                        let lens = match (main, tr.as_ref().map(|t| t.stream)) {
+                            (0, _) => "The proxy only",
+                            (1, Some(3 | 4)) => "Both, in one file",
+                            (1, _) => "One file",
+                            _ => "Both, a file each",
+                        };
+                        rows.push(("Lenses", t(lens).into()));
+                    }
+                    if let Some(m) = tr.as_ref().and_then(|t| t.marks.as_ref()).map(Vec::len) {
+                        rows.push((
+                            "Highlights",
+                            if m == 0 {
+                                t("None marked").into()
+                            } else {
+                                tr!("{m} marked", m)
+                            },
+                        ));
+                    }
+                }
+                rows
             }
-        }
+        };
         rows.push((
             "Stored",
             t(match (e.loc.is_some() || have, k.is_some(), card) {
@@ -1923,6 +2292,10 @@ impl Library {
                 }
             });
         ui.add_space(8.0);
+        if search {
+            ui.add_space(4.0);
+            return self.acts(ui, cam, Some((e, &it)), &cams, &away, w);
+        }
         // the files, an AEB shot's numbered by bracket
         let sizes: Vec<Option<u64>> = (it.uris.iter().enumerate())
             .map(|(i, u)| match e.loc {
@@ -1980,6 +2353,128 @@ impl Library {
         ui.spacing_mut().item_spacing.y = 8.0;
         ui.add_space(12.0);
         self.acts(ui, cam, Some((e, &it)), &cams, &away, w);
+    }
+
+    /// A match's facts in the details: how it matches (its score, its rank among the matches, what it was judged by),
+    /// its tags, what it looks like, the AEB shot, its highlights, length, frames, size, video or picture.
+    fn facts(
+        &self,
+        e: Ent,
+        it: &Item,
+        tr: Option<&Tr>,
+        cam: &[Item],
+        bytes: u64,
+    ) -> Vec<(&'static str, String)> {
+        let Some(f) = &self.find else { return vec![] };
+        let by = self.by(e, cam);
+        let how = match &by {
+            Some(Id::Thumb(_)) => t("by its thumbnail").into(),
+            Some(Id::File(p)) if photo::is(p) => t("by its picture").into(),
+            Some(id) => {
+                let n = f.frames(id);
+                trn!(n, "by its one picture", "by {n} of its pictures", n)
+            }
+            None => t("not looked at yet").into(),
+        };
+        let sc = |e: Ent| self.by(e, cam).and_then(|id| f.score(&id));
+        let m = match sc(e) {
+            Some(x) => {
+                let n = self.br.ents.len();
+                let k = 1
+                    + (self.br.ents.iter())
+                        .filter(|&&o| sc(o).is_some_and(|y| y > x))
+                        .count();
+                tr!(
+                    "{score}, {rank} of {n}, {how}",
+                    score = format_args!("{x:.2}"),
+                    rank = nth(k),
+                    n,
+                    how
+                )
+            }
+            None => how,
+        };
+        let g = by
+            .as_ref()
+            .and_then(|id| f.tag.get(id))
+            .copied()
+            .unwrap_or(0);
+        let g: Vec<&str> = (0..find::TAGS.len())
+            .filter(|i| g >> i & 1 == 1)
+            .map(|i| t(find::TAGS[i].0))
+            .collect();
+        let g = if g.is_empty() {
+            t("None").into()
+        } else {
+            g.join(", ")
+        };
+        let mut v = vec![("Match", m), ("Tags", g)];
+        if let Some(l) = self.like(e, cam) {
+            v.push(("Looks like", format!("≈ {l}")));
+        }
+        if it.brackets > 0 {
+            v.push((
+                "Shot",
+                tr!("AEB: {n} brackets, kept as one photo", n = it.brackets),
+            ));
+        }
+        let video = it.kind == Kind::Video;
+        if video {
+            if let Some(m) = tr.and_then(|t| t.marks.as_ref()) {
+                let at: Vec<String> = m.iter().map(|&s| cs((s.max(0.0) * 1e3) as u64)).collect();
+                let s = match m.len() {
+                    0 => t("None marked").into(),
+                    n => trn!(
+                        n,
+                        "{n} mark: {at}",
+                        "{n} marks: {at}",
+                        n,
+                        at = at.join(", ")
+                    ),
+                };
+                v.push(("Highlights", s));
+            }
+            if it.ms > 0 {
+                v.push(("Duration", cs(it.ms)));
+            }
+            if let Some(x) = tr.filter(|t| t.frames > 0) {
+                let s = tr!("{n} at {fps} fps", n = x.frames, fps = rate(x.fps));
+                v.push(("Frames", s));
+            }
+        }
+        if bytes > 0 {
+            v.push(("Size", camera::mb(bytes)));
+        }
+        let [w, h] = tr.filter(|t| t.dim[0] > 0).map_or(it.dim, |t| t.dim);
+        if video {
+            let mut s = vec![];
+            if e.loc.is_some() {
+                let main = (it.uris.iter())
+                    .filter(|u| matches!(ext(Path::new(u)).as_str(), "insv" | "mp4"))
+                    .count();
+                s.push(match (main, tr.map(|t| t.stream)) {
+                    (0, _) => t("the proxy only").into(),
+                    (1, Some(3 | 4)) | (2.., _) => trn!(2, "{n} lens", "{n} lenses", n = 2),
+                    _ => trn!(1, "{n} lens", "{n} lenses", n = 1),
+                });
+            }
+            if w > 0 {
+                let c = match tr.map_or(0, |t| t.codec) {
+                    1 => " H.264",
+                    2 => " HEVC",
+                    3 => " MJPEG",
+                    _ => "",
+                };
+                s.push(format!("{w} × {h}{c}"));
+            }
+            if !s.is_empty() {
+                v.push(("Video", s.join(", ")));
+            }
+        } else if w > 0 {
+            let p = if w == 2 * h { ", 360" } else { "" };
+            v.push(("Picture", format!("{w} × {h}{p}")));
+        }
+        v
     }
 
     /// The actions of one item (`one`) or of several: `cams` their camera items, `away` those not downloaded. One
