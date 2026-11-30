@@ -19,8 +19,8 @@ x5desk is a personal project. It is not affiliated with, endorsed by or supporte
 - **Tracking and framing.** Follow a subject you box or click on a paused frame, or let auto framing pick the clip's
   main subject. Faces and license plates can be blurred. Highlights become an auto edit, cut to a music
   track's beats if you give it one.
-- **Library search.** Type words to rank your recordings by what their pictures show; tags (night, ride, city, …) and
-  near-duplicates come from the same model.
+- **Library search.** Type words to rank your recordings and photos, and the camera's files by their thumbnails, by
+  what their pictures show; tags (night, ride, city, …) and near-duplicates come from the same model.
 - **Editor.** A timeline with trim, split, speed ramps, freeze frames and each clip's waveform; reframing with keys in
   the Viewer's lens presets and camera movement presets; looks (`.cube` LUTs) and color adjustments per clip; music
   that ducks under the clips' audio, a wind filter and voice denoise; text, stickers, watermark and a nadir patch; undo

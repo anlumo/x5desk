@@ -398,7 +398,8 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
   over it, Edit (inspector tabs; the Effects screen in one), Camera with Capture, Stream (a card per output); the
   "Darkroom" look (graphite, one amber accent, Inter and JetBrains Mono); the X5's lens presets (Tiny Planet, MegaView,
   Linear, Narrow) with Dewarp; following a person on Stream. Built so far: the look and the rail, the Library, the
-  Viewer, the Export sheet with Activity's exports, Edit, Camera with Capture, Stream, Activity, Settings. Order:
+  Viewer, the Export sheet with Activity's exports, Edit, Camera with Capture, Stream, Activity, Settings, the picture
+  search. Order:
   1. the mockup brought up to date (2026-11-29): Activity, Settings, Help (About and a Viewer how-to page), Library's
      picture search and Edit's Audio tab drawn; highlight-mark ticks, AEB groups, the wind filter and the GPU fallback
      added. The user's decisions on it (2026-11-29): MegaView gets a name of our own (Linear, Narrow, Tiny Planet and
@@ -563,6 +564,18 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
      `export::sheet::row` puts its switch in a `scope_builder` over a centred rect, so a row whose sub-line is taller
      than the switch overlaps the next (the sheet's one-line rows lose about 6 px); `capture::tests::replay_path`
      (real-time, runs only with `X5_LIVE`) failed once in the full suite with 67 packets lost and passed alone.
+     Library picture search over photos and the album: done 2026-11-30 (`library/find.rs`, `library/browse.rs`): every
+     recording and photo of the x5desk folder, Exports and Recent and the album shown (camera or card); a photo by its
+     equirect scaled to the frames' width (an `.insp` the app can't stitch by its trailer's thumbnail), an album item
+     with no file here by the thumbnail the camera worker fetched (the thumbnail cache, else handed over as it comes,
+     `Cam::sink`) until it is downloaded, then by its file; an AEB shot once. The view as LibrarySearch draws it:
+     sources with their matches (a click narrows the search), tags, Matches for "…" with All | This computer | Camera,
+     tiles with score, where and how judged, tags and ≈, details with Match, Tags, Looks like, Highlights, Duration,
+     Frames, Size, Video, Stored. The album's name filter went (names holding the words rank first; open for the user).
+     Left: the real X5's album and `.insp` photos; the shots came out 468 × 463 (no monitor: XWayland's window),
+     stand-ins at zoom 0.3 and 0.47 laid out as 948 × 463 at 0.6 and 1; clicks in a real window;
+     `capture::tests::replay_path` failed again in the full suite (77 packets lost) and passed alone twice: it fails
+     under the suite's load whenever `X5_LIVE` is set (two of two such runs).
   3. README screenshots (the user, 2026-11-30: "When you're done with the UI updates, add some (simulated) action
      screenshots to the readme file, so a user discovering this project on github knows what it looks like before
      downloading it"), once the redesign's stages are built: the places in use, the camera's on the simulated X5

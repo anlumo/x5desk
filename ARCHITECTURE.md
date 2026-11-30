@@ -540,17 +540,23 @@ code uses them.
   on it through cpal directly (`editor/sound.rs`): its stream is looked up, opened and closed on the sound's own
   thread, one stream at a time (`sound::DEV`; a Sound dropped during its mixer's setup opens no more files), and its
   clock holds at the start position until the device plays.
-- Disk work stays off the UI thread: the Settings screen measures and trims the thumbnail cache on a thread of its
-  own; the Downloads list takes whether an import waits for its card from the camera worker's mounted volumes, and an
-  import whose card is mounted without its file fails ("not on the card"). The Library looks for the files of its
-  Recent and Downloaded lists on a thread every 2 s and greys out the ones not there (on a card that is not mounted),
-  keeping them out of the editor's media, until they are back. The download queue file is written only when its
-  text changes. The library search (`library/find.rs`, made on the search box's or the tag filter's first use) embeds
-  the lists' recordings on a worker of its own, one at a time, a query before the next recording: a few sync frames
-  each, decoded and stitched level and passed through crate track's TinyCLIP on the app's models (`ai::MODELS`, a
-  frame at a time, `GATE` around the decode, `BURN` around the network), kept per file in `<cache>/x5desk/search`
-  (named by the file's path, size and time, as the album's thumbnails are; never trimmed: 32 kB a recording); tags
-  and near-duplicates are worked out on the UI thread from those embeddings.
+- Disk work stays off the UI thread: the Settings screen measures and trims the thumbnail cache on a thread of its own;
+  the Downloads list takes whether an import waits for its card from the camera worker's mounted volumes, and an import
+  whose card is mounted without its file fails ("not on the card"). The Library looks for the files of its Recent and
+  Downloaded lists on a thread every 2 s and greys out the ones not there (on a card that is not mounted), keeping them
+  out of the editor's media, until they are back. The download queue file is written only when its text changes. The
+  library search (`library/find.rs`, made on the search box's or the tag filter's first use) embeds, on a worker of its
+  own, one item at a time, a query before the next: the recordings of the browser's local sources (the x5desk folder,
+  Exports, Recent; a few sync frames each, decoded and stitched level, unchanged), their photos (the equirect scaled by
+  a whole factor to at least 2048 px wide, `photo::shrink`; an `.insp` the app can't stitch by its trailer's thumbnail)
+  and the album's items with no file here (camera or card) by the 320 × 160 thumbnail the camera worker fetched for the
+  browser: from the thumbnail cache, else as `Cam::sink` hands it over, no requests of its own; a downloaded item's file
+  takes over once embedded; an AEB shot once, by its first bracket. Through crate track's TinyCLIP on the app's models
+  (`ai::MODELS`, `GATE` around the decode, `BURN` around the network), kept per file or thumbnail in
+  `<cache>/x5desk/search`, the kind in each name (recordings' unchanged, `… photo 2048`, `… thumb` with the serial or
+  `card`, the first URI, size and date; never trimmed: 32 kB a recording); tags and near-duplicates are worked out on
+  the UI thread from those embeddings, and `library/browse.rs` ranks the entries (an item listed by several sources
+  once, a camera twin with its local file; names holding the words first).
 - Config: every save to `<config>/x5desk` makes that dir owner-only (`cam::dirs::private`), also when it exists
   already; the `live` file (stream key) is 0600. A stream key in the RTMP URL (key field empty: the last path
   segment after the app, trailing '/' ignored as `live::rtmp::Rtmp::start` does, whitespace around the URL trimmed by

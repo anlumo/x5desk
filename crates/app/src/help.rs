@@ -172,12 +172,13 @@ fn guide(p: Page) -> &'static [&'static str] {
             "Blur faces and Blur license plates preview the export's privacy blur on the paused frame. Auto edit makes \
              an editor timeline of the clip's highlights, framed automatically; every highlight mark set while \
              recording is among them. The marks show as white ticks on the seek bar.",
-            "Search pictures ranks the recordings of the x5desk folder and the recent list by how well their pictures \
-             match the words, best first, with the match beside each; Any tag keeps only those with a tag (night, \
-             ride, road, city, forest, water, snow, indoor, people). The first search looks at a few frames of every \
-             recording on the AI models (under a second each, once: the result is kept in the cache); from then on the \
-             tiles show each recording's tags, and ≈ marks one that looks like another (hover for which). With the \
-             camera's or a card's items showing, the field searches their names.",
+            "Search pictures ranks the recordings and photos on this computer and the camera's or card's files by how \
+             well their pictures match the words, best first, with the match on each; files whose names hold the \
+             words come first. On this computer each is judged by a few of its pictures, on the camera or a card by \
+             its thumbnail until it is downloaded; an AEB shot counts once. The sources on the left count the matches \
+             and narrow the search to one; Any tag or a tag on the left keeps only those with that tag (night, ride, \
+             road, city, forest, water, snow, indoor, people). The first search looks at everything once (under a \
+             second each, kept in the cache); ≈ marks one that looks like another.",
         ],
         Page::Editor => &[
             "Edit on the rail holds the editor. Drag recordings from Media onto the timeline, or double-click one to \
