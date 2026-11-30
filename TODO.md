@@ -398,7 +398,7 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
   over it, Edit (inspector tabs; the Effects screen in one), Camera with Capture, Stream (a card per output); the
   "Darkroom" look (graphite, one amber accent, Inter and JetBrains Mono); the X5's lens presets (Tiny Planet, MegaView,
   Linear, Narrow) with Dewarp; following a person on Stream. Built so far: the look and the rail, the Library, the
-  Viewer. Order:
+  Viewer, the Export sheet with Activity's exports. Order:
   1. the mockup brought up to date (2026-11-29): Activity, Settings, Help (About and a Viewer how-to page), Library's
      picture search and Edit's Audio tab drawn; highlight-mark ticks, AEB groups, the wind filter and the GPU fallback
      added. The user's decisions on it (2026-11-29): MegaView gets a name of our own (Linear, Narrow, Tiny Planet and
@@ -433,7 +433,19 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
      perspective d 0.5 at 150°, with Dewarp Panini 1; Linear d 0.25 at 100°, with Dewarp rectilinear (the default,
      the old view); Narrow rectilinear 70°; the whole sphere; a flat export gets the same projection. Left: the
      presets in the MCP catalog (agents still choose perspective, panini or planet); a box can be drawn only in
-     Narrow or Linear with Dewarp (the tracker's subject comes from a rectilinear camera).
+     Narrow or Linear with Dewarp (the tracker's subject comes from a rectilinear camera). The Export sheet and
+     Activity's exports: done 2026-11-30 (`export/sheet.rs`, `export/activity.rs`): every Export… (Viewer, Library,
+     editor, Effects) opens the sheet over its screen: preset cards with size and rate, the default marked; Custom…
+     (output, size, codec, 10-bit, bitrate or QP, frame rate); range; look with intensity and adjustments; processing
+     (seams, colour matching, stabilisation, face and plate blur); audio; Still of this frame (Grab still's JPEG
+     quality and noise reduction, Grab 360 / view); save as (name, folder); the estimate (the size at a constant
+     bitrate over the length, audio left out; the disk's free space; a time only after a like export this session).
+     Export queues the job and closes the sheet; Grab still grabs at once and stays in the Viewer. Activity lists the
+     exports running, waiting and finished (progress, frames/s, time left; Cancel, Retry, Remove, Show in folder,
+     Open; Clear finished); the Export screen went. Cancel keeps what was changed, as the screen did. Left:
+     Activity's downloads and agents' jobs, its kind filter and disk bar; a timeline's codec limits are checked only
+     as it queues; in a low window at zoom 1 the sheet's body is about a row tall; Change…, Show in folder, Open,
+     Clear finished and Escape not tried in a real window; "licence" in the sheet, "license" in help.
   GPUI was weighed and set aside for now: its Linux renderer is wgpu since Zed's PR #46758 (2026-02), but it makes
   its own device, and ours carries the decode and encode queues, so zero-copy needs GPUI patched to take our device (a
   fork, its wgpu version ours) or each frame handed across as a DMA-BUF with a fence; macOS has no path yet (its

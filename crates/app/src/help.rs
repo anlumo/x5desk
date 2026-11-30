@@ -146,8 +146,9 @@ fn guide(p: Page) -> &'static [&'static str] {
              AI seam (RAFT); while playing too, every few frames as the GPU allows (Flow seams while playing, in the ⋯ \
              menu beside the volume, with the proxy and the statistics; the template seam once the GPU can't keep \
              up).",
-            "Export… takes the file and the current view to the Export screen; Grab still makes a JPEG of the frame as \
-             shown (the view, or the 360 frame with the whole sphere showing).",
+            "Export… opens the Export sheet over the Viewer with the file and the current view. Grab still makes a JPEG \
+             of the frame as shown (the view, or the 360 frame with the whole sphere showing) at once, with the JPEG \
+             quality and noise reduction set under Still of this frame in the sheet.",
             "Follow a subject: Pick a subject, then click a person or animal on a paused frame (those found show \
              boxed; a click elsewhere looks closer around it for one the boxes missed), or draw a box around a subject \
              in Narrow or in Linear with Dewarp. It is tracked from that frame to the end on the AI models (loaded on \
@@ -201,7 +202,7 @@ fn guide(p: Page) -> &'static [&'static str] {
              turns; Match the scene pulls its colour and brightness towards the sky it replaces. Night skies, white \
              skies over white walls, wires and leaves against the sky are where it misses.",
             "Freeze Trail, Echo Trail and the subject presets follow the subject tracked in the player (Track a \
-             subject). With Blur faces or Blur license plates on in the Export screen, a pass blurs them before the \
+             subject). With Blur faces or Blur license plates on in the Export sheet, a pass blurs them before the \
              effect runs.",
         ],
         Page::Camera => &[
@@ -240,23 +241,29 @@ fn guide(p: Page) -> &'static [&'static str] {
             "The outputs keep running while the window is hidden or minimised.",
         ],
         Page::Export => &[
-            "The Export screen is Activity on the rail, which counts the jobs running and waiting. A job comes from \
-             the Library (a file and its view), from a frame grab, or from the editor's timeline. Pick a preset or set \
-             resolution, codec (H.265 8 or 10-bit, H.264), bitrate or constant quality, and frame rate.",
-            "360 exports carry spherical metadata; flat ones follow the view. Options: AI seam (RAFT), colour \
-             matching between the lenses, stabilisation, a look and adjustments, privacy blur of faces and license \
-             plates (plates are found on the vehicles the detector sees), and a wind filter and voice denoise of the \
-             audio. Frame grabs get noise reduction, as strong as the frame is noisy (night footage; daylight stays \
-             as it is).",
-            "Jobs run one after another; each shows its progress and can be cancelled. Open shows the result in the \
-             Library.",
-            "The screen keeps what you set: the next export and the next start show the settings as you left them. \
+            "Export… in the Viewer, the Library, the editor or Effects opens the Export sheet over that screen. Pick a \
+             preset (the default one is marked), or Custom… for the output (360 or flat), size, codec (H.265 8 or \
+             10-bit, H.264), bitrate or constant quality, and frame rate; then the range: the whole clip, or in to \
+             out.",
+            "360 exports carry spherical metadata; flat ones follow the view. Options: a look and adjustments, \
+             optical-flow seams (RAFT), colour matching between the lenses, stabilisation, privacy blur of faces and \
+             license plates (plates are found on the vehicles the detector sees), and a wind filter and voice denoise \
+             of the audio. Still of this frame sets Grab still's JPEG quality and noise reduction (as strong as the \
+             frame is noisy: night footage gets cleaner, daylight stays as it is) and grabs the 360 frame or the \
+             view. Save as names the file and its folder; a name in use gets a number, nothing is replaced.",
+            "The footer estimates the size from the bitrate and the length (none at constant quality), shows the \
+             disk's free space (in red when the file would not fit), and gives a time once an export like it has \
+             run since x5desk started. Export queues the job and closes the sheet.",
+            "Activity on the rail counts the jobs running and waiting and lists them, run one after another: each \
+             one's progress, speed and time left, Cancel; Retry or Remove for a failed one; Show in folder and Open \
+             (in the Library) for a finished one; Clear finished.",
+            "The sheet keeps what you set: the next export and the next start show the settings as you left them. \
              The range, the view and the stabilisation come with each file from the player; a blur previewed in the \
-             player turns that blur on for its export. The destination folder you pick is kept too.",
+             player turns that blur on for its export. The folder you pick is kept too.",
         ],
         Page::Settings => &[
-            "The download folder (camera downloads and card imports), the default export preset (what the Export \
-             screen starts with until you change a setting there; picking one also sets the Export screen to its \
+            "The download folder (camera downloads and card imports), the default export preset (marked in the Export \
+             sheet, which starts with it until you change a setting there; picking one also sets the sheet to its \
              format), the audio output of the player, the live outputs and the editor's preview, and the thumbnail \
              cache's limit and clearing.",
             "Graphics shows the shared device (Vulkan on Linux, Metal on macOS): decode, encode and DMA-BUF export \
