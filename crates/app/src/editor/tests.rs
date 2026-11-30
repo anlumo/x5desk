@@ -772,6 +772,75 @@ fn delete_key() {
     assert_eq!(files(&e), left[1..], "Delete");
 }
 
+/// The arrows move the playhead a frame, with Shift a second (as DaVinci Resolve), within the timeline (egui input
+/// through the whole screen, no samples needed).
+#[test]
+fn arrow_keys() {
+    let g = Arc::new(Gpu::new().unwrap());
+    let cx = stitch::Ctx::new(&g.device, &g.queue);
+    let (ctx, rs) = (egui::Context::default(), rs(&g));
+    let mut e = Editor::new(&g, &cx, &ctx, player::still(&g, &cx), None);
+    let mut lab = crate::lab::Lab::new(&g, &cx, &ctx, None);
+    for i in 0..3 {
+        let f = e.pj.file(&format!("/nowhere/{i}.insv"), 20.0).unwrap();
+        e.ed(|p| p.insert(i, Clip::new(f, 0.0, 4.0)));
+    }
+    let mut t = 0.0;
+    let mut press = |e: &mut Editor, key, shift| {
+        let modifiers = egui::Modifiers {
+            shift,
+            ..Default::default()
+        };
+        for pressed in [true, false] {
+            t += 1.0 / 60.0;
+            let raw = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1400.0, 900.0),
+                )),
+                time: Some(t),
+                events: vec![
+                    egui::Event::ModifiersChanged(modifiers),
+                    egui::Event::Key {
+                        key,
+                        physical_key: None,
+                        pressed,
+                        repeat: false,
+                        modifiers,
+                    },
+                ],
+                ..Default::default()
+            };
+            (ctx.run_ui(raw, |ui| e.ui(ui, &rs, &[], &mut lab, Default::default()))
+                .textures_delta)
+                .clear();
+        }
+    };
+    let (dt, end) = (e.pj.tl().out.fps.t(1), e.pj.tl().dur());
+    let (l, r) = (egui::Key::ArrowLeft, egui::Key::ArrowRight);
+    e.seek(5.0);
+    for (k, shift, at) in [
+        (r, true, 6.0),
+        (l, true, 5.0),
+        (l, false, 5.0 - dt),
+        (r, false, 5.0),
+        (l, true, 4.0),
+    ] {
+        press(&mut e, k, shift);
+        assert!(
+            (e.t - at).abs() < 1e-9,
+            "{k:?} shift {shift}: {} for {at}",
+            e.t
+        );
+    }
+    e.seek(0.5);
+    press(&mut e, l, true);
+    assert_eq!(e.t, 0.0);
+    e.seek(end - 0.5);
+    press(&mut e, r, true);
+    assert_eq!(e.t, end);
+}
+
 /// Index-based drags end when the timeline changes under them (egui input, no samples needed): a trim handle, a speed
 /// key, a volume point and a view key of clip 1 of 3, each dragged while clip 1 is deleted (Delete) or split at the
 /// playhead (S) halfway. The drag ends before the edit as an undo step of its own, the edit is one too, and the rest
@@ -2026,6 +2095,7 @@ fn tab_names() {
         ("Reframe", Some((Tab::View, false))),
         ("view", Some((Tab::View, false))),
         ("colour", Some((Tab::Colour, false))),
+        ("Color", Some((Tab::Colour, false))),
         ("audio", Some((Tab::Audio, false))),
         ("effects", Some((Tab::Fx, false))),
         ("fx", Some((Tab::Fx, false))),

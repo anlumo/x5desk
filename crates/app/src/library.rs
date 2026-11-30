@@ -11,7 +11,7 @@ use crate::{
     Test,
     album::Cache,
     camera::Cam,
-    export::Spec,
+    export::{Item, Spec, St},
     gyro, movie, photo,
     player::{self, Player},
     theme::btn,
@@ -36,6 +36,11 @@ pub use browse::Src;
 
 /// How often the lists' files are looked for.
 const LOOK: Duration = Duration::from_secs(2);
+/// How long the Grab still's confirmation shows, and its failure.
+const SHOT: [Duration; 2] = [Duration::from_secs(4), Duration::from_secs(7)];
+
+/// The last Grab still: its job, or why it did not queue; once over, until when its confirmation shows.
+pub type Shot = (Result<Arc<Item>, String>, Option<Instant>);
 
 /// Recently opened files, newest first, one path per line in `<config>/x5desk/recent`.
 pub struct Recent {
@@ -108,6 +113,9 @@ pub struct Library {
     movie: Option<movie::Movie>,
     /// for the export: a source, and a frame grab of it (360 or the view) or None (the Export sheet)
     pub ask: Option<(Spec, Option<bool>)>,
+    pub shot: Option<Shot>,
+    /// test hook (`xgrab`): Grab still once the screenshot is otherwise ready ([`Library::xgrab`])
+    grab: bool,
     /// for the editor: a recording to append to its timeline; one to make an auto edit of, with the player's
     /// stabilisation
     pub add: Option<PathBuf>,
@@ -151,6 +159,7 @@ impl Library {
             .and_then(|n| find::TAGS.iter().position(|x| x.0 == n));
         let find =
             (!query.is_empty() || tag.is_some()).then(|| find::Find::new(g, cx, ctx, fdir.clone()));
+        let grab = t.is_some_and(|t| t.xgrab);
         Library {
             g: g.clone(),
             cx: cx.clone(),
@@ -166,6 +175,8 @@ impl Library {
             photo: None,
             movie: None,
             ask: None,
+            shot: None,
+            grab,
             add: None,
             auto: None,
             still,
@@ -375,18 +386,31 @@ impl Library {
         self.player.as_ref()?.lock().unwrap().frm.clone()
     }
 
+    /// Test hook (`xgrab`), once the screenshot is otherwise ready: the player's Grab still, as shown, its
+    /// confirmation for the screenshot (a few seconds); true when pressed.
+    pub fn xgrab(&mut self) -> bool {
+        let Some(s) = self.spec().filter(|_| self.grab && self.player.is_some()) else {
+            return false;
+        };
+        let pano = s.view.mode == stitch::Mode::Equirect;
+        (self.ask, self.grab) = (Some((s, Some(pano))), false);
+        true
+    }
+
     /// The open player, for the live outputs.
     pub fn source(&self) -> Option<crate::live::Src> {
         self.player.clone().map(|p| p as _)
     }
 
-    /// Done with what the test hook asked for (`stats=`), ready for a screenshot: the open item settled; the browser,
-    /// if it showed, with its first look in, its thumbnails and its search done.
+    /// Done with what the test hook asked for (`stats=`, `xgrab`'s still asked for), ready for a screenshot: the open
+    /// item settled; the browser, if it showed, with its first look in, its thumbnails and its search done.
     pub fn idle(&self) -> bool {
         let b = &self.br;
-        self.player
-            .as_ref()
-            .is_none_or(|p| p.lock().unwrap().idle())
+        self.ask.is_none()
+            && self
+                .player
+                .as_ref()
+                .is_none_or(|p| p.lock().unwrap().idle())
             && self.photo.as_ref().is_none_or(|p| p.idle())
             && self.movie.as_ref().is_none_or(|m| m.idle())
             && (!b.shown || b.rev > 0 && !b.busy() && self.find.as_ref().is_none_or(|f| f.done()))
@@ -486,14 +510,55 @@ impl Library {
                     ui.colored_label(ui.visuals().error_fg_color, e);
                 }
             });
-        egui::CentralPanel::no_frame().show(ui, |ui| {
+        let pic = egui::CentralPanel::no_frame().show(ui, |ui| {
             match (&self.player, &mut self.photo, &mut self.movie) {
-                (Some(p), ..) => p.lock().unwrap().ui(ui, rs),
+                (Some(p), ..) => return Some(p.lock().unwrap().ui(ui, rs)),
                 (_, Some(p), _) => p.ui(ui, rs),
                 (.., Some(m)) => m.ui(ui, rs),
                 _ => {}
             }
+            None
         });
+        if let Some(r) = pic.inner {
+            self.toast(ui, r)
+        }
+    }
+
+    /// The Grab still's confirmation over the player's picture `r` once the still is written (its name, Show in
+    /// folder) or not (why, in the danger color), for a few seconds from when it shows and while the pointer is on it.
+    fn toast(&mut self, ui: &mut egui::Ui, r: egui::Rect) {
+        let Some((job, until)) = &mut self.shot else {
+            return;
+        };
+        let (s, path) = match job {
+            Ok(i) => match i.st() {
+                St::Done(..) => (
+                    format!("Still saved: {}", name(&i.path)),
+                    Some(i.path.clone()),
+                ),
+                St::Failed(e) => (format!("The still failed: {e}"), None),
+                St::Cancelled => return self.shot = None,
+                _ => return,
+            },
+            Err(e) => (format!("The still failed: {e}"), None),
+        };
+        let now = Instant::now();
+        let end = *until.get_or_insert(now + SHOT[path.is_none() as usize]);
+        if now >= end {
+            return self.shot = None;
+        }
+        let act = path.as_ref().map(|_| "Show in folder");
+        let (res, show) = viewer::toast(ui, r, &s, act, path.is_none());
+        if res.contains_pointer() {
+            *until = Some(end.max(now + Duration::from_secs(1)));
+        }
+        if show
+            && let Some(p) = path
+            && let Err(e) = crate::export::reveal(&p)
+        {
+            self.err = Some(e)
+        }
+        ui.ctx().request_repaint_after(end - now);
     }
 }
 

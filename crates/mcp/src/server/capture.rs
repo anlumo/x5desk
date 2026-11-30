@@ -87,7 +87,7 @@ pub(super) struct RecordArgs {
 pub(super) struct FavArgs {
     /// item keys from album_list
     keys: Vec<String>,
-    /// set (true) or clear (false) the favourite flag
+    /// set (true) or clear (false) the favorite flag
     on: bool,
 }
 

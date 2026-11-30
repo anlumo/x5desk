@@ -99,6 +99,7 @@ fn presets() {
         ([3840, 1920], false, Some(20), Some(fx::Look::Mono))
     );
     assert!(parse(d, "nope").is_err() && parse(d, "pano4k:sepia").is_err());
+    assert_eq!(parse(d, "flat1080:mbps=1").unwrap().mbps, 1.0);
     let x = parse(d, "pano4k:plates").unwrap();
     assert!(x.plates && !x.faces && !parse(d, "pano4k:faces").unwrap().plates);
     let on = Set {
@@ -274,12 +275,13 @@ fn sheet_click(e: &mut Exp, ctx: &egui::Context, t: &mut f64, n: &str) {
     }
 }
 
-/// What the user sets in the sheet is kept (`Exp::kept`, which persists), through egui's input: a click on Wind
-/// filter keeps the settings as shown but for the face blur the source brought (the player previewing it), which
-/// stays that clip's; the next sheet has the wind filter, and the blur the user switches on is on for the one after.
-/// The default preset picked in Settings (`Exp::preset`) gives the sheet and the kept settings its format, the rest
-/// as they were; with nothing kept yet, nothing is. A timeline's sheet opens with the editor's preset over the kept
-/// settings: what the user changes there is kept, its preset not, and the next sheet has the kept ones again.
+/// What the user sets in the sheet and exports is kept (`Exp::kept`, which persists), through egui's input: a click
+/// on Wind filter keeps the settings as shown but for the face blur the source brought (the player previewing it),
+/// which stays that clip's; the next sheet has the wind filter, and the blur the user switches on is on for the one
+/// after. The default preset picked in Settings (`Exp::preset`) gives the sheet and the kept settings its format, the
+/// rest as they were; with nothing kept yet, nothing is. A timeline's sheet opens with the editor's preset over the
+/// kept settings: what the user changes there and exports is kept, its preset not, and the next sheet has the kept
+/// ones again.
 #[test]
 fn kept() {
     let (_l, g, cx) = gpu();
@@ -316,9 +318,9 @@ fn kept() {
             ..e.set
         })
     );
-    // Cancel: no job, the settings kept
-    sheet_click(&mut e, &ctx, &mut t, "Cancel");
-    assert!(!e.sheet_open() && e.items.is_empty());
+    // Export: the job, the settings kept
+    sheet_click(&mut e, &ctx, &mut t, "Export");
+    assert!(!e.sheet_open() && e.items.len() == 1);
     e.open(Spec {
         faces: false,
         ..s.clone()
@@ -326,33 +328,23 @@ fn kept() {
     assert!(e.set.wind == Some(1.0) && !e.set.faces);
     sheet_click(&mut e, &ctx, &mut t, "Blur faces");
     assert!(e.kept.is_some_and(|k| k.faces && k.wind == Some(1.0)));
+    sheet_click(&mut e, &ctx, &mut t, "Export");
     e.open(Spec {
         faces: false,
         ..s.clone()
     });
     assert!(e.set.faces, "the user's blur is off for the next source");
     // a timeline's sheet: the editor's preset, what the user switches there kept over the rest
+    sheet_click(&mut e, &ctx, &mut t, "Cancel");
     let k0 = e.kept.unwrap();
-    let tl = edit::Timeline::new(edit::Rate { num: 30, den: 1 });
     let x = parse(e.set, "pano4k:noraft").unwrap();
-    let tl = Tl {
-        name: "trip".into(),
-        tl,
-        files: vec![],
-        looks: Default::default(),
-        over: vec![],
-        denoise: None,
-        wind: None,
-        stab: None,
-        smooth: 0.5,
-    };
-    e.open_tl(tl, x, None);
+    e.open_tl(trip(), x, None);
     assert_eq!((e.set.preset, e.set.raft), (Some(1), false));
-    sheet_click(&mut e, &ctx, &mut t, "Blur licence plates");
+    sheet_click(&mut e, &ctx, &mut t, "Blur license plates");
     let k = e.kept.unwrap();
     assert_eq!((k.preset, k.raft, k.plates), (k0.preset, k0.raft, true));
-    sheet_click(&mut e, &ctx, &mut t, "Close");
-    assert!(!e.sheet_open());
+    sheet_click(&mut e, &ctx, &mut t, "Export");
+    assert!(!e.sheet_open() && e.items.len() == 3);
     assert_eq!(
         (e.set.preset, e.set.raft, e.set.plates),
         (Some(4), true, true)
@@ -363,6 +355,137 @@ fn kept() {
         (k.preset, k.w, k.codec, k.wind, k.faces, e.set.preset),
         (Some(1), 3840, Codec::H265, Some(1.0), true, Some(1))
     );
+}
+
+/// A timeline of one 4 s clip of a file that is not there, as the editor's sheet gets it.
+fn trip() -> Tl {
+    let mut tl = edit::Timeline::new(edit::Rate { num: 30, den: 1 });
+    tl.files.push(edit::File {
+        path: "v.insv".into(),
+        dur: 5.0,
+    });
+    tl.clips.push(edit::Clip::new(0, 0.0, 4.0));
+    tl.fix();
+    Tl {
+        name: "trip".into(),
+        tl,
+        files: vec![],
+        looks: Default::default(),
+        over: vec![],
+        denoise: None,
+        wind: None,
+        stab: None,
+        smooth: 0.5,
+    }
+}
+
+/// Cancel, the close button and Escape put back every setting as it was when the sheet opened, the remembered ones
+/// too (egui input): with nothing kept yet nothing is kept after it (the default preset picked in Settings still
+/// gives the format); the folder picked in it goes back; with settings kept they stay as they were, Export's change
+/// over the next Cancel; a timeline's and an effect's sheet put back the kept settings (`sheet::merge`'s) and those
+/// before it. No job is queued but by Export.
+#[test]
+fn cancel() {
+    let (_l, g, cx) = gpu();
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    let dir = fixture("cancel");
+    let mut e = Exp::new(&g, &cx, &ctx, Some(dir.clone()), false);
+    e.preset(4);
+    let s = Spec {
+        files: vec!["v.insv".into()],
+        photo: false,
+        dur: 5.0,
+        t: 1.0,
+        view: View::default(),
+        eye: Eye::default(),
+        stab: None,
+        smooth: 0.5,
+        follow: None,
+        faces: false,
+        plates: false,
+    };
+    let mut t = 0.0;
+    let esc = |e: &mut Exp, t: &mut f64| {
+        let k = |pressed| egui::Event::Key {
+            key: egui::Key::Escape,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: Default::default(),
+        };
+        for ev in [vec![k(true)], vec![k(false)]] {
+            *t += 1.0 / 60.0;
+            sheet_frame(e, &ctx, *t, ev);
+        }
+    };
+    // nothing kept: each way out
+    for out in ["Cancel", "Close", "Escape"] {
+        e.open(s.clone());
+        let at = e.set;
+        sheet_click(&mut e, &ctx, &mut t, "Flat 4K HEVC");
+        sheet_click(&mut e, &ctx, &mut t, "Wind filter");
+        assert!(
+            e.kept
+                .is_some_and(|k| k.preset == Some(5) && k.wind == Some(1.0))
+        );
+        // the folder dialog's answer, as `tick` takes it
+        (e.dest, e.picked) = (dir.join("other"), Some(dir.join("other")));
+        match out {
+            "Escape" => esc(&mut e, &mut t),
+            _ => sheet_click(&mut e, &ctx, &mut t, out),
+        }
+        assert!(!e.sheet_open(), "{out}");
+        assert_eq!(
+            (e.set, e.kept, &e.dest, &e.picked),
+            (at, None, &dir, &None),
+            "{out}"
+        );
+    }
+    e.preset(0);
+    assert_eq!((e.set.preset, e.kept), (Some(0), None));
+    // kept: Export keeps the wind filter, Cancel then leaves it as it was
+    e.open(s.clone());
+    sheet_click(&mut e, &ctx, &mut t, "Wind filter");
+    sheet_click(&mut e, &ctx, &mut t, "Export");
+    let (k, x) = (e.kept, e.set);
+    assert!(k.is_some_and(|k| k.wind == Some(1.0) && k.preset == Some(0)));
+    e.open(s.clone());
+    sheet_click(&mut e, &ctx, &mut t, "Flat 1080p H.264");
+    sheet_click(&mut e, &ctx, &mut t, "Voice denoise");
+    sheet_click(&mut e, &ctx, &mut t, "Cancel");
+    assert_eq!((e.set, e.kept), (x, k));
+    e.open(s.clone());
+    assert_eq!(
+        (e.set.preset, e.set.wind, e.set.denoise),
+        (Some(0), Some(1.0), None)
+    );
+    sheet_click(&mut e, &ctx, &mut t, "Cancel");
+    // a timeline's sheet: the editor's preset, the plate blur switched on and cancelled
+    e.open_tl(trip(), parse(e.set, "pano4k:noraft").unwrap(), None);
+    sheet_click(&mut e, &ctx, &mut t, "Blur license plates");
+    assert!(e.kept.is_some_and(|k| k.plates) && e.set.preset == Some(1));
+    sheet_click(&mut e, &ctx, &mut t, "Cancel");
+    assert_eq!((e.set, e.kept), (x, k));
+    // an effect's sheet: its preset, voice denoise switched on and cancelled
+    let l = Lab {
+        key: "trails",
+        name: "Light Trails".into(),
+        hook: Mutex::new(Some(Box::new(|_: &Gpu, _, _, _| Err("none".to_string())))),
+        flat: false,
+    };
+    let y = Set {
+        stab: Some(stab::Lock::Direction),
+        ..parse(e.set, "pano4k").unwrap()
+    };
+    e.open_lab(s, y, [1.0, 3.0], l);
+    sheet_click(&mut e, &ctx, &mut t, "Voice denoise");
+    assert!(e.kept.is_some_and(|k| k.denoise == Some(1.0)));
+    esc(&mut e, &mut t);
+    assert_eq!((e.set, e.kept), (x, k));
+    assert_eq!(e.items.len(), 1, "a job but Export's");
+    drop(e);
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// The sheet's Export queues the job with the settings shown and the name written in Save as, and closes; the row
@@ -483,13 +606,18 @@ fn sheet_queues() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The estimate: the size of a constant rate over the length (120 Mbit/s for 21.86 s: 327.9 MB), none at a constant
-/// quality; sizes and times as the footer writes them; the presets' cards.
+/// The estimate: the size of a constant rate and the audio's over the length (120 Mbit/s for 21.86 s: 327.9 MB, with
+/// 192 kbit/s of audio 328.4 MB), none at a constant quality; sizes and times as the footer writes them; the presets'
+/// cards.
 #[test]
 fn estimate() {
     let x = Set::default();
-    assert_eq!(sheet::bytes(&x, 21.86), Some(327_900_000));
-    assert_eq!(sheet::bytes(&Set { qp: Some(24), ..x }, 21.86), None);
+    assert_eq!(sheet::bytes(&x, 21.86, 0.0), Some(327_900_000));
+    assert_eq!(sheet::bytes(&x, 21.86, 192_000.0), Some(328_424_640));
+    assert_eq!(
+        sheet::bytes(&Set { qp: Some(24), ..x }, 21.86, 192_000.0),
+        None
+    );
     assert_eq!(sheet::about(327_900_000), "328 MB");
     assert_eq!(sheet::about(999_400_000), "999 MB");
     assert_eq!(sheet::about(1_234_000_000), "1.2 GB");
@@ -523,6 +651,100 @@ fn estimate() {
         },
     );
     assert_eq!((m.preset, m.w, m.qp, m.raft), (None, 3840, Some(20), true));
+}
+
+/// The estimate's audio (v606, `X5_SAMPLES`): its AAC track's rate (the camera writes about 189 kbit/s), copied in
+/// a file's export and in a timeline's of cuts at 1×, the mix at `ABR` with the wind filter or denoise, a timeline's
+/// with music or a filter at `ABR` too, none when its clips are muted and no music plays; a photo has none. The
+/// footer of v606's sheet at 1 Mbit/s says 5 MB: 3.9 of video and 0.74 of audio over its 31.2 s.
+#[test]
+fn estimate_audio() {
+    let Some(d) = std::env::var_os("X5_SAMPLES").map(PathBuf::from) else {
+        eprintln!("X5_SAMPLES unset: skipped");
+        return;
+    };
+    let v = d.join("v606.insv");
+    let a = sheet::aac(std::slice::from_ref(&v)).unwrap();
+    assert!((a - 189_375.0).abs() < 1000.0, "{a}");
+    assert_eq!(sheet::aac(&["v.insv".into()]), None);
+    let mut e = trip();
+    e.tl.files[0].path = v.to_string_lossy().into();
+    let st = sheet::soundtrack(&e).unwrap();
+    assert!((st - a).abs() < 1.0, "{st} {a}");
+    let abr = Some(ABR as f64);
+    let w = Tl {
+        wind: Some(0.5),
+        ..e.clone()
+    };
+    assert_eq!(sheet::soundtrack(&w), abr);
+    let mut m = e.clone();
+    m.tl.clips[0].mute = true;
+    assert_eq!(sheet::soundtrack(&m), None);
+    m.tl.files.push(edit::File {
+        path: "music.wav".into(),
+        dur: 40.0,
+    });
+    m.tl.out.music = Some(edit::Music {
+        file: 1,
+        offset: 0.0,
+        gain: 1.0,
+        duck: true,
+    });
+    assert_eq!(sheet::soundtrack(&m), abr);
+    // the footer, and the rate it takes for a file
+    let (_l, g, cx) = gpu();
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    let mut e = Exp::new(&g, &cx, &ctx, Some(fixture("audio")), false);
+    e.set.apply(4);
+    (e.set.mbps, e.set.preset) = (1.0, None);
+    e.open(Spec::of(&v).unwrap());
+    let sh = e.sheet.as_ref().unwrap();
+    assert_eq!(sh.abr(&e.set), Some(a));
+    assert_eq!(
+        sh.abr(&Set {
+            wind: Some(0.2),
+            ..e.set
+        }),
+        abr
+    );
+    assert_eq!(
+        sh.abr(&Set {
+            denoise: Some(0.2),
+            ..e.set
+        }),
+        abr
+    );
+    let mut t = 0.0;
+    for _ in 0..3 {
+        t += 1.0 / 60.0;
+        sheet_frame(&mut e, &ctx, t, vec![]);
+    }
+    let raw = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(1600.0, 1000.0),
+        )),
+        time: Some(t + 1.0 / 60.0),
+        ..Default::default()
+    };
+    let mut o = ctx.run_ui(raw, |ui| e.sheet(ui.ctx()));
+    o.textures_delta.clear();
+    let u = o.platform_output.accesskit_update.expect("AccessKit is on");
+    let l: Vec<_> = (u.nodes.iter())
+        .filter_map(|(_, n)| n.value().filter(|v| v.starts_with("About ")))
+        .collect();
+    // the label and its text run
+    assert!(
+        !l.is_empty() && l.iter().all(|v| v.starts_with("About 5 MB")),
+        "{l:?}"
+    );
+    let p = Spec {
+        photo: true,
+        ..Spec::of(&v).unwrap()
+    };
+    e.open(p);
+    assert_eq!(e.sheet.as_ref().unwrap().abr(&e.set), None);
 }
 
 /// The player's blur previews go into its export spec, faces and plates each on its own (the player on v606,
@@ -2102,7 +2324,7 @@ impl Keep {
         let poses = match stab {
             Some((l, s)) => Some(
                 c.poses(l, s)
-                    .ok_or("privacy blur: no IMU record to stabilise with")?,
+                    .ok_or("privacy blur: no IMU record to stabilize with")?,
             ),
             None => None,
         };
@@ -2249,7 +2471,7 @@ fn privacy_synth() {
     let e = k.privacy(&g, &cx, &t, &spec.files, horizon, ab, fps, &mut sum, &ctx);
     assert_eq!(
         e.unwrap_err(),
-        "privacy blur: no IMU record to stabilise with"
+        "privacy blur: no IMU record to stabilize with"
     );
     // the pass itself with either hold: the same, its progress from 0 of 20 to 20 of 20, a stop seen at the next frame
     for hold in [Hold::Pass, Hold::Frame] {
@@ -2284,7 +2506,7 @@ fn privacy_synth() {
         let e = pass(&spec.files, horizon, &mut |_, _| {});
         assert_eq!(
             e.map(drop).unwrap_err(),
-            "privacy blur: no IMU record to stabilise with"
+            "privacy blur: no IMU record to stabilize with"
         );
     }
     std::fs::remove_file(&f).unwrap();

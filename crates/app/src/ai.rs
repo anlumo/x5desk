@@ -542,7 +542,7 @@ pub fn poses(
     match stab.0 {
         Some(l) => c
             .poses(l, stab.1)
-            .ok_or("no IMU record to stabilise with".into())
+            .ok_or("no IMU record to stabilize with".into())
             .map(Some),
         None => Ok(None),
     }

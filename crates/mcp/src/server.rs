@@ -101,7 +101,7 @@ const OFF: &str = "x5desk (Insta360 X5 camera control) has no tools enabled. The
 
 /// What the instructions add with a GPU backend.
 const RENDERS: &str = " Stills and exports of X5 recordings: catalog, then render_still or export, then job_wait; \
-                       photos: later. Faces and licence plates: blur (best effort).";
+                       photos: later. Faces and license plates: blur (best effort).";
 
 /// The longest a call waits (`job_wait`, `render_still`), s: under the 60 s MCP clients commonly give a request
 /// (Claude Code ended a 240 s `job_wait` with "Request timed out"); for a longer job the agent calls again.
@@ -386,7 +386,7 @@ pub const TOOLS: &[Def] = &[
                subfolder, never over a file (names in use are numbered): the 360 sphere (with GPano metadata) or a \
                flat view. Waits up to wait_s (50 s at most) and answers with the file and a preview image; a longer render \
                answers a job that job_wait finishes with the image. job_cancel stops it and leaves no file. blur: \
-               [\"faces\", \"plates\"] blurs faces and licence plates (a detection pass first, on its one frame: \
+               [\"faces\", \"plates\"] blurs faces and license plates (a detection pass first, on its one frame: \
                the plates it is sure of there, fewer than an export finds; best effort: look at the preview). \
                noise_reduction: 0-1 picture denoise as strong as the frame is noisy (night footage; daylight stays \
                as it is; default and notes: catalog still.noise_reduction). Photos (.insp): later.",
@@ -402,7 +402,7 @@ pub const TOOLS: &[Def] = &[
                over the whole clip or start_s-end_s. Answers a job at once: follow it with job_wait, stop it with \
                job_cancel (no file is left). Exports end with this MCP server; they don't carry over. A picture \
                that can't be decoded fails the export unless allow_frozen. blur: [\"faces\", \"plates\"] blurs faces \
-               and licence plates (a detection pass over the span first, about 2 to 2.5 times the span's length on \
+               and license plates (a detection pass over the span first, about 2 to 2.5 times the span's length on \
                a Radeon 8060S; best effort; job_status shows its progress under blur). denoise: 0-1 voice denoise of \
                the audio (default 0, off; catalog: denoise). wind: 0-1 wind filter of the audio, before denoise \
                (default 0, off; catalog: wind). auto_framing: true turns a flat view onto the main subject, else \
@@ -485,7 +485,7 @@ pub const TOOLS: &[Def] = &[
     Def {
         name: "camera_favourite",
         tier: Tier::Camera,
-        desc: "Sets or clears the favourite flag of album items on the camera. Needs the user's `untested` tier: the \
+        desc: "Sets or clears the favorite flag of album items on the camera. Needs the user's `untested` tier: the \
                X5 (firmware v1.13.21) refused it in every form tried.",
         schema: input::<FavArgs>,
         ann: Some((false, true)),

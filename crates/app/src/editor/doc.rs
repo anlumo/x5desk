@@ -79,7 +79,7 @@ pub const ADJ: [(&str, &str, f32, f32); 20] = [
     ("saturation", "Saturation", -1.0, 1.0), ("vibrance", "Vibrance", -1.0, 1.0),
     ("temperature", "Temperature", -1.0, 1.0), ("tint", "Tint", -1.0, 1.0),
     ("clarity", "Clarity", -1.0, 1.0), ("sharpen", "Sharpen", 0.0, 1.0),
-    ("auto", "Auto colour", 0.0, 1.0), ("water", "Underwater", 0.0, 1.0),
+    ("auto", "Auto color", 0.0, 1.0), ("water", "Underwater", 0.0, 1.0),
     ("purple", "Purple fringe", 0.0, 1.0), ("green", "Green fringe", 0.0, 1.0),
     ("blue", "Blue fringe", 0.0, 1.0), ("reach", "Fringe reach (px)", 1.0, 12.0),
 ];

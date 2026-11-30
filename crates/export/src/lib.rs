@@ -158,20 +158,21 @@ impl Edit {
             _ => vec![PathBuf::from(&self.tl.files[f].path)],
         }
     }
+}
 
-    /// Nothing but cuts at 1×: the source audio can be copied.
-    fn plain(&self) -> bool {
-        self.tl.out.music.is_none()
-            && self.denoise.is_none()
-            && self.wind.is_none()
-            && self.tl.clips.iter().all(|c| {
-                c.hold == 0.0
-                    && !c.rev
-                    && !c.mute
-                    && c.speed.iter().all(|s| s.1 == 1.0)
-                    && c.vol.iter().all(|v| v.1 == 1.0)
-            })
-    }
+/// Nothing but cuts of `tl` at 1× and no `Edit::denoise` or `Edit::wind`: the source audio can be copied (an app's
+/// size estimate asks too).
+pub fn plain(tl: &edit::Timeline, denoise: Option<f32>, wind: Option<f32>) -> bool {
+    tl.out.music.is_none()
+        && denoise.is_none()
+        && wind.is_none()
+        && tl.clips.iter().all(|c| {
+            c.hold == 0.0
+                && !c.rev
+                && !c.mute
+                && c.speed.iter().all(|s| s.1 == 1.0)
+                && c.vol.iter().all(|v| v.1 == 1.0)
+        })
 }
 
 /// The stitch view of an editor view: yaw, pitch and roll of its orientation; its projection's Panini or planet
@@ -429,7 +430,7 @@ impl Head {
         );
         if imu.len() < 2 || ex.is_empty() {
             return Err(format!(
-                "{}: no IMU or exposure data to stabilise with",
+                "{}: no IMU or exposure data to stabilize with",
                 f0.display()
             ));
         }
@@ -439,7 +440,7 @@ impl Head {
 
 /// What `files` (as `Seg::files`) hold, read as a job reads them but without the GPU and the poses: the errors a job
 /// would fail with at its start ("no Insta360 trailer", "needs both lenses", "empty video track", the calibration,
-/// an H.265 SPS; with `stab`, "no IMU or exposure data to stabilise with").
+/// an H.265 SPS; with `stab`, "no IMU or exposure data to stabilize with").
 pub fn source(files: &[PathBuf], stab: bool) -> Result<Src, String> {
     let h = Head::open(files)?;
     let f0 = &files[0];
@@ -1835,7 +1836,7 @@ fn render(
         Some(c) => (
             match ed {
                 None => audio(pl, at(1))?.map(Sound::Copy),
-                Some(e) => match e.plain().then(|| audio(pl, at(1))) {
+                Some(e) => match plain(&e.tl, e.denoise, e.wind).then(|| audio(pl, at(1))) {
                     Some(Ok(Some(a))) => Some(Sound::Copy(a)),
                     _ => Mixdown::new(e, pl)?.map(|x| Sound::Mix(Box::new(x))),
                 },

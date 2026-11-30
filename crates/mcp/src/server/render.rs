@@ -132,7 +132,7 @@ const NONE_FOUND: &str =
 pub(super) struct ViewArgs {
     /// a catalog projection id or alias (default: the first, perspective)
     projection: Option<String>,
-    /// right, -180 to 180 (0: the centre of the 360 output)
+    /// right, -180 to 180 (0: the center of the 360 output)
     yaw: Option<f32>,
     /// up, -90 to 90
     pitch: Option<f32>,
@@ -213,10 +213,10 @@ macro_rules! render_args {
             smoothing_s: Option<f64>,
             /// optical-flow seams (default true, unless the GPU's RAFT is unavailable)
             raft: Option<bool>,
-            /// the lenses' colours matched (default true)
+            /// the lenses' colors matched (default true)
             #[serde(alias = "color_match")]
             colour_match: Option<bool>,
-            /// faces and/or licence plates, blurred: ["faces", "plates"] (catalog blur ids or aliases; "faces" alone;
+            /// faces and/or license plates, blurred: ["faces", "plates"] (catalog blur ids or aliases; "faces" alone;
             /// true: both; default none). A detection pass runs first: a still searches its one frame (the plates
             /// it is sure of there; an export also takes small ones found often), an export every 3rd frame of its span (about 2 to
             /// 2.5 times the span's length on a Radeon 8060S, before the first frame); best effort: it can miss small,
@@ -1181,7 +1181,7 @@ fn shown_catalog(c: &Catalog, gpu: Value, raft: Option<&str>, blur: Option<&str>
         "targets": c.blur,
         "default": [],
         "how": format!(
-            "a detection pass before the render: one source frame in {} stitched and searched (faces: YuNet; licence \
+            "a detection pass before the render: one source frame in {} stitched and searched (faces: YuNet; license \
              plates: YOLOX's vehicles, then a plate detector on them), the detections linked over time and grown \
              (a plate's once found sure on two searched frames, or very sure on 8 within a second), then each output \
              frame blurred; a still searches its one frame and blurs the plates found sure on it",
@@ -1233,7 +1233,7 @@ fn shown_catalog(c: &Catalog, gpu: Value, raft: Option<&str>, blur: Option<&str>
         "projections": projections,
         "view_angles": {
             "yaw": [-180, 180], "pitch": [-90, 90], "roll": [-180, 180],
-            "unit": "degrees: yaw right, pitch up; yaw 0 faces the centre of the 360 output (x = width/2)",
+            "unit": "degrees: yaw right, pitch up; yaw 0 faces the center of the 360 output (x = width/2)",
         },
         "still": {
             "default_output": "360",

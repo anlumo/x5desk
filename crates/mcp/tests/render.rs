@@ -1067,7 +1067,7 @@ async fn lists() {
     let i = c.s.peer_info().unwrap().instructions.clone().unwrap();
     assert!(
         i.contains("catalog, then render_still or export, then job_wait; photos: later")
-            && i.contains("Faces and licence plates: blur (best effort)."),
+            && i.contains("Faces and license plates: blur (best effort)."),
         "{i}"
     );
     let r = connect(&h, Tiers::parse("read").ok()).await;

@@ -36,7 +36,8 @@
 //! (the Webcam Mode instead, 2880 × 1440, 1920 × 1080 or a capture replayed), `cstats=<s>` (print the preview's
 //! statistics after s seconds of pictures, exit), `view=` / `yaw=<deg>` (its view), `level=off`, `pace=off` (the viewer shows the newest
 //! picture instead of going at the camera's pace; the live outputs keep it), `src=preview|webcam`
-//! (the Live screen's source). Export: `export=<preset>[:<look>][:faces][:plates][:noraft][:qp=<n>][:name=<text>]`
+//! (the Live screen's source). Export:
+//! `export=<preset>[:<look>][:faces][:plates][:noraft][:qp=<n>][:mbps=<n>][:name=<text>]`
 //! (repeatable; queue an export of the first file once it shows, from the player's view and stabilisation; presets by
 //! key, e.g. `pano57`,
 //! `flat1080`; looks by their first word: vivid, warm, cool, film, black, teal; `name=`, last, its Save as name),
@@ -45,10 +46,13 @@
 //! ends (or takes its screenshot) once the queue is done, or with `xover=<n>` once n jobs are over (done, failed or
 //! cancelled). `xsheet[=custom|end]`: the Export sheet over the first file once it shows, or with the editor's tokens
 //! over its timeline once it is set up (Custom… open, or scrolled to the sheet's end); the screenshot waits for it.
+//! Over a file, `xsheet=cancel:<export= tokens>` and `xsheet=export:<export= tokens>` set those in the sheet as the
+//! user would, then Cancel or Export, and open the sheet again. `xgrab`: the Viewer's Grab still, as shown, once the
+//! screenshot is otherwise ready; the screenshot then waits for the still, its confirmation over the Viewer.
 //! Editor: `editor` (start on the Edit place), `project=<file>`
 //! (load a project), `clip=<file>` (append a recording, repeatable), `undo=<n>`, `redo=<n>`, `at=<s>` (the playhead),
-//! `sel=<clip>`, `etab=clip|reframe|colour|audio|effects|overlays` (the inspector's tab; `overlays`: the Effects tab
-//! showing the overlays), `e360` (preview the 360 frame), `epreset=<preset>` (the
+//! `sel=<clip>`, `etab=clip|reframe|colour|audio|effects|overlays` (the inspector's tab, also by its label, e.g. `color`;
+//! `overlays`: the Effects tab showing the overlays), `e360` (preview the 360 frame), `epreset=<preset>` (the
 //! export preset the viewer frames for), `esave=<file>` (save the project), `tlexport=<preset>[:noraft][:qp=<n>]` (queue
 //! the timeline's export at once; the run ends with the queue), `eplay` (play once the editor is idle, at `vol=`;
 //! prints the frames shown when it stops). Settings and help: `settings` (start on the Settings screen),
@@ -178,6 +182,8 @@ pub struct Test {
     pub xsheet: Option<String>,
     /// the screenshot or the run's end waits for this many jobs over, not for the whole queue
     pub xover: Option<usize>,
+    /// the Viewer's Grab still once the screenshot is otherwise ready
+    pub xgrab: bool,
     pub mount: Vec<PathBuf>,
     pub import: bool,
     /// the simulated Bluetooth adapter: its camera on HomeNet from an earlier session
@@ -323,6 +329,7 @@ impl Test {
                 "xset" => t.xset = Some(v.into()),
                 "xsheet" => t.xsheet = Some(v.into()),
                 "xover" => t.xover = v.parse().ok(),
+                "xgrab" => t.xgrab = true,
                 "mount" => t.mount.push(v.into()),
                 "import" => t.import = true,
                 "ble" => {
@@ -974,15 +981,14 @@ impl eframe::App for App {
         {
             self.exp.hook(&v)
         }
-        // Export… opens the sheet over this screen; Grab still queues the frame shown at once
+        // Export… opens the sheet over this screen; Grab still queues the frame shown at once, its confirmation over
+        // the Viewer
         if let Some((s, grab)) = self.lib.ask.take() {
             match grab {
                 None => self.exp.open(s),
                 Some(p) => {
                     self.exp.source(s);
-                    if let Err(e) = self.exp.grab(p) {
-                        self.lib.err = Some(e)
-                    }
+                    self.lib.shot = Some((self.exp.grab(p), None))
                 }
             }
         }
@@ -1146,11 +1152,12 @@ impl eframe::App for App {
             ctx.input_mut(|i| i.events = e);
         }
         self.exp.sheet(&ctx);
-        // what the user last set in the Export sheet (its folder too) and in the editor's sound settings, once a
-        // slider's drag is over
+        // what the user last set in the Export sheet (its folder too) once it closed, and in the editor's sound
+        // settings, once a slider's drag is over
         let p = &mut self.set.p;
         if (p.exp, p.ed, &p.dest) != (self.exp.kept, self.ed.last, &self.exp.picked)
             && !ctx.input(|i| i.pointer.any_down())
+            && !self.exp.sheet_open()
         {
             (p.exp, p.ed, p.dest) = (self.exp.kept, self.ed.last, self.exp.picked.clone());
             p.save();
@@ -1168,7 +1175,9 @@ impl eframe::App for App {
             && self.lib.auto.is_none()
             && self.xsheet.is_none()
             && self.exp.over(self.xover)
-            && self.max.is_none_or(|_| maxed);
+            && self.max.is_none_or(|_| maxed)
+            // last: presses `xgrab`'s Grab still, the shot then waiting for its confirmation
+            && !self.lib.xgrab();
         // an X11 window manager ignores a maximise for a window it has not mapped, and eframe maps it after its first
         // frame (winit sends `with_maximized` before), and a tiling one tiles it again for a window opened later: asked
         // every 250 ms while it is not, 12 times in all (3 s; one without EWMH, or bare Xvfb, never maximises), and the

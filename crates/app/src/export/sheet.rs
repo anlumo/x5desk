@@ -3,8 +3,9 @@
 //! or QP, frame rate); the range; the look and its adjustments; processing (RAFT seam, colour matching, stabilisation,
 //! face and plate blur); audio (wind filter, voice denoise); stills of the frame shown (JPEG quality, noise reduction,
 //! a 360 or a view grab); save as (name, folder); the estimate; Cancel and Export, which queues the job for Activity.
-//! A photo gets its output, JPEG quality, look and blur; a timeline or an effect what it does not bring itself. What
-//! the user sets is kept ([`Exp::kept`]) as it was on the Export screen before the sheet.
+//! A photo gets its output, JPEG quality, look and blur; a timeline or an effect what it does not bring itself. Export
+//! keeps what the user set ([`Exp::kept`], which persists); Cancel, the close button and Escape put every setting back
+//! as it was when the sheet opened.
 
 use super::*;
 use crate::{theme::*, viewer};
@@ -29,8 +30,9 @@ pub struct Sheet {
     pub(super) of: Of,
     /// the settings before a timeline's or an effect's own went in: back on close, but for what the user set
     back: Option<Set>,
-    /// what was kept when it opened
+    /// what was kept when it opened, and the settings, range, folder and folder picked then: what Cancel puts back
     kept: Option<Set>,
+    was: (Set, [f64; 2], PathBuf, Option<PathBuf>),
     /// only 360 (true) or only flat presets (an effect's kind)
     only: Option<bool>,
     /// Custom… open
@@ -40,6 +42,9 @@ pub struct Sheet {
     pub(super) own: bool,
     /// the source's frame rate: its frames, the estimate's
     rate: Option<edit::Rate>,
+    /// the audio's bit rate as the export writes it ([`aac`], [`soundtrack`]): a file's or an effect's source AAC
+    /// (copied unless the wind filter or denoise mix it), a timeline's soundtrack; None: no audio
+    aac: Option<f64>,
     /// "In to out" picked
     part: bool,
     /// the free space of a folder's disk, looked up once per folder
@@ -48,6 +53,20 @@ pub struct Sheet {
     grabbed: Option<String>,
     /// test hook: scrolled to the end
     end: bool,
+}
+
+impl Sheet {
+    /// The audio's bit rate in an export with `x`: a file's or an effect's AAC copied, or mixed at [`ABR`] for the
+    /// wind filter or denoise; a timeline's soundtrack.
+    pub(super) fn abr(&self, x: &Set) -> Option<f64> {
+        match &self.of {
+            Of::Tl(_) => self.aac,
+            _ => (self.aac).map(|r| match x.wind.or(x.denoise) {
+                Some(_) => ABR as f64,
+                None => r,
+            }),
+        }
+    }
 }
 
 /// The sheet's widths: at most this wide, this far from the window's edges; header and footer heights.
@@ -66,11 +85,45 @@ pub(crate) fn card_text(i: usize) -> (String, String) {
     }
 }
 
-/// The size of a video at a constant rate over `len` s, in bytes (the audio, about 0.2 Mbit/s, and the container left
+/// The size of a video at a constant rate over `len` s with its audio at `abr` bit/s, in bytes (the container left
 /// out); None at a constant quality, whose size depends on the picture.
-pub(crate) fn bytes(x: &Set, len: f64) -> Option<u64> {
+pub(crate) fn bytes(x: &Set, len: f64, abr: f64) -> Option<u64> {
     x.qp.is_none()
-        .then(|| (x.mbps as f64 * 1e6 * len / 8.0).round() as u64)
+        .then(|| ((x.mbps as f64 * 1e6 + abr) * len / 8.0).round() as u64)
+}
+
+/// The bit rate of the first AAC track of `files`, the one crate export copies (its samples' bytes over their length);
+/// None without one.
+pub(crate) fn aac(files: &[PathBuf]) -> Option<f64> {
+    files.iter().find_map(|f| {
+        let m = Mp4::open(f).ok()?;
+        let t = (m.tracks.iter()).find(|t| matches!(t.codec, mp4::Codec::Aac { .. }))?;
+        let (b, d) =
+            (t.samples.iter()).fold((0, 0), |(b, d), s| (b + s.size as u64, d + s.dur as u64));
+        (d > 0).then(|| b as f64 * 8.0 * t.timescale as f64 / d as f64)
+    })
+}
+
+/// A timeline's soundtrack as crate export writes it, bit/s over the timeline: its clips' AAC copied at their own rates
+/// when it plays them as cut (`export::plain`), else the mix at [`ABR`] once a clip sounds or music plays; None
+/// without either.
+pub(crate) fn soundtrack(e: &Tl) -> Option<f64> {
+    let tl = &e.tl;
+    let r: Vec<_> = (0..tl.files.len())
+        .map(|i| match e.files.get(i) {
+            Some(f) if !f.is_empty() => aac(f),
+            _ => aac(&[PathBuf::from(&tl.files[i].path)]),
+        })
+        .collect();
+    let of = |k: usize| r.get(tl.clips[k].file as usize).copied().flatten();
+    let n = tl.clips.len();
+    if ::export::plain(tl, e.denoise, e.wind) && (0..n).all(|k| of(k).is_some()) {
+        let len = |k: usize| tl.frames(k).end - tl.frames(k).start;
+        let b: f64 = (0..n).map(|k| of(k).unwrap() * tl.out.fps.t(len(k))).sum();
+        return (tl.dur() > 0.0).then(|| b / tl.dur());
+    }
+    let sounds = |k: usize| tl.clips[k].hold == 0.0 && !tl.clips[k].mute && of(k).is_some();
+    (tl.out.music.is_some() || (0..n).any(sounds)).then_some(ABR as f64)
 }
 
 /// `328 MB`, `1.6 TB`: a size estimated or free.
@@ -256,11 +309,13 @@ pub(crate) fn dashed(p: &egui::Painter, r: Rect, c: f32, s: egui::Stroke) {
 impl Exp {
     /// Opens the sheet on `s`, the Viewer's or the Library's file ([`Exp::source`]).
     pub fn open(&mut self, s: Spec) {
-        self.close();
+        self.close(false);
         let rate = (!s.photo).then(|| probe(&s.files[0]).ok()).flatten();
+        let aac = (!s.photo).then(|| aac(&s.files)).flatten();
         self.source(s);
         self.put(Sheet {
             rate: rate.map(|r| r.0),
+            aac,
             ..Default::default()
         });
     }
@@ -268,14 +323,15 @@ impl Exp {
     /// Opens the sheet on timeline `e` with settings `x` (the editor's preset and seam, or an editing preset's) over
     /// the settings; `only`: the presets of one kind.
     pub fn open_tl(&mut self, e: Tl, x: Set, only: Option<bool>) {
-        self.close();
-        let (back, rate) = (Some(self.set), Some(e.tl.out.fps));
+        self.close(false);
+        let (back, rate, aac) = (Some(self.set), Some(e.tl.out.fps), soundtrack(&e));
         self.set = x;
         self.put(Sheet {
             of: Of::Tl(Box::new(e)),
             back,
             only,
             rate,
+            aac,
             ..Default::default()
         });
     }
@@ -283,14 +339,19 @@ impl Exp {
     /// Opens the sheet on effect `l` over span `r` of `s` with settings `x` (its preset, stabilisation, the source's
     /// frame rate): 360 presets.
     pub fn open_lab(&mut self, s: Spec, x: Set, r: [f64; 2], l: Lab) {
-        self.close();
-        let (back, rate) = (Some(self.set), probe(&s.files[0]).ok().map(|r| r.0));
+        self.close(false);
+        let (back, rate, aac) = (
+            Some(self.set),
+            probe(&s.files[0]).ok().map(|r| r.0),
+            aac(&s.files),
+        );
         self.set = x;
         self.put(Sheet {
             of: Of::Lab(s, r, l),
             back,
             only: Some(true),
             rate,
+            aac,
             ..Default::default()
         });
     }
@@ -299,10 +360,17 @@ impl Exp {
     fn put(&mut self, sh: Sheet) {
         let x = &self.set;
         let custom = x.preset.is_none() || x.fps.is_some();
+        let was = (
+            sh.back.unwrap_or(*x),
+            self.range,
+            self.dest.clone(),
+            self.picked.clone(),
+        );
         (self.err, self.sheet) = (
             None,
             Some(Sheet {
                 kept: self.kept,
+                was,
                 custom,
                 ..sh
             }),
@@ -314,30 +382,73 @@ impl Exp {
         self.sheet.is_some()
     }
 
-    /// Test hook: `custom` opens Custom…, `end` shows the sheet's end.
+    /// Test hook: `custom` opens Custom…, `end` shows the sheet's end; over a file, `cancel:<tokens>` and
+    /// `export:<tokens>` set [`parse`]'s tokens in it as the user would, then Cancel or Export, and open it again.
     pub fn hook(&mut self, v: &str) {
-        if let Some(s) = &mut self.sheet {
-            (s.custom, s.end) = (s.custom || v == "custom", v == "end")
+        let Some(s) = &mut self.sheet else { return };
+        (s.custom, s.end) = (s.custom || v == "custom", v == "end");
+        let Some((k @ ("cancel" | "export"), t)) = v.split_once(':') else {
+            return;
+        };
+        let (Of::Clip, Some(src)) = (&s.of, self.src.clone()) else {
+            return eprintln!("x5desk export: xsheet={v}: a file's sheet only");
+        };
+        let x0 = self.set;
+        match parse(x0, t) {
+            Ok(x) => self.set = x,
+            Err(e) => return eprintln!("x5desk export: xsheet={v}: {e}"),
+        }
+        self.keep(None, x0);
+        let keep = k == "export";
+        if keep && let Err(e) = self.push(src.clone(), self.set, self.range, false, None, None) {
+            eprintln!("x5desk export: xsheet={v}: {e}")
+        }
+        self.close(keep);
+        self.open(src);
+        println!("x5desk export: the sheet: {t} set, then {k}; open again");
+    }
+
+    /// Closes the sheet. Export (`keep`) keeps what the user set, a timeline's or an effect's settings giving way to
+    /// those before with it; else every setting goes back as it was when the sheet opened, the remembered ones too, and
+    /// a folder dialog's answer still to come is dropped.
+    fn close(&mut self, keep: bool) {
+        let Some(sh) = self.sheet.take() else { return };
+        match (keep, sh.back) {
+            (false, _) => {
+                let (x, r, d, p) = sh.was;
+                (self.set, self.kept, self.range) = (x, sh.kept, r);
+                (self.dest, self.picked, self.dlg) = (d, p, None);
+            }
+            (true, Some(b)) => {
+                self.set = match self.kept {
+                    Some(k) if self.kept != sh.kept => Set {
+                        stab: b.stab,
+                        smooth: b.smooth,
+                        ..k
+                    },
+                    _ => b,
+                }
+            }
+            _ => {}
         }
     }
 
-    /// Closes the sheet. A timeline's or an effect's settings go: those before come back, with what the user set.
-    fn close(&mut self) {
-        if let Some(Sheet {
-            back: Some(b),
-            kept,
-            ..
-        }) = self.sheet.take()
-        {
-            self.set = match self.kept {
-                Some(k) if self.kept != kept => Set {
-                    stab: b.stab,
-                    smooth: b.smooth,
-                    ..k
-                },
-                _ => b,
+    /// The settings changed from `x0` by the user are kept: in a timeline's or an effect's sheet (`back`) only what
+    /// changed, over what was kept; else these settings, but for the blur a source brought (the player previewing
+    /// it), which stays that clip's: the user's own is set here.
+    fn keep(&mut self, back: Option<Set>, x0: Set) {
+        let (x, k) = (&self.set, self.kept.unwrap_or_default());
+        self.kept = Some(match back {
+            Some(b) => merge(self.kept.unwrap_or(b), &x0, x),
+            None => {
+                let own = |now: bool, was: bool, k: bool| if now != was { now } else { k };
+                Set {
+                    faces: own(x.faces, x0.faces, k.faces),
+                    plates: own(x.plates, x0.plates, k.plates),
+                    ..*x
+                }
             }
-        }
+        });
     }
 
     /// The folder dialog, off the UI thread (the portal's blocks); [`Exp::tick`] takes its answer.
@@ -364,8 +475,8 @@ impl Exp {
         }
     }
 
-    /// The sheet over everything, while open: Escape, the close button and Cancel close it, Export queues its job
-    /// and closes it.
+    /// The sheet over everything, while open: Escape, the close button and Cancel close it and put back what was
+    /// changed, Export queues its job and closes it, keeping the changes. A click on the backdrop does nothing.
     pub fn sheet(&mut self, ctx: &egui::Context) {
         let Some(mut sh) = self.sheet.take() else {
             return;
@@ -383,7 +494,7 @@ impl Exp {
                 spread: 0,
                 color: Color32::from_black_alpha(128),
             });
-        let mut out = None;
+        let (mut out, mut keep) = (None, false);
         let m = egui::Modal::new(egui::Id::unique("export sheet"))
             .backdrop_color(Color32::from_rgba_unmultiplied(8, 9, 10, 199))
             .frame(frame)
@@ -447,13 +558,13 @@ impl Exp {
                 }
             };
             match r {
-                Ok(()) => out = Some(false),
+                Ok(()) => (out, keep) = (Some(false), true),
                 Err(e) => (out, self.err) = (None, Some(e)),
             }
         }
         self.sheet = Some(sh);
         if out == Some(false) {
-            self.close();
+            self.close(keep);
             self.err = None;
         }
     }
@@ -558,7 +669,7 @@ impl Exp {
         shut
     }
 
-    /// The groups; what the user sets is kept.
+    /// The groups; what the user sets is kept until Cancel.
     fn body(&mut self, ui: &mut Ui, sh: &mut Sheet, bw: f32) {
         ui.spacing_mut().item_spacing.y = 18.0;
         let x0 = self.set;
@@ -603,20 +714,7 @@ impl Exp {
             x.preset = None;
         }
         if *x != x0 {
-            let k = self.kept.unwrap_or_default();
-            self.kept = Some(match sh.back {
-                // a timeline's or an effect's sheet: only what the user changed, over what was kept
-                Some(b) => merge(self.kept.unwrap_or(b), &x0, x),
-                // the blur a source brought (the player previewing it) stays that clip's: the user's own is set here
-                None => {
-                    let own = |now: bool, was: bool, k: bool| if now != was { now } else { k };
-                    Set {
-                        faces: own(x.faces, x0.faces, k.faces),
-                        plates: own(x.plates, x0.plates, k.plates),
-                        ..*x
-                    }
-                }
-            });
+            self.keep(sh.back, x0)
         }
     }
 
@@ -927,7 +1025,7 @@ impl Exp {
                 }
             }
             egui::CollapsingHeader::new(
-                egui::RichText::new("Colour adjustments")
+                egui::RichText::new("Color adjustments")
                     .size(12.0)
                     .color(SECOND),
             )
@@ -949,7 +1047,7 @@ impl Exp {
                     (&mut a.brilliance, "Brilliance", 1.0),
                     (&mut a.sharpen, "Sharpen", 0.0),
                     (&mut a.purple, "Purple fringe", 0.0),
-                    (&mut a.auto, "Auto colour", 0.0),
+                    (&mut a.auto, "Auto color", 0.0),
                     (&mut a.water, "Underwater", 0.0),
                 ] {
                     // 0: a strength, 0 to 1
@@ -981,17 +1079,17 @@ impl Exp {
                 }
                 if row(
                     ui,
-                    "Colour matching",
+                    "Color matching",
                     None,
                     x.colour,
-                    "Match the two lenses' colour at the seam",
+                    "Match the two lenses' color at the seam",
                 ) {
                     x.colour = !x.colour
                 }
             }
             if !photo && matches!(sh.of, Of::Clip) {
                 ui.horizontal(|ui| {
-                    ui.label("Stabilisation");
+                    ui.label("Stabilization");
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         egui::ComboBox::from_id_salt("xstab")
                             .selected_text(
@@ -1026,10 +1124,10 @@ impl Exp {
             }
             if row(
                 ui,
-                "Blur licence plates",
+                "Blur license plates",
                 None,
                 x.plates,
-                "Find licence plates first (a plate detector on the vehicles YOLOX finds), then blur them in \
+                "Find license plates first (a plate detector on the vehicles YOLOX finds), then blur them in \
                  every frame",
             ) {
                 x.plates = !x.plates
@@ -1142,7 +1240,7 @@ impl Exp {
         });
         if let Some(p) = grab {
             match self.grab(p) {
-                Ok(()) => {
+                Ok(_) => {
                     let k = if p { "360" } else { "view" };
                     sh.grabbed = Some(format!("A {k} still of {} queued", viewer::mmss(t)));
                     self.err = None;
@@ -1213,7 +1311,10 @@ impl Exp {
             sh.free = Some((self.dest.clone(), free_at(&self.dest)));
         }
         let free = sh.free.as_ref().and_then(|f| f.1);
-        let size = (!photo).then(|| bytes(&x, len)).flatten();
+        let abr = sh.abr(&x);
+        let size = (!photo)
+            .then(|| bytes(&x, len, abr.unwrap_or(0.0)))
+            .flatten();
         // frames over the last like export's speed (its whole wall time: passes, decode, encode)
         let fps = key
             .and_then(|k| self.speed.iter().find(|s| s.0 == k))
@@ -1256,11 +1357,14 @@ impl Exp {
                 None => "Runs in Activity, you can keep working".into(),
             },
         };
-        let tip = fps.map(|f| {
-            format!(
-                "From the last export like this one (same output, seam and blur), {f:.1} frames/s"
-            )
+        let au = abr.map_or("no audio".into(), |a| {
+            format!("its audio at {:.0} kbit/s", a / 1e3)
         });
+        let tip = [
+            size.map(|_| format!("Video at {:.0} Mbit/s and {au}", x.mbps)),
+            fps.map(|f| format!("From the last export like this one (same output, seam and blur), {f:.1} frames/s")),
+        ];
+        let tip = tip.into_iter().flatten().collect::<Vec<_>>().join("\n");
         let mut out = None;
         let r = egui::Frame::new()
             .fill(PANEL)
@@ -1288,8 +1392,8 @@ impl Exp {
                                 )
                                 .truncate(),
                             );
-                            if let Some(t) = &tip {
-                                r.on_hover_text(t);
+                            if !tip.is_empty() {
+                                r.on_hover_text(&tip);
                             }
                             let c = if why.is_some() { DANGER } else { QUIET };
                             ui.add(

@@ -62,7 +62,7 @@ fn group(s: &St) -> usize {
 }
 
 /// Shows `p` in the file manager: macOS and Windows with the file selected, elsewhere its folder (`xdg-open`).
-fn reveal(p: &Path) -> Result<(), String> {
+pub(crate) fn reveal(p: &Path) -> Result<(), String> {
     use std::process::Command;
     #[cfg(target_os = "macos")]
     let c = Command::new("open").arg("-R").arg(p).spawn();

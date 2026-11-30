@@ -135,7 +135,7 @@ fn presets_v635() {
     assert!(
         e.put(sm, (None, 0.0))
             .unwrap_err()
-            .contains("stabilisation")
+            .contains("stabilization")
     );
     assert_eq!(e.put(tl, st).unwrap(), 1);
 }

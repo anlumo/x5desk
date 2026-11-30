@@ -2162,7 +2162,7 @@ fn source_head() {
     assert_eq!((s.meta.stream, s.meta.camera.as_str()), (3, "Insta360 X5"));
     let e = export::source(std::slice::from_ref(&src), true).unwrap_err();
     assert!(
-        e.contains("no IMU or exposure data to stabilise with"),
+        e.contains("no IMU or exposure data to stabilize with"),
         "{e}"
     );
     let plain = out("synth_plain.mp4");

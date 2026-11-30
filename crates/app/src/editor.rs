@@ -94,7 +94,7 @@ pub enum Tab {
 const TABS: [(Tab, &str); 5] = [
     (Tab::Clip, "Clip"),
     (Tab::View, "Reframe"),
-    (Tab::Colour, "Colour"),
+    (Tab::Colour, "Color"),
     (Tab::Audio, "Audio"),
     (Tab::Fx, "Effects"),
 ];
@@ -1146,7 +1146,7 @@ impl Editor {
         let empty = self.pj.tl().is_empty();
         if !empty && stab != (self.x.stab, self.x.smooth) {
             return Err(format!(
-                "These views are for {} stabilisation, the timeline has another: set it in Reframe first",
+                "These views are for {} stabilization, the timeline has another: set it in Reframe first",
                 gyro::MODES
                     .iter()
                     .find(|m| m.0 == stab.0)
@@ -1467,7 +1467,7 @@ impl Editor {
             return;
         };
         if st != (self.x.stab, self.x.smooth) {
-            self.err = Some("These views are for another stabilisation than the timeline's".into());
+            self.err = Some("These views are for another stabilization than the timeline's".into());
             return;
         }
         let file = self.pj.tl().clips[k].file;
@@ -1532,7 +1532,7 @@ impl Editor {
                     .and_then(|_| effects::Clip::open(Path::new(&path)))
                     .and_then(|c| {
                         c.poses(lock, s)
-                            .ok_or("no IMU record to stabilise with".into())
+                            .ok_or("no IMU record to stabilize with".into())
                     });
                 let _ = tx.send((path, key, r));
                 ctx.request_repaint();
@@ -1588,7 +1588,7 @@ impl Editor {
                 continue;
             }
             if let Err(e) = &r {
-                self.err = Some(format!("{}: stabilisation: {e}", name(&p)));
+                self.err = Some(format!("{}: stabilization: {e}", name(&p)));
             }
             if let Some(Ok(i)) = self.info.get_mut(&p) {
                 i.poses = Some((k, r.map(Into::into)));
@@ -2028,8 +2028,9 @@ impl Editor {
                 (true, true, _) | (_, _, true) => self.redo(),
                 _ => {}
             }
+            // a frame, with Shift a second (as Resolve)
             if l || r {
-                let dt = self.pj.tl().out.fps.t(1);
+                let dt = if sh { 1.0 } else { self.pj.tl().out.fps.t(1) };
                 self.seek(self.t + if l { -dt } else { dt });
             }
         }
@@ -2488,7 +2489,7 @@ impl Editor {
             ));
         }
         if !self.posed() {
-            lines.push("Stabilising…".into());
+            lines.push("Stabilizing…".into());
         }
         if let Some(p) = &self.mq.0 {
             lines.push(format!("Reading {}…", name(&p.to_string_lossy())));
@@ -2566,7 +2567,7 @@ impl Editor {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 8.0;
             ui.add_space(((ui.available_width() - w) / 2.0).max(0.0));
-            if viewer::ghost(ui, viewer::PREV, "Back 1 s", false).clicked() {
+            if viewer::ghost(ui, viewer::PREV, "Back 1 s (Shift+←)", false).clicked() {
                 self.seek(self.t - 1.0);
             }
             if viewer::play(ui, self.playing) {
@@ -2576,7 +2577,7 @@ impl Editor {
                     self.play()
                 }
             }
-            if viewer::ghost(ui, viewer::NEXT, "Forward 1 s", false).clicked() {
+            if viewer::ghost(ui, viewer::NEXT, "Forward 1 s (Shift+→)", false).clicked() {
                 self.seek(self.t + 1.0);
             }
             if vol {
@@ -3895,7 +3896,7 @@ impl Editor {
         if btn(ui, Some(viewer::WAND), "Key the clip by auto framing", false, false, Some(ui.available_width()), fits)
             .on_hover_text(
                 "The clip at the playhead gets keys over all of it that follow its main subject, else the direction of \
-                 travel (its whole recording is analysed first)",
+                 travel (its whole recording is analyzed first)",
             )
             .on_disabled_hover_text("Auto framing keys a straight or Wide view, not the 360 frame")
             .clicked()
@@ -4068,10 +4069,10 @@ impl Editor {
         ];
         let (mut lock, mut smooth) = (self.x.stab, self.x.smooth);
         ui.horizontal(|ui| {
-            caps(ui, "Stabilisation · the whole edit");
+            caps(ui, "Stabilization · the whole edit");
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if viewer::switch(ui, lock.is_some(), true, "Stabilisation")
-                    .on_hover_text("Stabilisation from the camera's gyro, for every clip")
+                if viewer::switch(ui, lock.is_some(), true, "Stabilization")
+                    .on_hover_text("Stabilization from the camera's gyro, for every clip")
                     .clicked()
                 {
                     lock = lock.xor(Some(stab::Lock::Horizon));
@@ -4128,7 +4129,7 @@ impl Editor {
     fn colour_ui(&mut self, ui: &mut Ui) {
         let Some(k) = self.clip_head(
             ui,
-            "Its look and colour adjustments",
+            "Its look and color adjustments",
             "Select a clip for its look and adjustments.",
         ) else {
             return;
@@ -4557,7 +4558,7 @@ impl Editor {
     fn over_ui(&mut self, ui: &mut Ui) {
         viewer::text(
             ui,
-            "Drawn on every frame after the colour; sphere placements belong to a 360 export.",
+            "Drawn on every frame after the color; sphere placements belong to a 360 export.",
             12.0,
             QUIET,
         );

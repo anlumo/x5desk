@@ -472,6 +472,42 @@ pub fn chips(p: &egui::Painter, r: Rect, chips: &[&str], lines: &[String]) {
     }
 }
 
+/// A short confirmation at the bottom middle of the picture `r`, as small as the chips: `s`, in the danger color
+/// when `bad`, and the action `act` after it; the chip's response and whether the action was clicked.
+pub fn toast(ui: &mut Ui, r: Rect, s: &str, act: Option<&str>, bad: bool) -> (Response, bool) {
+    let p = ui.painter();
+    let a = act.map(|a| p.layout_no_wrap(a.into(), medium(12.0), AMBER));
+    let aw = a.as_ref().map_or(0.0, |a| a.size().x + 14.0);
+    let c = if bad { DANGER } else { TEXT };
+    let g = p.layout(
+        s.into(),
+        medium(12.0),
+        c,
+        (r.width() - 80.0 - aw).max(120.0),
+    );
+    let sz = vec2(g.size().x + aw, g.size().y) + vec2(18.0, 8.0);
+    let b = Align2::CENTER_BOTTOM.anchor_size(r.center_bottom() + vec2(0.0, -16.0), sz);
+    let res = ui.interact(b, ui.make_persistent_id("toast"), Sense::hover());
+    p.rect_filled(b, 6.0, SCRIM);
+    p.galley(b.min + vec2(9.0, 4.0), g, c);
+    let Some((a, act)) = a.zip(act) else {
+        return (res, false);
+    };
+    let ar = Rect::from_min_size(pos2(b.right() - 9.0 - a.size().x, b.top() + 4.0), a.size());
+    let ra = ui.interact(
+        ar.expand(3.0),
+        ui.make_persistent_id("toast act"),
+        Sense::click(),
+    );
+    ra.widget_info(|| WidgetInfo::labeled(Role::Button, true, act));
+    if ra.hovered() || ra.has_focus() {
+        p.hline(ar.x_range(), ar.bottom(), (1.0, AMBER));
+    }
+    p.galley(ar.min, a, AMBER);
+    let hit = ra.on_hover_cursor(egui::CursorIcon::PointingHand).clicked();
+    (res, hit)
+}
+
 /// The hint at the picture's top right.
 pub fn hint(p: &egui::Painter, r: Rect, s: &str) {
     let g = p.layout(
@@ -585,7 +621,7 @@ pub fn view(ui: &mut Ui, e: &mut Eye, v: &mut View) -> bool {
     let zoom = slider(ui, "Zoom", &format!("{z:.0}°"), &mut z, a, b, !e.sphere).changed();
     if quiet(ui, None, "Show the whole sphere (equirect)", e.sphere)
         .on_hover_text(
-            "The whole frame flat, 360° across and 180° high, centred where the view looks",
+            "The whole frame flat, 360° across and 180° high, centered where the view looks",
         )
         .clicked()
     {

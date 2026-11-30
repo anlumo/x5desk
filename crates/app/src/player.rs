@@ -1841,7 +1841,8 @@ impl Player {
         (self.fresh, self.dirty, self.tinted) = (false, false, tint);
     }
 
-    pub fn ui(&mut self, ui: &mut egui::Ui, rs: &RenderState) {
+    /// The player; the picture's rect.
+    pub fn ui(&mut self, ui: &mut egui::Ui, rs: &RenderState) -> egui::Rect {
         let (space, left, right) = ui.input(|i| {
             (
                 i.key_pressed(egui::Key::Space),
@@ -1863,7 +1864,9 @@ impl Player {
         egui::Panel::bottom("controls")
             .frame(viewer::under())
             .show(ui, |ui| self.controls(ui));
-        egui::CentralPanel::no_frame().show(ui, |ui| self.viewer(ui, rs));
+        egui::CentralPanel::no_frame()
+            .show(ui, |ui| self.viewer(ui, rs))
+            .inner
     }
 
     /// Under the picture: the seek bar with the highlight marks and the tracking band, the transport row.
@@ -1986,11 +1989,11 @@ impl Player {
         let st = &mut self.stab;
         let was = (st.mode, st.smooth);
         ui.horizontal(|ui| {
-            caps(ui, "Stabilise");
+            caps(ui, "Stabilize");
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let ok = st.err.is_none();
-                if viewer::switch(ui, st.mode.is_some(), ok, "Stabilise")
-                    .on_hover_text("Stabilisation from the camera's gyro")
+                if viewer::switch(ui, st.mode.is_some(), ok, "Stabilize")
+                    .on_hover_text("Stabilization from the camera's gyro")
                     .clicked()
                 {
                     st.mode = st.mode.xor(Some(self.lock));
@@ -1998,7 +2001,7 @@ impl Player {
             });
         });
         if let Some(e) = &st.err {
-            viewer::text(ui, &format!("No stabilisation: {e}"), 12.0, QUIET);
+            viewer::text(ui, &format!("No stabilization: {e}"), 12.0, QUIET);
             return;
         }
         let cur = st.mode.and_then(|m| LOCKS.iter().position(|&l| l == m));
@@ -2029,7 +2032,7 @@ impl Player {
             st.smooth = (sm as f64 / 0.05).round() * 0.05;
         }
         if let Some(s) = &st.stage {
-            viewer::text(ui, &format!("Stabilising: {s}…"), 12.0, QUIET);
+            viewer::text(ui, &format!("Stabilizing: {s}…"), 12.0, QUIET);
         }
         if (st.mode, st.smooth) != was {
             st.ask();
@@ -2118,7 +2121,7 @@ impl Player {
     /// Auto framing's label and switch: the analysis once (again after a failure), on while switched off.
     fn framing(&mut self, ui: &mut egui::Ui, main: bool) {
         let tip = "The view follows the clip's main subject, else the direction of travel (and so does a flat export); \
-                   the whole clip is analysed first, once";
+                   the whole clip is analyzed first, once";
         let c = if main { SECOND } else { OFF };
         ui.label(egui::RichText::new("Auto framing").color(c))
             .on_hover_text(tip);
@@ -2159,8 +2162,8 @@ impl Player {
         if viewer::row(ui, "Blur faces", self.blur, tip) {
             (self.blur, self.dirty) = (!self.blur, true);
         }
-        let tip = "Preview the export's licence plate blur on the paused frame (the export starts with it on)";
-        if viewer::row(ui, "Blur licence plates", self.plates, tip) {
+        let tip = "Preview the export's license plate blur on the paused frame (the export starts with it on)";
+        if viewer::row(ui, "Blur license plates", self.plates, tip) {
             (self.plates, self.dirty) = (!self.plates, true);
         }
         let s = "The paused frame, as exports blur it. The holder's own face may stay sharp.";
@@ -2190,7 +2193,8 @@ impl Player {
     }
 
     /// The picture with its overlays: the view's chips, the hint, yaw and pitch, the Dewarp button; tracking's boxes.
-    fn viewer(&mut self, ui: &mut egui::Ui, rs: &RenderState) {
+    /// Its rect.
+    fn viewer(&mut self, ui: &mut egui::Ui, rs: &RenderState) -> egui::Rect {
         let (rect, resp) =
             ui.allocate_exact_size(ui.available_size(), egui::Sense::click_and_drag());
         let r = self.eye.fit(rect);
@@ -2316,6 +2320,7 @@ impl Player {
             self.dirty = true;
             ui.ctx().request_repaint();
         }
+        rect
     }
 }
 

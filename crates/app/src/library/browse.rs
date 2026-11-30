@@ -944,7 +944,7 @@ impl Library {
                         (None, false, "All"),
                         (Some(Kind::Video), false, "Videos"),
                         (Some(Kind::Photo), false, "Photos"),
-                        (None, true, "Favourites"),
+                        (None, true, "Favorites"),
                     ] {
                         if ui.selectable_label((v.kind, v.fav) == (k, f), s).clicked() {
                             (v.kind, v.fav) = (k, f)
@@ -2032,9 +2032,7 @@ impl Library {
                 vec2(36.0, 36.0),
                 if on { Sense::click() } else { Sense::hover() },
             );
-            res.widget_info(|| {
-                egui::WidgetInfo::selected(egui::Role::Button, on, all, "Favourite")
-            });
+            res.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, on, all, "Favorite"));
             let p = ui.painter();
             let fill = if res.hovered() && on { LINE } else { RAISED };
             p.rect(r, 8.0, fill, (1.0, LINE), egui::StrokeKind::Inside);
@@ -2072,8 +2070,8 @@ impl Library {
             }
             icon(p, i, STAR, 1.75, c);
             let tip = match all {
-                true => "Unmark as favourite on the camera",
-                false => "Mark as favourite on the camera",
+                true => "Unmark as favorite on the camera",
+                false => "Mark as favorite on the camera",
             };
             if res.on_hover_text(tip).clicked() {
                 cam.fav(cams, !all)

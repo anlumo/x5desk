@@ -326,7 +326,7 @@ pub const KEYS: [(&str, Slot, &str); 25] = [
     ("video_iso_top_limit", Slot::IsoTop, "Max ISO"),
     ("white_balance", Slot::Wb, "White balance"),
     ("exposure_individual", Slot::PanoExp, "Lens exposure"),
-    ("color_mode", Slot::Gamma, "Colour"),
+    ("color_mode", Slot::Gamma, "Color"),
     ("hdr_switch", Slot::Hdr, "Active HDR"),
     ("i_log_switch", Slot::ILog, "I-Log"),
     ("p3_switch", Slot::P3, "AdaptiveTone"),

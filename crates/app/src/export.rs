@@ -44,6 +44,7 @@ use video::{Codec, Gpu, Rate};
 // the agents' render engine (`x5desk mcp`): the sheet's tables and jobs on lanes of its own
 mod activity;
 pub mod agent;
+pub(crate) use activity::reveal;
 pub(crate) mod sheet;
 
 const CANCELLED: &str = "cancelled";
@@ -118,8 +119,9 @@ impl Spec {
     }
 }
 
-/// `x` with `<preset key>[:<look>][:faces][:plates][:noraft][:qp=<n>][:wind=<s>][:denoise=<s>]` (a look by its name's
-/// first word, any case: vivid, warm, cool, film, black, teal; wind filter and denoise strengths 0 to 1, 0 off).
+/// `x` with `<preset key>[:<look>][:faces][:plates][:noraft][:qp=<n>][:mbps=<n>][:wind=<s>][:denoise=<s>]` (a look by
+/// its name's first word, any case: vivid, warm, cool, film, black, teal; wind filter and denoise strengths 0 to 1, 0
+/// off).
 pub(crate) fn parse(mut x: Set, tok: &str) -> Result<Set, String> {
     let mut w = tok.split(':');
     let k = w.next().unwrap_or("");
@@ -131,6 +133,9 @@ pub(crate) fn parse(mut x: Set, tok: &str) -> Result<Set, String> {
             "noraft" => x.raft = false,
             _ if o.starts_with("qp=") => {
                 x.qp = Some(o[3..].parse().map_err(|_| format!("bad {o}"))?)
+            }
+            _ if o.starts_with("mbps=") => {
+                x.mbps = o[5..].parse().map_err(|_| format!("bad {o}"))?
             }
             _ if o.starts_with("denoise=") || o.starts_with("wind=") => {
                 let (k, v) = o.split_once('=').unwrap();
@@ -367,7 +372,7 @@ fn blurred(x: &Set) -> &'static str {
     match (x.faces, x.plates) {
         (true, true) => " · faces and plates blurred",
         (true, false) => " · faces blurred",
-        (false, true) => " · licence plates blurred",
+        (false, true) => " · license plates blurred",
         _ => "",
     }
 }
@@ -770,14 +775,15 @@ impl Exp {
     }
 
     /// A grab of the frame shown: 360 (`pano`) or the view, at the settings' size when they are of that kind (else
-    /// 7680 or 1920 × 1080).
-    pub fn grab(&mut self, pano: bool) -> Result<(), String> {
+    /// 7680 or 1920 × 1080); its job.
+    pub fn grab(&mut self, pano: bool) -> Result<Arc<Item>, String> {
         let mut x = self.set;
         if x.pano != pano {
             (x.pano, x.w, x.h) = (pano, if pano { 7680 } else { 1920 }, 1080);
         }
         x.preset = None;
-        self.queue(x, true)
+        self.queue(x, true)?;
+        Ok(self.items[self.items.len() - 1].clone())
     }
 
     /// Test hook: queues an export with `parse(tok)` over the settings; a last option `:name=<text>` is its Save as

@@ -56,7 +56,7 @@ macro_rules! cmd {
 }
 
 /// Where, keys, what.
-const KEYS: [(&str, &str, &str); 22] = [
+const KEYS: [(&str, &str, &str); 23] = [
     ("Viewers", "Drag", "Look around (360 views)"),
     (
         "Viewers",
@@ -88,6 +88,11 @@ const KEYS: [(&str, &str, &str); 22] = [
         "Redo",
     ),
     ("Editor", "← / →", "Playhead one frame back / forward"),
+    (
+        "Editor",
+        "Shift+← / →",
+        "Playhead one second back / forward",
+    ),
     ("Library", "Click", "Select an item"),
     (
         "Library",
@@ -138,9 +143,9 @@ fn guide(p: Page) -> &'static [&'static str] {
             "The viewer stitches the two lenses live. View: pick Tiny Planet, Wide, Linear or Narrow, or show the \
              whole sphere (equirect). Drag to look around, scroll or use Zoom for the field of view, double-click to \
              reset. Dewarp, on the picture, straightens the lines that bend at the edges of Wide and Linear; Narrow is \
-             always straight. Stabilisation follows the camera's gyro: off, free, horizon lock, direction lock or \
+             always straight. Stabilization follows the camera's gyro: off, free, horizon lock, direction lock or \
              forward, with a smoothing time. Forward looks along the direction of travel rather than where the camera \
-             points (on a helmet, where the head turns); it first analyses the whole clip's motion (the line says how \
+             points (on a helmet, where the head turns); it first analyzes the whole clip's motion (the line says how \
              far), and keeps the horizon lock's heading while standing.",
             "When the full resolution falls behind, playback switches to the proxy. Paused, the frame shows with the \
              AI seam (RAFT); while playing too, every few frames as the GPU allows (Flow seams while playing, in the ⋯ \
@@ -148,16 +153,17 @@ fn guide(p: Page) -> &'static [&'static str] {
              up).",
             "Export… opens the Export sheet over the Viewer with the file and the current view. Grab still makes a \
              JPEG of the frame as shown (the view, or the 360 frame with the whole sphere showing) at once, with the \
-             JPEG quality and noise reduction set under Still of this frame in the sheet.",
+             JPEG quality and noise reduction set under Still of this frame in the sheet; once it is written its name \
+             shows over the picture for a few seconds, with Show in folder (a failure in red).",
             "Follow a subject: Pick a subject, then click a person or animal on a paused frame (those found show \
              boxed; a click elsewhere looks closer around it for one the boxes missed), or draw a box around a subject \
              in Narrow or in Linear with Dewarp. It is tracked from that frame to the end on the AI models (loaded on \
              first use, a minute's warm-up the first time); the band under the seek bar shows it followed (light \
-             grey), missing (dimmer, dashed) or lost (red: draw a new box); hover it for tracked, checked by the \
+             gray), missing (dimmer, dashed) or lost (red: draw a new box); hover it for tracked, checked by the \
              detector or found again. Then the view follows it, and a flat export takes that follow view.",
             "Auto framing: the view follows the clip's main subject (people first, then animals, sports gear, \
              vehicles; never the rider or whoever holds the camera; while riding, only people close by), and where \
-             none wins the direction of travel. The first time it analyses the whole clip (the line says how far); \
+             none wins the direction of travel. The first time it analyzes the whole clip (the line says how far); \
              untick it and tick it again without a new analysis. A flat export takes it too.",
             "Blur faces and Blur license plates preview the export's privacy blur on the paused frame. Auto edit makes \
              an editor timeline of the clip's highlights, framed automatically; every highlight mark set while \
@@ -179,8 +185,8 @@ fn guide(p: Page) -> &'static [&'static str] {
              reverse. Reframe: a lens preset (Tiny Planet, Wide, Linear, Narrow) with Dewarp, yaw, pitch, roll and \
              zoom, as in the Viewer; K or Add key at playhead keeps the view as a key, and keys ease between views. \
              Under them: keys on the clip or the timeline, the camera movement presets, and the whole edit's \
-             stabilisation.",
-            "Colour: a look (ours or an imported .cube) and adjustments per clip, each with a button that puts it on \
+             stabilization.",
+            "Color: a look (ours or an imported .cube) and adjustments per clip, each with a button that puts it on \
              every clip. Audio: the clip's volume, its points and mute; the music for the whole edit, which ducks \
              under the clips' audio; a wind filter and voice denoise. Effects: the effects on the clip's recording \
              (see Effects) and, under Overlays, text, a PNG sticker or watermark, a nadir patch over the tripod.",
@@ -208,7 +214,7 @@ fn guide(p: Page) -> &'static [&'static str] {
              (Add to timeline) or take the clip's place (Replace the clip).",
             "New Sky finds the sky with a segmentation network and puts a gradient or a 360 picture of yours \
              (Picture…: an equirect JPEG or PNG, such as a 360 photo) in its place, fixed to the world as the camera \
-             turns; Match the scene pulls its colour and brightness towards the sky it replaces. Night skies, white \
+             turns; Match the scene pulls its color and brightness towards the sky it replaces. Night skies, white \
              skies over white walls, wires and leaves against the sky are where it misses.",
             "Freeze Trail, Echo Trail and the subject presets follow a subject tracked in that recording, on the \
              Reframe tab (Follow a subject) or in the Viewer; Passing Vehicle takes the vehicles overtaking close by \
@@ -223,7 +229,7 @@ fn guide(p: Page) -> &'static [&'static str] {
             "The camera's album is in the Library (Insta360 X5: Album, Not downloaded), each recording or photo one \
              item (its lens files, proxy and raw together; an AEB shot's brackets too). Download copies the picked \
              items into the download folder, four connections at a time; a stopped download resumes where it stopped, \
-             also after a restart (Downloads, here). Favourite and Delete act on the camera after a confirmation.",
+             also after a restart (Downloads, here). Favorite and Delete act on the camera after a confirmation.",
             "Mass storage: when the X5 is plugged in as a USB disk (or its card is in a reader) and the desktop mounts \
              it, it shows in the Library under Card reader. Import copies the picked items into the download folder; \
              an interrupted import resumes.",
@@ -248,7 +254,7 @@ fn guide(p: Page) -> &'static [&'static str] {
             "RTMP: enter the server URL and stream key, choose resolution, frame rate and bitrate, then go live. OBS: \
              add the x5desk source in OBS (plugin x5desk-obs.so); frames arrive without copies. PipeWire camera: \
              other apps see x5desk as a camera. OBS and the PipeWire camera are Linux only.",
-            "The outputs keep running while the window is hidden or minimised.",
+            "The outputs keep running while the window is hidden or minimized.",
         ],
         Page::Export => &[
             "Export… in the Viewer, the Library, Edit's bar or its Effects tab opens the Export sheet over that \
@@ -256,26 +262,28 @@ fn guide(p: Page) -> &'static [&'static str] {
              (H.265 8 or 10-bit, H.264), bitrate or constant quality, and frame rate; then the range: the whole clip, \
              or in to out.",
             "360 exports carry spherical metadata; flat ones follow the view. Options: a look and adjustments, \
-             optical-flow seams (RAFT), colour matching between the lenses, stabilisation, privacy blur of faces and \
+             optical-flow seams (RAFT), color matching between the lenses, stabilization, privacy blur of faces and \
              license plates (plates are found on the vehicles the detector sees), and a wind filter and voice denoise \
              of the audio. Still of this frame sets Grab still's JPEG quality and noise reduction (as strong as the \
              frame is noisy: night footage gets cleaner, daylight stays as it is) and grabs the 360 frame or the \
              view. Save as names the file and its folder; a name in use gets a number, nothing is replaced.",
-            "The footer estimates the size from the bitrate and the length (none at constant quality), shows the \
-             disk's free space (in red when the file would not fit), and gives a time once an export like it has \
-             run since x5desk started. Export queues the job and closes the sheet.",
+            "The footer estimates the size from the bitrate, the audio's (the camera's AAC as it is copied, or the \
+             filtered mix as it is encoded) and the length (none at constant quality), shows the disk's free space \
+             (in red when the file would not fit), and gives a time once an export like it has run since x5desk \
+             started. Export queues the job and closes the sheet; Cancel, the close button and Escape close it and \
+             put back what you changed in it.",
             "Activity on the rail counts the jobs running and waiting and lists them, run one after another: each \
              one's progress, speed and time left, Cancel; Retry or Remove for a failed one; Show in folder and Open \
              (in the Library) for a finished one; Clear finished.",
-            "The sheet keeps what you set: the next export and the next start show the settings as you left them. \
-             The range, the view and the stabilisation come with each file from the player; a blur previewed in the \
-             player turns that blur on for its export. The folder you pick is kept too.",
+            "Export keeps what you set: the next sheet and the next start show the settings as you left them. \
+             The range, the view and the stabilization come with each file from the player; a blur previewed in the \
+             player turns that blur on for its export. The folder you pick is kept with Export too.",
         ],
         Page::Settings => &[
             "The download folder (camera downloads and card imports), the default export preset (marked in the Export \
-             sheet, which starts with it until you change a setting there; picking one also sets the sheet to its \
-             format), the audio output of the player, the live outputs and the editor's preview, and the thumbnail \
-             cache's limit and clearing.",
+             sheet, which starts with it until you export with a setting changed there; picking one also sets the \
+             sheet to its format), the audio output of the player, the live outputs and the editor's preview, and the \
+             thumbnail cache's limit and clearing.",
             "Graphics shows the shared device (Vulkan on Linux, Metal on macOS): decode, encode and DMA-BUF export \
              capabilities, and where the driver reports how each decode ended (NVIDIA), the pictures decoded again \
              and recovered. The client id is what the camera remembers when you allow this computer on it.",
@@ -350,10 +358,10 @@ const MODELS: [Model; 11] = [
         "Apache-2.0 (YOLOX)",
         "This project's fine-tune of Megvii-BaseDetection/YOLOX's yolox_nano.pth; Copyright (c) 2021-2022 Megvii Inc.",
         "⚠ The base weights were trained on COCO 2017. The fine-tune added Open Images V7 (images under CC BY 2.0), \
-         UC3M-LP (CC BY 4.0), a Romanian licence plate dataset (MIT), our own X5 footage, whose boxes were judged by \
+         UC3M-LP (CC BY 4.0), a Romanian license plate dataset (MIT), our own X5 footage, whose boxes were judged by \
          eye among candidates from several detectors, the earlier YOLOv9-t one (trained with GPL-3.0 code) \
          included, and street photos of a Vietnamese plate dataset on Hugging Face \
-         (hoanglvuit/Vietnam_License_Plate_Segment_Datasets) that states no licence, so its terms are unknown. \
+         (hoanglvuit/Vietnam_License_Plate_Segment_Datasets) that states no license, so its terms are unknown. \
          Details: crates/track/models/README. Check the datasets' terms before any commercial use.",
         include_str!("../../track/models/LICENSE-yolox"),
     ),
@@ -383,7 +391,7 @@ const MODELS: [Model; 11] = [
         "MIT",
         "Microsoft's TinyCLIP (wkcn/TinyCLIP-ViT-39M-16-Text-19M-YFCC15M) as ONNX (onnx-community), its two towers \
          with the weights stored as int8 and float16; Copyright (c) Microsoft Corporation",
-        "⚠ Trained on YFCC-15M (Flickr photos under Creative Commons licences, some of them non-commercial), distilled \
+        "⚠ Trained on YFCC-15M (Flickr photos under Creative Commons licenses, some of them non-commercial), distilled \
          from and started with OpenCLIP ViT-B/16, which was trained on LAION-2B (web images whose rights stay with \
          their owners). The weights are published under MIT. Check the datasets' terms before any commercial use.",
         include_str!("../../track/models/LICENSE-tinyclip"),
@@ -534,7 +542,7 @@ impl Help {
                     (
                         "x5desk",
                         format!(
-                            "{}, licence {}",
+                            "{}, license {}",
                             env!("CARGO_PKG_VERSION"),
                             env!("CARGO_PKG_LICENSE")
                         ),
@@ -569,7 +577,7 @@ impl Help {
                 n if n.starts_with('⚠') => drop(ui.colored_label(crate::theme::SECOND, n)),
                 n => drop(ui.label(n)),
             }
-            ui.collapsing(format!("{} licence text", m.0), |ui| {
+            ui.collapsing(format!("{} license text", m.0), |ui| {
                 ui.add(egui::Label::new(egui::RichText::new(m.5).monospace().size(11.0)).wrap());
             });
             ui.add_space(6.0);
@@ -589,7 +597,7 @@ impl Help {
                 ui.label(format!("· {} · SIL Open Font License 1.1", f.1));
             });
             ui.colored_label(weak, f.2);
-            ui.collapsing(format!("{} licence text", f.0), |ui| {
+            ui.collapsing(format!("{} license text", f.0), |ui| {
                 ui.add(egui::Label::new(egui::RichText::new(f.3).monospace().size(11.0)).wrap());
             });
             ui.add_space(6.0);
@@ -646,6 +654,142 @@ mod tests {
                 .iter()
                 .any(|t| t.contains(&format!("{on}click")))
         );
+    }
+
+    /// The text people read is US English: the string literals of the app's source and the README hold no British
+    /// spelling. Left out: comments, tests, the agents' engine (`export::agent`: the MCP server's field names) and
+    /// the Camera place (`camera`, `capture`: its own redesign), a settings key and a log line.
+    #[test]
+    fn us_spelling() {
+        const UK: [&str; 36] = [
+            "colour",
+            "stabilis",
+            "licence",
+            "centre",
+            "grey",
+            "analysed",
+            "analysing",
+            "analyse ",
+            "favourite",
+            "metre",
+            "minimis",
+            "maximis",
+            "recognis",
+            "behaviour",
+            "neighbour",
+            "organis",
+            "normalis",
+            "optimis",
+            "visualis",
+            "customis",
+            "synchronis",
+            "initialis",
+            "catalogue",
+            "dialogue",
+            "artefact",
+            "travell",
+            "anonymis",
+            "monetis",
+            "whilst",
+            "honour",
+            "flavour",
+            "harbour",
+            "aluminium",
+            "anticlockwise",
+            "judgement",
+            "programme",
+        ];
+        const NOT: [&str; 2] = [
+            "colour",
+            "x5desk: not maximised in 3 s; going on at {:.0} × {:.0}",
+        ];
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let (mut bad, mut dirs) = (vec![], vec![root.join("src")]);
+        while let Some(d) = dirs.pop() {
+            for f in std::fs::read_dir(&d).unwrap().map(|e| e.unwrap().path()) {
+                let n = f.file_name().unwrap().to_string_lossy();
+                if n.contains("tests")
+                    || ["camera", "capture", "agent"]
+                        .iter()
+                        .any(|x| n.starts_with(x))
+                {
+                    continue;
+                }
+                if f.is_dir() {
+                    dirs.push(f);
+                    continue;
+                }
+                if f.extension().is_none_or(|x| x != "rs") {
+                    continue;
+                }
+                let s = std::fs::read_to_string(&f).unwrap();
+                // a test module, last
+                let s = s.split("\n#[cfg(test)]\n").next().unwrap();
+                for l in lits(s).into_iter().filter(|l| !NOT.contains(l)) {
+                    let low = l.to_lowercase();
+                    bad.extend(
+                        UK.iter()
+                            .filter(|w| low.contains(*w))
+                            .map(|w| format!("{}: {w}: {l}", f.display())),
+                    );
+                }
+            }
+        }
+        let rd = std::fs::read_to_string(root.join("../../README.md"))
+            .unwrap()
+            .to_lowercase();
+        bad.extend(
+            UK.iter()
+                .filter(|w| rd.contains(*w))
+                .map(|w| format!("README.md: {w}")),
+        );
+        assert!(bad.is_empty(), "{bad:#?}");
+        // the reader: comments out, raw and escaped strings whole, char literals and lifetimes skipped
+        let s = r###"a("x\"y") // "c"
+'"' 'b: &'b str /* "d" */ r#"e"f"# '\'' b"g""###;
+        assert_eq!(lits(s), [r#"x\"y"#, "e\"f", "g"]);
+    }
+
+    /// The string literals of Rust source `s`, comments left out.
+    fn lits(s: &str) -> Vec<&str> {
+        let (b, mut i, mut v) = (s.as_bytes(), 0, vec![]);
+        while i < b.len() {
+            let id = i > 0 && (b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'_');
+            let h = b[i + 1..].iter().take_while(|&&c| c == b'#').count();
+            match b[i] {
+                b'/' if b.get(i + 1) == Some(&b'/') => {
+                    i += s[i..].find('\n').unwrap_or(s.len() - i)
+                }
+                b'/' if b.get(i + 1) == Some(&b'*') => i += s[i..].find("*/").unwrap() + 2,
+                b'r' if !id && b.get(i + 1 + h) == Some(&b'"') => {
+                    let (a, end) = (i + 2 + h, format!("\"{}", "#".repeat(h)));
+                    let e = a + s[a..].find(&end).unwrap();
+                    v.push(&s[a..e]);
+                    i = e + end.len();
+                }
+                b'"' => {
+                    let mut j = i + 1;
+                    while b[j] != b'"' {
+                        j += 1 + (b[j] == b'\\') as usize;
+                    }
+                    v.push(&s[i + 1..j]);
+                    i = j + 1;
+                }
+                b'\'' if b.get(i + 1) == Some(&b'\\') => {
+                    i += 3 + s[i + 3..].find('\'').unwrap() + 1
+                }
+                b'\'' => {
+                    let c = s[i + 1..].chars().next().map_or(1, char::len_utf8);
+                    i += if s[i + 1 + c..].starts_with('\'') {
+                        2 + c
+                    } else {
+                        1
+                    };
+                }
+                _ => i += 1,
+            }
+        }
+        v
     }
 
     /// The driver as wgpu reports it; Metal reports none, and no separator dangles then.

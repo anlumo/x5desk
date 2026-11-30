@@ -12,16 +12,16 @@ x5desk is a personal project. It is not affiliated with, endorsed by or supporte
 - **Library and player.** One browser of the recordings and photos in your x5desk folder, exports and recent files, on
   the connected camera and on a card, by day, with details and the next action beside them. Opens X5 recordings
   (`.insv`, `.lrv`) and photos (`.insp`, `.jpg`) and stitches the two lenses live. Views: the X5's lens presets (Tiny
-  Planet, Wide, Linear, Narrow) with Dewarp, a zoom, or the whole sphere. Stabilisation from the camera's gyro: free,
+  Planet, Wide, Linear, Narrow) with Dewarp, a zoom, or the whole sphere. Stabilization from the camera's gyro: free,
   horizon lock, direction lock, or a forward view along the direction of travel. The seam is aligned by optical flow
   (RAFT). Frame grabs as JPEG, with noise reduction on night footage.
 - **Tracking and framing.** Follow a subject you box or click on a paused frame, or let auto framing pick the clip's
-  main subject. Faces and licence plates can be blurred. Highlights become an auto edit, cut to a music
+  main subject. Faces and license plates can be blurred. Highlights become an auto edit, cut to a music
   track's beats if you give it one.
 - **Library search.** Type words to rank your recordings by what their pictures show; tags (night, ride, city, …) and
   near-duplicates come from the same model.
 - **Editor.** A timeline with trim, split, speed ramps, freeze frames and each clip's waveform; reframing with keys in
-  the Viewer's lens presets and camera movement presets; looks (`.cube` LUTs) and colour adjustments per clip; music
+  the Viewer's lens presets and camera movement presets; looks (`.cube` LUTs) and color adjustments per clip; music
   that ducks under the clips' audio, a wind filter and voice denoise; text, stickers, watermark and a nadir patch; undo
   and project files.
 - **Effects.** On a clip of the edit, in its Effects tab: Empty Scene, Light Trails, Frame Stack, Frame Delay, Freeze
@@ -33,7 +33,7 @@ x5desk is a personal project. It is not affiliated with, endorsed by or supporte
   other apps as a PipeWire camera.
 - **Export.** H.265 (8 or 10 bit) and H.264, as 360 video with spherical metadata or flat along the view, with the
   options above. Every Export… opens a sheet over what you're looking at: presets or your own size, codec and rate,
-  the range, a look, the seam, stabilisation, blur and audio filters, and where the file goes, with its size estimated.
+  the range, a look, the seam, stabilization, blur and audio filters, and where the file goes, with its size estimated.
   The job runs in Activity while you keep working; there you follow, cancel or retry it.
 - **For AI agents.** `x5desk mcp` is an MCP server that lets an agent list and download the album, render stills and
   run exports, in tiers you enable (`x5desk mcp --help`, `x5desk mcp --print-config`).
@@ -60,7 +60,7 @@ app. `ARCHITECTURE.md` describes the code, `TODO.md` what is open.
 
 Download `x5desk-<version>-x86_64-linux.tar.gz` from the Releases page, unpack it and run `x5desk`. The binary is
 built in Debian 13, so it needs glibc 2.41 or newer (Debian 13, Ubuntu 25.04, Fedora 42, Arch and later). The archive
-also holds this README, the licence and the licence texts of everything bundled (`licenses/`).
+also holds this README, the license and the license texts of everything bundled (`licenses/`).
 
 To use the camera over USB, choose **Android App** on the camera's USB menu. x5desk talks to the camera directly, so
 your user needs access to the USB device. If the camera is not found, add a udev rule and plug the camera in again:
@@ -123,49 +123,49 @@ obs` makes `target/release/libx5desk_obs.so`, which OBS loads as
 `cargo test --workspace` runs the tests. Those that need footage read X5 recordings of your own from the folder named
 by `X5_SAMPLES` and skip without it; the repository contains no footage.
 
-## Licence
+## License
 
 x5desk is licensed under the [PolyForm Noncommercial License 1.0.0](LICENSE): you may use, change and share it for any
 non-commercial purpose. The OBS source plugin (`crates/obs`) is the exception: it is licensed under the
 GPL, version 2 or later, and the one file it shares with the app (`crates/live/src/obs.rs`, the frame protocol
-between them) is available under either licence.
+between them) is available under either license.
 
 That covers what you do with the app, not only its code: making videos for a commercial purpose with x5desk (paid
-work, footage for sale, a monetised channel) is a commercial use and not permitted. The licence makes no claim on what
+work, footage for sale, a monetized channel) is a commercial use and not permitted. The license makes no claim on what
 you export: a video made for a non-commercial purpose is yours without conditions.
 
 Required Notice: Copyright 2026 Andreas Monitzer (https://github.com/anlumo/x5desk)
 
 It is non-commercial because of what it bundles. The neural networks compiled into the app are published under
-permissive licences, but several were trained on datasets whose terms allow non-commercial use only, and one on data
-that states no licence at all:
+permissive licenses, but several were trained on datasets whose terms allow non-commercial use only, and one on data
+that states no license at all:
 
-| Model | Used for | Licence of the weights | Training data to know about |
+| Model | Used for | License of the weights | Training data to know about |
 |---|---|---|---|
 | RAFT-small (torchvision) | seam alignment | BSD-3-Clause | FlyingChairs, FlyingThings3D: research only |
 | YOLOX-nano (Megvii) | detecting subjects | Apache-2.0 | COCO 2017 |
 | VitTrack (OpenCV zoo) | tracking a subject | Apache-2.0 | includes GOT-10k: CC BY-NC-SA 4.0 |
 | YuNet (OpenCV zoo) | face detection for the blur | MIT | WIDER FACE: non-commercial |
-| YOLOX-nano licence plates (this project's fine-tune) | plate detection for the blur | Apache-2.0 (YOLOX) | open datasets, own footage, and one dataset without a stated licence |
+| YOLOX-nano license plates (this project's fine-tune) | plate detection for the blur | Apache-2.0 (YOLOX) | open datasets, own footage, and one dataset without a stated license |
 | PP-HumanSeg (PaddleSeg) | person segmentation for Freeze Trail and Echo Trail | Apache-2.0 | a Baidu dataset |
 | EfficientViT-seg B1 (MIT HAN Lab) | sky segmentation for New Sky | Apache-2.0 | ADE20K, ImageNet: non-commercial research and education |
 | TinyCLIP ViT-39M/16 (Microsoft) | library search | MIT | YFCC-15M (partly non-commercial), distilled from a LAION-2B model |
 | RNNoise (Xiph.Org) | voice denoise | BSD-3-Clause | public datasets |
 
-The app's About page shows each model's source, licence text and training data in full; the `models/README` files in
+The app's About page shows each model's source, license text and training data in full; the `models/README` files in
 `crates/track`, `crates/stitch`, `crates/effects` and `crates/media` record where every file came from and how it was
 converted. No Insta360 model is used.
 
 The interface's fonts, Inter (4.001) and JetBrains Mono (2.304), are compiled into the app unmodified; both are
 licensed under the SIL Open Font License 1.1. The About page and the release archive (`licenses/fonts`) carry their
-licence texts; `crates/app/fonts/README` records where they came from.
+license texts; `crates/app/fonts/README` records where they came from.
 
-The Rust crates the app is built from are under permissive licences (MIT, Apache-2.0, BSD, ISC, Zlib, Unicode-3.0),
+The Rust crates the app is built from are under permissive licenses (MIT, Apache-2.0, BSD, ISC, Zlib, Unicode-3.0),
 a few under MPL-2.0 (Symphonia and three small crates, used unmodified from crates.io). The release archive carries
-their licence texts in `licenses/crates`, with an index of every crate, its licence and its source.
+their license texts in `licenses/crates`, with an index of every crate, its license and its source.
 
 x5desk contains its own AAC encoder and reads and writes H.264 and H.265 streams through the GPU. These formats are
-covered by patents in some countries; the licence above grants no rights to third parties' patents.
+covered by patents in some countries; the license above grants no rights to third parties' patents.
 
 ## Why releasing this app is legitimate
 
@@ -174,7 +174,7 @@ position; it is not legal advice.
 
 - **It is its own work.** All code in this repository was written for this project. The repository contains no
   Insta360 source code, binaries, firmware, AI models, artwork, LUTs or footage, and the app uses neither Insta360's
-  SDK nor its accounts or servers. Stitching, stabilisation, tracking and the effects are implemented here, with the
+  SDK nor its accounts or servers. Stitching, stabilization, tracking and the effects are implemented here, with the
   open models listed above.
 - **What it shares with the camera is an interface.** To talk to the camera and to read its files, a program has to use
   the message layouts the camera expects over USB, Wi-Fi and Bluetooth (`crates/proto/proto`) and the layout of the
@@ -184,12 +184,12 @@ position; it is not legal advice.
   program's interfaces from protection (Article 1(2)), and the Court of Justice held that a program's functionality and
   its data file formats are not protected expression (SAS Institute v World Programming, C-406/10). US law draws the
   same line (17 U.S.C. § 102(b)).
-- **Interoperability is a recognised purpose.** The same Directive treats making an independently created program work
+- **Interoperability is a recognized purpose.** The same Directive treats making an independently created program work
   with other programs as a legitimate aim (recitals 10 and 15, Article 6), and contract terms cannot rule out what it
   allows for that aim (Article 8). In the US, 17 U.S.C. § 1201(f) and the case law on interoperability (Sega v.
-  Accolade, Sony v. Connectix) recognise the same aim.
+  Accolade, Sony v. Connectix) recognize the same aim.
 - **Nothing is circumvented.** The camera's recordings are ordinary MP4 and JPEG files with unencrypted metadata, and
-  its protocol is not encrypted. x5desk breaks no encryption, copy protection or licence check and does not touch the
+  its protocol is not encrypted. x5desk breaks no encryption, copy protection or license check and does not touch the
   camera's firmware. It connects the way the camera offers: over USB once its owner picks the mode on the camera's
   menu, over Wi-Fi once the owner allows the computer on the camera's screen.
 - **The names say what it is compatible with.** "Insta360" and "X5" identify the camera; nothing suggests that the
