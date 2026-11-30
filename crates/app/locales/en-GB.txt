@@ -292,6 +292,10 @@
 < Preview the export's license plate blur on the paused frame (the export starts with it on)
 > Preview the export's licence plate blur on the paused frame (the export starts with it on)
 
+# app/settings
+< Modes, settings and shutters x5desk has not run on an X5, and favorites
+> Modes, settings and shutters x5desk has not run on an X5, and favourites
+
 # cam/camera
 < connection canceled
 > connection cancelled

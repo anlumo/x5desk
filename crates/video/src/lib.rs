@@ -73,7 +73,7 @@ fn adapter(i: &wgpu::Instance) -> Result<wgpu::Adapter> {
     let Some(w) = PICK.get() else { return best(i) };
     let mut a = pollster::block_on(i.enumerate_adapters(wgpu::Backends::all()));
     let n: Vec<_> = a.iter().map(|a| a.get_info().name).collect();
-    let k = pick(&n, w).map_err(|e| Error::Gpu(format!("--gpu: {e}\n{}", table(i, &a))))?;
+    let k = pick(&n, w).map_err(|e| Error::Gpu(format!("--gpu: {e}\n{}", table(&list(i)))))?;
     Ok(a.swap_remove(k))
 }
 
@@ -165,24 +165,41 @@ impl Gpu {
     }
 }
 
-/// `a` as `--gpu list` shows them: index, name, driver, the H.265 and H.264 it decodes and encodes, the default
-/// marked.
+/// Every adapter of `i` in `--gpu list`'s order (its indices): its info, the H.265 and H.264 it decodes and encodes,
+/// whether it is the default (wgpu's high-performance adapter, the one taken without `--gpu`). Opens no device.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-fn table(i: &wgpu::Instance, a: &[wgpu::Adapter]) -> String {
+pub fn list(i: &wgpu::Instance) -> Vec<(wgpu::AdapterInfo, [String; 2], bool)> {
     let def = best(i).ok().map(|d| d.get_info());
+    let a = pollster::block_on(i.enumerate_adapters(wgpu::Backends::all()));
+    (a.iter())
+        .map(|a| {
+            let x = a.get_info();
+            let d = def.as_ref() == Some(&x);
+            (x, gpu::codecs(a), d)
+        })
+        .collect()
+}
+
+/// The adapters' names in `--gpu list`'s order (its indices); opens no device.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub fn names() -> Vec<String> {
+    let i = gpu::instance();
+    let a = pollster::block_on(i.enumerate_adapters(wgpu::Backends::all()));
+    a.iter().map(|a| a.get_info().name).collect()
+}
+
+/// [`list`]'s adapters as `--gpu list` shows them: index, name, driver, the H.265 and H.264 it decodes and encodes,
+/// the default marked.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn table(a: &[(wgpu::AdapterInfo, [String; 2], bool)]) -> String {
     let mut s = String::from("GPUs, for --gpu <index or a part of the name>:");
-    for (k, a) in a.iter().enumerate() {
-        let (x, [d, e]) = (a.get_info(), gpu::codecs(a));
+    for (k, (x, [d, e], def)) in a.iter().enumerate() {
         let v = format!("{} {}", x.driver, x.driver_info);
         let drv = match v.trim() {
             "" => String::new(),
             v => format!(", driver {v}"),
         };
-        let m = if def.as_ref() == Some(&x) {
-            " (the default)"
-        } else {
-            ""
-        };
+        let m = if *def { " (the default)" } else { "" };
         s += &format!("\n  {k}: {}{drv}; decodes {d}; encodes {e}{m}", x.name);
     }
     if a.is_empty() {
@@ -194,11 +211,7 @@ fn table(i: &wgpu::Instance, a: &[wgpu::Adapter]) -> String {
 /// `x5desk --gpu list`: every adapter, as [`table`] shows them.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub fn gpus() -> String {
-    let i = gpu::instance();
-    table(
-        &i,
-        &pollster::block_on(i.enumerate_adapters(wgpu::Backends::all())),
-    )
+    table(&list(&gpu::instance()))
 }
 
 #[derive(Debug)]

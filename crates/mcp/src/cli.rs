@@ -202,36 +202,47 @@ fn quote(s: &str) -> String {
     }
 }
 
+/// The Claude Code command that adds the executable at `exe`: `--print-config`'s first, the app's Settings' too.
+pub fn claude_code(exe: &str) -> String {
+    format!(
+        "claude mcp add --transport stdio x5desk -- {} mcp",
+        quote(exe)
+    )
+}
+
 /// The client configs for the executable at `exe`.
 fn configs(exe: &str) -> String {
     let j = json!({ "mcpServers": { "x5desk": { "command": exe, "args": ["mcp"] } } });
     format!(
-        "# Claude Code\nclaude mcp add --transport stdio x5desk -- {} mcp\n\n\
+        "# Claude Code\n{}\n\n\
          # Claude Desktop: in claude_desktop_config.json, edited while Claude Desktop is quit (running, it may\n\
          # write the file over and drop the entry)\n{}\n",
-        quote(exe),
+        claude_code(exe),
         serde_json::to_string_pretty(&j).unwrap_or_default()
     )
 }
 
-fn print_config() -> i32 {
-    let exe = match std::env::current_exe() {
-        Ok(e) => e,
-        Err(e) => {
-            eprintln!("x5desk mcp: where is this executable? {e}");
-            return 1;
-        }
-    };
+/// This executable as a client config names it. Err: why it can't (gone once the disk image is ejected or the app
+/// moved; not UTF-8; not found).
+pub fn exe_path() -> Result<String, String> {
+    let exe = std::env::current_exe().map_err(|e| format!("where is this executable? {e}"))?;
     if let Some(why) = refused(&exe) {
-        eprintln!("x5desk mcp: {why}");
-        return 1;
+        return Err(why);
     }
-    let Some(s) = exe.to_str() else {
-        eprintln!("x5desk mcp: {}: not a UTF-8 path", exe.display());
-        return 1;
-    };
-    print!("{}", configs(s));
-    0
+    (exe.to_str().map(Into::into)).ok_or_else(|| format!("{}: not a UTF-8 path", exe.display()))
+}
+
+fn print_config() -> i32 {
+    match exe_path() {
+        Ok(s) => {
+            print!("{}", configs(&s));
+            0
+        }
+        Err(e) => {
+            eprintln!("x5desk mcp: {e}");
+            1
+        }
+    }
 }
 
 /// The self-test's outcome: the device's info, or the step that failed (None: before any) and why.

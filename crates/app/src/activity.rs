@@ -423,10 +423,9 @@ impl Activity {
             12.0,
             SECOND,
         );
-        // Settings has no place for the tiers yet
         viewer::text(
             ui,
-            "What agents may do is set in a terminal: x5desk mcp enable (Settings has nothing for it yet).",
+            "What agents may do is set in Settings › AI agents.",
             12.0,
             QUIET,
         );

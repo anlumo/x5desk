@@ -2,28 +2,37 @@
 //! preset, the audio output, the thumbnail cache's limit, this installation's client id (the camera remembers it once
 //! its user allows the connection, over Bluetooth and Wi-Fi), and the Export sheet's settings and the editor's wind
 //! filter and denoise as the user last left them (`export.<key>`, `editor.<key>`: [`vals`]; the export folder picked
-//! last, `export_dest`), the text's locale (`lang`, a tag of `l10n::LOCALES`; none: the system's). The download folder
-//! and auto-connect stay in the camera screen's own file (`camera`); this page edits them through it. Dates read
-//! YYYY-MM-DD, sizes in decimal units.
+//! last, `export_dest`), the text's locale (`lang`, a tag of `l10n::LOCALES`; none: the system's), the GPU to use
+//! (`gpu`, an adapter's name; none: Automatic), read before the window's device opens ([`pick`]: at the next start;
+//! `--gpu` overrides it; `x5desk mcp` takes `--gpu` alone). The download folder and auto-connect stay in the camera
+//! screen's own file (`camera`); this page edits them through it, and what agents may do through crate mcp's tiers
+//! file (`mcp::config`, as `x5desk mcp enable` writes it). Dates read YYYY-MM-DD, sizes in decimal units.
 
 use crate::{
     album,
     camera::Cam,
     editor::doc,
-    export::{self, PRESETS, Set},
+    export::{self, PRESETS, Set, sheet},
     l10n::{self, t},
+    theme::*,
+    viewer,
 };
 use cpal::traits::{DeviceTrait, HostTrait};
-use eframe::egui;
+use eframe::egui::{
+    self, Align, FontId, Label, Layout, Margin, Rect, RichText, Role, Sense, Ui, WidgetInfo, pos2,
+    vec2,
+};
+use mcp::config::{self, Tier, Tiers};
 use std::{
     fs::File,
     io::Read,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
-        Condvar, Mutex,
+        Condvar, Mutex, OnceLock,
         mpsc::{self, Receiver, Sender},
     },
     thread,
+    time::{Duration, Instant},
 };
 use video::{Codec, Gpu};
 
@@ -44,6 +53,8 @@ pub struct Prefs {
     pub dest: Option<PathBuf>,
     /// the locale picked in Settings (`l10n::LOCALES`); None: the system's
     pub lang: Option<usize>,
+    /// the GPU to use from the next start (`wgpu::AdapterInfo::name`); None: Automatic
+    pub gpu: Option<String>,
     file: Option<PathBuf>,
     /// a test hook's (`prefs=`): no thumbnail cache, as without a file
     hook: bool,
@@ -279,6 +290,37 @@ pub fn output() -> Option<cpal::Device> {
     AUDIO.get()
 }
 
+/// The user's settings file, `<config>/x5desk/settings`.
+pub fn file() -> Option<PathBuf> {
+    crate::xdg("XDG_CONFIG_HOME", ".config").map(|d| d.join("x5desk").join("settings"))
+}
+
+/// `--gpu`'s value at this start (`main`): it overrides [`Prefs::gpu`] until the next.
+pub static FLAG: OnceLock<String> = OnceLock::new();
+
+/// The window's adapter for `video::PICK`, read before its device opens: `--gpu`'s value (`flag`), else the GPU picked
+/// in Settings (the `gpu` line of the settings file `f`) as its index among the adapters `names` lists (`x5desk --gpu
+/// list`'s order); None: Automatic, also when the adapter picked is not here. Either said on stderr.
+pub fn pick(
+    flag: Option<String>,
+    f: Option<&Path>,
+    names: impl FnOnce() -> Vec<String>,
+) -> Option<String> {
+    if flag.is_some() {
+        return flag;
+    }
+    let s = std::fs::read_to_string(f?).ok()?;
+    let n = line(&s, "", "gpu").filter(|n| !n.is_empty())?;
+    let i = names().iter().position(|x| x == n);
+    match i {
+        Some(i) => eprintln!("x5desk: the GPU picked in Settings, {n}, is --gpu {i}"),
+        None => eprintln!(
+            "x5desk: the GPU picked in Settings, {n}, is not here: the fastest that comes up instead"
+        ),
+    }
+    i.map(|i| i.to_string())
+}
+
 /// A random (version 4) UUID.
 fn uuid() -> String {
     let mut b = [0u8; 16];
@@ -310,6 +352,7 @@ impl Prefs {
             ed: (None, None),
             dest: None,
             lang: None,
+            gpu: None,
             file,
             hook: false,
         };
@@ -326,6 +369,7 @@ impl Prefs {
                 Some(("id", v)) => p.id = v.into(),
                 Some(("export_dest", v)) => p.dest = Some(v.into()),
                 Some(("lang", v)) => p.lang = l10n::find(v),
+                Some(("gpu", v)) => p.gpu = Some(v.into()).filter(|v: &String| !v.is_empty()),
                 _ => {}
             }
         }
@@ -379,6 +423,7 @@ impl Prefs {
                 self.dest.as_ref().and_then(|d| d.to_str()).map(Into::into),
             ),
             ("lang", self.lang.map(|i| l10n::LOCALES[i].0.into())),
+            ("gpu", self.gpu.clone()),
         ] {
             if let Some(v) = v {
                 s += &format!("{k}={v}\n");
@@ -455,10 +500,100 @@ fn mb(b: u64) -> String {
     }
 }
 
+/// The page's sections as the test hook's `settings=` names them (it starts scrolled to that one): `gpu` is Graphics'
+/// GPU to use, `add` AI agents' part from the agent folder on.
+pub const SECS: [&str; 8] = [
+    "general", "audio", "cache", "camera", "graphics", "gpu", "agents", "add",
+];
+
+/// The tiers as AI agents lists them: what each lets an agent do.
+const TIERS: [(Tier, &str, &str); 5] = [
+    (
+        Tier::Read,
+        "Read",
+        "State, listings, thumbnails, file details, jobs, the capture state",
+    ),
+    (
+        Tier::Local,
+        "Local",
+        "Writes into the agent folder: downloads, stills and exports",
+    ),
+    (
+        Tier::Camera,
+        "Camera",
+        "The camera link and capture: mode, settings, photos, recordings, highlight marks",
+    ),
+    (Tier::Delete, "Delete", "Deleting files on the camera"),
+    (
+        Tier::Untested,
+        "Untested",
+        "Modes, settings and shutters x5desk has not run on an X5, and favorites",
+    ),
+];
+
+/// The design's dropdown chevron.
+const CHEVRON: &str = "M6 9l6 6 6-6";
+/// The design's warning sign.
+const WARN: &str = "M12 3.5l9.5 16.5h-19z M12 10v4.5 M12 17.2v.3";
+
+/// What agents may do: the tiers file of `mcp::config` (`<config>/x5desk/mcp`), read with its [`config::Watch`]
+/// (again when the file changes: `x5desk mcp enable` in a terminal) and written with `enable_at`, as `x5desk mcp
+/// enable` and `disable` write it; without a file (a test hook's run without `agents=`) only on the page.
+struct Mcp {
+    file: Option<PathBuf>,
+    watch: Option<config::Watch>,
+    on: Tiers,
+    /// why the last write failed
+    err: Option<String>,
+}
+
+impl Mcp {
+    fn new(file: Option<PathBuf>) -> Mcp {
+        let watch = (file.clone()).map(|f| config::Watch::new(config::Source::File(f), None));
+        let on = watch.as_ref().map_or(Tiers::NONE, |w| w.tiers());
+        Mcp {
+            file,
+            watch,
+            on,
+            err: None,
+        }
+    }
+
+    /// The file read again if it changed.
+    fn poll(&mut self) {
+        if let Some(t) = self.watch.as_mut().and_then(|w| w.poll()) {
+            self.on = t
+        }
+    }
+
+    /// `t` switched: the set written whole (the file's other lines kept), as `enable` writes it.
+    fn flip(&mut self, t: Tier) {
+        let n = (Tier::ALL.into_iter())
+            .filter(|x| self.on.has(*x) != (*x == t))
+            .fold(Tiers::NONE, Tiers::with);
+        let Some(f) = &self.file else {
+            self.on = n;
+            return;
+        };
+        match config::enable_at(f, n) {
+            Ok(n) => (self.on, self.err) = (n, None),
+            Err(e) => self.err = Some(format!("{}: {e}", f.display())),
+        }
+    }
+}
+
 pub struct Settings {
     pub p: Prefs,
-    /// the shared device: name and value per row (source text where it is words)
+    /// the shared device past its name and type: name and value per row (source text where it is words)
     gpu: Vec<(&'static str, String)>,
+    /// the adapter running, and why the ones tried before it failed (`video::Gpu::first`, the test hook's `passed=`)
+    run: wgpu::AdapterInfo,
+    passed: Option<String>,
+    /// every adapter (`video::list`), listed on the device's instance when the page first shows
+    cards: Option<Vec<(wgpu::AdapterInfo, [String; 2], bool)>>,
+    inst: wgpu::Instance,
+    /// the GPU picked when x5desk started
+    gpu0: Option<String>,
     /// its decode checks' counts, which change ([`checks`])
     #[cfg(target_os = "linux")]
     checks: std::sync::Arc<video::gpu::Checks>,
@@ -473,6 +608,13 @@ pub struct Settings {
     listed: bool,
     /// the frame it was last drawn in
     shown: Option<u64>,
+    mcp: Mcp,
+    /// the agent folder; the Claude Code command for this x5desk, or why there is none; when Copy copied it
+    agent: Option<PathBuf>,
+    add: Result<String, String>,
+    copied: Option<Instant>,
+    /// test hook: the section scrolled to ([`SECS`])
+    go: Option<usize>,
 }
 
 type Usage = (usize, u64);
@@ -487,6 +629,18 @@ pub fn driver(i: &wgpu::AdapterInfo) -> String {
     match v.is_empty() {
         true => format!("{:?}", i.backend),
         false => v.join(" "),
+    }
+}
+
+/// An adapter's kind, as Settings names it.
+fn kind(d: wgpu::DeviceType) -> &'static str {
+    use wgpu::DeviceType as D;
+    match d {
+        D::DiscreteGpu => "Discrete",
+        D::IntegratedGpu => "Integrated",
+        D::VirtualGpu => "Virtual",
+        D::Cpu => "CPU",
+        D::Other => "Other",
     }
 }
 
@@ -533,23 +687,238 @@ fn ops(f: ash::vk::VideoCodecOperationFlagsKHR) -> String {
     }
 }
 
-impl Settings {
-    pub fn new(g: &Gpu, p: Prefs) -> Settings {
-        let i = g.adapter.get_info();
-        let mut gpu = vec![
-            ("Adapter", i.name.clone()),
-            (
-                "Type",
-                format!(
-                    "{:?} ({:04x}:{:04x}), {:?}",
-                    i.device_type, i.vendor, i.device, i.backend
-                ),
-            ),
-            ("Driver", driver(&i)),
-        ];
-        if let Some(w) = &g.passed_over {
-            gpu.insert(1, ("Passed over", w.clone()));
+/// A section: the surface with a line, its name in caps over `add`'s fields; its rect.
+fn card(ui: &mut Ui, name: &str, add: impl FnOnce(&mut Ui)) -> Rect {
+    egui::Frame::new()
+        .fill(SURFACE)
+        .stroke((1.0, DIVIDER))
+        .corner_radius(10)
+        .inner_margin(Margin {
+            left: 16,
+            right: 16,
+            top: 14,
+            bottom: 16,
+        })
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            // not the columns' justified layout: its text would be justified too
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 14.0;
+                caps(ui, name);
+                add(ui)
+            })
+        })
+        .response
+        .rect
+}
+
+/// A field of a section: its label, control and note, 6 apart.
+fn field(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = 6.0;
+        add(ui)
+    });
+}
+
+/// A control's label.
+fn lab(ui: &mut Ui, s: &str) {
+    ui.label(RichText::new(t(s)).color(SECOND));
+}
+
+/// Small, wrapped, quiet: a field's note.
+fn note(ui: &mut Ui, s: &str) {
+    viewer::text(ui, s, 12.0, QUIET);
+}
+
+/// A line across the section, between its parts.
+fn rule(ui: &mut Ui) {
+    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
+    ui.painter()
+        .hline(r.x_range(), r.center().y, (1.0, DIVIDER));
+}
+
+/// `k` (in `kc`) and its value `v` in JetBrains Mono at the right on one line, or under it when both don't fit; the
+/// value selectable.
+fn kv(ui: &mut Ui, k: &str, kc: egui::Color32, v: &str) {
+    let f = FontId::monospace(12.0);
+    let p = ui.painter();
+    let (kw, vw) = (
+        p.layout_no_wrap(t(k).into(), FontId::proportional(13.0), kc)
+            .size()
+            .x,
+        p.layout_no_wrap(v.into(), f.clone(), TEXT).size().x,
+    );
+    let v = Label::new(RichText::new(v).font(f).color(TEXT)).wrap();
+    if kw + 12.0 + vw <= ui.available_width() {
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(t(k)).color(kc));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| ui.add(v));
+        });
+    } else {
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            ui.label(RichText::new(t(k)).color(kc));
+            ui.add(v);
+        });
+    }
+}
+
+/// Rows of a key (quiet) and its value wrapped beside it (JetBrains Mono when its flag is set), 12 points; the keys
+/// are text as shown.
+fn dl(ui: &mut Ui, rows: &[(&str, String, bool)]) {
+    let kf = FontId::proportional(12.0);
+    let kw = (rows.iter())
+        .map(|r| {
+            ui.painter()
+                .layout_no_wrap(r.0.into(), kf.clone(), QUIET)
+                .size()
+                .x
+        })
+        .fold(0.0, f32::max)
+        + 16.0;
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing = vec2(0.0, 8.0);
+        for (k, v, m) in rows {
+            ui.horizontal_top(|ui| {
+                let (r, _) = ui.allocate_exact_size(vec2(kw, 16.0), Sense::hover());
+                (ui.painter()).text(r.left_top(), egui::Align2::LEFT_TOP, *k, kf.clone(), QUIET);
+                let f = if *m {
+                    FontId::monospace(12.0)
+                } else {
+                    kf.clone()
+                };
+                ui.vertical(|ui| {
+                    ui.set_max_width(ui.available_width());
+                    ui.add(Label::new(RichText::new(v).font(f).color(TEXT)).wrap())
+                });
+            });
         }
+    });
+}
+
+/// A box of `s` in JetBrains Mono (a folder, a command), wrapped, and a small button `b` beside it; true when clicked.
+fn boxed(ui: &mut Ui, s: &str, b: &str) -> bool {
+    ui.horizontal(|ui| {
+        let bw = (ui.painter())
+            .layout_no_wrap(t(b).into(), medium(12.0), TEXT)
+            .size()
+            .x
+            + 22.0;
+        let w = ui.available_width() - bw - ui.spacing().item_spacing.x;
+        egui::Frame::new()
+            .fill(PANEL)
+            .stroke((1.0, LINE))
+            .corner_radius(8)
+            .inner_margin(Margin::symmetric(10, 8))
+            .show(ui, |ui| {
+                ui.set_width(w - 22.0);
+                let s = RichText::new(s).font(FontId::monospace(12.0)).color(TEXT);
+                ui.add(Label::new(s).wrap());
+            });
+        sheet::small(ui, b, true).clicked()
+    })
+    .inner
+}
+
+/// A dropdown of the design, `w` × `h`: `cur` at the left, the chevron at the right; its menu lists `items` (`at` the
+/// picked one) and `more` (a quiet line) under them. The item picked.
+fn menu(
+    ui: &mut Ui,
+    w: f32,
+    h: f32,
+    cur: &str,
+    items: &[String],
+    at: Option<usize>,
+    more: Option<&str>,
+) -> Option<usize> {
+    let (r, res) = ui.allocate_exact_size(vec2(w, h), Sense::click());
+    res.widget_info(|| WidgetInfo::labeled(Role::ComboBox, true, cur));
+    let hot = res.hovered() || res.has_focus();
+    let p = ui.painter();
+    p.rect(
+        r,
+        8.0,
+        if hot { LINE } else { RAISED },
+        (1.0, LINE),
+        egui::StrokeKind::Inside,
+    );
+    let mut j = egui::text::LayoutJob::simple_singleline(cur.into(), medium(12.0), TEXT);
+    j.wrap = egui::text::TextWrapping::truncate_at_width(w - 44.0);
+    let g = p.layout_job(j);
+    p.galley(
+        pos2(r.left() + 10.0, r.center().y - g.size().y / 2.0),
+        g,
+        TEXT,
+    );
+    let c = Rect::from_center_size(pos2(r.right() - 17.0, r.center().y), vec2(14.0, 14.0));
+    icon(p, c, CHEVRON, 2.0, SECOND);
+    let mut hit = None;
+    egui::Popup::menu(&res).width(w).show(|ui| {
+        for (i, s) in items.iter().enumerate() {
+            if ui.selectable_label(at == Some(i), s).clicked() {
+                hit = Some(i)
+            }
+        }
+        if let Some(m) = more {
+            ui.label(RichText::new(t(m)).color(QUIET));
+        }
+    });
+    if hot {
+        res.on_hover_cursor(egui::CursorIcon::PointingHand);
+    }
+    hit
+}
+
+/// A choice of GPU to use as a card: `name` and `tag` on a line (the tag under the name when both don't fit), `sub`
+/// under them; amber while `on`. True when clicked.
+fn choice(ui: &mut Ui, on: bool, name: &str, tag: &str, sub: &str) -> bool {
+    let w = ui.available_width();
+    let iw = w - 28.0;
+    let p = ui.painter();
+    let tg = p.layout(tag.into(), FontId::proportional(12.0), SECOND, iw);
+    let ng = p.layout_no_wrap(name.into(), semibold(13.0), TEXT);
+    let one = ng.size().x + 10.0 + tg.size().x <= iw;
+    let ng = p.layout(name.into(), semibold(13.0), TEXT, iw);
+    let sg = p.layout(sub.into(), FontId::proportional(12.0), SECOND, iw);
+    let top = match one {
+        true => ng.size().y.max(tg.size().y),
+        false => ng.size().y + 2.0 + tg.size().y,
+    };
+    let (r, res) = ui.allocate_exact_size(vec2(w, 20.0 + top + 3.0 + sg.size().y), Sense::click());
+    res.widget_info(|| WidgetInfo::selected(Role::RadioButton, true, on, name));
+    let hot = res.hovered() || res.has_focus();
+    let (fill, line) = match (on, hot) {
+        (true, _) => (AMBER.gamma_multiply(0.1), AMBER),
+        (false, true) => (LINE, QUIET),
+        _ => (RAISED, LINE),
+    };
+    let p = ui.painter();
+    p.rect(r, 10.0, fill, (2.0, line), egui::StrokeKind::Inside);
+    let o = r.min + vec2(14.0, 10.0);
+    let at = match one {
+        true => pos2(r.right() - 14.0 - tg.size().x, o.y),
+        false => o + vec2(0.0, ng.size().y + 2.0),
+    };
+    p.galley(at, tg, SECOND);
+    p.galley(o, ng, TEXT);
+    p.galley(o + vec2(0.0, top + 3.0), sg, SECOND);
+    res.on_hover_cursor(egui::CursorIcon::PointingHand)
+        .clicked()
+}
+
+impl Settings {
+    /// `at`: the MCP host's config dir (its tiers file `<dir>/mcp`) and the agent folder, as Activity reads them;
+    /// `go` and `passed`: the test hook's `settings=` (an index of [`SECS`]) and `passed=` (an adapter's name: shown
+    /// passed over, its device not opened).
+    pub fn new(
+        g: &Gpu,
+        p: Prefs,
+        at: Option<(PathBuf, Option<PathBuf>)>,
+        go: Option<usize>,
+        passed: Option<String>,
+    ) -> Settings {
+        let i = g.adapter.get_info();
+        let gpu = vec![("Driver", driver(&i))];
         #[cfg(target_os = "linux")]
         let gpu = [
             gpu,
@@ -582,11 +951,19 @@ impl Settings {
             ],
         ]
         .concat();
+        let passed = (passed.map(|n| format!("{n}: its device did not open (X5DESK_TEST=passed)")))
+            .or(g.passed_over.clone());
         let cache = p.thumbs();
         AUDIO.pick(p.audio.clone());
+        let (cfg, agent) = at.map_or((None, None), |(d, a)| (Some(d.join("mcp")), a));
         Settings {
+            gpu0: p.gpu.clone(),
             p,
             gpu,
+            run: i,
+            passed,
+            cards: None,
+            inst: g.instance.clone(),
             #[cfg(target_os = "linux")]
             checks: g.checks.clone(),
             cache,
@@ -596,6 +973,11 @@ impl Settings {
             listing: None,
             listed: false,
             shown: None,
+            mcp: Mcp::new(cfg),
+            agent,
+            add: mcp::cli::exe_path().map(|e| mcp::cli::claude_code(&e)),
+            copied: None,
+            go,
         }
     }
 
@@ -621,7 +1003,7 @@ impl Settings {
     }
 
     /// `frame`: the UI frame number (a page shown again after a gap is measured again).
-    pub fn ui(&mut self, ui: &mut egui::Ui, frame: u64, cam: &mut Cam, exp: &mut export::Exp) {
+    pub fn ui(&mut self, ui: &mut Ui, frame: u64, cam: &mut Cam, exp: &mut export::Exp) {
         if let Some((_, rx)) = &self.io {
             self.usage = rx.try_iter().last().or(self.usage);
         }
@@ -652,182 +1034,433 @@ impl Settings {
         if let Some(v) = self.listing.as_ref().and_then(|r| r.try_recv().ok()) {
             (self.outs, self.listing) = (v, None);
         }
-        let grid = |ui: &mut egui::Ui, id: &str, f: &mut dyn FnMut(&mut egui::Ui)| {
-            egui::Grid::new(id)
-                .num_columns(2)
-                .spacing([24.0, 8.0])
-                .min_col_width(160.0)
-                .show(ui, |ui| f(ui));
-        };
-        let weak = ui.visuals().weak_text_color();
-        egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-            ui.heading(t("General"));
-            grid(ui, "set general", &mut |ui| {
-                ui.label(t("Language"));
+        if self.cards.is_none() {
+            self.cards = Some(video::list(&self.inst));
+        }
+        self.mcp.poll();
+        egui::Panel::top("settings head")
+            .frame(egui::Frame::new().inner_margin(Margin::symmetric(20, 14)))
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+                ui.label(RichText::new(t("Settings")).font(semibold(20.0)).color(TEXT));
+                let d = |d: Option<&Path>| d.map_or(t("none").to_string(), sheet::tilde);
+                let s = tr!(
+                    "Saved as you change them, in {config} · thumbnails and what the library search saw: {cache}",
+                    config = d(self.p.file.as_deref().and_then(Path::parent)),
+                    cache = d(self.cache.dir().and_then(Path::parent))
+                );
+                ui.add(Label::new(RichText::new(s).size(12.0).color(QUIET)).wrap());
+            });
+        egui::CentralPanel::no_frame().show(ui, |ui| {
+            egui::ScrollArea::vertical()
+                .auto_shrink(false)
+                .show(ui, |ui| {
+                    egui::Frame::new()
+                        .inner_margin(Margin {
+                            left: 20,
+                            right: 20,
+                            top: 18,
+                            bottom: 24,
+                        })
+                        .show(ui, |ui| {
+                            // the design's columns, 340 wide at least: Graphics and AI agents beside the rest, or
+                            // under it
+                            let w = ui.available_width();
+                            let n = match w {
+                                w if w >= 3.0 * 340.0 + 32.0 => 3,
+                                w if w >= 2.0 * 340.0 + 16.0 => 2,
+                                _ => 1,
+                            };
+                            ui.spacing_mut().item_spacing = vec2(16.0, 16.0);
+                            let mut at = [Rect::NOTHING; SECS.len()];
+                            ui.columns(n, |c| {
+                                at[0] = self.general(&mut c[0], cam, exp);
+                                at[1] = self.audio(&mut c[0]);
+                                at[2] = self.thumbs(&mut c[0]);
+                                at[3] = self.link(&mut c[0]);
+                                [at[4], at[5]] = self.graphics(&mut c[n.min(2) - 1]);
+                                [at[6], at[7]] = self.agents(&mut c[n - 1]);
+                            });
+                            if let Some(i) = self.go {
+                                let a = egui::style::ScrollAnimation::none();
+                                ui.scroll_to_rect_animation(at[i], Some(Align::TOP), a);
+                            }
+                        })
+                })
+        });
+    }
+
+    fn general(&mut self, ui: &mut Ui, cam: &mut Cam, exp: &mut export::Exp) -> Rect {
+        card(ui, "General", |ui| {
+            field(ui, |ui| {
+                lab(ui, "Language");
                 let mut v = vec!["System"];
                 v.extend(l10n::LOCALES.map(|l| l.1));
                 let tip = "The system's language where x5desk has it, else English (US)";
                 let cur = Some(self.p.lang.map_or(0, |i| i + 1));
-                let w = egui::vec2(120.0 * v.len() as f32, 36.0);
-                let pick = ui.allocate_ui(w, |ui| crate::viewer::seg(ui, "set lang", &v, cur, v.len(), 13.0, &[tip]));
-                if let Some(i) = pick.inner.filter(|&i| Some(i) != cur) {
+                let pick = viewer::seg(ui, "set lang", &v, cur, v.len(), 12.0, &[tip]);
+                if let Some(i) = pick.filter(|&i| Some(i) != cur) {
                     self.p.lang = i.checked_sub(1);
                     self.p.save();
                     l10n::set(self.p.locale());
                 }
-                ui.end_row();
-                ui.label("");
-                ui.colored_label(
-                    weak,
-                    t("Dates read year-month-day, sizes are in decimal units (1 MB = 1 000 000 bytes)."),
+                note(
+                    ui,
+                    "Dates read year-month-day; sizes are in decimal units (1 MB = 1 000 000 bytes).",
                 );
-                ui.end_row();
-                ui.label(t("Download folder"));
-                ui.horizontal_wrapped(|ui| {
-                    ui.monospace(cam.dest().display().to_string());
-                    if ui.button(t("Change…")).clicked() {
-                        cam.pick_dest();
-                    }
-                });
-                ui.end_row();
-                ui.label("");
-                ui.colored_label(
-                    weak,
-                    t("Camera downloads and card imports go here; the Library lists the recordings in it."),
-                );
-                ui.end_row();
-                ui.label(t("Default export preset"));
-                let cur = self.p.preset();
-                egui::ComboBox::from_id_salt("set preset")
-                    .selected_text(export::PRESETS[cur.unwrap_or(0)].1)
-                    .width(260.0)
-                    .show_ui(ui, |ui| {
-                        for (i, x) in export::PRESETS.iter().enumerate() {
-                            if ui.selectable_label(cur.unwrap_or(0) == i, x.1).clicked() {
-                                self.p.preset = Some(x.0.into());
-                                exp.preset(i);
-                                self.p.exp = exp.kept;
-                                self.p.save();
-                            }
-                        }
-                    });
-                ui.end_row();
             });
-            ui.add_space(12.0);
-            ui.heading(t("Audio"));
-            grid(ui, "set audio", &mut |ui| {
-                ui.label(t("Output"));
-                let name = |id: &Option<String>| match id {
-                    None => t("System default").to_string(),
-                    Some(i) => (self.outs.iter().find(|o| o.0 == *i)).map_or(i.clone(), |o| o.1.clone()),
+            field(ui, |ui| {
+                lab(ui, "Download folder");
+                if boxed(ui, &sheet::tilde(cam.dest()), "Change…") {
+                    cam.pick_dest();
+                }
+                note(
+                    ui,
+                    "Camera downloads and card imports go here; the Library lists the recordings in it.",
+                );
+            });
+            field(ui, |ui| {
+                lab(ui, "Default export preset");
+                let cur = self.p.preset();
+                let v: Vec<String> = PRESETS.iter().map(|x| t(x.1).to_string()).collect();
+                let at = cur.unwrap_or(0);
+                let w = ui.available_width();
+                if let Some(i) = menu(ui, w, 32.0, &v[at], &v, Some(at), None) {
+                    self.p.preset = Some(PRESETS[i].0.into());
+                    exp.preset(i);
+                    self.p.exp = exp.kept;
+                    self.p.save();
+                }
+                note(
+                    ui,
+                    "The Export sheet takes its format now and marks it the default; its other settings stay as \
+                     you left them.",
+                );
+            });
+        })
+    }
+
+    fn audio(&mut self, ui: &mut Ui) -> Rect {
+        card(ui, "Audio", |ui| {
+            field(ui, |ui| {
+                lab(ui, "Output");
+                let mut v = vec![t("System default").to_string()];
+                v.extend(self.outs.iter().map(|o| o.1.clone()));
+                let at = match &self.p.audio {
+                    None => Some(0),
+                    Some(i) => self.outs.iter().position(|o| o.0 == *i).map(|k| k + 1),
                 };
-                let mut pick = None;
-                egui::ComboBox::from_id_salt("set audio out")
-                    .selected_text(name(&self.p.audio))
-                    .width(320.0)
-                    .show_ui(ui, |ui| {
-                        if ui.selectable_label(self.p.audio.is_none(), t("System default")).clicked() {
-                            pick = Some(None);
-                        }
-                        for (i, n) in &self.outs {
-                            if ui.selectable_label(self.p.audio.as_ref() == Some(i), n).on_hover_text(i).clicked() {
-                                pick = Some(Some(i.clone()));
-                            }
-                        }
-                        if self.listing.is_some() {
-                            ui.label(t("Listing devices…"));
-                        }
-                    });
-                if let Some(a) = pick {
+                // a device not listed (yet) by its id
+                let cur = at.map_or_else(
+                    || self.p.audio.clone().unwrap_or_default(),
+                    |k| v[k].clone(),
+                );
+                let more = self.listing.is_some().then_some("Listing devices…");
+                let w = ui.available_width();
+                if let Some(k) = menu(ui, w, 32.0, &cur, &v, at, more) {
+                    let a = k.checked_sub(1).map(|k| self.outs[k].0.clone());
                     AUDIO.pick(a.clone());
                     self.p.audio = a;
                     self.p.save();
                 }
-                ui.end_row();
-                ui.label("");
-                ui.colored_label(
-                    weak,
-                    t("The player and the live outputs play here from the next file opened, the editor's preview from \
-                     its next start."),
+                note(
+                    ui,
+                    "The player and the live outputs play here from the next file opened, the editor's preview from \
+                     its next start.",
                 );
-                ui.end_row();
             });
-            ui.add_space(12.0);
-            ui.heading(t("Thumbnail cache"));
-            grid(ui, "set cache", &mut |ui| {
-                ui.label(t("In use"));
-                ui.horizontal(|ui| {
-                    match (self.cache.dir(), self.usage) {
-                        (None, _) => ui.label(t("no cache folder")),
-                        (_, Some((n, b))) => ui.label(tr!("{n} thumbnails, {size}", n, size = mb(b))),
-                        _ => ui.label(t("measuring…")),
-                    };
-                    if ui.button(t("Clear")).on_hover_text(t("Thumbnails come from the camera again")).clicked() {
+        })
+    }
+
+    fn thumbs(&mut self, ui: &mut Ui) -> Rect {
+        card(ui, "Thumbnail cache", |ui| {
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 1.0;
+                    lab(ui, "In use");
+                    ui.label(match (self.cache.dir(), self.usage) {
+                        (None, _) => t("no cache folder").to_string(),
+                        (_, Some((n, b))) => tr!("{n} thumbnails, {size}", n, size = mb(b)),
+                        _ => t("measuring…").to_string(),
+                    });
+                });
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let r = sheet::small(ui, "Clear", self.cache.dir().is_some());
+                    if r.on_hover_text(t("Thumbnails come from the camera again"))
+                        .clicked()
+                    {
                         self.disk(ui.ctx(), Some(0));
                     }
                 });
-                ui.end_row();
-                ui.label(t("Limit"));
-                let mut c = self.p.cache;
-                egui::ComboBox::from_id_salt("set cache cap")
-                    .selected_text(mb(c))
-                    .show_ui(ui, |ui| {
-                        for m in CAPS {
-                            ui.selectable_value(&mut c, m * 1_000_000, mb(m * 1_000_000));
-                        }
-                        // the limit of an older version, or one set by hand
-                        if !CAPS.contains(&(self.p.cache / 1_000_000)) {
-                            ui.selectable_value(&mut c, self.p.cache, mb(self.p.cache));
-                        }
-                    });
-                if c != self.p.cache {
-                    (self.p.cache, self.cache.cap) = (c, c);
-                    self.p.save();
-                    // the least recently used go first
-                    self.disk(ui.ctx(), Some(c));
-                }
-                ui.end_row();
-                ui.label(t("Folder"));
-                ui.monospace(self.cache.dir().map_or(t("none").into(), |d| d.display().to_string()));
-                ui.end_row();
             });
-            ui.add_space(12.0);
-            ui.heading(t("Graphics"));
-            grid(ui, "set gpu", &mut |ui| {
-                for (k, v) in &self.gpu {
-                    ui.label(t(k));
-                    ui.label(t(v));
-                    ui.end_row();
-                }
-                #[cfg(target_os = "linux")]
-                if let Some(v) = checks(&self.checks) {
-                    ui.label(t("Decode checks"));
-                    ui.label(v);
-                    ui.end_row();
-                    ui.label("");
-                    ui.colored_label(
-                        weak,
-                        t("The driver reports whether each picture finished decoding. One it left unfinished is decoded \
-                         again before it is shown or exported: recovered pictures are correct. One still unfinished \
-                         after three tries is used as it came out. Counted since x5desk started."),
-                    );
-                    ui.end_row();
-                }
+            ui.horizontal(|ui| {
+                lab(ui, "Limit");
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let mut c: Vec<u64> = CAPS.map(|m| m * 1_000_000).into();
+                    // the limit of an older version, or one set by hand
+                    if !c.contains(&self.p.cache) {
+                        c.push(self.p.cache)
+                    }
+                    let v: Vec<String> = c.iter().map(|&b| mb(b)).collect();
+                    let at = c.iter().position(|&b| b == self.p.cache);
+                    if let Some(k) = menu(ui, 120.0, 30.0, &mb(self.p.cache), &v, at, None)
+                        && c[k] != self.p.cache
+                    {
+                        (self.p.cache, self.cache.cap) = (c[k], c[k]);
+                        self.p.save();
+                        // the least recently used go first
+                        self.disk(ui.ctx(), Some(c[k]));
+                    }
+                });
             });
-            ui.add_space(12.0);
-            ui.heading(t("Camera link"));
-            grid(ui, "set id", &mut |ui| {
-                ui.label(t("Client id"));
-                ui.monospace(&self.p.id);
-                ui.end_row();
-                ui.label("");
-                ui.colored_label(
-                    weak,
-                    t("The camera remembers this computer by it once you allow the connection on the camera."),
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 8.0;
+                let d = self.cache.dir().map_or(t("none").into(), sheet::tilde);
+                kv(ui, "Folder", QUIET, &d);
+                note(ui, "Over the limit, the least recently used go first.");
+            });
+        })
+    }
+
+    fn link(&mut self, ui: &mut Ui) -> Rect {
+        card(ui, "Camera link", |ui| {
+            field(ui, |ui| {
+                kv(ui, "Client id", SECOND, &self.p.id);
+                note(
+                    ui,
+                    "The camera remembers this computer by it once you allow the connection on the camera.",
                 );
-                ui.end_row();
             });
+        })
+    }
+
+    /// Graphics: the GPU passed over, the device, the decode checks; GPU to use. Its rect and GPU to use's.
+    fn graphics(&mut self, ui: &mut Ui) -> [Rect; 2] {
+        let mut pick = Rect::NOTHING;
+        let r = card(ui, "Graphics", |ui| {
+            if let Some(w) = &self.passed {
+                egui::Frame::new()
+                    .fill(RAISED)
+                    .stroke((1.0, LINE))
+                    .corner_radius(8)
+                    .inner_margin(Margin::symmetric(12, 10))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.horizontal_top(|ui| {
+                            ui.spacing_mut().item_spacing.x = 10.0;
+                            let (r, _) = ui.allocate_exact_size(vec2(16.0, 18.0), Sense::hover());
+                            let r = Rect::from_min_size(r.min + vec2(0.0, 1.0), vec2(16.0, 16.0));
+                            icon(ui.painter(), r, WARN, 1.75, TEXT);
+                            ui.vertical(|ui| {
+                                ui.spacing_mut().item_spacing.y = 2.0;
+                                ui.label(RichText::new(t("Passed over")).font(semibold(13.0)));
+                                ui.add(Label::new(RichText::new(w).color(TEXT)).wrap());
+                                viewer::text(
+                                    ui,
+                                    "x5desk runs on the next GPU instead, and tries the faster one first again at \
+                                     the next start.",
+                                    12.0,
+                                    SECOND,
+                                );
+                            });
+                        });
+                    });
+            }
+            let i = &self.run;
+            let ty = format!(
+                "{} · {:?} · {:04x}:{:04x}",
+                t(kind(i.device_type)),
+                i.backend,
+                i.vendor,
+                i.device
+            );
+            let mut rows = vec![
+                (t("Adapter"), i.name.clone(), false),
+                (t("Type"), ty, false),
+            ];
+            rows.extend((self.gpu.iter()).map(|(k, v)| (t(k), t(v).to_string(), false)));
+            #[cfg(target_os = "linux")]
+            {
+                let c = checks(&self.checks);
+                let c = c.unwrap_or_else(|| t("Not reported by this driver").into());
+                rows.push((t("Decode checks"), c, false));
+            }
+            dl(ui, &rows);
+            #[cfg(target_os = "linux")]
+            note(
+                ui,
+                "Where the driver reports how each decode ended (NVIDIA), a picture it left unfinished is decoded \
+                 again before it is shown or exported; one still unfinished after three tries is used as it came \
+                 out. Decode checks counts them since x5desk started.",
+            );
+            rule(ui);
+            pick = ui
+                .vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 6.0;
+                    ui.label(RichText::new(t("GPU to use")).font(semibold(13.0)));
+                    self.gpus(ui)
+                })
+                .response
+                .rect;
         });
+        [r, pick]
+    }
+
+    /// GPU to use: Automatic, each adapter (and the one picked when it is not here), the notes.
+    fn gpus(&mut self, ui: &mut Ui) {
+        let run = &self.run;
+        let auto = video::PICK.get().is_none();
+        let mut v = vec![(
+            None,
+            t("Automatic").to_string(),
+            if auto {
+                tr!("now: {name}", name = run.name)
+            } else {
+                String::new()
+            },
+            t("The fastest GPU, or the next when its device doesn't open").to_string(),
+        )];
+        for (x, [d, e], _) in self.cards.iter().flatten() {
+            let no = (self.passed.iter()).any(|p| {
+                p.split("; ")
+                    .any(|p| p.starts_with(&format!("{}: ", x.name)))
+            });
+            let tag = match (x == run, no) {
+                (true, _) => t("running now"),
+                (_, true) => t("did not open at this start"),
+                _ => "",
+            };
+            let sub = [t(kind(x.device_type)).to_string(), driver(x)]
+                .into_iter()
+                .chain([tr!("decodes {d}", d), tr!("encodes {e}", e)])
+                .collect::<Vec<_>>()
+                .join(" · ");
+            v.push((Some(x.name.clone()), x.name.clone(), tag.into(), sub));
+        }
+        if let Some(n) = (self.p.gpu.clone()).filter(|n| !v.iter().any(|x| x.0.as_ref() == Some(n)))
+        {
+            let s = t("x5desk starts on Automatic while it is missing").to_string();
+            v.push((Some(n.clone()), n, t("not here").into(), s));
+        }
+        for (k, name, tag, sub) in v {
+            if choice(ui, k == self.p.gpu, &name, &tag, &sub) && k != self.p.gpu {
+                self.p.gpu = k;
+                self.p.save();
+            }
+        }
+        let s = match FLAG.get() {
+            Some(w) => tr!(
+                "This start took --gpu {w}: x5desk runs on the {name}. The choice here applies at the next start \
+                 without --gpu.",
+                w,
+                name = run.name
+            ),
+            None if self.p.gpu == self.gpu0 => {
+                t("A change applies at the next start: the GPU's device opens when x5desk starts.")
+                    .into()
+            }
+            None => tr!(
+                "Applies at the next start, when the GPU's device opens. Until then x5desk stays on the {name}.",
+                name = run.name
+            ),
+        };
+        ui.add(Label::new(RichText::new(s).size(12.0).color(TEXT)).wrap());
+        note(
+            ui,
+            "--gpu on the command line overrides this: x5desk --gpu radeon, or a GPU's number from x5desk --gpu \
+             list. x5desk mcp takes --gpu too.",
+        );
+    }
+
+    /// AI agents: what x5desk mcp is, the tiers, the folders, the command that adds it. Its rect and that of the part
+    /// from the agent folder on.
+    fn agents(&mut self, ui: &mut Ui) -> [Rect; 2] {
+        let mut add = Rect::NOTHING;
+        let r = card(ui, "AI agents", |ui| {
+            viewer::text(
+                ui,
+                "x5desk mcp is an MCP server. Through it an agent such as Claude Code lists and downloads the album, \
+                 renders stills and runs exports, as far as the tiers here allow. It runs apart from this window; its \
+                 jobs show in Activity.",
+                13.0,
+                SECOND,
+            );
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 8.0;
+                for (k, name, sub) in TIERS {
+                    rule(ui);
+                    // its name over what it lets agents do, its switch at the right
+                    let hit = ui.horizontal(|ui| {
+                        let w = ui.available_width() - 36.0 - 12.0;
+                        ui.vertical(|ui| {
+                            ui.set_width(w);
+                            ui.spacing_mut().item_spacing.y = 1.0;
+                            ui.label(RichText::new(t(name)).font(medium(13.0)).color(TEXT));
+                            ui.add(
+                                Label::new(RichText::new(t(sub)).size(12.0).color(QUIET)).wrap(),
+                            );
+                        });
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            let tip = t("x5desk mcp enable and disable set the same");
+                            let r = viewer::switch(ui, self.mcp.on.has(k), true, name);
+                            r.on_hover_text(tip).clicked()
+                        })
+                        .inner
+                    });
+                    if hit.inner {
+                        self.mcp.flip(k)
+                    }
+                }
+                if let Some(e) = &self.mcp.err {
+                    ui.add(Label::new(RichText::new(e).size(12.0).color(DANGER)).wrap());
+                }
+            });
+            note(
+                ui,
+                "A server running now picks a change up within 2 s; an agent's own command line can only narrow \
+                 these (--tiers).",
+            );
+            let top = ui.cursor().top();
+            rule(ui);
+            let a = self.agent.as_deref().map_or(t("none").into(), sheet::tilde);
+            let read = t(
+                "The agent folder, the download folder and mounted cards; more with --allow-dir on the server's \
+                 command line",
+            );
+            dl(
+                ui,
+                &[
+                    (t("Agent folder"), a, true),
+                    (t("Agents read"), read.into(), false),
+                ],
+            );
+            rule(ui);
+            field(ui, |ui| {
+                ui.label(RichText::new(t("Add x5desk to an agent")).font(semibold(13.0)));
+                match &self.add {
+                    Ok(c) => {
+                        let done = self
+                            .copied
+                            .is_some_and(|c| c.elapsed() < Duration::from_secs(2));
+                        if boxed(ui, c, if done { "Copied" } else { "Copy" }) {
+                            ui.ctx().copy_text(c.clone());
+                            self.copied = Some(Instant::now());
+                            ui.ctx().request_repaint_after(Duration::from_secs(2));
+                        }
+                        note(
+                            ui,
+                            "The Claude Code command for this x5desk; x5desk mcp --print-config prints it and Claude \
+                             Desktop's entry.",
+                        );
+                    }
+                    Err(e) => {
+                        ui.add(Label::new(RichText::new(e).size(12.0).color(SECOND)).wrap());
+                    }
+                }
+            });
+            add = Rect::from_x_y_ranges(ui.min_rect().x_range(), top..=ui.min_rect().bottom());
+        });
+        [r, add]
     }
 }
 
@@ -998,6 +1631,105 @@ mod tests {
         std::fs::remove_dir_all(&d).unwrap();
     }
 
+    /// The GPU to use: none (Automatic) until picked, then the adapter's name in a `gpu` line, read back; at the next
+    /// start ([`pick`]) its index among the adapters listed, `--gpu` over it (the adapters not even listed), Automatic
+    /// when none is picked, the file is missing or the adapter picked is not here.
+    #[test]
+    fn gpu_pick() {
+        let d = tmp("gpu");
+        let f = d.join("settings");
+        let mut p = Prefs::load(Some(f.clone()));
+        assert_eq!(p.gpu, None);
+        let names = || -> Vec<String> {
+            [
+                "NVIDIA GeForce RTX 4090",
+                "AMD Radeon 8060S Graphics (RADV GFX1151)",
+            ]
+            .map(String::from)
+            .into()
+        };
+        assert_eq!(pick(None, Some(&f), names), None, "Automatic");
+        assert!(!std::fs::read_to_string(&f).unwrap().contains("gpu="));
+        p.gpu = Some(names()[1].clone());
+        p.save();
+        let s = std::fs::read_to_string(&f).unwrap();
+        assert!(
+            s.contains("\ngpu=AMD Radeon 8060S Graphics (RADV GFX1151)\n"),
+            "{s}"
+        );
+        assert_eq!(Prefs::load(Some(f.clone())), p);
+        assert_eq!(pick(None, Some(&f), names).as_deref(), Some("1"));
+        let none = || -> Vec<String> { panic!("listed the adapters under --gpu") };
+        assert_eq!(
+            pick(Some("4090".into()), Some(&f), none).as_deref(),
+            Some("4090")
+        );
+        // a name in part is no pick: the adapter picked, exactly
+        assert_eq!(
+            pick(None, Some(&f), || vec!["AMD Radeon 8060S Graphics".into()]),
+            None
+        );
+        assert_eq!(pick(None, Some(&d.join("missing")), names), None);
+        assert_eq!(pick(None, None, names), None);
+        p.gpu = None;
+        p.save();
+        assert!(!std::fs::read_to_string(&f).unwrap().contains("gpu="));
+        std::fs::write(&f, std::fs::read_to_string(&f).unwrap() + "gpu=\n").unwrap();
+        assert_eq!(Prefs::load(Some(f.clone())).gpu, None);
+        assert_eq!(pick(None, Some(&f), names), None);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// AI agents' tiers: read from the tiers file with mcp's reader (none when it is missing or its line doesn't
+    /// parse), a switch writing the set whole through mcp's `enable_at` (its other lines kept, a bad line replaced),
+    /// a change from elsewhere (`x5desk mcp enable`) picked up; without a file only on the page.
+    #[test]
+    fn tiers() {
+        let d = tmp("tiers");
+        let f = d.join("x5desk").join("mcp");
+        let mut m = Mcp::new(Some(f.clone()));
+        assert_eq!(m.on, Tiers::NONE);
+        m.flip(Tier::Read);
+        m.flip(Tier::Local);
+        assert_eq!(m.on.to_string(), "read,local");
+        assert_eq!(config::load(&f), m.on);
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), "tiers = read,local\n");
+        m.flip(Tier::Read);
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), "tiers = local\n");
+        // a file that doesn't parse: nothing on; a switch writes the line anew, the others stay
+        std::fs::write(&f, "id = keep\ntiers = read,all\n").unwrap();
+        let mut m = Mcp::new(Some(f.clone()));
+        assert_eq!(m.on, Tiers::NONE);
+        m.flip(Tier::Camera);
+        let s = std::fs::read_to_string(&f).unwrap();
+        assert_eq!(
+            (config::parse(&s), config::get(&s, "id")),
+            (m.on, Some("keep"))
+        );
+        assert_eq!(m.on.to_string(), "camera");
+        // `x5desk mcp enable`'s write
+        config::enable_at(&f, Tiers::parse("read,delete").unwrap()).unwrap();
+        m.poll();
+        assert_eq!(m.on.to_string(), "read,delete");
+        config::enable_at(&f, Tiers::NONE).unwrap();
+        m.poll();
+        assert_eq!(m.on, Tiers::NONE);
+        let mut n = Mcp::new(None);
+        n.flip(Tier::Untested);
+        assert_eq!((n.on.to_string(), n.err), ("untested".into(), None));
+        // an unwritable place: the error, the set as it was
+        let mut b = Mcp::new(Some(d.join("settings-file").join("mcp")));
+        std::fs::write(d.join("settings-file"), "").unwrap();
+        b.flip(Tier::Read);
+        assert_eq!(b.on, Tiers::NONE);
+        assert!(
+            b.err.as_ref().is_some_and(|e| e.contains("settings-file")),
+            "{:?}",
+            b.err
+        );
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
     /// The Export sheet at start: the defaults; in the default preset's format when one is picked; the remembered
     /// settings when there are any, whatever the default preset (picking one gives them its format:
     /// `export::tests::kept`).
@@ -1135,7 +1867,7 @@ mod tests {
             false,
         );
         let mut exp = export::Exp::new(&g, &cx, &ctx, Some(d.join("out")), false);
-        let mut s = Settings::new(&g, p);
+        let mut s = Settings::new(&g, p, None, None, None);
         s.cache = album::Cache::at(Some(t.clone()));
         let mut n = 0;
         let mut frame = |s: &mut Settings| {
@@ -1171,7 +1903,7 @@ mod tests {
         use std::sync::atomic::Ordering::Relaxed;
         use video::{Codec, Decoder, check};
         let g = Gpu::new().unwrap();
-        let s = Settings::new(&g, Prefs::load(None));
+        let s = Settings::new(&g, Prefs::load(None), None, None, None);
         let row = || checks(&s.checks);
         if !g.checks.on {
             println!("{}: decodes not checked, no row", g.adapter.get_info().name);

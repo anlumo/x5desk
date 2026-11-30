@@ -3,9 +3,10 @@
 //! `x5desk [file]` opens a file; on macOS so do Finder, the Dock and `open` (`finder.rs`), as a drop on the window
 //! would. `x5desk mcp …` is the MCP server instead (crate `mcp`), with no window; its GPU tools run on this app's
 //! engine (`export::agent`; `X5DESK_TEST=mcp-noattach` keeps burn off its device). One GPU setup for both (`gpu.rs`),
-//! on the adapter `--gpu <index or part of the name>` names anywhere in either's arguments (`video::PICK`); `--gpu
-//! list` prints the adapters and exits. Without `--gpu`, an adapter whose device doesn't open (an MCP host: or that
-//! fails its self-test) is passed over for the next (`video::Gpu::first`).
+//! on the adapter `--gpu <index or part of the name>` names anywhere in either's arguments (`video::PICK`), the window
+//! else on the one picked in Settings (`settings::pick`: its index, when it is here); `--gpu list` prints the adapters
+//! and exits. Without either, an adapter whose device doesn't open (an MCP host: or that fails its self-test) is
+//! passed over for the next (`video::Gpu::first`).
 //!
 //! Test hooks: `X5DESK_SHOT=<file.png>` (with `X5DESK_SHOT_AFTER=<s>`, default 1) saves a screenshot once that time has
 //! passed and the player has nothing pending, then exits. `X5DESK_TEST=<tokens>` (comma separated) sets up the first
@@ -63,7 +64,10 @@
 //! `overlays`: the Effects tab showing the overlays), `e360` (preview the 360 frame), `epreset=<preset>` (the
 //! export preset the viewer frames for), `esave=<file>` (save the project), `tlexport=<preset>[:noraft][:qp=<n>]` (queue
 //! the timeline's export at once; the run ends with the queue), `eplay` (play once the editor is idle, at `vol=`;
-//! prints the frames shown when it stops). Settings and help: `settings` (start on the Settings screen),
+//! prints the frames shown when it stops). Settings and help: `settings[=<section>]` (start on the Settings screen,
+//! scrolled to that section: `general`, `audio`, `cache`, `camera`, `graphics`, `gpu` (Graphics' GPU to use),
+//! `agents`, `add` (AI agents from the agent folder on)), `passed=<adapter name>` (Settings' Graphics shows it passed
+//! over, its device not opened, as a fallback at the start would),
 //! `help[=<page>]` (the Help screen at `keys`, `about`, or a screen's guide, e.g. `camera`), `prefs=<file>` (the app's
 //! settings read from and saved to that file, as a run without the hook keeps them: the default preset, what the
 //! Export sheet and the editor's sound settings remember; still no thumbnail cache), `xset=<export= tokens>` (the
@@ -101,9 +105,10 @@
 //! locale, picked as in Settings' Language; without it the `prefs=` file's choice, else en-US: under the hook never
 //! the system's). Activity: `activity[=downloads|exports|agents]` (start on Activity showing that kind, else all),
 //! `agents=<dir>` (the agents' jobs from the MCP host's files in `dir`, as `x5desk mcp --sim` with
-//! `X5DESK_TEST=mcp-sim-dir` keeps them, its agent folder `<dir>/agent`, its endpoint `X5DESK_MCP_ENDPOINT`; without it
-//! a hook run reads no agents' jobs), `acancel` (Cancel on the first agent's job running once the host's reading shows
-//! it; the screenshot waits until it ended).
+//! `X5DESK_TEST=mcp-sim-dir` keeps them, its agent folder `<dir>/agent`, its endpoint `X5DESK_MCP_ENDPOINT`; Settings'
+//! AI agents read and write the tiers in `<dir>/mcp`, as `x5desk mcp enable` writes `<config>/x5desk/mcp`; without it
+//! a hook run reads no agents' jobs and no tiers file), `acancel` (Cancel on the first agent's job running once the
+//! host's reading shows it; the screenshot waits until it ended).
 
 #[macro_use]
 mod l10n;
@@ -192,7 +197,10 @@ pub struct Test {
     pub dest: Option<PathBuf>,
     /// the editor's tokens
     pub ed: editor::Hook,
+    /// start on Settings, scrolled to this section (`settings::SECS`); an adapter its Graphics shows passed over
     pub settings: bool,
+    pub sec: Option<usize>,
+    pub passed: Option<String>,
     pub help: Option<help::Page>,
     /// the app's settings file; the Export sheet's settings at start, as the user would set them
     pub prefs: Option<PathBuf>,
@@ -351,7 +359,10 @@ impl Test {
                 "eplay" => t.ed.play = true,
                 "e360" => t.ed.pano = true,
                 "epreset" => t.ed.preset = Some(v.into()),
-                "settings" => t.settings = true,
+                "settings" => {
+                    (t.settings, t.sec) = (true, settings::SECS.iter().position(|s| *s == v))
+                }
+                "passed" => t.passed = Some(v.into()),
                 "help" => t.help = Some(help::Page::parse(v).unwrap_or(help::Page::Keys)),
                 "prefs" => t.prefs = Some(v.into()),
                 "xset" => t.xset = Some(v.into()),
@@ -728,9 +739,7 @@ impl App {
         // a test-hook run leaves the user's settings alone
         let mut prefs = match &test {
             Some(t) => settings::Prefs::hook(t.prefs.clone()),
-            None => settings::Prefs::load(
-                crate::xdg("XDG_CONFIG_HOME", ".config").map(|d| d.join("x5desk").join("settings")),
-            ),
+            None => settings::Prefs::load(settings::file()),
         };
         // `lang=`: picked as in Settings
         prefs.lang = test.as_ref().and_then(|t| t.lang).or(prefs.lang);
@@ -874,7 +883,7 @@ impl App {
             Some(_) => mcp::endpoint::path(test.is_some()).map_err(|e| e.to_string()),
             None => Ok(None),
         };
-        let mut agents = activity::Agents::new(&cc.egui_ctx, at, ep);
+        let mut agents = activity::Agents::new(&cc.egui_ctx, at.clone(), ep);
         agents.hook = test.as_ref().is_some_and(|t| t.acancel);
         let show = match (test.as_ref().and_then(|t| t.act), pane) {
             (Some(k), _) => k,
@@ -892,7 +901,10 @@ impl App {
             .as_ref()
             .map_or((None, None), |t| (t.xsheet.clone(), t.xover));
         let help = help::Help::new(&g, test.as_ref().and_then(|t| t.help));
-        let set = settings::Settings::new(&g, prefs);
+        let (sec, passed) = test
+            .as_ref()
+            .map_or((None, None), |t| (t.sec, t.passed.clone()));
+        let set = settings::Settings::new(&g, prefs, at, sec, passed);
         let mut lib = library::Library::new(&g, &cx, &cc.egui_ctx, still, thumbs, test);
         for p in cam.done() {
             lib.downloaded(&p);
@@ -1365,18 +1377,17 @@ fn gpu_flag(a: &mut Vec<OsString>) -> Result<Option<String>, String> {
 fn main() -> eframe::Result {
     let mut args: Vec<OsString> = std::env::args_os().skip(1).collect();
     // the window's and the MCP server's: every `video::Gpu` of the process, the MCP's `gpu-check` child's too
-    match gpu_flag(&mut args) {
+    let flag = match gpu_flag(&mut args) {
         Ok(Some(w)) if w == "list" => {
             println!("{}", video::gpus());
             std::process::exit(0)
         }
-        Ok(Some(w)) => _ = video::PICK.set(w),
-        Ok(None) => {}
+        Ok(w) => w,
         Err(e) => {
             eprintln!("x5desk: {e}");
             std::process::exit(2)
         }
-    }
+    };
     // the test hook's failed device of the first adapter: the window's, the MCP server's, its `gpu-check` child's
     if std::env::var("X5DESK_TEST").is_ok_and(|t| t.split(',').any(|w| w.trim() == "gpu-open-fail"))
     {
@@ -1384,6 +1395,9 @@ fn main() -> eframe::Result {
     }
     // `x5desk mcp …`: the MCP server, before anything here runs or prints (its stdout is the protocol's)
     if args.first().is_some_and(|a| a == "mcp") {
+        if let Some(w) = flag {
+            _ = video::PICK.set(w)
+        }
         let r: Arc<dyn mcp::render::Render> = export::agent::Agent::headless();
         let b = mcp::render::Backend { render: Some(r) };
         let code = mcp::main(args.split_off(1), b);
@@ -1403,6 +1417,19 @@ fn main() -> eframe::Result {
     #[cfg(target_os = "macos")]
     let file = file.filter(|f| !f.as_os_str().as_encoded_bytes().starts_with(b"-psn_"));
     let test = std::env::var("X5DESK_TEST").ok().map(|s| Test::parse(&s));
+    // the window's GPU: `--gpu`'s, else the one picked in Settings (the test hook's in `prefs=`'s file). An MCP host's
+    // is `--gpu`'s alone: the pick lists the adapters, which loads the drivers, and a host loads none before its
+    // child's self-test
+    if let Some(w) = &flag {
+        _ = settings::FLAG.set(w.clone())
+    }
+    let f = match &test {
+        Some(t) => t.prefs.clone(),
+        None => settings::file(),
+    };
+    if let Some(w) = settings::pick(flag, f.as_deref(), video::names) {
+        _ = video::PICK.set(w)
+    }
     // burn's device measurements and autotune results; the test hook's runs share a dir of their own (warm too)
     let cc = match test {
         Some(_) => mine(
@@ -1418,8 +1445,11 @@ fn main() -> eframe::Result {
         eprintln!("x5desk: {e}");
         std::process::exit(1)
     });
-    if let Some(w) = &g.passed_over {
-        eprintln!("x5desk: on {}; passed over {w}", g.adapter.get_info().name);
+    let name = g.adapter.get_info().name;
+    match (&g.passed_over, video::PICK.get()) {
+        (Some(w), _) => eprintln!("x5desk: on {name}; passed over {w}"),
+        (_, Some(w)) => eprintln!("x5desk: on {name}, the GPU picked ({w})"),
+        _ => {}
     }
     if let Err(e) = a {
         eprintln!("x5desk: {e}");
