@@ -18,7 +18,13 @@
 //! - PipeWire: `live::pw::Cam` at the clock's rate in the mode the consumer picked (flat 1920 × 1080 or the
 //!   3840 × 1920 equirect), NV12 / BGRx through a conversion pass.
 
-use crate::l10n::t;
+use crate::{
+    capture::{Capture, pills, pills_w},
+    l10n::t,
+    player::{Eye, Lens, Player},
+    theme::*,
+    viewer,
+};
 use eframe::{egui, egui_wgpu::RenderState};
 use live::{
     dmabuf::{Fmt, Ring},
@@ -187,6 +193,8 @@ struct Set {
     res: usize,
     fps: u32,
     kbps: u32,
+    /// the outputs switched on: Go live starts these
+    rtmp: bool,
     obs: bool,
     cam: bool,
 }
@@ -199,6 +207,7 @@ impl Default for Set {
             res: 0,
             fps: 30,
             kbps: 6000,
+            rtmp: false,
             obs: true,
             cam: false,
         }
@@ -210,8 +219,9 @@ impl Set {
         crate::xdg("XDG_CONFIG_HOME", ".config").map(|d| d.join("x5desk").join("live"))
     }
 
+    /// A file from before RTMP's switch has it on when it holds a URL.
     fn parse(t: &str) -> Set {
-        let mut s = Set::default();
+        let (mut s, mut rtmp) = (Set::default(), None);
         for (k, v) in t.lines().filter_map(|l| l.split_once('=')) {
             match k {
                 "url" => s.url = v.into(),
@@ -219,23 +229,26 @@ impl Set {
                 "res" => s.res = v.parse().unwrap_or(0).min(RES.len() - 1),
                 "fps" => s.fps = v.parse().ok().filter(|f| FPS.contains(f)).unwrap_or(30),
                 "kbps" => s.kbps = v.parse().unwrap_or(s.kbps).clamp(500, 50000),
+                "rtmp" => rtmp = Some(v == "1"),
                 "obs" => s.obs = v == "1",
                 "cam" => s.cam = v == "1",
                 _ => {}
             }
         }
+        s.rtmp = rtmp.unwrap_or(!s.url.trim().is_empty());
         s
     }
 
     fn text(&self) -> String {
         let l = |s: &str| s.replace(['\n', '\r'], "");
         format!(
-            "url={}\nkey={}\nres={}\nfps={}\nkbps={}\nobs={}\ncam={}\n",
+            "url={}\nkey={}\nres={}\nfps={}\nkbps={}\nrtmp={}\nobs={}\ncam={}\n",
             l(&self.url),
             l(&self.key),
             self.res,
             self.fps,
             self.kbps,
+            self.rtmp as u8,
             self.obs as u8,
             self.cam as u8
         )
@@ -297,7 +310,8 @@ pub enum Pick {
     Webcam,
 }
 
-/// What the test hook asks for (`X5DESK_TEST`): stream to `rtmp`, serve OBS, publish the camera, the source.
+/// What the test hook asks for (`X5DESK_TEST`): stream to `rtmp`, serve OBS, publish the camera (these switched on and
+/// live unless `wait`: then they wait for Go live), the source, the statistics shown.
 #[derive(Clone, Debug, Default)]
 pub struct Hook {
     pub pick: Pick,
@@ -307,6 +321,8 @@ pub struct Hook {
     pub kbps: Option<u32>,
     pub obs: bool,
     pub cam: bool,
+    pub wait: bool,
+    pub stats: bool,
     /// the OBS socket instead of `live::obs::path` (tests)
     pub sock: Option<PathBuf>,
 }
@@ -662,11 +678,12 @@ struct Cam {
     sent: u64,
 }
 
-/// The egui preview of what goes out.
+/// The egui preview of what goes out: its texture, the 360 picture or the view.
 struct Pv {
     tex: wgpu::Texture,
     view: wgpu::TextureView,
     id: egui::TextureId,
+    pano: bool,
     rs: RenderState,
 }
 
@@ -676,10 +693,12 @@ impl Drop for Pv {
     }
 }
 
-/// The outputs' state for the Live screen (and the tests), as of the output thread's last pass.
+/// The outputs' state for the Stream place (and the tests), as of the output thread's last pass.
 #[derive(Clone, Default)]
 struct Stat {
+    /// the source's name, and whether it has a picture
     name: Option<Arc<str>>,
+    ready: bool,
     /// the source's audio rate
     rate: Option<u32>,
     /// the frame clock: frames made, made more than a frame period late, the latest (ns); ticks without a picture
@@ -729,13 +748,13 @@ struct Cs {
     err: Option<String>,
 }
 
-/// What the Live screen and the output thread share. Each side holds the lock only to copy in or out, never while
+/// What the Stream place and the output thread share. Each side holds the lock only to copy in or out, never while
 /// it works: the thread waits for the GPU and PipeWire, the screen for the compositor.
 #[derive(Default)]
 struct Sh {
-    /// the settings, which the thread follows; a stream start or stop asked for
+    /// the settings, which the thread follows; live (Go live pressed): the outputs switched on run
     set: Set,
-    go: bool,
+    live: bool,
     src: Option<Weak<Mutex<dyn Source + Send>>>,
     grab: Option<PathBuf>,
     /// UI frames so far; when the Live screen was drawn last, and its preview (view, size, 360) that renders while
@@ -746,7 +765,7 @@ struct Sh {
     st: Stat,
 }
 
-/// The Live screen's handle on the outputs. Their thread owns them ([`Outs`]); the screen edits its own copy of the
+/// The Stream place's handle on the outputs. Their thread owns them ([`Outs`]); the screen edits its own copy of the
 /// settings and hands it over, and shows their state.
 pub struct Live {
     sh: Arc<Mutex<Sh>>,
@@ -754,15 +773,26 @@ pub struct Live {
     th: Option<thread::JoinHandle<()>>,
     g: Arc<Gpu>,
     set: Set,
+    /// Go live pressed: the outputs switched on run; since when (CLOCK_MONOTONIC ns)
+    live: bool,
+    since: u64,
     /// where settings go; None under the test hook
     file: Option<PathBuf>,
     /// the OBS socket
     sock: Option<PathBuf>,
     show_key: bool,
+    /// the statistics shown: the output clock over the preview, each output's counts on its card
+    stats: bool,
     pv: Option<Pv>,
     /// test hook: save the next frame's `view` and `360` pictures as `<stem>-view.png`, `<stem>-360.png`
     pub grab: Option<PathBuf>,
     pub pick: Pick,
+    /// the place that starts the picked source, asked for on its card: main.rs opens it
+    pub go: Option<Pick>,
+    /// test hook: both columns scrolled to their end
+    pub end: bool,
+    /// the source column's height besides the preview, last drawn: the preview takes the rest when it can
+    rest: f32,
 }
 
 impl Live {
@@ -775,6 +805,7 @@ impl Live {
                 res: h.res.unwrap_or(0).min(RES.len() - 1),
                 fps: h.fps.filter(|f| FPS.contains(f)).unwrap_or(30),
                 kbps: h.kbps.unwrap_or(6000),
+                rtmp: h.rtmp.is_some(),
                 obs: h.obs,
                 cam: h.cam,
                 ..Set::default()
@@ -789,8 +820,13 @@ impl Live {
             .and_then(|h| h.sock.clone())
             .or_else(|| obs::path().ok());
         let pick = hook.as_ref().map_or(Pick::Player, |h| h.pick);
+        let stats = hook.as_ref().is_some_and(|h| h.stats);
+        let live = hook
+            .as_ref()
+            .is_some_and(|h| !h.wait && (h.rtmp.is_some() || h.obs || h.cam));
         let sh = Arc::new(Mutex::new(Sh {
             set: set.clone(),
+            live,
             ..Default::default()
         }));
         let mut o = Outs::new(g, cx, ctx, &sh, set.clone(), sock.clone(), hook);
@@ -817,12 +853,18 @@ impl Live {
             th: Some(th),
             g: g.clone(),
             set,
+            live,
+            since: mono(),
             file,
             sock,
             show_key: false,
+            stats,
             pv: None,
             grab: None,
             pick,
+            go: None,
+            end: false,
+            rest: 300.0,
         }
     }
 
@@ -836,44 +878,495 @@ impl Live {
         }
     }
 
-    /// The Live screen: the settings, the preview, the outputs' state.
-    pub fn ui(&mut self, ui: &mut egui::Ui, rs: &RenderState) {
+    /// The Stream place: the header (what is live, Go live or Stop), the source (its cards; the preview as sent, with
+    /// the lens presets and Dewarp; following a person; the audio) and a card per output.
+    pub fn ui(&mut self, ui: &mut egui::Ui, rs: &RenderState, mut src: Srcs) {
         let st = {
             let mut s = self.sh.lock().unwrap();
             s.seen = Some(Instant::now());
             s.st.clone()
         };
-        let (was, mut go) = (self.set.clone(), false);
-        ui.heading(t("Live"));
-        ui.horizontal_wrapped(|ui| {
-            ui.label(t("Source"));
-            for (p, n) in [
-                (Pick::Player, "Player"),
-                (Pick::Preview, "Camera live preview"),
-                (Pick::Webcam, "Webcam Mode"),
-            ] {
-                ui.selectable_value(&mut self.pick, p, t(n));
+        let (was, live) = (self.set.clone(), self.live);
+        let ons = states(&self.set, self.live, &st, self.sock.is_some());
+        egui::Panel::top("stream head")
+            .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(20, 14)))
+            .show(ui, |ui| self.head(ui, &ons));
+        let (w, end) = (
+            if ui.available_width() >= 1100.0 {
+                380.0
+            } else {
+                300.0
+            },
+            self.end,
+        );
+        egui::Panel::right("stream outputs")
+            .resizable(false)
+            .exact_size(w)
+            .frame(egui::Frame::new().fill(PANEL))
+            .show(ui, |ui| {
+                let cw = ui.available_width();
+                egui::ScrollArea::vertical()
+                    .auto_shrink(false)
+                    .stick_to_bottom(end)
+                    .show(ui, |ui| {
+                        egui::Frame::new()
+                            .inner_margin(egui::Margin::symmetric(20, 18))
+                            .show(ui, |ui| {
+                                ui.set_max_width(cw - 40.0);
+                                self.outputs(ui, &st, &ons)
+                            })
+                    })
+            });
+        let new = egui::CentralPanel::no_frame()
+            .show(ui, |ui| {
+                // the room the preview may take without scrolling; the width as it is now (the scroll area keeps
+                // the widest content it had, from a larger window)
+                let (vh, cw) = (ui.available_height() - 36.0, ui.available_width());
+                egui::ScrollArea::vertical()
+                    .auto_shrink(false)
+                    .stick_to_bottom(end)
+                    .show(ui, |ui| {
+                        egui::Frame::new()
+                            .inner_margin(egui::Margin::symmetric(20, 18))
+                            .show(ui, |ui| {
+                                ui.set_max_width(cw - 40.0);
+                                self.source(ui, rs, &mut src, &st, vh)
+                            })
+                            .inner
+                    })
+                    .inner
+            })
+            .inner;
+        if self.set != was
+            && let Some(f) = &self.file
+            && let Err(e) = self.set.save(f)
+        {
+            eprintln!("{}: {e}", f.display());
+        }
+        if self.set != was || self.live != live || new {
+            let mut s = self.sh.lock().unwrap();
+            s.set.clone_from(&self.set);
+            s.live = self.live;
+            s.pv = (self.pv.as_ref())
+                .map(|p| (p.view.clone(), [p.tex.width(), p.tex.height()], p.pano));
+            drop(s);
+            if let Some(t) = &self.th {
+                t.thread().unpark();
+            }
+        }
+    }
+
+    /// The header: the place's name and what is live for how long, or how many outputs are ready; Go live, or Stop.
+    fn head(&mut self, ui: &mut egui::Ui, ons: &[On; 3]) {
+        let ready = ons.iter().filter(|o| **o == On::Ready).count();
+        let run: Vec<&str> = (NAMES.iter().zip(ons))
+            .filter(|(_, o)| o.runs())
+            .map(|(n, _)| t(n))
+            .collect();
+        let up = (self.live).then(|| mono().saturating_sub(self.since) / 1_000_000_000);
+        ui.horizontal(|ui| {
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+                ui.label(
+                    egui::RichText::new(t("Stream"))
+                        .font(semibold(20.0))
+                        .color(TEXT),
+                );
+                let s = line(up, ready, &run);
+                match up {
+                    Some(_) => drop(ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        dot(ui, RECORD);
+                        ui.label(egui::RichText::new(s).size(12.0).color(TEXT));
+                    })),
+                    None => drop(ui.label(egui::RichText::new(s).size(12.0).color(QUIET))),
+                }
+            });
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if self.live {
+                    if btn(ui, Some(STOP), "Stop", false, true, None, true)
+                        .on_hover_text(t("Stop every output"))
+                        .clicked()
+                    {
+                        self.live = false;
+                    }
+                } else if btn(ui, Some(GO), "Go live", true, false, None, ready > 0)
+                    .on_hover_text(t(match ready {
+                        0 => "Switch an output on first",
+                        _ => "Start the outputs switched on",
+                    }))
+                    .clicked()
+                {
+                    (self.live, self.since) = (true, mono());
+                }
+            });
+        });
+        if self.live {
+            ui.ctx().request_repaint_after(Duration::from_millis(500));
+        }
+    }
+
+    /// The outputs' cards: RTMP with its server, key, size, rate and bitrate; the OBS source; the PipeWire camera.
+    /// Each with its switch, its state, its errors and (with the statistics) its counts.
+    fn outputs(&mut self, ui: &mut egui::Ui, st: &Stat, ons: &[On; 3]) {
+        ui.spacing_mut().item_spacing.y = 12.0;
+        caps(ui, "Outputs");
+        let mono12 = egui::FontId::monospace(12.0);
+        card(ui, |ui| {
+            let ok = self.set.rtmp || !self.set.url.trim().is_empty();
+            let tip = match ok {
+                true => "Stream to the server below while live",
+                false => "Type the server URL first",
+            };
+            if top(
+                ui,
+                "RTMP",
+                "YouTube, Twitch, any RTMP server",
+                self.set.rtmp,
+                ok,
+                tip,
+            ) {
+                self.set.rtmp = !self.set.rtmp;
+            }
+            state(ui, &ons[0]);
+            let streaming = st.rtmp.is_some();
+            ui.add_enabled_ui(!streaming, |ui| {
+                ui.spacing_mut().item_spacing.y = 4.0;
+                label(ui, "Server URL");
+                let hide = self.set.key.trim().is_empty() && !self.show_key;
+                let f = mono12.clone();
+                let mut lay = |ui: &egui::Ui, b: &dyn egui::TextBuffer, _: f32| {
+                    let t = if hide {
+                        mask(b.as_str())
+                    } else {
+                        b.as_str().into()
+                    };
+                    let v = ui.visuals();
+                    let c = (v.override_text_color).unwrap_or(v.widgets.inactive.text_color());
+                    let mut j = egui::text::LayoutJob::simple_singleline(t, f.clone(), c);
+                    j.keep_trailing_whitespace = true;
+                    ui.fonts_mut(|f| f.layout_job(j))
+                };
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.set.url)
+                        .hint_text(t("rtmp://host/app"))
+                        .font(mono12.clone())
+                        .margin(egui::Margin::symmetric(10, 8))
+                        .layouter(&mut lay)
+                        .desired_width(f32::INFINITY),
+                );
+                ui.add_space(6.0);
+                label(ui, "Stream key");
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    let s = if self.show_key { "Hide" } else { "Show" };
+                    let bw = ui
+                        .painter()
+                        .layout_no_wrap(t(s).into(), medium(13.0), TEXT)
+                        .size()
+                        .x
+                        + 28.0;
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.set.key)
+                            .password(!self.show_key)
+                            .hint_text(t("empty: the URL's last segment"))
+                            .font(mono12.clone())
+                            .margin(egui::Margin::symmetric(10, 8))
+                            .desired_width(ui.available_width() - bw - 6.0),
+                    );
+                    if btn(ui, None, s, false, false, Some(bw), true).clicked() {
+                        self.show_key = !self.show_key;
+                    }
+                });
+                ui.add_space(6.0);
+                // size, rate and bitrate in a row, or two rows when three don't fit
+                let n = if ui.available_width() >= 300.0 { 3 } else { 2 };
+                for row in [0..n, n..3].into_iter().filter(|r| !r.is_empty()) {
+                    ui.columns(n, |c| {
+                        for (k, ui) in row.clone().zip(c.iter_mut()) {
+                            ui.spacing_mut().item_spacing.y = 4.0;
+                            let w = ui.available_width();
+                            label(ui, ["Size", "Rate", "Bitrate"][k]);
+                            match k {
+                                0 => {
+                                    let items = RES.map(|r| t(r.0).to_owned());
+                                    // the button without the list's "(360°)": the preview's chip says it
+                                    let cur =
+                                        (RES[self.set.res].0).split(" (").next().unwrap_or("");
+                                    let tip =
+                                        "The stream's picture: the view, or the whole 360° picture";
+                                    if let Some(i) = choose(ui, w, cur, &items, self.set.res, tip) {
+                                        self.set.res = i;
+                                    }
+                                }
+                                1 => {
+                                    let items = FPS.map(|f| tr!("{n} fps", n = f));
+                                    let i =
+                                        FPS.iter().position(|&f| f == self.set.fps).unwrap_or(1);
+                                    let tip =
+                                        "Every output's rate: RTMP, OBS and the PipeWire camera";
+                                    if let Some(i) = choose(ui, w, &items[i], &items, i, tip) {
+                                        self.set.fps = FPS[i];
+                                    }
+                                }
+                                _ => drop(
+                                    ui.add_sized(
+                                        [w, 32.0],
+                                        egui::DragValue::new(&mut self.set.kbps)
+                                            .range(500..=50000)
+                                            .speed(50)
+                                            .suffix(t(" kbit/s")),
+                                    )
+                                    .on_hover_text(t("Drag or type the video's bitrate")),
+                                ),
+                            }
+                        }
+                    });
+                }
+            });
+            if let Some(r) = &st.rtmp {
+                let s = &r.st;
+                for e in [&s.err, &r.err].into_iter().flatten() {
+                    note(ui, e, DANGER);
+                }
+                if self.stats {
+                    let up = r.t0.abs_diff(mono()) / 1_000_000_000;
+                    stat(
+                        ui,
+                        &tr!(
+                            "{state} {up} · {kbps} kbit/s · {frames} frames to the encoder · sent {video} video, \
+                             {audio} audio · dropped {dropped} frames ({net} network, {enc} encoder) · repeated \
+                             {rep} (no picture: a seek) · reconnects {re}",
+                            state = format_args!("{:?}", s.state),
+                            up = clock(up),
+                            kbps = format_args!("{:.0}", r.kbps),
+                            frames = r.f,
+                            video = s.sent[0],
+                            audio = s.sent[1],
+                            dropped = s.drop[0] + r.skip,
+                            net = s.drop[0],
+                            enc = r.skip,
+                            rep = r.rep,
+                            re = s.reconnects
+                        ),
+                    );
+                }
             }
         });
-        match (&st.name, self.pick) {
-            (Some(n), Pick::Player) => {
-                ui.label(tr!("{n}: its view, or the 360° picture", n = t(n)))
+        card(ui, |ui| {
+            let tip = match &self.sock {
+                Some(p) => tr!(
+                    "Our OBS plugin (x5desk-obs.so) shows it: the 360° picture or the view, through {path}",
+                    path = p.display()
+                ),
+                None => t("No runtime folder for its socket (XDG_RUNTIME_DIR)").into(),
+            };
+            let sub = tr!("Add \"{name}\" in OBS; frames stay on the GPU", name = CAM);
+            if top(ui, "OBS source", &sub, self.set.obs, true, &tip) {
+                self.set.obs = !self.set.obs;
             }
-            (Some(n), _) => ui.label(tr!(
-                "{n}: the Capture screen's view, or the 360° picture",
-                n = t(n)
-            )),
-            (None, Pick::Player) => ui.label(t("Nothing playing. Open a video in the Library.")),
-            (None, _) => ui.label(t("Off: start it on the Capture screen.")),
+            state(ui, &ons[1]);
+            if let Some(os) = &st.obs {
+                for ((_, name, w, h, _), o) in OBS.iter().zip(os) {
+                    if let Some(e) = &o.err {
+                        note(ui, &format!("{name}: {e}"), DANGER);
+                    }
+                    if self.stats {
+                        let m = o.m.map_or(String::new(), |m| format!(", modifier {m:#x}"));
+                        stat(
+                            ui,
+                            &tr!(
+                                "{name} ({w} × {h}): {state}{m} · sent {sent} · skipped {skip} (all buffers held) · \
+                                 missed {held} (a client holds {hold} frames)",
+                                name,
+                                w,
+                                h,
+                                state = t(if o.on { "watched" } else { "not watched" }),
+                                m,
+                                sent = o.sent,
+                                skip = o.skip,
+                                held = o.held,
+                                hold = obs::HOLD
+                            ),
+                        );
+                    }
+                }
+            }
+        });
+        card(ui, |ui| {
+            let sub = tr!("Video calls see \"{name}\" as a webcam", name = CAM);
+            let tip = "A PipeWire video source: the view at 1920 × 1080, or the 3840 × 1920 equirect, as the app asks";
+            if top(ui, "PipeWire camera", &sub, self.set.cam, true, tip) {
+                self.set.cam = !self.set.cam;
+            }
+            state(ui, &ons[2]);
+            if let Some(c) = &st.cam {
+                if let Some(e) = &c.err {
+                    note(ui, e, DANGER);
+                }
+                if self.stats {
+                    let node = c
+                        .node
+                        .map_or(t("registering").into(), |n| tr!("node {n}", n));
+                    let m = match c.mode {
+                        Some(m) => tr!(
+                            "streaming {fmt} {w} × {h}{m} · sent {sent}",
+                            fmt = format_args!("{:?}", m.fmt),
+                            w = m.w,
+                            h = m.h,
+                            m = m
+                                .modifier
+                                .map_or(" (MemFd)".into(), |x| format!(", modifier {x:#x}")),
+                            sent = c.sent
+                        ),
+                        None => t("no consumer").into(),
+                    };
+                    stat(
+                        ui,
+                        &tr!("{node} · {fps} fps · {mode}", node, fps = c.fps, mode = m),
+                    );
+                }
+            }
+        });
+    }
+
+    /// The source: its cards, the preview as sent (`vh`: the column's height, which it fills when it can), following,
+    /// the audio. Whether the preview's picture is new (for the output thread).
+    fn source(
+        &mut self,
+        ui: &mut egui::Ui,
+        rs: &RenderState,
+        src: &mut Srcs,
+        st: &Stat,
+        vh: f32,
+    ) -> bool {
+        ui.spacing_mut().item_spacing.y = 14.0;
+        caps(ui, "Source");
+        let cap = &*src.cap;
+        let have = Have {
+            file: (src.player.as_ref()).map(|p| Source::name(&*p.lock().unwrap()).to_owned()),
+            cam: cap.on(),
+            preview: (cap.feed.as_ref())
+                .map(|_| (cap.st.params.as_ref()).map(|x| [x.width, x.height, x.fps])),
+            webcam: (cap.web.as_ref()).map(|_| match cap.web_in() {
+                crate::webcam::Input::File(f) => Some(
+                    f.file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .into_owned(),
+                ),
+                _ => None,
+            }),
         };
-        ui.add_space(6.0);
-        // the picture the RTMP resolution asks for, smaller
-        let (_, pw, ph, pano) = RES[self.set.res];
-        let size = [960, 960 * ph / pw];
+        // the source cards
+        {
+            let (w, gap) = (ui.available_width(), 10.0);
+            let cw = (w - 2.0 * gap) / 3.0;
+            let lay = |ui: &egui::Ui, k: Pick| {
+                let (ok, l) = usable(k, &have);
+                let (tc, lc) = if ok { (TEXT, SECOND) } else { (SECOND, QUIET) };
+                let pt = ui.painter();
+                (
+                    pt.layout(t(NAME[k as usize]).into(), semibold(13.0), tc, cw - 28.0),
+                    pt.layout(l, egui::FontId::proportional(12.0), lc, cw - 28.0),
+                )
+            };
+            let picks = [Pick::Player, Pick::Preview, Pick::Webcam];
+            let g: Vec<_> = picks.iter().map(|&p| lay(ui, p)).collect();
+            let h = (g.iter())
+                .map(|(a, b)| a.size().y + b.size().y + 28.0)
+                .fold(56.0, f32::max);
+            let (r, _) = ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::hover());
+            for (i, (p, (a, b))) in picks.into_iter().zip(g).enumerate() {
+                let c = egui::Rect::from_min_size(
+                    r.min + egui::vec2(i as f32 * (cw + gap), 0.0),
+                    egui::vec2(cw, h),
+                );
+                let res = ui.interact(
+                    c,
+                    ui.make_persistent_id(("source", i)),
+                    egui::Sense::click(),
+                );
+                let on = self.pick == p;
+                res.widget_info(|| {
+                    egui::WidgetInfo::selected(egui::Role::RadioButton, true, on, t(NAME[i]))
+                });
+                let hot = res.hovered() || res.has_focus();
+                let (fill, line) = match (on, hot) {
+                    (true, _) => (AMBER.gamma_multiply(0.10), AMBER),
+                    (_, true) => (RAISED, QUIET),
+                    _ => (SURFACE, LINE),
+                };
+                let pt = ui.painter();
+                pt.rect(c, 10.0, fill, (2.0, line), egui::StrokeKind::Inside);
+                let y = c.top() + 14.0;
+                let ah = a.size().y;
+                pt.galley(egui::pos2(c.left() + 14.0, y), a, TEXT);
+                pt.galley(egui::pos2(c.left() + 14.0, y + ah + 4.0), b, TEXT);
+                if res
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .clicked()
+                {
+                    self.pick = p;
+                }
+            }
+        }
+        let (ok, _) = usable(self.pick, &have);
+        let top = ui.min_rect().top();
+        let (new, ph) = self.preview(ui, rs, src, st, &have, ok, vh - self.rest);
+        self.follow(ui, src, ok);
+        // the audio
+        let rate = st.rate.filter(|_| ok);
+        let mic = match (self.pick, &src.cap.web) {
+            (Pick::Webcam, Some(w)) => w.lock().unwrap().note(),
+            _ => None,
+        };
+        let stream = st.rtmp.as_ref().map(|r| r.rate);
+        let s = audio(self.pick, &have, ok, rate, mic.as_deref(), stream);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 10.0;
+            let (r, _) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
+            icon(ui.painter(), r, MIC, 1.75, SECOND);
+            ui.add(egui::Label::new(egui::RichText::new(s).size(13.0).color(SECOND)).wrap());
+        });
+        self.rest = ui.min_rect().bottom() - top - ph;
+        new
+    }
+
+    /// The preview as sent (RTMP's picture while it is on, else the view at 1920 × 1080: what OBS's view source and
+    /// the PipeWire camera's flat mode get) at its size and rate, with the presets, Dewarp, the statistics menu and, for
+    /// the player, play / pause and tracking's boxes; a hand on it turns the view (or, armed, picks someone). With no
+    /// picture: why, and the place that starts the source. `room`: the height it may take. Whether its texture is new;
+    /// its height.
+    #[allow(clippy::too_many_arguments)]
+    fn preview(
+        &mut self,
+        ui: &mut egui::Ui,
+        rs: &RenderState,
+        src: &mut Srcs,
+        st: &Stat,
+        have: &Have,
+        ok: bool,
+        room: f32,
+    ) -> (bool, f32) {
+        let (_, pw, ph, pano) = match self.set.rtmp {
+            true => RES[self.set.res],
+            false => RES[0],
+        };
+        let w = ui.available_width();
+        let h = (w * ph as f32 / pw as f32).min(room.max(180.0)).round();
+        let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::click_and_drag());
+        let iw = w.min(h * pw as f32 / ph as f32);
+        let r =
+            egui::Rect::from_center_size(rect.center(), egui::vec2(iw, iw * ph as f32 / pw as f32));
+        let ppp = ui.ctx().pixels_per_point();
+        // the texture at the picture's pixels (within 640 and 1920 wide, in steps of 64)
+        let tw = (((iw * ppp / 64.0).ceil() * 64.0) as u32).clamp(640, 1920);
+        let size = [tw, tw * ph / pw];
         let new = self
             .pv
             .as_ref()
-            .is_none_or(|p| [p.tex.width(), p.tex.height()] != size);
+            .is_none_or(|p| [p.tex.width(), p.tex.height()] != size || p.pano != pano);
         if new {
             let t = tex(&self.g, size[0], size[1], wgpu::TextureFormat::Rgba8Unorm);
             let v = t.create_view(&Default::default());
@@ -886,231 +1379,739 @@ impl Live {
                 tex: t,
                 view: v,
                 id,
+                pano,
                 rs: rs.clone(),
             });
         }
-        if let Some(p) = &self.pv {
-            let w = ui.available_width().min(640.0);
-            ui.image(egui::load::SizedTexture::new(
-                p.id,
-                egui::vec2(w, w * p.tex.height() as f32 / p.tex.width() as f32),
-            ));
-            ui.label(t(if pano {
-                "360° equirect"
-            } else {
-                "Reframed view"
-            }));
+        let pt = ui.painter_at(rect);
+        pt.rect_filled(rect, 10.0, VIDEO);
+        let shows = ok && st.name.is_some() && st.ready;
+        if !shows {
+            self.none(ui, rect, have, ok);
+            return (new, h);
         }
-        if st.made.0 > 0 {
-            ui.label(tr!(
+        if let Some(v) = &self.pv {
+            egui::Image::new((v.id, r.size()))
+                .corner_radius(if iw >= w - 1.0 { 10 } else { 0 })
+                .paint_at(ui, r);
+        }
+        // the view's picture in the preview: the player's or the capture's (the one running, as picked)
+        let pl = (src.player.clone()).filter(|_| self.pick == Pick::Player);
+        let cap = &mut *src.cap;
+        let mine = match self.pick {
+            Pick::Player => false,
+            Pick::Preview => cap.src == crate::capture::Src::Preview,
+            Pick::Webcam => cap.src == crate::capture::Src::Webcam,
+        };
+        let flat = self.pick == Pick::Webcam && cap.flat();
+        let eye = match &pl {
+            Some(p) => Some(p.lock().unwrap().eye),
+            None if mine && !flat => cap.view(|e, _, _| *e),
+            None => None,
+        }
+        .filter(|_| !pano);
+        let mut tag = None;
+        if let Some(e) = eye {
+            let fr = e.fit(r);
+            match &pl {
+                Some(x) => {
+                    let mut x = x.lock().unwrap();
+                    let live = x.hand(ui, &resp, fr);
+                    tag = x.boxes(&pt, fr, live).map(|b| (b, x.follow));
+                }
+                None => drop(cap.view(|e, v, _| e.steer(ui, &resp, fr, v))),
+            }
+            // the wheel zooms the view here, not the column
+            if resp.hovered() {
+                ui.input_mut(|i| i.smooth_scroll_delta = egui::Vec2::ZERO);
+            }
+        }
+        // the followed subject's tag over its box
+        if let Some(((b, s), follow)) = tag {
+            let (c, _) = crate::ai::look(s);
+            let n = t(match s {
+                track::State::Lost => "Lost",
+                track::State::Miss => "Missing",
+                _ if follow => "Following",
+                _ => "Tracked",
+            });
+            let g = pt.layout_no_wrap(n.into(), semibold(11.0), c);
+            let tr = egui::Rect::from_min_size(
+                egui::pos2(b.left(), b.top() - g.size().y - 8.0),
+                g.size() + egui::vec2(12.0, 4.0),
+            );
+            pt.rect_filled(tr, 5.0, SCRIM);
+            pt.galley(tr.min + egui::vec2(6.0, 2.0), g, c);
+        }
+        // its name and its size and rate over the top
+        let lead = t(if self.live {
+            "Live · as sent"
+        } else {
+            "Preview · as sent"
+        });
+        let g = pt.layout_no_wrap(lead.into(), medium(12.0), TEXT);
+        let c = egui::Rect::from_min_size(
+            rect.min + egui::vec2(12.0, 12.0),
+            g.size() + egui::vec2(18.0, 8.0),
+        );
+        pt.rect_filled(c, 6.0, SCRIM);
+        pt.galley(c.min + egui::vec2(9.0, 4.0), g, TEXT);
+        let sz = match pano {
+            true => tr!(
+                "{w} × {h} 360° · {fps} fps",
+                w = pw,
+                h = ph,
+                fps = self.set.fps
+            ),
+            false => tr!("{w} × {h} · {fps} fps", w = pw, h = ph, fps = self.set.fps),
+        };
+        let g = pt.layout_no_wrap(sz, crate::theme::mono(12.0), TEXT);
+        let c2 = egui::Align2::RIGHT_TOP.anchor_size(
+            rect.right_top() + egui::vec2(-12.0, 12.0),
+            g.size() + egui::vec2(18.0, 8.0),
+        );
+        pt.rect_filled(c2, 6.0, SCRIM);
+        pt.galley(c2.min + egui::vec2(9.0, 4.0), g, TEXT);
+        if self.stats && st.made.0 > 0 {
+            let s = tr!(
                 "Output clock: {made} frames made, {late} of them over a frame late (at most {ms} ms); {missed} ticks \
                  missed (the output thread stalled, or the source had no picture: a seek)",
                 made = st.made.0,
                 late = st.made.1,
                 ms = format_args!("{:.0}", st.made.2 as f64 / 1e6),
                 missed = st.missed
-            ));
+            );
+            let g = pt.layout(s, egui::FontId::monospace(12.0), TEXT, rect.width() - 50.0);
+            let c = egui::Rect::from_min_size(
+                egui::pos2(rect.left() + 12.0, c.bottom() + 6.0),
+                g.size() + egui::vec2(18.0, 8.0),
+            );
+            pt.rect_filled(c, 6.0, SCRIM);
+            pt.galley(c.min + egui::vec2(9.0, 4.0), g, TEXT);
         }
-        ui.add_space(8.0);
-        ui.separator();
-        ui.heading(t("RTMP"));
-        let streaming = st.rtmp.is_some();
-        ui.add_enabled_ui(!streaming, |ui| {
-            egui::Grid::new("rtmp").num_columns(2).show(ui, |ui| {
-                ui.label(t("Server URL"));
-                let hide = self.set.key.trim().is_empty() && !self.show_key;
-                let mut lay = |ui: &egui::Ui, b: &dyn egui::TextBuffer, _: f32| {
-                    let t = if hide {
-                        mask(b.as_str())
-                    } else {
-                        b.as_str().into()
-                    };
-                    let v = ui.visuals();
-                    let c = (v.override_text_color).unwrap_or(v.widgets.inactive.text_color());
-                    let mut j = egui::text::LayoutJob::simple_singleline(
-                        t,
-                        egui::TextStyle::Body.resolve(ui.style()),
-                        c,
-                    );
-                    j.keep_trailing_whitespace = true;
-                    ui.fonts_mut(|f| f.layout_job(j))
-                };
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.set.url)
-                        .hint_text(t("rtmp://host/app"))
-                        .layouter(&mut lay)
-                        .desired_width(360.0),
-                );
-                ui.end_row();
-                ui.label(t("Stream key"));
-                ui.horizontal(|ui| {
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.set.key)
-                            .password(!self.show_key)
-                            .hint_text(t("empty: the URL's last segment"))
-                            .desired_width(300.0),
-                    );
-                    ui.toggle_value(&mut self.show_key, t("Show"));
-                });
-                ui.end_row();
-                ui.label(t("Resolution"));
-                egui::ComboBox::from_id_salt("res")
-                    .selected_text(RES[self.set.res].0)
-                    .show_ui(ui, |ui| {
-                        for (i, r) in RES.iter().enumerate() {
-                            ui.selectable_value(&mut self.set.res, i, r.0);
-                        }
-                    });
-                ui.end_row();
-                ui.label(t("Frame rate"));
-                egui::ComboBox::from_id_salt("fps")
-                    .selected_text(tr!("{n} fps", n = self.set.fps))
-                    .show_ui(ui, |ui| {
-                        for f in FPS {
-                            ui.selectable_value(&mut self.set.fps, f, tr!("{n} fps", n = f));
-                        }
-                    })
-                    .response
-                    .on_hover_text(t("Every output's rate: RTMP, OBS and the PipeWire camera"));
-                ui.end_row();
-                ui.label(t("Bitrate"));
-                ui.add(
-                    egui::DragValue::new(&mut self.set.kbps)
-                        .range(500..=50000)
-                        .speed(50)
-                        .suffix(t(" kbit/s")),
-                );
-                ui.end_row();
-            });
-        });
-        go |= ui
-            .button(t(if streaming {
-                "Stop streaming"
-            } else {
-                "Start streaming"
-            }))
-            .clicked();
-        if let Some(r) = &st.rtmp {
-            let s = &r.st;
-            let up = r.t0.abs_diff(mono()) / 1_000_000_000;
-            ui.monospace(tr!(
-                "{state} {up} · {kbps} kbit/s · {frames} frames to the encoder · sent {video} video, {audio} audio · \
-                 dropped {dropped} frames ({net} network, {enc} encoder) · repeated {rep} (no picture: a seek) · \
-                 reconnects {re}",
-                state = format_args!("{:?}", s.state),
-                up = format_args!("{}:{:02}:{:02}", up / 3600, up / 60 % 60, up % 60),
-                kbps = format_args!("{:.0}", r.kbps),
-                frames = r.f,
-                video = s.sent[0],
-                audio = s.sent[1],
-                dropped = s.drop[0] + r.skip,
-                net = s.drop[0],
-                enc = r.skip,
-                rep = r.rep,
-                re = s.reconnects
-            ));
-            for e in [&s.err, &r.err].into_iter().flatten() {
-                ui.colored_label(ui.visuals().error_fg_color, e);
-            }
-            if let Some(a) = st.rate.filter(|&a| a != r.rate) {
-                ui.label(tr!(
-                    "The source's audio is {a} Hz, the stream's {b} Hz: silence until the stream restarts.",
-                    a,
-                    b = r.rate
-                ));
-            }
-        }
-        if let Some(e) = &st.err[0] {
-            ui.colored_label(ui.visuals().error_fg_color, e);
-        }
-        ui.add_space(8.0);
-        ui.separator();
-        ui.heading(t("OBS"));
-        ui.checkbox(&mut self.set.obs, t("Serve the x5desk OBS source"))
-            .on_hover_text(t(
-                "OBS: add an \"X5 Camera (x5desk)\" source (plugin x5desk-obs.so)",
-            ));
-        if let Some(os) = &st.obs {
-            if let Some(p) = &self.sock {
-                ui.label(tr!("At {path}", path = p.display()));
-            }
-            for ((_, name, w, h, _), o) in OBS.iter().zip(os) {
-                let m = o.m.map_or(String::new(), |m| format!(", modifier {m:#x}"));
-                ui.monospace(tr!(
-                    "{name} ({w} × {h}): {state}{m} · sent {sent} · skipped {skip} (all buffers held) · missed \
-                     {held} (a client holds {hold} frames)",
-                    name = format_args!("{name:>4}"),
-                    w,
-                    h,
-                    state = t(if o.on { "watched" } else { "not watched" }),
-                    m,
-                    sent = o.sent,
-                    skip = o.skip,
-                    held = o.held,
-                    hold = obs::HOLD
-                ));
-                if let Some(e) = &o.err {
-                    ui.colored_label(ui.visuals().error_fg_color, e);
+        // the foot: play / pause (the player), the presets at the left; Dewarp and the menu at the right, a row higher
+        // when they don't fit beside them
+        let (b, mut x) = (rect.bottom() - 12.0, rect.left() + 12.0);
+        if let Some(pl) = &pl {
+            let mut p = pl.lock().unwrap();
+            let r = egui::Rect::from_min_size(egui::pos2(x, b - 34.0), egui::vec2(34.0, 34.0));
+            let playing = p.playing();
+            let s = t(if playing { "Pause" } else { "Play" });
+            let res = ui.interact(
+                r,
+                ui.make_persistent_id("stream play"),
+                egui::Sense::click(),
+            );
+            res.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, s));
+            let hot = res.hovered() || res.has_focus();
+            ui.painter()
+                .rect_filled(r, 8.0, if hot { RAISED } else { SCRIM });
+            let q = |a: f32, b: f32| r.center() + egui::vec2(a - 12.0, b - 12.0) * 0.67;
+            match playing {
+                true => {
+                    for a in [7.0, 14.0] {
+                        ui.painter().rect_filled(
+                            egui::Rect::from_two_pos(q(a, 5.5), q(a + 3.0, 18.5)),
+                            1.0,
+                            TEXT,
+                        );
+                    }
                 }
+                false => drop(ui.painter().add(egui::Shape::convex_polygon(
+                    vec![q(8.0, 5.5), q(18.5, 12.0), q(8.0, 18.5)],
+                    TEXT,
+                    egui::Stroke::NONE,
+                ))),
+            }
+            if res
+                .on_hover_text(t("Play or pause what the Viewer plays"))
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .clicked()
+            {
+                if playing { p.pause() } else { p.play() }
+            }
+            x = r.right() + 8.0;
+        }
+        let names = Lens::ALL.map(Lens::name);
+        if let Some(e) = eye {
+            let lw = pills_w(ui, &names, 12.0);
+            let lr = egui::Rect::from_min_size(egui::pos2(x, b - 34.0), egui::vec2(lw, 34.0));
+            let cur = (!e.sphere).then_some(e.lens as usize);
+            if let Some(i) = pills(ui, lr, "stream lens", &names, cur, true, &[], 12.0) {
+                self.turn(
+                    src,
+                    Eye {
+                        lens: Lens::ALL[i],
+                        sphere: false,
+                        ..e
+                    },
+                );
+            }
+            x = lr.right();
+        }
+        let dw = match eye {
+            Some(e) if !e.sphere && e.lens != Lens::Planet => {
+                ui.painter()
+                    .layout_no_wrap(t("Dewarp").into(), semibold(13.0), TEXT)
+                    .size()
+                    .x
+                    + 51.0
+                    + 8.0
+            }
+            _ => 0.0,
+        };
+        let up = x + 8.0 > rect.right() - 12.0 - 34.0 - dw;
+        let b = if up { b - 42.0 } else { b };
+        let m = egui::Rect::from_min_max(
+            egui::pos2(rect.right() - 46.0, b - 34.0),
+            egui::pos2(rect.right() - 12.0, b),
+        );
+        ui.painter().rect_filled(m, 8.0, SCRIM);
+        // children over the picture that leave the column's cursor where it is
+        let mr = viewer::more(
+            &mut ui.new_child(egui::UiBuilder::new().max_rect(m)),
+            "The outputs' statistics",
+        );
+        egui::Popup::menu(&mr).show(|ui| {
+            if viewer::row(
+                ui,
+                "Statistics",
+                self.stats,
+                "The output clock over the preview, each output's counts on its card",
+            ) {
+                self.stats = !self.stats;
+            }
+        });
+        if let Some(e) = eye.filter(|_| dw > 0.0) {
+            // the Dewarp button sits 16 inside its rect's corner
+            let dr = egui::Rect::from_min_max(
+                rect.left_top(),
+                egui::pos2(m.left() - 8.0 + 16.0, b + 16.0),
+            );
+            if viewer::dewarp(ui, dr, e) {
+                self.turn(
+                    src,
+                    Eye {
+                        dewarp: !e.dewarp,
+                        ..e
+                    },
+                );
             }
         }
-        if let Some(e) = &st.err[1] {
-            ui.colored_label(ui.visuals().error_fg_color, e);
+        if st.name.is_some() {
+            ui.ctx().request_repaint_after(Duration::from_millis(100));
         }
-        ui.add_space(8.0);
-        ui.separator();
-        ui.heading(t("PipeWire camera"));
-        ui.checkbox(&mut self.set.cam, tr!("Publish \"{name}\"", name = CAM))
-            .on_hover_text(t(
-                "A PipeWire video source: 1920 × 1080 reframed view or 3840 × 1920 equirect",
-            ));
-        if let Some(c) = &st.cam {
-            let node = c
-                .node
-                .map_or(t("registering").into(), |n| tr!("node {n}", n));
-            let m = match c.mode {
-                Some(m) => tr!(
-                    "streaming {fmt} {w} × {h}{m} · sent {sent}",
-                    fmt = format_args!("{:?}", m.fmt),
-                    w = m.w,
-                    h = m.h,
-                    m = m
-                        .modifier
-                        .map_or(" (MemFd)".into(), |x| format!(", modifier {x:#x}")),
-                    sent = c.sent
-                ),
-                None => t("no consumer").into(),
-            };
-            ui.monospace(tr!(
-                "{node} · {fps} fps · {mode}",
-                node,
-                fps = c.fps,
-                mode = m
-            ));
-            if let Some(e) = &c.err {
-                ui.colored_label(ui.visuals().error_fg_color, e);
-            }
-        }
-        if let Some(e) = &st.err[2] {
-            ui.colored_label(ui.visuals().error_fg_color, e);
-        }
-        if self.set != was
-            && let Some(f) = &self.file
-            && let Err(e) = self.set.save(f)
-        {
-            eprintln!("{}: {e}", f.display());
-        }
-        if self.set != was || go || new {
-            let mut s = self.sh.lock().unwrap();
-            s.set.clone_from(&self.set);
-            s.go ^= go;
-            s.pv = self.pv.as_ref().map(|p| (p.view.clone(), size, pano));
-            drop(s);
-            if let Some(t) = &self.th {
-                t.thread().unpark();
-            }
+        (new, h)
+    }
+
+    /// The view turned to preset `to`: the player's, or the capture's picture's.
+    fn turn(&self, src: &mut Srcs, to: Eye) {
+        match (self.pick, &src.player) {
+            (Pick::Player, Some(p)) => p.lock().unwrap().turn(to),
+            _ => drop(src.cap.view(|e, v, _| (*v, *e) = (e.turn(to, v), to))),
         }
     }
+
+    /// The preview without a picture: what is missing, and the place that starts the source.
+    fn none(&mut self, ui: &mut egui::Ui, rect: egui::Rect, have: &Have, ok: bool) {
+        let (s, l, b) = match (self.pick, ok) {
+            (_, true) => ("Waiting for the picture…", "", ""),
+            (Pick::Player, _) => (
+                "Nothing open",
+                "Open a video in the Library: what the Viewer plays goes out, reframed.",
+                "Open the Library",
+            ),
+            (Pick::Preview, _) if have.cam => (
+                "Live preview off",
+                "Start the live preview in the Camera place.",
+                "Open the Camera place",
+            ),
+            (Pick::Preview, _) => (
+                "No camera",
+                "Connect the X5 in the Camera place, then start its live preview.",
+                "Open the Camera place",
+            ),
+            (Pick::Webcam, _) => (
+                "Webcam Mode off",
+                "Start Webcam Mode in the Camera place.",
+                "Open the Camera place",
+            ),
+        };
+        let p = ui.painter();
+        p.text(
+            rect.center() - egui::vec2(0.0, 34.0),
+            egui::Align2::CENTER_CENTER,
+            t(s),
+            semibold(15.0),
+            SECOND,
+        );
+        if l.is_empty() {
+            return;
+        }
+        p.text(
+            rect.center() - egui::vec2(0.0, 12.0),
+            egui::Align2::CENTER_CENTER,
+            t(l),
+            egui::FontId::proportional(12.0),
+            QUIET,
+        );
+        let w = p.layout_no_wrap(t(b).into(), medium(13.0), TEXT).size().x + 28.0;
+        let r = egui::Rect::from_center_size(
+            rect.center() + egui::vec2(0.0, 22.0),
+            egui::vec2(w, 34.0),
+        );
+        let mut c = ui.new_child(egui::UiBuilder::new().max_rect(r));
+        if btn(&mut c, None, b, false, false, Some(w), true).clicked() {
+            self.go = Some(self.pick);
+        }
+    }
+
+    /// Following a person: the player's tracking as the Viewer's Follow a subject has it (pick someone on the paused
+    /// preview, Pick someone else, the follow switch, the run's state); not for the live sources yet.
+    fn follow(&mut self, ui: &mut egui::Ui, src: &Srcs, ok: bool) {
+        let pl = (src.player.as_ref()).filter(|_| ok && self.pick == Pick::Player);
+        let mut p = pl.map(|p| p.lock().unwrap());
+        let main = p.as_ref().is_some_and(|p| !p.work.main.is_empty());
+        let run = p.as_ref().and_then(|p| p.trk.as_ref().map(|t| t.st()));
+        let s: String = match (&p, self.pick) {
+            (None, Pick::Player) => t("Open a video to follow someone in it.").into(),
+            (None, _) => t(LIVE_FOLLOW).into(),
+            (Some(_), _) if !main => t("Following needs the main file, not the proxy alone.").into(),
+            (Some(p), _) if p.armed() => p.hint(),
+            (Some(p), _) => match &run {
+                Some(crate::ai::St::Done) if p.follow => {
+                    t("Following: the view turns with them, so they stay in frame.").into()
+                }
+                Some(crate::ai::St::Done) => t("Not following: switch it on to turn the view with them.").into(),
+                Some(st) => st.line("Tracking"),
+                None if p.framing => t("Auto framing turns the view (the Viewer's Follow a subject).").into(),
+                None => t("Pick someone, then click them on the paused preview. The view turns with them, so they \
+                           stay in frame while they walk around.")
+                .into(),
+            },
+        };
+        let note = p.as_ref().and_then(|p| p.note().map(str::to_owned));
+        egui::Frame::new()
+            .fill(SURFACE)
+            .stroke((1.0, DIVIDER))
+            .corner_radius(10)
+            .inner_margin(egui::Margin::symmetric(14, 12))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 12.0;
+                    let (r, _) =
+                        ui.allocate_exact_size(egui::vec2(20.0, 20.0), egui::Sense::hover());
+                    icon(
+                        ui.painter(),
+                        r,
+                        viewer::PICK,
+                        1.75,
+                        if main { AMBER } else { OFF },
+                    );
+                    // the button and the switch at the right
+                    let (b, bad) = match (&p, &run) {
+                        (Some(_), Some(st)) if !st.over() => (Some("Stop tracking"), true),
+                        (Some(p), _) if p.armed() => (Some("Cancel"), false),
+                        (Some(_), Some(crate::ai::St::Done)) => (Some("Pick someone else"), false),
+                        (Some(_), _) if main => (Some("Pick someone"), false),
+                        _ => (None, false),
+                    };
+                    let bw = b.map_or(0.0, |b| {
+                        ui.painter()
+                            .layout_no_wrap(t(b).into(), medium(13.0), TEXT)
+                            .size()
+                            .x
+                            + 28.0
+                            + 12.0
+                    });
+                    let tw = (ui.available_width() - bw - 36.0 - 12.0).max(120.0);
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(tw, 0.0),
+                        egui::Layout::top_down(egui::Align::Min),
+                        |ui| {
+                            ui.spacing_mut().item_spacing.y = 2.0;
+                            ui.label(
+                                egui::RichText::new(t("Follow a person"))
+                                    .font(semibold(13.0))
+                                    .color(TEXT),
+                            );
+                            ui.add(
+                                egui::Label::new(egui::RichText::new(s).size(12.0).color(QUIET))
+                                    .wrap(),
+                            );
+                            if let Some(n) = &note {
+                                ui.add(
+                                    egui::Label::new(
+                                        egui::RichText::new(n).size(12.0).color(DANGER),
+                                    )
+                                    .wrap(),
+                                );
+                            }
+                        },
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let done = run == Some(crate::ai::St::Done);
+                        let on = done && p.as_ref().is_some_and(|p| p.follow);
+                        let tip = match (&p, done) {
+                            (None, _) if self.pick != Pick::Player => LIVE_FOLLOW,
+                            (_, false) => "Pick someone first",
+                            _ => "The view follows them (and so does a flat export)",
+                        };
+                        if viewer::switch(ui, on, done, "Follow a person")
+                            .on_hover_text(t(tip))
+                            .clicked()
+                            && let Some(p) = &mut p
+                        {
+                            p.set_follow(!on);
+                        }
+                        if let (Some(b), Some(p)) = (b, &mut p)
+                            && btn(ui, None, b, false, bad, None, true).clicked()
+                        {
+                            match b {
+                                "Stop tracking" => {
+                                    if let Some(t) = &p.trk {
+                                        t.stop.store(true, Relaxed)
+                                    }
+                                }
+                                "Cancel" => p.arm(false),
+                                _ => p.arm(true),
+                            }
+                        }
+                    });
+                });
+            });
+    }
+}
+
+/// The sources as the Stream place shows them, each frame: the player open in the Viewer, the Camera place's capture
+/// (its live preview, Webcam Mode).
+pub struct Srcs<'a> {
+    pub player: Option<Arc<Mutex<Player>>>,
+    pub cap: &'a mut Capture,
+}
+
+/// The sources' names on their cards, in [`Pick`]'s order.
+const NAME: [&str; 3] = ["Player", "Camera live preview", "Webcam Mode"];
+/// The outputs' names: RTMP, OBS, the camera.
+const NAMES: [&str; 3] = ["RTMP", "OBS source", "PipeWire camera"];
+/// Why the live sources have no following.
+const LIVE_FOLLOW: &str =
+    "Not on the live camera yet: follow someone in a recording, with the Player source.";
+/// Go live's icon (the rail's Stream), Stop's, the audio line's microphone.
+const GO: &str = "M12 10.5a1.5 1.5 0 1 0 0 3a1.5 1.5 0 1 0 0-3z M8.2 8.2a5.4 5.4 0 0 0 0 7.6 M15.8 8.2a5.4 5.4 0 0 1 0 7.6 \
+                  M5.4 5.4a9.3 9.3 0 0 0 0 13.2 M18.6 5.4a9.3 9.3 0 0 1 0 13.2";
+const STOP: &str = "M7 7h10v10H7z";
+const MIC: &str =
+    "M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3z M19 11a7 7 0 0 1-14 0 M12 18v3";
+
+/// An output's state on its card and in the header: switched off; on and ready for Go live; on but needing something
+/// first; live: starting, running (what it does), reconnecting (its try), failed.
+#[derive(Clone, Debug, PartialEq)]
+enum On {
+    Off,
+    Ready,
+    Needs(&'static str),
+    Starting(String),
+    Live(String),
+    Retry(u32),
+    Failed(String),
+}
+
+impl On {
+    /// Running for Go live: the header names it.
+    fn runs(&self) -> bool {
+        matches!(self, On::Starting(_) | On::Live(_) | On::Retry(_))
+    }
+}
+
+/// The outputs Go live starts (RTMP, OBS, the camera): those switched on; none while not live.
+fn outs(s: &Set, live: bool) -> [bool; 3] {
+    [s.rtmp, s.obs, s.cam].map(|o| o && live)
+}
+
+/// The outputs' states (RTMP, OBS, the camera) from the settings, Go live and the output thread's last state; `sock`:
+/// the OBS socket has a path.
+fn states(s: &Set, live: bool, st: &Stat, sock: bool) -> [On; 3] {
+    let rtmp = match (&st.rtmp, &st.err[0]) {
+        _ if !s.rtmp => On::Off,
+        (None, Some(e)) if live => On::Failed(e.clone()),
+        _ if s.url.trim().is_empty() => On::Needs("Needs a server URL"),
+        _ if !live => On::Ready,
+        (None, _) => On::Starting(t("Waiting for the source's picture…").into()),
+        (Some(r), _) => match r.st.state {
+            State::Live => {
+                let (up, lost) = (r.t0.abs_diff(mono()) / 1_000_000_000, r.st.drop[0] + r.skip);
+                let mut l = tr!(
+                    "{up} · {kbps} kbit/s",
+                    up = clock(up),
+                    kbps = format_args!("{:.0}", r.kbps)
+                );
+                if lost > 0 {
+                    l += &trn!(
+                        lost,
+                        " · {n} frame dropped",
+                        " · {n} frames dropped",
+                        n = lost
+                    );
+                }
+                On::Live(l)
+            }
+            State::Retrying => On::Retry(r.st.reconnects),
+            State::Connecting if r.st.reconnects > 0 => On::Retry(r.st.reconnects),
+            State::Connecting => On::Starting(t("Connecting…").into()),
+            State::Stopped => On::Starting(t("Stopping…").into()),
+        },
+    };
+    let obs = match (&st.err[1], &st.obs) {
+        _ if !s.obs => On::Off,
+        _ if !sock => On::Needs("No runtime folder for its socket (XDG_RUNTIME_DIR)"),
+        _ if !live => On::Ready,
+        (Some(e), _) => On::Failed(e.clone()),
+        (_, None) => On::Starting(t("Starting…").into()),
+        (_, Some(o)) => On::Live(
+            t(match (o[0].on, o[1].on) {
+                (false, false) => "waiting for OBS to show it",
+                (true, false) => "OBS shows the 360° picture",
+                (false, true) => "OBS shows the view",
+                (true, true) => "OBS shows the 360° picture and the view",
+            })
+            .into(),
+        ),
+    };
+    let cam = match (&st.err[2], &st.cam) {
+        _ if !s.cam => On::Off,
+        _ if !live => On::Ready,
+        (Some(e), _) => On::Failed(e.clone()),
+        (_, None) => On::Starting(t("Starting…").into()),
+        (_, Some(c)) => match (c.node, c.mode) {
+            (None, _) => On::Starting(t("Registering with PipeWire…").into()),
+            (_, None) => On::Live(t("no app uses it yet").into()),
+            (_, Some(m)) => On::Live(tr!("an app takes {w} × {h}", w = m.w, h = m.h)),
+        },
+    };
+    [rtmp, obs, cam]
+}
+
+/// The header's line: live for `up` s and the outputs that `run`, else not live and how many are `ready`.
+fn line(up: Option<u64>, ready: usize, run: &[&str]) -> String {
+    match up {
+        Some(s) if run.is_empty() => tr!("Live for {t} · no output running", t = clock(s)),
+        Some(s) => tr!("Live for {t} · {what}", t = clock(s), what = run.join(", ")),
+        None if ready == 0 => t("Not live · no output ready").into(),
+        None => trn!(
+            ready,
+            "Not live · {n} output ready",
+            "Not live · {n} outputs ready",
+            n = ready
+        ),
+    }
+}
+
+/// What the Stream place knows of the sources: the file the Viewer plays, a camera connected, the live preview
+/// running (its size and rate once known), Webcam Mode running (the capture it replays, if one).
+#[derive(Clone, Debug, Default)]
+struct Have {
+    file: Option<String>,
+    cam: bool,
+    preview: Option<Option<[u32; 3]>>,
+    webcam: Option<Option<String>>,
+}
+
+/// A source's card: usable now, and its line (what it gives; else why not and where to start it).
+fn usable(p: Pick, h: &Have) -> (bool, String) {
+    match p {
+        Pick::Player => match &h.file {
+            Some(f) => (true, tr!("{file}, as the Viewer frames it", file = f)),
+            None => (false, t("Nothing open: open a video in the Library").into()),
+        },
+        Pick::Preview => match (h.preview, h.cam) {
+            (Some(Some([w, hh, fps])), _) => (
+                true,
+                tr!("{w} × {h} · {fps} fps from the X5", w, h = hh, fps),
+            ),
+            (Some(None), _) => (true, t("From the X5").into()),
+            (None, true) => (false, t("Off: start it in the Camera place").into()),
+            (None, false) => (
+                false,
+                t("No camera: connect the X5 in the Camera place").into(),
+            ),
+        },
+        Pick::Webcam => match &h.webcam {
+            Some(Some(f)) => (true, tr!("Replaying {file}", file = f)),
+            Some(None) => (
+                true,
+                t("The X5 as a USB webcam, with its microphone").into(),
+            ),
+            None => (false, t("Off: start it in the Camera place").into()),
+        },
+    }
+}
+
+/// The audio line: what the source brings (`rate`: its audio's, Hz), or silent and why (`mic`: why the microphone
+/// is silent); a stream at another rate (`stream`, Hz) says so.
+fn audio(
+    p: Pick,
+    h: &Have,
+    ok: bool,
+    rate: Option<u32>,
+    mic: Option<&str>,
+    stream: Option<u32>,
+) -> String {
+    let mut s = match (p, rate) {
+        _ if !ok => t("Audio: none until the source runs.").into(),
+        (Pick::Preview, _) => {
+            t("Audio: silent for this source. The X5's microphone comes with Webcam Mode.").into()
+        }
+        (Pick::Player, Some(r)) => tr!("Audio: the video's sound, {r} Hz.", r),
+        (Pick::Player, None) => t("Audio: silent, the video has no sound.").into(),
+        (Pick::Webcam, Some(r)) => tr!("Audio: the X5's microphone, {r} Hz.", r),
+        (Pick::Webcam, None) => match (mic, &h.webcam) {
+            (Some(m), _) => tr!("Audio: silent. {why}.", why = m),
+            (_, Some(Some(_))) => t("Audio: silent, a replayed capture has no sound.").into(),
+            _ => t("Audio: silent until the microphone starts.").into(),
+        },
+    };
+    if let (Some(a), Some(b)) = (rate, stream)
+        && a != b
+    {
+        s += " ";
+        s += &tr!(
+            "The stream's is {b} Hz: silence there until it restarts.",
+            b
+        );
+    }
+    s
+}
+
+/// `0:42`, `1:02:03`: a running time, s.
+fn clock(s: u64) -> String {
+    crate::camera::dur(s * 1000)
+}
+
+/// An output's card: the surface with a line, 14 in.
+fn card(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
+    egui::Frame::new()
+        .fill(SURFACE)
+        .stroke((1.0, DIVIDER))
+        .corner_radius(10)
+        .inner_margin(14)
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 10.0;
+            add(ui)
+        });
+}
+
+/// An output card's top: its name and what it is, its switch at the right (`ok`: usable; `tip` on hover); true when
+/// switched.
+fn top(ui: &mut egui::Ui, name: &str, sub: &str, on: bool, ok: bool, tip: &str) -> bool {
+    ui.horizontal(|ui| {
+        let w = ui.available_width() - 36.0 - 12.0;
+        ui.vertical(|ui| {
+            ui.set_max_width(w);
+            ui.spacing_mut().item_spacing.y = 2.0;
+            ui.label(
+                egui::RichText::new(t(name))
+                    .font(semibold(13.0))
+                    .color(TEXT),
+            );
+            ui.add(egui::Label::new(egui::RichText::new(sub).size(12.0).color(QUIET)).wrap());
+        });
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            viewer::switch(ui, on, ok, name)
+                .on_hover_text(t(tip))
+                .clicked()
+        })
+        .inner
+    })
+    .inner
+}
+
+/// A state's dot, 7 across.
+fn dot(ui: &mut egui::Ui, c: egui::Color32) {
+    let (r, _) = ui.allocate_exact_size(egui::vec2(7.0, 14.0), egui::Sense::hover());
+    ui.painter().circle_filled(r.center(), 3.5, c);
+}
+
+/// An output's state under its card's top: a dot and the words; nothing while it is switched off.
+fn state(ui: &mut egui::Ui, o: &On) {
+    let (d, c, s) = match o {
+        On::Off => return,
+        On::Ready => (QUIET, QUIET, t("Ready: starts with Go live").into()),
+        On::Needs(s) => (OFF, QUIET, t(s).into()),
+        On::Starting(s) => (SECOND, SECOND, s.clone()),
+        On::Live(s) => (RECORD, TEXT, tr!("Live · {what}", what = s)),
+        On::Retry(n) => (DANGER, DANGER, tr!("Reconnecting · try {n}", n)),
+        On::Failed(e) => (DANGER, DANGER, e.clone()),
+    };
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        dot(ui, d);
+        ui.add(egui::Label::new(egui::RichText::new(s).size(12.0).color(c)).wrap());
+    });
+}
+
+/// A choice as the design's button, `w` wide, showing `cur`; its menu lists `items`, `at` the picked one. The one
+/// picked.
+fn choose(
+    ui: &mut egui::Ui,
+    w: f32,
+    cur: &str,
+    items: &[String],
+    at: usize,
+    tip: &str,
+) -> Option<usize> {
+    let (r, res) = ui.allocate_exact_size(egui::vec2(w, 32.0), egui::Sense::click());
+    res.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, ui.is_enabled(), cur));
+    let hot = res.hovered() || res.has_focus();
+    let p = ui.painter();
+    p.rect(
+        r,
+        8.0,
+        if hot { LINE } else { RAISED },
+        (1.0, LINE),
+        egui::StrokeKind::Inside,
+    );
+    p.text(
+        r.center(),
+        egui::Align2::CENTER_CENTER,
+        cur,
+        medium(12.0),
+        TEXT,
+    );
+    let mut hit = None;
+    egui::Popup::menu(&res).show(|ui| {
+        for (i, s) in items.iter().enumerate() {
+            if ui.selectable_label(i == at, s).clicked() {
+                hit = Some(i);
+            }
+        }
+    });
+    res.on_hover_text(t(tip));
+    hit
+}
+
+/// A field's label over it.
+fn label(ui: &mut egui::Ui, s: &str) {
+    ui.label(egui::RichText::new(t(s)).size(12.0).color(SECOND));
+}
+
+/// A line of `s` on a card in colour `c`, wrapped.
+fn note(ui: &mut egui::Ui, s: &str, c: egui::Color32) {
+    ui.add(egui::Label::new(egui::RichText::new(s).size(12.0).color(c)).wrap());
+}
+
+/// A statistics line on a card.
+fn stat(ui: &mut egui::Ui, s: &str) {
+    ui.add(
+        egui::Label::new(
+            egui::RichText::new(s)
+                .font(egui::FontId::monospace(11.0))
+                .color(QUIET),
+        )
+        .wrap(),
+    );
 }
 
 impl Drop for Live {
@@ -1129,8 +2130,10 @@ struct Outs {
     cx: stitch::Ctx,
     ctx: egui::Context,
     sh: Arc<Mutex<Sh>>,
-    /// the settings applied
+    /// the settings applied; live (Go live pressed), and the outputs started for it: RTMP, OBS, the camera
     set: Set,
+    live: bool,
+    on: [bool; 3],
     sock: Option<PathBuf>,
     src: Option<Weak<Mutex<dyn Source + Send>>>,
     /// the source `step` upgraded, dropped after GATE: dropping a source's last Arc joins its media thread, whose
@@ -1144,7 +2147,7 @@ struct Outs {
     dec: Option<Aac>,
     cam: Option<Cam>,
     conv: Option<Conv>,
-    /// the Live screen shows (drawn within `SEEN`): its preview renders
+    /// the Stream place shows (drawn within `SEEN`): its preview renders
     vis: bool,
     pv: Option<(wgpu::TextureView, [u32; 2], bool)>,
     /// the test hook's stream starts once the source shows a picture (its audio config is known then); it had one
@@ -1174,12 +2177,15 @@ impl Outs {
         sock: Option<PathBuf>,
         hook: Option<Hook>,
     ) -> Outs {
+        let live = sh.lock().unwrap().live;
         let mut l = Outs {
             g: g.clone(),
             cx: cx.clone(),
             ctx: ctx.clone(),
             sh: sh.clone(),
             set,
+            live,
+            on: [false; 3],
             sock,
             src: None,
             held: None,
@@ -1203,12 +2209,28 @@ impl Outs {
             frames: 0,
             awake: None,
         };
-        l.obs(l.set.obs);
-        l.cam(l.set.cam);
+        l.apply();
         l
     }
 
+    /// Starts and stops the outputs as Go live's set asks ([`outs`]): the test hook's stream once the source shows a
+    /// picture (its audio config is known then).
+    fn apply(&mut self) {
+        let w = outs(&self.set, self.live);
+        if w[1] != self.on[1] {
+            self.obs(w[1]);
+        }
+        if w[2] != self.on[2] {
+            self.cam(w[2]);
+        }
+        if w[0] != self.on[0] && !(w[0] && self.pending && !self.ready) {
+            self.pending = false;
+            self.rtmp(w[0]);
+        }
+    }
+
     fn obs(&mut self, on: bool) {
+        self.on[1] = on;
         self.st.err[1] = None;
         if !on {
             self.obs = None;
@@ -1230,6 +2252,7 @@ impl Outs {
     }
 
     fn cam(&mut self, on: bool) {
+        self.on[2] = on;
         self.st.err[2] = None;
         // the old node goes first: the new one takes its name
         self.cam = None;
@@ -1364,10 +2387,9 @@ impl Outs {
         })
     }
 
-    /// Takes the screen's changes: the source, the preview, the test hook's grab, the settings (applied), a stream
-    /// start or stop.
+    /// Takes the screen's changes: the source, the preview, the test hook's grab, the settings and Go live (applied).
     fn sync(&mut self) {
-        let (set, go) = {
+        let set = {
             let mut s = self.sh.lock().unwrap();
             self.src.clone_from(&s.src);
             self.pv.clone_from(&s.pv);
@@ -1376,25 +2398,20 @@ impl Outs {
             if let Some(f) = s.grab.take() {
                 self.grab = Some(f);
             }
-            let set = (s.set != self.set).then(|| s.set.clone());
-            (set, std::mem::take(&mut s.go))
+            self.live = s.live;
+            (s.set != self.set).then(|| s.set.clone())
         };
         if let Some(n) = set {
             let o = std::mem::replace(&mut self.set, n);
-            if o.obs != self.set.obs {
-                self.obs(self.set.obs);
-            }
             // the camera announces its rate when it registers, OBS gets it in each source's format
-            if o.cam != self.set.cam || (o.fps != self.set.fps && self.cam.is_some()) {
-                self.cam(self.set.cam);
+            if o.fps != self.set.fps && self.cam.is_some() {
+                self.cam(true);
             }
             if o.fps != self.set.fps {
                 self.formats();
             }
         }
-        if go {
-            self.toggle_rtmp();
-        }
+        self.apply();
     }
 
     /// One pass of the output thread: the screen's changes, OBS clients, RTMP state, the source, at a tick of the
@@ -1406,10 +2423,6 @@ impl Outs {
     /// PipeWire buffer dequeued). What follows the draws runs after: conversion, encoding, sending.
     fn step(&mut self) -> Duration {
         self.sync();
-        if self.pending && self.ready {
-            self.pending = false;
-            self.toggle_rtmp();
-        }
         let g = &*self.g;
         let mut watched = false;
         if let Some((s, outs)) = &mut self.obs {
@@ -1714,7 +2727,7 @@ impl Outs {
             self.dec = None;
             self.formats();
         }
-        self.ready = ready;
+        (self.ready, self.st.ready) = (ready, ready);
         if aud {
             self.audio(now);
         }
@@ -1773,15 +2786,18 @@ impl Outs {
         }
     }
 
-    fn toggle_rtmp(&mut self) {
+    fn rtmp(&mut self, on: bool) {
+        self.on[0] = on;
         self.st.err[0] = None;
-        match self.tx.take() {
-            // the publisher may take rtmp::STOP to send what's queued: not on this thread
-            Some(t) => drop(thread::spawn(move || drop(t))),
-            None => match self.start() {
+        // the publisher may take rtmp::STOP to send what's queued: not on this thread
+        if let Some(t) = self.tx.take() {
+            drop(thread::spawn(move || drop(t)))
+        }
+        if on {
+            match self.start() {
                 Ok(t) => self.tx = Some(t),
                 Err(e) => self.st.err[0] = Some(e),
-            },
+            }
         }
     }
 
@@ -1866,6 +2882,7 @@ mod tests {
             res: 2,
             fps: 60,
             kbps: 9000,
+            rtmp: false,
             obs: false,
             cam: true,
         };
@@ -1880,9 +2897,12 @@ mod tests {
         // out of range values fall back
         let t = Set::parse("res=9\nfps=31\nkbps=1\nobs=0\n");
         assert_eq!(
-            (t.res, t.fps, t.kbps, t.obs, t.cam),
-            (2, 30, 500, false, false)
+            (t.res, t.fps, t.kbps, t.rtmp, t.obs, t.cam),
+            (2, 30, 500, false, false, false)
         );
+        // a file from before RTMP's switch: on when it holds a URL
+        assert!(Set::parse("url=rtmp://a.example/live/k\nobs=1\n").rtmp);
+        assert!(!Set::parse("url= \n").rtmp);
         let d = Rm(std::env::var_os("X5_FIXTURES")
             .map_or_else(std::env::temp_dir, PathBuf::from)
             .join(format!("x5desk-live-{}", std::process::id())));
@@ -2993,5 +4013,176 @@ mod tests {
         assert_eq!(p.lock().unwrap().n, n, "rendered without a watcher");
         drop((c, l));
         std::fs::remove_dir(&dir.0).unwrap();
+    }
+
+    /// Go live starts the outputs switched on, and nothing while not live.
+    #[test]
+    fn go_live() {
+        let s = Set {
+            rtmp: true,
+            obs: false,
+            cam: true,
+            ..Set::default()
+        };
+        assert_eq!(outs(&s, true), [true, false, true]);
+        assert_eq!(outs(&s, false), [false; 3]);
+        assert_eq!(outs(&Set::default(), true), [false, true, false]);
+    }
+
+    /// The outputs' states and the header's line: switched off, ready, RTMP without a URL, starting, live, reconnecting
+    /// with its try, failed; the ready ones counted while not live, the running ones named while live.
+    #[test]
+    fn header() {
+        let set = Set {
+            url: "rtmp://a.example/live/k".into(),
+            rtmp: true,
+            obs: true,
+            cam: false,
+            ..Set::default()
+        };
+        let st = Stat::default();
+        let o = states(&set, false, &st, true);
+        assert_eq!(o, [On::Ready, On::Ready, On::Off]);
+        assert_eq!(line(None, 2, &[]), "Not live · 2 outputs ready");
+        assert_eq!(line(None, 1, &[]), "Not live · 1 output ready");
+        assert_eq!(line(None, 0, &[]), "Not live · no output ready");
+        // no URL: not ready; no socket path: OBS neither
+        let bare = Set {
+            url: " ".into(),
+            ..set.clone()
+        };
+        let o = states(&bare, false, &st, false);
+        assert!(matches!(o[0], On::Needs(_)) && matches!(o[1], On::Needs(_)));
+        // live: RTMP waits for the source's first picture, OBS starts, the camera is off
+        let o = states(&set, true, &st, true);
+        assert!(matches!(o[0], On::Starting(_)) && matches!(o[1], On::Starting(_)));
+        let rs = |state, reconnects| Rs {
+            st: rtmp::Stats {
+                state,
+                reconnects,
+                ..Default::default()
+            },
+            kbps: 5980.4,
+            f: 0,
+            skip: 2,
+            rep: 0,
+            t0: mono() - 754_000_000_000,
+            rate: 48000,
+            err: None,
+        };
+        let mut st = Stat {
+            rtmp: Some(rs(State::Live, 0)),
+            obs: Some([
+                Os {
+                    on: true,
+                    ..Default::default()
+                },
+                Os::default(),
+            ]),
+            ..Default::default()
+        };
+        let o = states(&set, true, &st, true);
+        assert_eq!(
+            o[0],
+            On::Live("12:34 · 5980 kbit/s · 2 frames dropped".into())
+        );
+        assert_eq!(o[1], On::Live("OBS shows the 360° picture".into()));
+        let run: Vec<&str> = (NAMES.iter().zip(&o))
+            .filter(|(_, o)| o.runs())
+            .map(|(n, _)| *n)
+            .collect();
+        assert_eq!(
+            line(Some(3723), 0, &run),
+            "Live for 1:02:03 · RTMP, OBS source"
+        );
+        assert_eq!(line(Some(5), 0, &[]), "Live for 0:05 · no output running");
+        for (state, n) in [(State::Retrying, 3), (State::Connecting, 3)] {
+            st.rtmp = Some(rs(state, n));
+            assert_eq!(states(&set, true, &st, true)[0], On::Retry(3));
+        }
+        st.rtmp = Some(rs(State::Connecting, 0));
+        assert_eq!(
+            states(&set, true, &st, true)[0],
+            On::Starting("Connecting…".into())
+        );
+        // a start that failed, an OBS socket in use
+        st.rtmp = None;
+        st.err = [
+            Some("no RTMP URL".into()),
+            Some("OBS socket: in use".into()),
+            None,
+        ];
+        let o = states(&set, true, &st, true);
+        assert_eq!(o[0], On::Failed("no RTMP URL".into()));
+        assert_eq!(o[1], On::Failed("OBS socket: in use".into()));
+        assert!(!o[0].runs() && !o[1].runs());
+    }
+
+    /// The source cards: usable or not, and what each says (where to start it when it can't be used); the audio line
+    /// for each source.
+    #[test]
+    fn sources() {
+        let none = Have::default();
+        for p in [Pick::Player, Pick::Preview, Pick::Webcam] {
+            assert!(!usable(p, &none).0);
+        }
+        assert_eq!(
+            usable(Pick::Player, &none).1,
+            "Nothing open: open a video in the Library"
+        );
+        assert_eq!(
+            usable(Pick::Preview, &none).1,
+            "No camera: connect the X5 in the Camera place"
+        );
+        let cam = Have {
+            cam: true,
+            ..Have::default()
+        };
+        assert_eq!(
+            usable(Pick::Preview, &cam),
+            (false, "Off: start it in the Camera place".into())
+        );
+        let h = Have {
+            file: Some("v627.insv".into()),
+            cam: true,
+            preview: Some(Some([2656, 1328, 30])),
+            webcam: Some(None),
+        };
+        assert_eq!(
+            usable(Pick::Player, &h),
+            (true, "v627.insv, as the Viewer frames it".into())
+        );
+        assert_eq!(
+            usable(Pick::Preview, &h),
+            (true, "2656 × 1328 · 30 fps from the X5".into())
+        );
+        assert!(usable(Pick::Webcam, &h).0);
+        let a = |p, rate, mic, stream| audio(p, &h, true, rate, mic, stream);
+        assert_eq!(
+            a(Pick::Player, Some(48000), None, None),
+            "Audio: the video's sound, 48000 Hz."
+        );
+        assert_eq!(
+            a(Pick::Player, None, None, None),
+            "Audio: silent, the video has no sound."
+        );
+        assert!(a(Pick::Preview, None, None, None).contains("comes with Webcam Mode"));
+        assert_eq!(
+            a(
+                Pick::Webcam,
+                None,
+                Some("No sound from the X5's microphone (gone)"),
+                None
+            ),
+            "Audio: silent. No sound from the X5's microphone (gone)."
+        );
+        assert_eq!(
+            a(Pick::Webcam, Some(48000), None, Some(44100)),
+            "Audio: the X5's microphone, 48000 Hz. The stream's is 44100 Hz: silence there until it restarts."
+        );
+        assert_eq!(
+            audio(Pick::Player, &none, false, None, None, None),
+            "Audio: none until the source runs."
+        );
     }
 }

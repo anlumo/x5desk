@@ -404,6 +404,11 @@ impl Library {
         self.player.clone().map(|p| p as _)
     }
 
+    /// The open player, for the Stream place's view of it.
+    pub fn player(&self) -> Option<Arc<Mutex<Player>>> {
+        self.player.clone()
+    }
+
     /// Done with what the test hook asked for (`stats=`, `xgrab`'s still asked for), ready for a screenshot: the open
     /// item settled; the browser, if it showed, with its first look in, its thumbnails and its search done.
     pub fn idle(&self) -> bool {

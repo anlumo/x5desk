@@ -1777,3 +1777,219 @@ fn real_webcam() {
         t0.elapsed().as_secs_f64()
     );
 }
+
+/// The GPU memory in use on the AMD device (amdgpu's counters for the whole device, every process): VRAM and GTT, MiB.
+fn amd_mem() -> Option<[u64; 2]> {
+    let d = std::fs::read_dir("/sys/class/drm")
+        .ok()?
+        .flatten()
+        .find(|e| {
+            let p = e.path().join("device/vendor");
+            e.file_name().to_string_lossy().starts_with("card")
+                && std::fs::read_to_string(p).is_ok_and(|v| v.trim() == "0x1002")
+        })?;
+    let r = |f: &str| -> Option<u64> {
+        let s = std::fs::read_to_string(d.path().join("device").join(f)).ok()?;
+        Some(s.trim().parse::<u64>().ok()? >> 20)
+    };
+    Some([r("mem_info_vram_used")?, r("mem_info_gtt_used")?])
+}
+
+/// A measurement for following someone on the live preview (not built): the subject tracker (`track::Tracker`:
+/// VitTrack, YOLOX-nano re-detection, re-ID; the models `ai::MODELS` loads) stepped on the replayed preview's equirect,
+/// the newest picture each step, as fast as it goes for 10 s: at the preview's size (2656 × 1328) and at half, alone,
+/// then at the preview's size beside the Stream place's 1920 × 1080 30 fps H.264 stream (RTMP to a port nothing listens
+/// on: the encoder runs, the publisher retries) taking the same pictures. Per step the equirect's draw and the step (its
+/// crops, tracker, detector and re-ID runs waited for: `Ai::timing`), the steps a second, the memory amdgpu counts on
+/// the device before and after loading the models and while it runs. The subject: the first person or animal the
+/// detector finds over the sphere, else a box ahead. The replayed preview has nobody in it: last, the same on 300 frames
+/// of `$X5_SAMPLES/v627.insv` (a square at night, people walking) stitched at the preview's size, following its first
+/// person found. Prints only.
+#[test]
+#[ignore = "a measurement: the subject tracker on the live preview"]
+fn follow_cost() {
+    use crate::live::Source;
+    let Some(r) = recording() else { return };
+    let (g, _w, mut c) = rig(&r, true);
+    let m0 = amd_mem();
+    let t0 = Instant::now();
+    until(&mut c, 40.0, |c| {
+        (c.feed.as_ref()).is_some_and(|f| f.lock().unwrap().ready())
+    });
+    println!(
+        "preview ready in {:.1} s; {:?}; GPU memory before the models (VRAM, GTT MiB): {m0:?}",
+        t0.elapsed().as_secs_f64(),
+        c.st.params.as_ref().map(|p| (p.width, p.height, p.fps))
+    );
+    let feed = c.feed.clone().unwrap();
+    let pct = |v: &mut Vec<f64>| -> String {
+        if v.is_empty() {
+            return "none".into();
+        }
+        v.sort_by(f64::total_cmp);
+        let at = |q: f64| v[((v.len() - 1) as f64 * q).round() as usize];
+        format!("{:.1} / {:.1} / {:.1}", at(0.5), at(0.95), v[v.len() - 1])
+    };
+    let tl = Instant::now();
+    crate::ai::MODELS
+        .with(&g, true, None, |ai| {
+            println!(
+                "models loaded and warmed up in {:.1} s; GPU memory: {:?}",
+                tl.elapsed().as_secs_f64(),
+                amd_mem()
+            );
+            for (w, enc) in [(2656u32, false), (1328, false), (2656, true)] {
+                let tex = g.device.create_texture(&wgpu::TextureDescriptor {
+                    label: Some("follow"),
+                    size: wgpu::Extent3d {
+                        width: w,
+                        height: w / 2,
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: wgpu::TextureFormat::Rgba8Unorm,
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                        | wgpu::TextureUsages::TEXTURE_BINDING,
+                    view_formats: &[],
+                });
+                let v = tex.create_view(&Default::default());
+                let p = ai.pano(&v);
+                // the stream takes the pictures; alone, the steps take the newest
+                let live = enc.then(|| {
+                    let cx = Ctx::new(&g.device, &g.queue);
+                    let h = crate::live::Hook {
+                        rtmp: Some("rtmp://127.0.0.1:9/live/follow".into()),
+                        ..Default::default()
+                    };
+                    let mut l = crate::live::Live::new(&g, &cx, &egui::Context::default(), Some(h));
+                    l.tick(Some(feed.clone() as crate::live::Src));
+                    l
+                });
+                let draw = |f: &mut Feed| {
+                    if live.is_none() {
+                        Source::tick(f, mono());
+                    }
+                    Source::draw(f, &v, [w, w / 2], true);
+                };
+                draw(&mut feed.lock().unwrap());
+                let found = {
+                    let _b = crate::BURN.lock();
+                    (ai.detect(&p, &track::sphere(), 0.3).into_iter()).find(|d| track::alive(d.cls))
+                };
+                let s = found.map_or(
+                    track::Subject {
+                        dir: glam::Vec3::NEG_X,
+                        size: glam::Vec2::new(20.0, 40.0),
+                        cls: None,
+                    },
+                    track::Subject::from,
+                );
+                let mut tr = {
+                    let _b = crate::BURN.lock();
+                    track::Tracker::new(ai, &p, s)?
+                };
+                tr.fps = 30.0;
+                ai.timing = true;
+                ai.times = Default::default();
+                let (mut dt, mut st, mut states) = (vec![], vec![], [0usize; 5]);
+                let (k0, t0) = (feed.lock().unwrap().counts(), Instant::now());
+                let mut mem = None;
+                while t0.elapsed() < Duration::from_secs(10) {
+                    c.tick();
+                    let a = Instant::now();
+                    draw(&mut feed.lock().unwrap());
+                    let b = Instant::now();
+                    let x = {
+                        let _b = crate::BURN.lock();
+                        tr.step(ai, &p)
+                    };
+                    st.push(b.elapsed().as_secs_f64() * 1e3);
+                    dt.push((b - a).as_secs_f64() * 1e3);
+                    states[x.state as usize] += 1;
+                    if st.len() == 100 {
+                        mem = amd_mem();
+                    }
+                }
+                let (n, secs) = (st.len(), t0.elapsed().as_secs_f64());
+                let k = feed.lock().unwrap().counts();
+                let tm = ai.times;
+                ai.timing = false;
+                println!(
+                    "equirect {w} × {}{}: subject {}; {n} steps in {secs:.1} s ({:.1} a second); draw ms median / \
+                     p95 / max {}, step {}; per step crop {:.1} ms ({} passes), tracker {:.1} ms ({} runs), detector \
+                     {:.1} ms ({} runs), re-ID {:.1} ms ({} runs); states (tracked, checked, missing, lost, found) \
+                     {states:?}; preview pictures decoded {}, late {}; GPU memory while it runs: {mem:?}",
+                    w / 2,
+                    if enc { ", beside the 1080p30 stream" } else { "" },
+                    match found {
+                        Some(d) => format!("a {} found", track::CLASSES[d.cls as usize]),
+                        None => "none found: a box ahead".into(),
+                    },
+                    n as f64 / secs,
+                    pct(&mut dt),
+                    pct(&mut st),
+                    tm.crop.as_secs_f64() * 1e3 / n as f64,
+                    tm.n[0],
+                    tm.vit.as_secs_f64() * 1e3 / n as f64,
+                    tm.n[1],
+                    tm.det.as_secs_f64() * 1e3 / n as f64,
+                    tm.n[2],
+                    tm.reid.as_secs_f64() * 1e3 / n as f64,
+                    tm.n[3],
+                    k.dec - k0.dec,
+                    k.late - k0.late,
+                );
+                drop(live);
+            }
+            // a person, on a recording's frames (decoded and stitched before each step, not timed)
+            let f = PathBuf::from(std::env::var_os("X5_SAMPLES").unwrap()).join("v627.insv");
+            let clip = effects::Clip::open(&f)?;
+            let cx = Ctx::new(&g.device, &g.queue);
+            let ks: Vec<usize> = (0..300.min(clip.times.len())).collect();
+            let (mut tr, mut st, mut states, mut who) = (None, vec![], [0usize; 5], None);
+            ai.times = Default::default();
+            clip.frames(&g, &cx, 2656, false, &ks, |k| clip.pose(k, None), |tex, _| {
+                let p = ai.pano(&tex.create_view(&Default::default()));
+                let _b = crate::BURN.lock();
+                match &mut tr {
+                    None => {
+                        let d = (ai.detect(&p, &track::sphere(), 0.3).into_iter())
+                            .find(|d| d.cls == 0)
+                            .ok_or("no person on the first frame")?;
+                        who = Some(track::yaw_pitch(d.dir));
+                        let mut t = track::Tracker::new(ai, &p, d.into())?;
+                        t.fps = clip.meta.fps as f32;
+                        tr = Some(t);
+                        ai.timing = true;
+                    }
+                    Some(t) => {
+                        let a = Instant::now();
+                        let x = t.step(ai, &p);
+                        st.push(a.elapsed().as_secs_f64() * 1e3);
+                        states[x.state as usize] += 1;
+                    }
+                }
+                Ok(())
+            })?;
+            let (n, tm) = (st.len(), ai.times);
+            ai.timing = false;
+            println!(
+                "v627 at 2656 × 1328, a person at yaw / pitch {who:?}: {n} steps; step ms median / p95 / max {}; per \
+                 step crop {:.1} ms ({} passes), tracker {:.1} ms ({} runs), detector {:.1} ms ({} runs), re-ID {:.1} \
+                 ms ({} runs); states (tracked, checked, missing, lost, found) {states:?}",
+                pct(&mut st),
+                tm.crop.as_secs_f64() * 1e3 / n as f64,
+                tm.n[0],
+                tm.vit.as_secs_f64() * 1e3 / n as f64,
+                tm.n[1],
+                tm.det.as_secs_f64() * 1e3 / n as f64,
+                tm.n[2],
+                tm.reid.as_secs_f64() * 1e3 / n as f64,
+                tm.n[3],
+            );
+            Ok(())
+        })
+        .unwrap();
+}

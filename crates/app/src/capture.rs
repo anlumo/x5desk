@@ -176,7 +176,12 @@ impl Capture {
         }
     }
 
-    fn view<R>(&self, f: impl FnOnce(&mut Eye, &mut stitch::View, &mut bool) -> R) -> Option<R> {
+    /// `f` on the view of the picture shown (its lens preset, view and levelling), if it runs: the Camera place's and
+    /// the Stream place's.
+    pub fn view<R>(
+        &self,
+        f: impl FnOnce(&mut Eye, &mut stitch::View, &mut bool) -> R,
+    ) -> Option<R> {
         let mut lv = true;
         match self.src {
             Src::Preview => self.feed.as_ref().map(|x| {
@@ -355,7 +360,7 @@ impl Capture {
 
     /// The Webcam Mode's picture is flat (1920 × 1080; before its first picture: the size asked for), where views of
     /// the 360 picture do not apply.
-    fn flat(&self) -> bool {
+    pub fn flat(&self) -> bool {
         self.src == Src::Webcam
             && (self.web.as_ref()).is_some_and(|w| match w.lock().unwrap().pano() {
                 Some(p) => !p,
@@ -401,6 +406,11 @@ impl Capture {
             println!("x5desk capture stats ({:?}, {c}): {r}", self.src);
             self.done = true;
         }
+    }
+
+    /// What the Webcam Mode streams from: the camera at a size, or a capture replayed.
+    pub fn web_in(&self) -> &webcam::Input {
+        &self.web_in
     }
 
     /// A camera session to capture on (the camera connected in app mode).

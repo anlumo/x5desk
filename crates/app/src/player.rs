@@ -2217,37 +2217,7 @@ impl Player {
         let (rect, resp) =
             ui.allocate_exact_size(ui.available_size(), egui::Sense::click_and_drag());
         let r = self.eye.fit(rect);
-        let mut live = None;
-        if self.arm && self.eye.straight() {
-            let (l, b) = ai::drag_box(ui, &resp, r, &mut self.from);
-            live = l;
-            if let Some(b) = b
-                && let Err(e) = self.track(ai::subject(&self.view, r.aspect_ratio(), b))
-            {
-                self.note = Some(e);
-            }
-        } else if self.eye.steer(ui, &resp, r, &mut self.view) {
-            // a hand on the view takes over from the follow view
-            self.follow &= !resp.dragged();
-            self.framing &= !resp.dragged();
-            self.dirty = true;
-        }
-        if self.arm
-            && !self.playing
-            && self.want.is_none()
-            && resp.clicked()
-            && let (Some(q), Some(k)) = (
-                resp.interact_pointer_pos().filter(|q| r.contains(*q)),
-                self.pkey(),
-            )
-        {
-            let (m, mode, f, d) = crate::export::proj(&self.view);
-            let (u, s) = (q - r.min, glam::Vec2::new(r.width(), r.height()));
-            self.click(
-                k,
-                m * crate::export::ray(glam::Vec2::new(u.x, u.y), mode, f, d, s),
-            );
-        }
+        let live = self.hand(ui, &resp, r);
         let ppp = ui.ctx().pixels_per_point();
         let size = [r.width(), r.height()].map(|x| ((x * ppp).round() as u32).max(1));
         if self.fresh || self.dirty || size != self.size {
@@ -2259,30 +2229,7 @@ impl Player {
             let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
             p.image(t.id, r, uv, egui::Color32::WHITE);
         }
-        if let Some(b) = live {
-            ai::paint_box(&p, b);
-        }
-        // clipped to the picture: a box across the equirect's edge shows on both sides
-        let pr = p.with_clip_rect(r);
-        if self.arm
-            && !self.playing
-            && let Some((k, v)) = &self.dets
-            && Some(*k) == self.pkey()
-        {
-            for d in v {
-                for l in ai::outline(&self.view, r, d.dir, d.size) {
-                    pr.line(l, egui::Stroke::new(2.0, AMBER));
-                }
-            }
-        }
-        if let (Some(t), Some(h)) = (&self.trk, self.held)
-            && let k = self.main_k(&h)
-            && let Some((s, q)) = t.at(k).zip(t.turn(k, self.pose(&h).0.q))
-        {
-            for l in ai::outline(&self.view, r, q * s.raw, s.size) {
-                ai::edge(&pr, l, s.state);
-            }
-        }
+        self.boxes(&p, r, live);
         // the chips: the view, the seam, the stabilisation, the proxy
         let seam = match (self.playing, self.held) {
             (true, _) if self.flow => match &self.seam {
@@ -2315,27 +2262,7 @@ impl Player {
         viewer::chips(&p, rect, &chips, &lines);
         let hint = match self.arm {
             false => t("Drag to look around · scroll to zoom").into(),
-            true => {
-                let drag = t(match self.eye.straight() {
-                    true => ", or drag a box around one",
-                    false => "; to draw a box, pick Narrow, or Linear with Dewarp",
-                });
-                let n = (self.dets.as_ref())
-                    .filter(|x| Some(x.0) == self.pkey())
-                    .map(|x| x.1.len());
-                match (self.playing, &self.dq, n) {
-                    (true, ..) => tr!("Pause to pick a subject{drag}", drag),
-                    (_, Some((_, Some(_), _)), _) => t("Picking…").into(),
-                    (_, _, Some(n)) => {
-                        tr!(
-                            "Click a subject ({n} people and animals found){drag}",
-                            n,
-                            drag
-                        )
-                    }
-                    _ => tr!("Finding people and animals…{drag}", drag),
-                }
-            }
+            true => self.hint(),
         };
         viewer::hint(&p, rect, &hint);
         viewer::compass(&p, rect, &self.view);
@@ -2344,6 +2271,138 @@ impl Player {
             ui.ctx().request_repaint();
         }
         rect
+    }
+
+    /// A hand on the picture of the view in `r` (`resp`, the Viewer's or the Stream place's preview): tracking armed,
+    /// a box dragged in a straight view or a click on a paused frame picks the subject; else a drag steers the view
+    /// (taking over from the follow view). The box being drawn.
+    pub fn hand(
+        &mut self,
+        ui: &egui::Ui,
+        resp: &egui::Response,
+        r: egui::Rect,
+    ) -> Option<egui::Rect> {
+        let mut live = None;
+        if self.arm && self.eye.straight() {
+            let (l, b) = ai::drag_box(ui, resp, r, &mut self.from);
+            live = l;
+            if let Some(b) = b
+                && let Err(e) = self.track(ai::subject(&self.view, r.aspect_ratio(), b))
+            {
+                self.note = Some(e);
+            }
+        } else if self.eye.steer(ui, resp, r, &mut self.view) {
+            // a hand on the view takes over from the follow view
+            self.follow &= !resp.dragged();
+            self.framing &= !resp.dragged();
+            self.dirty = true;
+        }
+        if self.arm
+            && !self.playing
+            && self.want.is_none()
+            && resp.clicked()
+            && let (Some(q), Some(k)) = (
+                resp.interact_pointer_pos().filter(|q| r.contains(*q)),
+                self.pkey(),
+            )
+        {
+            let (m, mode, f, d) = crate::export::proj(&self.view);
+            let (u, s) = (q - r.min, glam::Vec2::new(r.width(), r.height()));
+            self.click(
+                k,
+                m * crate::export::ray(glam::Vec2::new(u.x, u.y), mode, f, d, s),
+            );
+        }
+        live
+    }
+
+    /// Tracking's boxes over the picture of the view in `r`: the box being drawn (`live`), the people and animals
+    /// found (armed, paused), the subject in its state's look. The subject's box on the picture, if it shows.
+    pub fn boxes(
+        &self,
+        p: &egui::Painter,
+        r: egui::Rect,
+        live: Option<egui::Rect>,
+    ) -> Option<(egui::Rect, track::State)> {
+        if let Some(b) = live {
+            ai::paint_box(p, b);
+        }
+        // clipped to the picture: a box across the equirect's edge shows on both sides
+        let pr = p.with_clip_rect(r);
+        if self.arm
+            && !self.playing
+            && let Some((k, v)) = &self.dets
+            && Some(*k) == self.pkey()
+        {
+            for d in v {
+                for l in ai::outline(&self.view, r, d.dir, d.size) {
+                    pr.line(l, egui::Stroke::new(2.0, AMBER));
+                }
+            }
+        }
+        let (t, h) = (self.trk.as_ref()?, self.held?);
+        let k = self.main_k(&h);
+        let (s, q) = t.at(k).zip(t.turn(k, self.pose(&h).0.q))?;
+        let mut b = egui::Rect::NOTHING;
+        for l in ai::outline(&self.view, r, q * s.raw, s.size) {
+            b = l.iter().fold(b, |b, q| b.union(egui::Rect::from_pos(*q)));
+            ai::edge(&pr, l, s.state);
+        }
+        b.is_positive().then_some((b.intersect(r), s.state))
+    }
+
+    /// Tracking armed: what to do on the picture now.
+    pub fn hint(&self) -> String {
+        let drag = t(match self.eye.straight() {
+            true => ", or drag a box around one",
+            false => "; to draw a box, pick Narrow, or Linear with Dewarp",
+        });
+        let n = (self.dets.as_ref())
+            .filter(|x| Some(x.0) == self.pkey())
+            .map(|x| x.1.len());
+        match (self.playing, &self.dq, n) {
+            (true, ..) => tr!("Pause to pick a subject{drag}", drag),
+            (_, Some((_, Some(_), _)), _) => t("Picking…").into(),
+            (_, _, Some(n)) => {
+                tr!(
+                    "Click a subject ({n} people and animals found){drag}",
+                    n,
+                    drag
+                )
+            }
+            _ => tr!("Finding people and animals…{drag}", drag),
+        }
+    }
+
+    /// Playing, not paused.
+    pub fn playing(&self) -> bool {
+        self.playing
+    }
+
+    /// Tracking's pick is armed: a click on a person on a paused frame, or a box drawn, starts a run.
+    pub fn armed(&self) -> bool {
+        self.arm
+    }
+
+    pub fn arm(&mut self, on: bool) {
+        self.arm = on;
+    }
+
+    /// The last failure to note (tracking's pick, the blur preview).
+    pub fn note(&self) -> Option<&str> {
+        self.note.as_deref()
+    }
+
+    /// The view follows the tracked subject (auto framing's then off), or no longer.
+    pub fn set_follow(&mut self, on: bool) {
+        (self.follow, self.framing) = (on, self.framing && !on);
+        self.dirty = true;
+    }
+
+    /// The view turned to preset `to` ([`Eye::turn`]): the Stream place's lens presets and Dewarp.
+    pub fn turn(&mut self, to: Eye) {
+        (self.view, self.eye) = (self.eye.turn(to, &self.view), to);
+        self.dirty = true;
     }
 }
 

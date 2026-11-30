@@ -20,14 +20,16 @@
 //! and connect; `camera` and `camera=album` start on the Library's Album source, `downloads` on Activity's Downloads,
 //! `settings` on the Camera place with the camera's details in its panel, `wireless` with Bluetooth and Wi-Fi there;
 //! with `X5DESK_SHOT` the shot waits for the album's thumbnails), `dl=<camera URI>` (queue a download, repeatable),
-//! `live` (start on the Live screen), `end` (show the Live screen scrolled to its end), `rtmp=<url>` (stream there once
-//! the file shows a picture; the key is the URL's last segment), `res=1080|1440|360`, `fps=<n>`, `kbps=<n>`, `obs`
-//! (serve the OBS source), `pwcam` (publish the PipeWire camera), `grab=<file.png>` (once the player is idle, e.g. a
+//! `live` (start on the Stream place), `end` (show the Stream place's columns scrolled to their ends), `rtmp=<url>`
+//! (stream there once the file shows a picture; the key is the URL's last segment), `res=1080|1440|360`, `fps=<n>`,
+//! `kbps=<n>`, `obs` (serve the OBS source), `pwcam` (publish the PipeWire camera); these outputs are switched on and
+//! live (Go live pressed) unless `notlive` (they wait for Go live), `lstats` (the Stream place's statistics shown),
+//! `grab=<file.png>` (once the player is idle, e.g. a
 //! paused frame's RAFT stitch done: save the live outputs' `view` and `360` pictures as `<file>-view.png`,
 //! `<file>-360.png`), `min=<s>` (minimise the window after s seconds: the compositor stops drawing it, the live outputs
 //! run on), `max` (maximise the window: a tiling compositor gives it some size of its own otherwise, and may tile it
 //! again later; asked again whenever it is not, 3 s in all, and the screenshot is taken while it is maximised, or at
-//! the size it got once the asks are spent). Under the hook the Live screen neither reads nor writes the user's live
+//! the size it got once the asks are spent). Under the hook the Stream place neither reads nor writes the user's live
 //! settings, and the live output thread prints its state every 5 s. Capture: `capture` (start on the Camera place
 //! with the live preview running), `cmode=<mode>` (once the camera's `/CONF` is read, switch to this mode of it, e.g.
 //! `PHOTO_SINGLE`, as a click on its card would; the shot waits for it), `crec` (then press the shutter of its
@@ -41,7 +43,7 @@
 //! statistics after s seconds of pictures, exit), `view=`, `lens=`, `dewarp=` / `yaw=<deg>` (its view, as the Viewer's;
 //! default Linear with Dewarp), `level=off`, `pace=off` (the viewer shows the newest
 //! picture instead of going at the camera's pace; the live outputs keep it), `src=preview|webcam`
-//! (the Live screen's source). Export:
+//! (the Stream place's source). Export:
 //! `export=<preset>[:<look>][:faces][:plates][:noraft][:qp=<n>][:mbps=<n>][:name=<text>]`
 //! (repeatable; queue an export of the first file once it shows, from the player's view and stabilisation; presets by
 //! key, e.g. `pano57`,
@@ -309,6 +311,8 @@ impl Test {
                 "kbps" => t.out.kbps = v.parse().ok(),
                 "obs" => t.out.obs = true,
                 "pwcam" => t.out.cam = true,
+                "notlive" => t.out.wait = true,
+                "lstats" => t.out.stats = true,
                 "grab" => t.grab = Some(v.into()),
                 "min" => t.min = v.parse().ok(),
                 "max" => t.max = true,
@@ -491,7 +495,7 @@ const PLACES: [Place; 7] = [
         "Stream",
         "M12 10.5a1.5 1.5 0 1 0 0 3a1.5 1.5 0 1 0 0-3z M8.2 8.2a5.4 5.4 0 0 0 0 7.6 M15.8 8.2a5.4 5.4 0 0 1 0 7.6 \
          M5.4 5.4a9.3 9.3 0 0 0 0 13.2 M18.6 5.4a9.3 9.3 0 0 1 0 13.2",
-        &[(Tab::Live, "Live")],
+        &[(Tab::Live, "Stream")],
     ),
     // the exports; the downloads behind its switch until Activity's own stage lists them together
     (
@@ -655,8 +659,6 @@ struct App {
     min: Option<f64>,
     /// the test hook's `max`: while the window is not maximised, when to ask for it next and how many more times
     max: Option<(Duration, u8)>,
-    /// the test hook shows the Live screen scrolled to its end
-    end: bool,
     /// the test hook's simulated camera never answers: the screenshot doesn't wait for its connection
     hold: bool,
     t0: Instant,
@@ -818,7 +820,7 @@ impl App {
             }
         }
         let cap = capture::Capture::new(&g, &cx, &cc.egui_ctx, cam.tap.clone(), ch.clone());
-        let live = live::Live::new(&g, &cx, &cc.egui_ctx, test.as_ref().map(|t| t.out.clone()));
+        let mut live = live::Live::new(&g, &cx, &cc.egui_ctx, test.as_ref().map(|t| t.out.clone()));
         // the RAFT worker the player and the editor share
         let still = player::still(&g, &cx);
         let mut ed = editor::Editor::new(&g, &cx, &cc.egui_ctx, still.clone(), hook);
@@ -847,14 +849,10 @@ impl App {
         };
         let thumbs = prefs.thumbs();
         let hold = test.as_ref().is_some_and(|t| t.hold);
-        let (grab, min, max, end) = test.as_ref().map_or((None, None, None, false), |t| {
-            (
-                t.grab.clone(),
-                t.min,
-                t.max.then_some((Duration::ZERO, 12)),
-                t.end,
-            )
+        let (grab, min, max) = test.as_ref().map_or((None, None, None), |t| {
+            (t.grab.clone(), t.min, t.max.then_some((Duration::ZERO, 12)))
         });
+        live.end = test.as_ref().is_some_and(|t| t.end);
         let (xsheet, xover) = test
             .as_ref()
             .map_or((None, None), |t| (t.xsheet.clone(), t.xover));
@@ -901,7 +899,6 @@ impl App {
             grab,
             min,
             max,
-            end,
             hold,
             t0: Instant::now(),
         }
@@ -1139,10 +1136,21 @@ impl eframe::App for App {
                 },
                 Tab::Live => match frame.wgpu_render_state() {
                     Some(rs) => {
-                        egui::ScrollArea::vertical()
-                            .auto_shrink(false)
-                            .stick_to_bottom(self.end)
-                            .show(ui, |ui| self.live.ui(ui, rs));
+                        let player = self.lib.player();
+                        let cap = &mut self.cap;
+                        self.live.ui(ui, rs, live::Srcs { player, cap });
+                        // a source card's place that starts it
+                        match self.live.go.take() {
+                            Some(live::Pick::Player) => self.tab = Tab::Library,
+                            Some(p) => {
+                                self.tab = Tab::Camera;
+                                self.cap.src = match p {
+                                    live::Pick::Webcam => capture::Src::Webcam,
+                                    _ => capture::Src::Preview,
+                                };
+                            }
+                            None => {}
+                        }
                     }
                     None => {
                         ui.label(t("No wgpu renderer."));
