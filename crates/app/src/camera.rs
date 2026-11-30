@@ -11,8 +11,8 @@
 //! capture side's), the camera's details (identity, clock and Sync time, the capture worker's state, the camera's
 //! Wi-Fi, Format), connecting (USB and Auto-connect, Bluetooth and Wi-Fi: `bt`; a camera that joined the user's
 //! network, station mode, connects here over Wi-Fi). Not connected, the picture's place says what is happening and how
-//! to connect, and the panel shows the connecting face. The downloads list sits in Activity's place until Activity's
-//! own stage takes the downloads in.
+//! to connect, and the panel shows the connecting face. Activity lists the download queue, an item a row
+//! ([`Cam::rows`], [`Cam::act`]).
 //!
 //! The album can show a mounted card instead (`disk`: the X5 in USB mass-storage mode, or its card in a reader): the
 //! worker watches the mount table, lists the card's DCIM with the same grouping, reads thumbnails from the trailers,
@@ -21,6 +21,7 @@
 //! confirmations.
 
 use crate::{
+    activity::{Act, Row, mmss, short},
     album::{self, Cache, Item, Kind},
     bt,
     capture::{Capture, Src, pills, pills_w},
@@ -159,8 +160,8 @@ impl Set {
     }
 }
 
-/// What the `camera=` hook asks to start on: the downloads (Activity's place), the camera's details, its connection
-/// (Bluetooth and Wi-Fi). The album is the Library's.
+/// What the `camera=` hook asks to start on: the downloads (Activity showing Downloads), the camera's details, its
+/// connection (Bluetooth and Wi-Fi). The album is the Library's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Pane {
     Downloads,
@@ -280,6 +281,8 @@ pub struct Cam {
     usb: bool,
     /// test hook: import a card's whole album once it is listed
     pub import: bool,
+    /// the queue's entries finished before today, as this start found them (Activity's Earlier while unchanged)
+    old: HashMap<PathBuf, St>,
 }
 
 /// The bar's camera state, and the rail's camera chip's tooltip. A mounted disk of the camera's own is the X5 in U-disk
@@ -351,6 +354,22 @@ impl Cam {
         for u in dls {
             q.add(u, set.dest.join(album::name(u)));
         }
+        // a finished one's day: when its file (a stopped one's `.part`) last changed, looked at once
+        let off = cam::camera::clock().2 as i64;
+        let day = |t| crate::activity::day(t, off);
+        let today = day(SystemTime::now());
+        let old = (q.v.iter())
+            .filter(|d| !matches!(d.st, St::Queued | St::Running))
+            .filter(|d| {
+                let f = match d.st {
+                    St::Done => d.dst.clone(),
+                    _ => media::part::of(&d.dst),
+                };
+                let m = std::fs::metadata(f).and_then(|m| m.modified());
+                m.ok().is_none_or(|t| day(t) < today)
+            })
+            .map(|d| (d.dst.clone(), d.st))
+            .collect();
         let q = Arc::new(Mutex::new(q));
         let s = sim.is_some();
         let mut c = Cam::with(
@@ -371,7 +390,7 @@ impl Cam {
         }
         c.id.clone_from(&p.id);
         c.bt = Some(bt::Bt::new(ctx, ble.0, p.id.clone(), ble.1));
-        c.log = !keep;
+        (c.log, c.old) = (!keep, old);
         c
     }
 
@@ -450,6 +469,7 @@ impl Cam {
             id: String::new(),
             usb,
             import: false,
+            old: HashMap::new(),
         }
     }
 
@@ -1181,147 +1201,215 @@ impl Cam {
         });
     }
 
-    /// The downloads, in Activity's place until Activity's own stage lists them with the exports. Returns a downloaded
-    /// file to open in the Library.
-    pub fn queue(&mut self, ui: &mut egui::Ui) -> Option<PathBuf> {
-        let n = (self.q.lock().unwrap().v.iter())
-            .filter(|d| d.st != St::Done)
-            .count();
-        egui::Frame::new()
-            .inner_margin(egui::Margin::symmetric(20, 14))
-            .show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = 2.0;
-                ui.label(
-                    egui::RichText::new(t("Downloads"))
-                        .font(semibold(20.0))
-                        .color(TEXT),
-                );
-                let s = match n {
-                    0 => t("Nothing waiting · from the camera and cards").into(),
-                    n => tr!("{n} waiting or running · from the camera and cards", n),
-                };
-                ui.label(egui::RichText::new(s).size(12.0).color(QUIET));
-                ui.add_space(10.0);
-                ui.spacing_mut().item_spacing.y = 6.0;
-                self.downloads(ui)
-            })
-            .inner
+    /// The download queue's items running or waiting: the rail's count.
+    pub fn busy(&self) -> usize {
+        let q = self.q.lock().unwrap();
+        let k: HashSet<String> = (q.v.iter())
+            .filter(|d| matches!(d.st, St::Queued | St::Running))
+            .map(|d| album::key_of(&d.uri))
+            .collect();
+        k.len()
     }
 
-    fn downloads(&mut self, ui: &mut egui::Ui) -> Option<PathBuf> {
-        let mut open = None;
-        // wrapped: a row wider than the panel widens it for everything below, the bars ran off the window
-        ui.horizontal_wrapped(|ui| {
-            ui.label(t("Destination"));
-            ui.monospace(self.set.dest.display().to_string());
-            if ui.button(t("Change…")).clicked() {
-                self.pick_dest();
+    /// The download queue as Activity's rows: one per item (its files by the album's key, `album::key_of`), in the
+    /// order they run (the queue's order of each one's first file running or waiting, else of its first file), its
+    /// main file (no proxy) its name and index.
+    pub fn rows(&self) -> Vec<Row> {
+        let q = self.q.lock().unwrap();
+        let mut at: HashMap<String, usize> = HashMap::new();
+        let mut g: Vec<Vec<usize>> = vec![];
+        for (i, d) in q.v.iter().enumerate() {
+            let n = g.len();
+            match *at.entry(album::key_of(&d.uri)).or_insert(n) {
+                k if k < n => g[k].push(i),
+                _ => g.push(vec![i]),
             }
-            if ui.button(t("Clear finished")).clicked() {
-                let mut q = self.q.lock().unwrap();
-                q.clear_done();
-                q.save();
-            }
-        });
-        ui.separator();
-        let mut q = self.q.lock().unwrap();
-        if q.v.is_empty() {
-            ui.label(t(
-                "Nothing queued. Select files of the camera or a card in the Library and press Download (Import for a card).",
-            ));
-            return None;
         }
-        let (mut act, on, vols) = (None, self.info.conn == Conn::On, &self.info.disk);
-        egui::ScrollArea::vertical()
-            .auto_shrink(false)
-            .show(ui, |ui| {
-                // the bar comes last: only the last grid column gets the width that is left, so a narrow window clips nothing
-                egui::Grid::new("dls")
-                    .num_columns(3)
-                    .striped(true)
-                    .spacing([12.0, 6.0])
-                    .show(ui, |ui| {
-                        for (i, d) in q.v.iter().enumerate() {
-                            ui.label(d.name());
-                            let (n, t) = (d.prog.done.load(Relaxed), d.prog.total.load(Relaxed));
-                            let f = if t > 0 { n as f32 / t as f32 } else { 0.0 };
-                            let mut s = match d.st {
-                                St::Running if t > 0 => tr!(
-                                    "{done} of {total} · {rate} MB/s",
-                                    done = mb(n),
-                                    total = mb(t),
-                                    rate = format_args!("{:.1}", d.rate / 1e6)
-                                ),
-                                St::Running => crate::l10n::t("starting…").into(),
-                                // the worker's mount table, not a stat of every queued file each frame
-                                St::Queued => match dl::local(&d.uri) {
-                                    Some(p) if !vols.iter().any(|v| p.starts_with(&v.root)) => {
-                                        crate::l10n::t("queued: waiting for the card").into()
-                                    }
-                                    None if !on => {
-                                        crate::l10n::t("queued: waiting for the camera").into()
-                                    }
-                                    _ => crate::l10n::t("queued").into(),
-                                },
-                                St::Paused if t > 0 => {
-                                    tr!("stopped at {done} of {total}", done = mb(n), total = mb(t))
-                                }
-                                St::Paused => crate::l10n::t("stopped").into(),
-                                St::Done => crate::l10n::t("done").into(),
-                                St::Failed => tr!("failed: {e}", e = tx(&d.err)),
-                            };
-                            if !d.err.is_empty() && d.st != St::Failed {
-                                s = format!("{s} · {}", tx(&d.err))
-                            }
-                            ui.horizontal(|ui| {
-                                match d.st {
-                                    St::Running | St::Queued => {
-                                        if ui.button(crate::l10n::t("Cancel")).clicked() {
-                                            act = Some((i, 0))
-                                        }
-                                    }
-                                    St::Paused | St::Failed => {
-                                        if ui.button(crate::l10n::t("Resume")).clicked() {
-                                            act = Some((i, 1))
-                                        }
-                                    }
-                                    St::Done => {
-                                        let v = matches!(
-                                            album::name(&d.uri).rsplit('.').next(),
-                                            Some("insv" | "lrv" | "mp4" | "jpg" | "insp")
-                                        );
-                                        if ui
-                                            .add_enabled(
-                                                v,
-                                                egui::Button::new(crate::l10n::t("Open")),
-                                            )
-                                            .clicked()
-                                        {
-                                            open = Some(d.dst.clone())
-                                        }
-                                    }
-                                }
-                                if d.st != St::Running
-                                    && ui.button(crate::l10n::t("Remove")).clicked()
-                                {
-                                    act = Some((i, 2))
-                                }
-                            });
-                            let f = if d.st == St::Done { 1.0 } else { f };
-                            ui.add(egui::ProgressBar::new(f).text(s));
-                            ui.end_row();
-                        }
-                    });
+        let on = |i: &usize| matches!(q.v[*i].st, St::Running | St::Queued);
+        g.sort_by_key(|fs| *fs.iter().find(|i| on(i)).unwrap_or(&fs[0]));
+        let (on, vols) = (self.info.conn == Conn::On, &self.info.disk);
+        let from = match (on, self.info.plug) {
+            (false, _) => t("From the X5"),
+            (_, Some(Plug::App)) => t("From the X5 over USB"),
+            _ => t("From the X5 over Wi-Fi"),
+        };
+        let mut prev: Option<&str> = None;
+        let mut v = vec![];
+        for fs in &g {
+            let m = *(fs.iter().find(|&&i| !q.v[i].name().starts_with("LRV_"))).unwrap_or(&fs[0]);
+            let d0 = &q.v[m];
+            let ds = || fs.iter().map(|&i| &q.v[i]);
+            let any = |s: St| ds().any(|d| d.st == s);
+            let st = [St::Running, St::Queued, St::Failed, St::Paused]
+                .into_iter()
+                .find(|s| any(*s))
+                .unwrap_or(St::Done);
+            // a finished file's bytes as its size; a file not started counts nothing yet
+            let (n, all) = ds().fold((0, 0), |(n, a), d| {
+                let (k, m) = (d.prog.done.load(Relaxed), d.prog.total.load(Relaxed));
+                match d.st {
+                    St::Done => (n + m.max(k), a + m.max(k)),
+                    _ => (n + k, a + m),
+                }
             });
-        if let Some((i, a)) = act {
-            match a {
-                0 => q.cancel(i),
-                1 => q.resume(i),
-                _ => q.remove(i),
+            let name = d0
+                .name()
+                .rsplit_once('.')
+                .map_or(d0.name(), |s| s.0)
+                .to_string();
+            let folder = (d0.dst.parent().and_then(|p| p.file_name()))
+                .map_or(String::new(), |n| n.to_string_lossy().into());
+            let src = match dl::local(&d0.uri) {
+                Some(_) => t("From the card"),
+                None => from,
+            };
+            let sub = tr!(
+                "{from} · {files} → {folder}",
+                from = src,
+                files = trn!(fs.len(), "{n} file", "{n} files", n = fs.len()),
+                folder = tr!("{name} folder", name = folder)
+            );
+            let err = ds()
+                .map(|d| &d.err)
+                .find(|e| !e.is_empty())
+                .map(|e| tx(e).into_owned());
+            let f = (all > 0).then(|| n as f32 / all as f32);
+            let (mut bar, mut bad, mut why) = (None, false, None);
+            let (s1, mut s2, acts) = match st {
+                St::Running => {
+                    bar = f.or(Some(0.0));
+                    let r = ds().find(|d| d.st == St::Running).map_or(0.0, |d| d.rate);
+                    let s1 = match all {
+                        0 => t("Starting").into(),
+                        _ => tr!("{done} of {total}", done = mb(n), total = mb(all)),
+                    };
+                    let s2 = match r > 0.0 {
+                        true => tr!(
+                            "{rate} MB/s · about {eta} left",
+                            rate = format_args!("{:.1}", r / 1e6),
+                            eta = mmss(all.saturating_sub(n) as f64 / r)
+                        ),
+                        false => String::new(),
+                    };
+                    (s1, s2, vec![Act::Stop])
+                }
+                St::Queued => {
+                    // the worker's mount table, not a stat of every queued file each frame
+                    let card = ds().find_map(|d| dl::local(&d.uri));
+                    let s2 = match card {
+                        Some(p) if !vols.iter().any(|v| p.starts_with(&v.root)) => {
+                            t("waiting for the card").into()
+                        }
+                        None if !on => t("waiting for the camera").into(),
+                        _ => prev.map_or(t("next").into(), |p| tr!("after {b}", b = short(p))),
+                    };
+                    (t("Queued").into(), s2, vec![Act::Cancel])
+                }
+                St::Failed => {
+                    (bar, bad, why) = (f, true, err.clone());
+                    let s1 = match all {
+                        0 => t("Failed").into(),
+                        _ => tr!("Failed at {done} of {total}", done = mb(n), total = mb(all)),
+                    };
+                    (
+                        s1,
+                        err.clone().unwrap_or_default(),
+                        vec![Act::Retry, Act::Remove],
+                    )
+                }
+                St::Paused => {
+                    let s1 = match all {
+                        0 => t("Stopped").into(),
+                        _ => tr!(
+                            "Stopped at {done} of {total}",
+                            done = mb(n),
+                            total = mb(all)
+                        ),
+                    };
+                    (
+                        s1,
+                        t("resumes where it stopped").into(),
+                        vec![Act::Resume, Act::Remove],
+                    )
+                }
+                St::Done => {
+                    let open = ds().any(|d| {
+                        matches!(
+                            album::name(&d.uri).rsplit('.').next(),
+                            Some("insv" | "lrv" | "mp4" | "jpg" | "insp")
+                        )
+                    });
+                    let acts = match open {
+                        true => vec![Act::Show, Act::Open],
+                        false => vec![Act::Show],
+                    };
+                    let s2 = if all > 0 { mb(all) } else { String::new() };
+                    (t("Done").into(), s2, acts)
+                }
+            };
+            if let Some(e) = err.as_ref().filter(|_| st != St::Failed) {
+                s2 = match s2.is_empty() {
+                    true => e.clone(),
+                    false => format!("{s2} · {e}"),
+                };
+                why = Some(e.clone());
             }
-            q.save();
+            if matches!(st, St::Running | St::Queued) {
+                prev = Some(d0.name())
+            }
+            // finished before today and unchanged since this start: earlier
+            let old = ds().all(|d| self.old.get(&d.dst) == Some(&d.st));
+            v.push(Row {
+                kind: crate::activity::Kind::Download,
+                i: m,
+                grp: match st {
+                    St::Running => 0,
+                    St::Queued => 1,
+                    _ if old => 3,
+                    _ => 2,
+                },
+                icon: crate::activity::DOWNLOAD,
+                name,
+                tip: d0.dst.display().to_string(),
+                sub,
+                bar,
+                s1,
+                s2,
+                why,
+                bad,
+                acts,
+            });
         }
-        open
+        v
+    }
+
+    /// Does `a` to the item whose queue entry `i` is (Activity's row): its files stopped, resumed or removed,
+    /// shown or opened. Returns a downloaded file to open in the Library.
+    pub fn act(&mut self, i: usize, a: Act) -> Result<Option<PathBuf>, String> {
+        let mut q = self.q.lock().unwrap();
+        let Some(k) = q.v.get(i).map(|d| album::key_of(&d.uri)) else {
+            return Ok(None);
+        };
+        let fs: Vec<usize> = (0..q.v.len())
+            .filter(|&j| album::key_of(&q.v[j].uri) == k)
+            .collect();
+        match a {
+            Act::Stop | Act::Cancel => fs.iter().for_each(|&j| q.cancel(j)),
+            Act::Resume | Act::Retry => fs.iter().for_each(|&j| q.resume(j)),
+            // the last first: the indexes before it stay
+            Act::Remove => fs.iter().rev().for_each(|&j| q.remove(j)),
+            Act::Show => crate::export::reveal(&q.v[i].dst)?,
+            Act::Open => return Ok(Some(q.v[i].dst.clone())),
+        }
+        q.save();
+        Ok(None)
+    }
+
+    /// Clear finished: the downloads done off the queue (a stopped or failed one stays, to resume).
+    pub fn clear(&mut self) {
+        let mut q = self.q.lock().unwrap();
+        q.clear_done();
+        q.save();
     }
 
     /// The confirmation of a camera change (the Library's too).

@@ -40,10 +40,11 @@ pub enum Settled {
     Gone,
 }
 
-/// Free space: what an unprivileged writer may still use, and the volume (`Id::dev`'s numbering).
+/// Free space: what an unprivileged writer may still use, the volume's size, and the volume (`Id::dev`'s numbering).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Space {
     pub free: u64,
+    pub size: u64,
     pub vol: u64,
 }
 
@@ -164,8 +165,8 @@ pub fn free(p: &Path) -> bool {
     fs::symlink_metadata(p).is_err() && fs::symlink_metadata(of(p)).is_err()
 }
 
-/// The free space of `dir`'s volume: Linux statvfs (`f_bavail × f_frsize`), macOS statfs (64-bit counts), Windows
-/// `GetDiskFreeSpaceExW`; the volume as [`Id::dev`] numbers it.
+/// The free space of `dir`'s volume and its size: Linux statvfs (`f_bavail`, `f_blocks` × `f_frsize`), macOS statfs
+/// (64-bit counts), Windows `GetDiskFreeSpaceExW`; the volume as [`Id::dev`] numbers it.
 pub fn avail(dir: &Path) -> io::Result<Space> {
     sys::avail(dir)
 }
@@ -323,6 +324,7 @@ mod sys {
         ok(unsafe { libc::statvfs(d.as_ptr(), &mut s) }.into())?;
         Ok(Space {
             free: s.f_bavail as u64 * s.f_frsize as u64,
+            size: s.f_blocks as u64 * s.f_frsize as u64,
             vol: fs::metadata(dir)?.dev(),
         })
     }
@@ -332,6 +334,7 @@ mod sys {
         let s = statfs(dir)?;
         Ok(Space {
             free: s.f_bavail * u64::from(s.f_bsize),
+            size: s.f_blocks * u64::from(s.f_bsize),
             vol: fs::metadata(dir)?.dev(),
         })
     }
@@ -425,14 +428,14 @@ mod sys {
     }
 
     pub(super) fn avail(dir: &Path) -> io::Result<Space> {
-        let mut free = 0u64;
-        if unsafe { GetDiskFreeSpaceExW(wide(dir).as_ptr(), &mut free, null_mut(), null_mut()) }
-            == 0
+        let (mut free, mut size) = (0u64, 0u64);
+        if unsafe { GetDiskFreeSpaceExW(wide(dir).as_ptr(), &mut free, &mut size, null_mut()) } == 0
         {
             return Err(io::Error::last_os_error());
         }
         Ok(Space {
             free,
+            size,
             vol: id_of(&open(dir)?)?.dev,
         })
     }
@@ -731,13 +734,14 @@ mod tests {
         }
     }
 
-    /// `avail` and `fat` on the temp dir: some space, its volume, not FAT; a missing dir is an error.
+    /// `avail` and `fat` on the temp dir: some space, no more than the volume's size, its volume, not FAT; a missing
+    /// dir is an error.
     #[test]
     fn space() {
         let t = Tmp::new("avail");
         let s = avail(&t.0).unwrap();
         println!("{s:?}");
-        assert!(s.free > 0);
+        assert!(s.free > 0 && s.size >= s.free);
         let Part { id, .. } = create(&t.0.join("a")).unwrap();
         assert_eq!(s.vol, id.dev);
         assert!(!fat(&t.0));

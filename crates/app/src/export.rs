@@ -372,9 +372,9 @@ fn named(s: &Spec, x: &Set, grab: bool, lab: Option<&str>) -> String {
     }
 }
 
-/// ` · faces and plates blurred`, what of them `x` blurs.
-fn blurred(x: &Set) -> &'static str {
-    t(match (x.faces, x.plates) {
+/// ` · faces and plates blurred`, what of them a job blurs.
+pub(crate) fn blurred(faces: bool, plates: bool) -> &'static str {
+    t(match (faces, plates) {
         (true, true) => " · faces and plates blurred",
         (true, false) => " · faces blurred",
         (false, true) => " · license plates blurred",
@@ -520,8 +520,6 @@ pub struct Exp {
     items: Vec<Arc<Item>>,
     /// frames per second of wall time of the last export finished per [`Key`]: the sheet's time estimate
     speed: Vec<(Key, f64)>,
-    /// Activity's free space of the folder's disk: when looked up, for which folder
-    disk: Option<(Instant, PathBuf, Option<u64>)>,
     tx: mpsc::Sender<Task>,
     th: Option<thread::JoinHandle<()>>,
     dlg: Option<mpsc::Receiver<Option<PathBuf>>>,
@@ -558,7 +556,6 @@ impl Exp {
             sheet: None,
             items: vec![],
             speed: vec![],
-            disk: None,
             tx,
             th: Some(th),
             dlg: None,
@@ -681,7 +678,7 @@ impl Exp {
         });
         let it = Arc::new(Item {
             name: format!("{}: {what}", s.name()),
-            sub: format!("{what}{}", blurred(&x)),
+            sub: format!("{what}{}", blurred(x.faces, x.plates)),
             path,
             st: Mutex::new(St::Queued),
             note: Mutex::new(String::new()),
@@ -761,7 +758,7 @@ impl Exp {
                 "Edit · {n} clips · {what}{blur}",
                 n,
                 what,
-                blur = blurred(&x)
+                blur = blurred(x.faces, x.plates)
             ),
             path,
             st: Mutex::new(St::Queued),

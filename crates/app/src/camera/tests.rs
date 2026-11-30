@@ -1,5 +1,5 @@
 //! The Camera screen on the camera worker (`cam::camera`), against cam's simulated camera (`cam::sim`) or with the
-//! test standing in for the worker: the album's textures, the Library's list, the Downloads pane, a card's album and
+//! test standing in for the worker: the album's textures, the Library's list, Activity's download rows, a card's album and
 //! the bar, the Clock row; the real X5; the screen in a window. The album's tiles are the Library's (its tests). The worker's own tests are cam's.
 
 use super::*;
@@ -71,7 +71,7 @@ fn clock_row() {
     drop(w);
 }
 
-/// The `camera=` hook's names: `downloads` starts on Activity's Downloads (main's tab) with the panel shooting,
+/// The `camera=` hook's names: `downloads` starts on Activity showing Downloads (main's tab) with the panel shooting,
 /// `settings` on the camera's details, `wireless` on Bluetooth and Wi-Fi; others are no pane.
 #[test]
 fn pane_faces() {
@@ -182,8 +182,9 @@ fn library_list() {
     std::fs::remove_dir_all(&d).unwrap();
 }
 
-/// The Downloads pane has whether a queued import waits for its card from the volumes the worker found mounted, not
-/// from a look at every queued file each frame (a whole card's album queued at once stat'ed each file per frame).
+/// Activity's download rows have whether a queued import waits for its card from the volumes the worker found mounted,
+/// not from a look at every queued file each frame (a whole card's album queued at once stat'ed each file per frame);
+/// with the card in, each item waits for the one before it.
 #[test]
 fn downloads_card() {
     let d = dir("dlcard");
@@ -194,32 +195,92 @@ fn downloads_card() {
         q.add(&u, d.join(format!("VID_{i}.insv")));
     }
     let (mut c, ..) = headless(d.clone(), Arc::new(Mutex::new(q)));
-    fn walk(s: &egui::Shape, v: &mut Vec<String>) {
-        match s {
-            egui::Shape::Text(t) => v.push(t.galley.text().to_string()),
-            egui::Shape::Vec(x) => x.iter().for_each(|s| walk(s, v)),
-            _ => {}
-        }
-    }
-    let shown = |c: &mut Cam, s: &str| {
-        let r = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 800.0));
-        let i = egui::RawInput {
-            screen_rect: Some(r),
-            ..Default::default()
-        };
-        let mut o = c.ctx.clone().run_ui(i, |ui| drop(c.downloads(ui)));
-        o.textures_delta.clear();
-        let mut v = vec![];
-        o.shapes.iter().for_each(|x| walk(&x.shape, &mut v));
-        v.iter().filter(|t| *t == s).count()
+    let s2 = |c: &Cam| {
+        c.rows()
+            .into_iter()
+            .map(|r| (r.s1, r.s2))
+            .collect::<Vec<_>>()
     };
-    assert_eq!(shown(&mut c, "queued: waiting for the card"), 3);
+    let w = |s: &str| ("Queued".to_string(), s.to_string());
+    assert_eq!(
+        s2(&c),
+        [
+            w("waiting for the card"),
+            w("waiting for the card"),
+            w("waiting for the card")
+        ]
+    );
     c.info.disk = vec![disk::Vol {
         root: card,
         dev: "/dev/sdb1".into(),
         cam: None,
     }];
-    assert_eq!(shown(&mut c, "queued"), 3, "the card is in");
+    assert_eq!(
+        s2(&c),
+        [w("next"), w("after VID …1"), w("after VID …1")],
+        "the card is in"
+    );
+    drop(c);
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
+/// Activity's download rows: an item's files in one row named by its main file (not the proxy), the items in the order
+/// they run (an item whose proxy came first but whose main file waits last comes last), what Stop and Resume do to all
+/// of an item's files.
+#[test]
+fn download_rows() {
+    let d = dir("dlrows");
+    let mut q = dl::Queue::load(None);
+    let u = |n: &str| format!("/DCIM/Camera01/{n}");
+    for n in [
+        "LRV_20260116_152935_01_603.lrv",
+        "VID_20260117_135131_00_631.insv",
+        "LRV_20260117_135131_01_631.lrv",
+        "VID_20260116_152935_00_603.insv",
+    ] {
+        q.add(&u(n), d.join(n));
+    }
+    q.v[0].st = St::Done;
+    let (mut c, ..) = headless(d.clone(), Arc::new(Mutex::new(q)));
+    let rows = c.rows();
+    let f = d.file_name().unwrap().to_string_lossy();
+    let sub = format!("From the X5 · 2 files → {f} folder");
+    let v: Vec<(&str, &str, &str)> = (rows.iter())
+        .map(|r| (r.name.as_str(), r.s2.as_str(), r.sub.as_str()))
+        .collect();
+    assert_eq!(
+        v,
+        [
+            (
+                "VID_20260117_135131_00_631",
+                "waiting for the camera",
+                sub.as_str()
+            ),
+            (
+                "VID_20260116_152935_00_603",
+                "waiting for the camera",
+                sub.as_str()
+            ),
+        ]
+    );
+    assert_eq!((rows[0].i, rows[1].i, c.busy()), (1, 3, 2));
+    assert_eq!(c.act(rows[0].i, Act::Cancel), Ok(None));
+    let st = |c: &Cam| {
+        c.q.lock()
+            .unwrap()
+            .v
+            .iter()
+            .map(|x| x.st)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(st(&c), [St::Done, St::Paused, St::Paused, St::Queued]);
+    let r = c.rows();
+    assert_eq!(
+        (r[0].grp, r[0].s1.as_str(), &r[0].acts[..]),
+        (2, "Stopped", &[Act::Resume, Act::Remove][..])
+    );
+    assert_eq!(c.act(r[0].i, Act::Resume), Ok(None));
+    assert_eq!(st(&c), [St::Done, St::Queued, St::Queued, St::Queued]);
     drop(c);
     std::fs::remove_dir_all(&d).unwrap();
 }
@@ -593,8 +654,8 @@ fn real_camera() {
 }
 
 /// The Camera screen in a window against the fake card, through the screenshots of `X5DESK_UI_SIM=<dir>` (thumbnails
-/// from wave 1's real captures in `X5_LINK` if set): downloads of the album's newest three in flight (Activity's
-/// Downloads), the camera's details, the delete and format confirmations. Under XWayland when the display is off (no frame callbacks on Wayland then).
+/// from wave 1's real captures in `X5_LINK` if set): downloads of the album's newest three in flight (Activity's rows),
+/// the camera's details, the delete and format confirmations. Under XWayland when the display is off (no frame callbacks on Wayland then).
 /// Linux only: elsewhere winit runs its event loop on the main thread alone.
 #[cfg(target_os = "linux")]
 #[test]
@@ -678,7 +739,11 @@ fn ui_sim() {
             c.dialog(&ctx);
             let step = self.step;
             egui::CentralPanel::default_margins().show(ui, |ui| match step {
-                0 => drop(c.queue(ui)),
+                0 => drop(egui::ScrollArea::vertical().show(ui, |ui| {
+                    for r in c.rows() {
+                        crate::activity::row(ui, &r);
+                    }
+                })),
                 _ => drop(egui::ScrollArea::vertical().show(ui, |ui| c.info(ui, vec![]))),
             });
             ctx.request_repaint_after(Duration::from_millis(20));

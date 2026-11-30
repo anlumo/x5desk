@@ -3,7 +3,8 @@
 //! `<cache>/x5desk/mcp.sock`; macOS `<config>/x5desk/mcp.sock`; a path too long for `sun_path`
 //! `/tmp/x5desk-<uid>/mcp.sock`). The election is serialised by an `flock` on `<socket>.lock`: connect, else remove a
 //! stale socket and bind. A client connects only to a socket file of its own user and checks the peer too; a host
-//! closes connections of other users. A host's socket goes when it does, under the lock and only if it is still its.
+//! closes connections of other users. The window connects without electing (`client`, unix). A host's socket goes when
+//! it does, under the lock and only if it is still its.
 //! Windows: `\\.\pipe\x5desk-mcp-<user SID>`, the first instance made exclusively (`first_pipe_instance`, so the
 //! election needs no lock), local clients only, a DACL of the current user alone, and the client checking that the
 //! server process runs as its user. `X5DESK_MCP_ENDPOINT` names another endpoint (tests); `--sim` and `X5DESK_TEST`
@@ -193,6 +194,71 @@ mod unix {
         }
     }
 
+    /// A connection to the host at `p` that never elects (the window reads and cancels agents' jobs through it): none
+    /// when nobody hosts there; the socket file and the peer must be this user's, as for a proxy.
+    pub fn client(p: &Path) -> io::Result<Option<net::UnixStream>> {
+        match std::fs::symlink_metadata(p) {
+            Ok(m) if !m.file_type().is_socket() || m.uid() != euid() => {
+                return Err(denied(format!(
+                    "{}: not a socket of this user's",
+                    p.display()
+                )));
+            }
+            Ok(_) => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e),
+        }
+        let s = match net::UnixStream::connect(p) {
+            Ok(s) => s,
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::ConnectionRefused | io::ErrorKind::NotFound
+                ) =>
+            {
+                return Ok(None);
+            }
+            Err(e) => return Err(e),
+        };
+        match peer(&s)? {
+            u if u == euid() => Ok(Some(s)),
+            u => Err(denied(format!("{}: its host runs as uid {u}", p.display()))),
+        }
+    }
+
+    /// The uid at the other end of `s` (Linux `SO_PEERCRED`, elsewhere `getpeereid`).
+    fn peer(s: &net::UnixStream) -> io::Result<u32> {
+        use std::os::fd::AsRawFd;
+        #[cfg(target_os = "linux")]
+        {
+            // SAFETY: a zeroed ucred is a valid value; getsockopt writes at most `n` bytes into it, its size.
+            let mut c: libc::ucred = unsafe { std::mem::zeroed() };
+            let mut n = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
+            let r = unsafe {
+                libc::getsockopt(
+                    s.as_raw_fd(),
+                    libc::SOL_SOCKET,
+                    libc::SO_PEERCRED,
+                    (&raw mut c).cast(),
+                    &mut n,
+                )
+            };
+            match r {
+                0 => Ok(c.uid),
+                _ => Err(io::Error::last_os_error()),
+            }
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let (mut u, mut g) = (0, 0);
+            // SAFETY: getpeereid only writes the two ids it is given.
+            match unsafe { libc::getpeereid(s.as_raw_fd(), &mut u, &mut g) } {
+                0 => Ok(u),
+                _ => Err(io::Error::last_os_error()),
+            }
+        }
+    }
+
     /// The bound endpoint.
     pub struct Listener {
         l: Option<UnixListener>,
@@ -310,6 +376,34 @@ mod unix {
             assert!(!p.exists(), "removed with its host");
             std::fs::write(&p, b"").unwrap();
             let e = elect(&p).await.err().unwrap();
+            assert!(e.to_string().contains("not a socket"), "{e}");
+        }
+
+        /// A client that never elects: none without a socket or with a stale one (which it leaves), a connection to a
+        /// host, a file that is not a socket refused.
+        #[tokio::test(flavor = "multi_thread")]
+        async fn client_only() {
+            use std::io::Read;
+            use tokio::io::AsyncWriteExt;
+            let d = Rm::new("epc");
+            let p = d.0.join("mcp.sock");
+            assert!(client(&p).unwrap().is_none());
+            let Role::Host(mut l) = elect(&p).await.unwrap() else {
+                panic!("host")
+            };
+            let mut c = client(&p).unwrap().expect("a connection");
+            let (_, mut hw) = l.accept().await.unwrap();
+            hw.write_all(b"pong\n").await.unwrap();
+            let mut b = [0; 5];
+            c.read_exact(&mut b).unwrap();
+            assert_eq!(&b, b"pong\n");
+            drop(l.l.take());
+            std::mem::forget(l);
+            assert!(client(&p).unwrap().is_none(), "a stale socket");
+            assert!(p.exists(), "left for the next election");
+            std::fs::remove_file(&p).unwrap();
+            std::fs::write(&p, b"").unwrap();
+            let e = client(&p).err().unwrap();
             assert!(e.to_string().contains("not a socket"), "{e}");
         }
     }

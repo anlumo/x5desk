@@ -2020,7 +2020,7 @@ impl Library {
                 cam.download(away)
             }
             if q {
-                let s = t("In the download queue (Camera › Downloads)");
+                let s = t("In the download queue (Activity)");
                 ui.label(egui::RichText::new(s).size(12.0).color(QUIET));
             }
         }

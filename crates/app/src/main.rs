@@ -1,5 +1,5 @@
 //! x5desk: desktop app for the Insta360 X5. One eframe window on the shared Vulkan device (`video::Gpu`), in the
-//! Darkroom look (`theme.rs`); a rail of places switches screens (a place with two screens has a switch at its top).
+//! Darkroom look (`theme.rs`); a rail of places switches screens.
 //! `x5desk [file]` opens a file; on macOS so do Finder, the Dock and `open` (`finder.rs`), as a drop on the window
 //! would. `x5desk mcp …` is the MCP server instead (crate `mcp`), with no window; its GPU tools run on this app's
 //! engine (`export::agent`; `X5DESK_TEST=mcp-noattach` keeps burn off its device). One GPU setup for both (`gpu.rs`),
@@ -17,8 +17,9 @@
 //! without waiting for vblank, repaint on a 60 Hz timer: for a compositor that sends no frame callbacks, e.g. with the
 //! display off), `full` (no automatic switch to the proxy), `stab=off|free|horizon|direction` (default horizon),
 //! `smooth=<s>` (the stabilisation's σ, default 0.5), `camera[=album|downloads|settings|wireless]` (follow the USB bus
-//! and connect; `camera` and `camera=album` start on the Library's Album source, `downloads` on Activity's Downloads,
-//! `settings` on the Camera place with the camera's details in its panel, `wireless` with Bluetooth and Wi-Fi there;
+//! and connect; `camera` and `camera=album` start on the Library's Album source, `downloads` on Activity showing
+//! Downloads, `settings` on the Camera place with the camera's details in its panel, `wireless` with Bluetooth and
+//! Wi-Fi there;
 //! with `X5DESK_SHOT` the shot waits for the album's thumbnails), `dl=<camera URI>` (queue a download, repeatable),
 //! `live` (start on the Stream place), `end` (show the Stream place's columns scrolled to their ends), `rtmp=<url>`
 //! (stream there once the file shows a picture; the key is the URL's last segment), `res=1080|1440|360`, `fps=<n>`,
@@ -98,10 +99,15 @@
 //! camera's), `pick=<text>` (select the first tile with a file whose name holds this, once it shows), `find=<words>`
 //! (the picture search's words), `tag=<name>` (its tag filter, e.g. `city`). Locale: `lang=en-US|en-GB` (the text's
 //! locale, picked as in Settings' Language; without it the `prefs=` file's choice, else en-US: under the hook never
-//! the system's).
+//! the system's). Activity: `activity[=downloads|exports|agents]` (start on Activity showing that kind, else all),
+//! `agents=<dir>` (the agents' jobs from the MCP host's files in `dir`, as `x5desk mcp --sim` with
+//! `X5DESK_TEST=mcp-sim-dir` keeps them, its agent folder `<dir>/agent`, its endpoint `X5DESK_MCP_ENDPOINT`; without it
+//! a hook run reads no agents' jobs), `acancel` (Cancel on the first agent's job running once the host's reading shows
+//! it; the screenshot waits until it ended).
 
 #[macro_use]
 mod l10n;
+mod activity;
 mod ai;
 mod bt;
 mod camera;
@@ -217,6 +223,11 @@ pub struct Test {
     pub tag: Option<String>,
     /// the text's locale (`l10n::LOCALES`)
     pub lang: Option<usize>,
+    /// start on Activity showing this kind (none: all); the MCP host's files (`agents=`); cancel its first job
+    /// running (`acancel`)
+    pub act: Option<Option<activity::Kind>>,
+    pub agents: Option<PathBuf>,
+    pub acancel: bool,
 }
 
 /// `x0/y0/x1/y1`.
@@ -373,6 +384,9 @@ impl Test {
                 "lexp" => t.lab.exp = Some(v.into()),
                 "lsheet" => t.lab.sheet = true,
                 "lang" => t.lang = l10n::find(v),
+                "activity" => t.act = Some(activity::Kind::parse(v)),
+                "agents" => t.agents = Some(v.into()),
+                "acancel" => t.acancel = true,
                 // main's, before the MCP dispatch
                 "zoom" => t.zoom = v.parse().ok(),
                 "gpu-open-fail" => {}
@@ -463,16 +477,14 @@ enum Tab {
     Library,
     Editor,
     Camera,
-    /// the downloads, in Activity's place until its own stage
-    Downloads,
     Live,
-    Export,
+    Activity,
     Settings,
     Help,
 }
 
 /// The rail's places: name, icon (the design's, as SVG path data on a 24 × 24 grid), the screens behind it with their
-/// names (the first opens first). Until the redesign's stages merge them, two screens share a place behind a switch.
+/// names (the first opens first): one each since Activity took the downloads in.
 type Place = (&'static str, &'static str, &'static [(Tab, &'static str)]);
 const PLACES: [Place; 7] = [
     (
@@ -497,11 +509,10 @@ const PLACES: [Place; 7] = [
          M5.4 5.4a9.3 9.3 0 0 0 0 13.2 M18.6 5.4a9.3 9.3 0 0 1 0 13.2",
         &[(Tab::Live, "Stream")],
     ),
-    // the exports; the downloads behind its switch until Activity's own stage lists them together
     (
         "Activity",
         "M12 4v10 M7.5 9.5L12 14l4.5-4.5 M4 19h16",
-        &[(Tab::Export, "Exports"), (Tab::Downloads, "Downloads")],
+        &[(Tab::Activity, "Activity")],
     ),
     (
         "Settings",
@@ -642,6 +653,7 @@ struct App {
     cam: camera::Cam,
     cap: capture::Capture,
     exp: export::Exp,
+    act: activity::Activity,
     ed: editor::Editor,
     lab: lab::Lab,
     set: settings::Settings,
@@ -843,10 +855,33 @@ impl App {
             _ if lab.first() && test.as_ref().is_some_and(|t| t.tbox.is_some()) => Tab::Library,
             _ if ed.first() || lab.first() => Tab::Editor,
             _ if ch.as_ref().is_some_and(|h| h.on) => Tab::Camera,
-            _ if pane == Some(camera::Pane::Downloads) => Tab::Downloads,
+            _ if pane == Some(camera::Pane::Downloads)
+                || test.as_ref().is_some_and(|t| t.act.is_some()) =>
+            {
+                Tab::Activity
+            }
             _ if pane.is_some() => Tab::Camera,
             _ => Tab::Library,
         };
+        // the agents' jobs: the MCP host's files and its agent folder (under the hook `agents=`'s only)
+        let at = match &test {
+            Some(t) => (t.agents.clone()).map(|d| (d.clone(), Some(d.join("agent")))),
+            None => mcp::config::file()
+                .and_then(|f| Some((f.parent()?.to_path_buf(), mcp::paths::agent()))),
+        };
+        // the hook's endpoint is `X5DESK_MCP_ENDPOINT` alone
+        let ep = match at {
+            Some(_) => mcp::endpoint::path(test.is_some()).map_err(|e| e.to_string()),
+            None => Ok(None),
+        };
+        let mut agents = activity::Agents::new(&cc.egui_ctx, at, ep);
+        agents.hook = test.as_ref().is_some_and(|t| t.acancel);
+        let show = match (test.as_ref().and_then(|t| t.act), pane) {
+            (Some(k), _) => k,
+            (_, Some(camera::Pane::Downloads)) => Some(activity::Kind::Download),
+            _ => None,
+        };
+        let act = activity::Activity::new(agents, show);
         let thumbs = prefs.thumbs();
         let hold = test.as_ref().is_some_and(|t| t.hold);
         let (grab, min, max) = test.as_ref().map_or((None, None, None), |t| {
@@ -886,6 +921,7 @@ impl App {
             cam,
             cap,
             exp,
+            act,
             ed,
             lab,
             set,
@@ -941,6 +977,9 @@ impl eframe::App for App {
         }
         self.cap.tick();
         self.exp.tick();
+        // the MCP host's live reading only while Activity shows it
+        (self.act.agents.look).store(self.tab == Tab::Activity, Relaxed);
+        self.act.agents.tick();
         self.ed.tick(self.tab == Tab::Editor);
         // the Effects tab: the selected clip's recording, a finished tracking and auto framing run of it (the
         // editor's, else the Viewer's)
@@ -963,7 +1002,7 @@ impl eframe::App for App {
             let now = self.lab.hooked();
             match lab::send(a, &mut self.exp, &mut self.ed, now) {
                 Ok(true) => self.tab = Tab::Editor,
-                Ok(false) if now => self.tab = Tab::Export,
+                Ok(false) if now => self.tab = Tab::Activity,
                 Ok(false) => {}
                 Err(e) => {
                     eprintln!("x5desk lab: {e}");
@@ -995,7 +1034,7 @@ impl eframe::App for App {
         }
         if let Some((j, tok, now)) = self.ed.ask.take() {
             let r = match export::parse(self.exp.set, &tok) {
-                Ok(x) if now => (self.exp.timeline(j, x, None)).map(|_| self.tab = Tab::Export),
+                Ok(x) if now => (self.exp.timeline(j, x, None)).map(|_| self.tab = Tab::Activity),
                 Ok(x) => {
                     self.exp.open_tl(j, x, None);
                     Ok(())
@@ -1039,7 +1078,7 @@ impl eframe::App for App {
                     eprintln!("x5desk: frame: {e}");
                 }
             }
-            self.tab = Tab::Export;
+            self.tab = Tab::Activity;
         }
         self.live.tick(match self.live.pick {
             live::Pick::Player => self.lib.source(),
@@ -1092,8 +1131,8 @@ impl eframe::App for App {
                     chip(ui, &self.cam.info, b);
                     ui.add_space(6.0);
                     for (i, p) in PLACES.into_iter().enumerate().skip(TOP).rev() {
-                        let n = if p.2[0].0 == Tab::Export {
-                            self.exp.busy()
+                        let n = if p.2[0].0 == Tab::Activity {
+                            self.act.busy(&self.exp, &self.cam)
                         } else {
                             0
                         };
@@ -1110,23 +1149,6 @@ impl eframe::App for App {
         let keys =
             (self.exp.sheet_open()).then(|| ctx.input_mut(|i| std::mem::take(&mut i.events)));
         egui::CentralPanel::default_margins().show(ui, |ui| {
-            let screens = PLACES[place(self.tab)].2;
-            if screens.len() > 1 {
-                egui::Frame::new()
-                    .fill(theme::SURFACE)
-                    .stroke((1.0, theme::LINE))
-                    .corner_radius(9)
-                    .inner_margin(3)
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 2.0;
-                            for &(s, name) in screens {
-                                ui.selectable_value(&mut self.tab, s, t(name));
-                            }
-                        })
-                    });
-                ui.add_space(8.0);
-            }
             match self.tab {
                 Tab::Library => match frame.wgpu_render_state() {
                     Some(rs) => self.lib.ui(ui, rs, &mut self.cam),
@@ -1162,12 +1184,6 @@ impl eframe::App for App {
                         ui.label(t("No wgpu renderer."));
                     }
                 },
-                Tab::Downloads => {
-                    if let Some(p) = self.cam.queue(ui) {
-                        self.tab = Tab::Library;
-                        self.lib.open(&p);
-                    }
-                }
                 Tab::Editor => match frame.wgpu_render_state() {
                     Some(rs) => {
                         let media = self.lib.videos();
@@ -1177,8 +1193,8 @@ impl eframe::App for App {
                         ui.label(t("No wgpu renderer."));
                     }
                 },
-                Tab::Export => {
-                    if let Some(p) = self.exp.ui(ui) {
+                Tab::Activity => {
+                    if let Some(p) = self.act.ui(ui, &mut self.exp, &mut self.cam) {
                         self.tab = Tab::Library;
                         self.lib.open(&p);
                     }
@@ -1208,7 +1224,7 @@ impl eframe::App for App {
         let maxed = ctx.input(|i| i.viewport().maximized) == Some(true);
         let ready = self.t0.elapsed() >= self.shot.as_ref().map_or(Duration::ZERO, |s| s.after)
             && self.lib.idle()
-            && (!matches!(self.tab, Tab::Camera | Tab::Downloads | Tab::Library)
+            && (!matches!(self.tab, Tab::Camera | Tab::Activity | Tab::Library)
                 || self.cam.idle()
                 || self.hold)
             && self.cap.idle()
@@ -1219,6 +1235,7 @@ impl eframe::App for App {
             && self.lib.auto.is_none()
             && self.xsheet.is_none()
             && self.exp.over(self.xover)
+            && self.act.agents.idle()
             && self.max.is_none_or(|_| maxed)
             // last: presses `xgrab`'s Grab still, the shot then waiting for its confirmation
             && !self.lib.xgrab();
@@ -1488,10 +1505,21 @@ mod tests {
         assert_eq!(cam("camera"), (true, Some(Src::Album), None));
         assert_eq!(cam("camera=album"), (true, Some(Src::Album), None));
         assert_eq!(cam("camera=downloads"), (true, None, Some(Pane::Downloads)));
-        // the downloads are Activity's, behind its switch; the Camera place is one screen
+        // the downloads are Activity's, in its one list; every place is one screen
         use super::{PLACES, Tab, place};
-        assert_eq!(place(Tab::Downloads), place(Tab::Export));
-        assert_eq!(PLACES[place(Tab::Camera)].2.len(), 1);
+        assert!(PLACES.iter().all(|p| p.2.len() == 1));
+        assert_eq!(PLACES[place(Tab::Activity)].0, "Activity");
+        let act = |v| {
+            let t = super::Test::parse(v);
+            (t.act, t.agents, t.acancel)
+        };
+        use super::activity::Kind;
+        assert_eq!(act("activity"), (Some(None), None, false));
+        assert_eq!(
+            act("activity=agents,agents=/a,acancel"),
+            (Some(Some(Kind::Agent)), Some("/a".into()), true)
+        );
+        assert_eq!(act("activity=downloads").0, Some(Some(Kind::Download)));
         assert_eq!(cam("lib=new"), (false, Some(Src::New), None));
         let t = super::Test::parse("pick=VID_1,find=a dog,tag=city");
         assert_eq!(
