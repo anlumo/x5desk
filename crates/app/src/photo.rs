@@ -5,7 +5,9 @@
 
 use crate::{
     export::Spec,
-    player::{FMT, Look, Tgt},
+    player::{Eye, FMT, Tgt},
+    theme::{QUIET, caps},
+    viewer,
 };
 use eframe::{egui, egui_wgpu::RenderState};
 use std::{
@@ -111,7 +113,7 @@ pub struct Photo {
     rx: Option<mpsc::Receiver<Loaded>>,
     pic: Option<Pic>,
     pv: Preview,
-    pub look: Look,
+    pub eye: Eye,
     pub view: View,
     tgt: Option<Tgt>,
     size: [u32; 2],
@@ -122,14 +124,8 @@ pub struct Photo {
 }
 
 impl Photo {
-    /// Starts decoding `p` on a thread of its own; `look`: the first view mode.
-    pub fn open(
-        g: &Arc<Gpu>,
-        cx: &Ctx,
-        p: &Path,
-        ctx: &egui::Context,
-        look: Option<Look>,
-    ) -> Photo {
+    /// Starts decoding `p` on a thread of its own; `eye`: the first lens preset.
+    pub fn open(g: &Arc<Gpu>, cx: &Ctx, p: &Path, ctx: &egui::Context, eye: Option<Eye>) -> Photo {
         let (tx, rx) = mpsc::channel();
         let (q, c) = (p.to_path_buf(), ctx.clone());
         thread::Builder::new()
@@ -139,7 +135,7 @@ impl Photo {
                 c.request_repaint();
             })
             .expect("photo thread");
-        let look = look.unwrap_or(Look::Perspective);
+        let eye = eye.unwrap_or_default();
         Photo {
             g: g.clone(),
             cx: cx.clone(),
@@ -147,8 +143,8 @@ impl Photo {
             rx: Some(rx),
             pic: None,
             pv: Preview::pano(cx, FMT),
-            look,
-            view: look.view(),
+            eye,
+            view: eye.view(),
             tgt: None,
             size: [0; 2],
             dirty: true,
@@ -201,7 +197,7 @@ impl Photo {
             dur: 0.0,
             t: 0.0,
             view: self.view,
-            look: self.look,
+            eye: self.eye,
             stab: None,
             smooth: 0.0,
             follow: None,
@@ -210,36 +206,22 @@ impl Photo {
         }
     }
 
+    /// The side panel's View section (a flat picture: why it shows as it is) and the picture with its overlays.
     pub fn ui(&mut self, ui: &mut egui::Ui, rs: &RenderState) {
-        egui::Panel::bottom("photo controls").show(ui, |ui| {
-            ui.add_space(4.0);
-            ui.horizontal_wrapped(|ui| {
-                match self.dims() {
-                    Some([w, h]) => ui.monospace(format!("{w} × {h}")),
-                    None if self.err.is_none() => ui.label("Decoding…"),
-                    None => ui.label(""),
-                };
-                if let Some(n) = &self.note {
-                    ui.weak(format!("shown as it is: {n}"));
+        let sphere = self.sphere();
+        viewer::side(ui, |ui| {
+            viewer::section(ui, true, |ui| match sphere {
+                true => self.dirty |= viewer::view(ui, &mut self.eye, &mut self.view),
+                false => {
+                    caps(ui, "View");
+                    let s = match (&self.note, &self.err) {
+                        (_, Some(e)) => e.clone(),
+                        (Some(n), _) => format!("Shown as it is: {n}"),
+                        _ => "Decoding…".into(),
+                    };
+                    viewer::text(ui, &s, 12.0, QUIET);
                 }
-                if self.sphere() {
-                    ui.separator();
-                    for (l, name) in Look::ALL {
-                        if ui.selectable_label(self.look == l, name).clicked() && self.look != l {
-                            self.look = l;
-                            self.view = View {
-                                yaw: self.view.yaw,
-                                ..l.view()
-                            };
-                            self.dirty = true;
-                        }
-                    }
-                }
-            });
-            if let Some(e) = &self.err {
-                ui.colored_label(ui.visuals().error_fg_color, e);
-            }
-            ui.add_space(2.0);
+            })
         });
         egui::CentralPanel::no_frame().show(ui, |ui| {
             let (rect, resp) =
@@ -247,8 +229,10 @@ impl Photo {
             let p = ui.painter_at(rect);
             p.rect_filled(rect, 0.0, crate::theme::VIDEO);
             let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
-            let sphere = self.sphere();
-            let Some(pic) = &mut self.pic else { return };
+            let Some(pic) = &mut self.pic else {
+                let l = self.err.clone().unwrap_or_else(|| "Decoding…".into());
+                return viewer::chips(&p, rect, &[], &[l]);
+            };
             if !sphere {
                 // as it is, fitted
                 let id = pic
@@ -274,8 +258,8 @@ impl Photo {
                 self.dirty = false;
                 return;
             }
-            let r = self.look.fit(rect);
-            self.dirty |= self.look.steer(ui, &resp, r, &mut self.view);
+            let r = self.eye.fit(rect);
+            self.dirty |= self.eye.steer(ui, &resp, r, &mut self.view);
             let ppp = ui.ctx().pixels_per_point();
             let size = [r.width(), r.height()].map(|x| ((x * ppp).round() as u32).max(1));
             if self.dirty || size != self.size {
@@ -288,6 +272,13 @@ impl Photo {
             }
             if let Some(t) = &self.tgt {
                 p.image(t.id, r, uv, egui::Color32::WHITE);
+            }
+            viewer::chips(&p, rect, &[self.eye.name()], &[]);
+            viewer::hint(&p, rect, "Drag to look around · scroll to zoom");
+            viewer::compass(&p, rect, &self.view);
+            if viewer::flip(ui, rect, &mut self.eye, &mut self.view) {
+                self.dirty = true;
+                ui.ctx().request_repaint();
             }
         });
     }

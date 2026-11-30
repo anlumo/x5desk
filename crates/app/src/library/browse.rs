@@ -336,6 +336,13 @@ fn short(d: u64) -> String {
     })
 }
 
+/// `Fri 16 Jan 2026, 19:52`.
+fn dated(d: u64) -> String {
+    when(d).map_or("".into(), |(w, dd, m, y, h, mi, _)| {
+        format!("{} {dd} {} {y}, {h}:{mi:02}", &w[..3], &m[..3])
+    })
+}
+
 /// `Saturday 17 January 2026, 16:34:12`.
 fn long(d: u64) -> String {
     when(d).map_or("".into(), |(w, dd, m, y, h, mi, s)| {
@@ -385,6 +392,17 @@ fn size(it: &Item, dim: [u32; 2]) -> [u32; 2] {
     }
 }
 
+/// A video's picture `w` × `h`: `8K 360`, `1080p`.
+fn res(w: u32, h: u32) -> String {
+    let k = match w {
+        7680.. => "8K".into(),
+        5760.. => "5.7K".into(),
+        3840.. => "4K".into(),
+        _ => format!("{h}p"),
+    };
+    if w == 2 * h { format!("{k} 360") } else { k }
+}
+
 /// The tile's second line: the name's short form, what it is, its rate.
 fn line(it: &Item, tr: Option<&Tr>) -> String {
     let [w, h] = size(it, it.dim);
@@ -393,13 +411,7 @@ fn line(it: &Item, tr: Option<&Tr>) -> String {
     match it.kind {
         Kind::Video => {
             if w > 0 {
-                let k = match w {
-                    7680.. => "8K".into(),
-                    5760.. => "5.7K".into(),
-                    3840.. => "4K".into(),
-                    _ => format!("{h}p"),
-                };
-                v.push(if pano { format!("{k} 360") } else { k });
+                v.push(res(w, h));
             }
             if let Some(f) = tr.map(|t| t.fps).filter(|f| *f > 0.0) {
                 v.push(format!("{} fps", rate(f)))
@@ -725,72 +737,6 @@ const STAR: &str = "M12 3.5l2.6 5.3 5.9.9-4.2 4.1 1 5.8-5.3-2.8-5.3 2.8 1-5.8-4.
 const TICK: &str = "M5 12.5l4.5 4.5L19 7.5";
 const AGAIN: &str = "M19 12a7 7 0 1 1-2.05-4.95 M19 4.5v3.5h-3.5";
 const BACK: &str = "M15 5l-7 7 7 7";
-
-/// A button of the design: `d`'s icon (if any) and `s`; amber when `main` (one per view), danger outlined when `bad`;
-/// `w`: its width (none: its content's).
-fn btn(
-    ui: &mut Ui,
-    d: Option<&str>,
-    s: &str,
-    main: bool,
-    bad: bool,
-    w: Option<f32>,
-    on: bool,
-) -> egui::Response {
-    let f = if main { semibold(13.0) } else { medium(13.0) };
-    let (fg, fill, line) = match (main, bad, on) {
-        (_, _, false) => (OFF, RAISED, LINE),
-        (true, ..) => (INK, AMBER, AMBER),
-        (_, true, _) => (
-            DANGER,
-            egui::Color32::TRANSPARENT,
-            egui::Color32::from_rgb(0x3A, 0x2A, 0x2A),
-        ),
-        _ => (TEXT, RAISED, LINE),
-    };
-    let g = ui.painter().layout_no_wrap(s.into(), f, fg);
-    let iw = if d.is_some() { 22.0 } else { 0.0 };
-    let size = vec2(
-        w.unwrap_or(g.size().x + iw + 28.0),
-        if main { 38.0 } else { 34.0 },
-    );
-    let (r, res) = ui.allocate_exact_size(size, if on { Sense::click() } else { Sense::hover() });
-    res.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, on, s));
-    let p = ui.painter();
-    let hot = on && (res.hovered() || res.has_focus());
-    let fill = match (hot, main) {
-        (true, true) => AMBER.gamma_multiply(0.9),
-        (true, false) => LINE,
-        _ => fill,
-    };
-    p.rect(r, 8.0, fill, (1.0, line), egui::StrokeKind::Inside);
-    let x = r.center().x - (g.size().x + iw) / 2.0;
-    if let Some(d) = d {
-        icon(
-            p,
-            Rect::from_center_size(pos2(x + 8.0, r.center().y), vec2(16.0, 16.0)),
-            d,
-            2.0,
-            fg,
-        );
-    }
-    p.galley(pos2(x + iw, r.center().y - g.size().y / 2.0), g, fg);
-    if on {
-        res.on_hover_cursor(egui::CursorIcon::PointingHand)
-    } else {
-        res
-    }
-}
-
-/// A small caps heading of a group (`THIS COMPUTER`, `FILES`).
-fn caps(ui: &mut Ui, s: &str) {
-    ui.label(
-        egui::RichText::new(s.to_uppercase())
-            .font(semibold(11.0))
-            .color(QUIET)
-            .extra_letter_spacing(0.6),
-    );
-}
 
 /// A source's row: its name and count; true when clicked.
 fn row(ui: &mut Ui, w: f32, on: bool, name: &str, n: Option<usize>) -> bool {
@@ -2154,6 +2100,48 @@ impl Library {
         });
         self.dlg = Some(rx);
     }
+
+    /// The open item's line under its name: when it was made (its file's trailer, else the file's time, as the browser
+    /// has them), its length, what it is (`dim`: its picture's size, a recording's equirect).
+    pub(super) fn about(
+        &self,
+        p: &Path,
+        video: bool,
+        len: Option<f64>,
+        dim: Option<[u32; 2]>,
+    ) -> String {
+        let m = (self.br.facts.get(p)).map(|f| meta(f, crate::camera::clock().2 as i64));
+        let mut v = vec![];
+        if let Some(c) = m.map(|m| m.created).filter(|&c| c > 0) {
+            v.push(dated(c));
+        }
+        if let Some(l) = len.filter(|_| video) {
+            v.push(crate::viewer::mmss(l));
+        }
+        if let Some([w, h]) = dim.filter(|d| d[0] > 0) {
+            v.push(match (video, w == 2 * h) {
+                (true, _) => res(w, h),
+                (false, true) => format!("360 photo · {w} × {h}"),
+                _ => format!("{w} × {h}"),
+            });
+        }
+        v.join(" · ")
+    }
+}
+
+/// The open item's name over its line, cut to the room there is; its files on hover.
+pub(super) fn title(ui: &mut Ui, name: &str, sub: &str, files: &str) {
+    let w = ui.available_width();
+    let a = fit(ui, name, semibold(15.0), TEXT, w);
+    let b = fit(ui, sub, FontId::proportional(12.0), QUIET, w);
+    let (ha, hb) = (a.size().y, b.size().y);
+    let (r, res) = ui.allocate_exact_size(
+        vec2(a.size().x.max(b.size().x), ha + 1.0 + hb),
+        Sense::hover(),
+    );
+    ui.painter().galley(r.min, a, TEXT);
+    ui.painter().galley(r.min + vec2(0.0, ha + 1.0), b, QUIET);
+    res.on_hover_text(files);
 }
 
 /// The open item's way back to the browser.

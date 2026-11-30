@@ -14,6 +14,8 @@ use crate::{
     export::Spec,
     gyro, movie, photo,
     player::{self, Player},
+    theme::btn,
+    viewer,
 };
 pub use cam::work::{Work, key, pair};
 use cam::work::{ext, name};
@@ -203,7 +205,7 @@ impl Library {
                 &self.cx,
                 &p,
                 &self.ctx,
-                t.as_ref().and_then(|t| t.look),
+                t.as_ref().and_then(|t| t.eye()),
             );
             if let Some([y, x, f]) = t.and_then(|t| t.aim) {
                 (ph.view.yaw, ph.view.pitch) = (y, x);
@@ -222,7 +224,7 @@ impl Library {
                 &self.cx,
                 &p,
                 &self.ctx,
-                t.as_ref().and_then(|t| t.look),
+                t.as_ref().and_then(|t| t.eye()),
             ) {
                 Ok(mut m) => {
                     m.vol(t.as_ref().and_then(|t| t.vol).unwrap_or(1.0));
@@ -402,59 +404,88 @@ impl Library {
             self.viewing = false;
             return self.browse(ui, cam);
         }
-        egui::Panel::top("lib bar").show(ui, |ui| {
-            ui.horizontal(|ui| {
-                if browse::back(ui) {
-                    self.viewing = false;
-                }
-                let spec = self.spec();
-                if (self.player.is_some() || self.photo.is_some())
-                    && ui
-                        .add_enabled(spec.is_some(), egui::Button::new("Export…"))
-                        .on_hover_text("Export settings for this file and view")
-                        .on_disabled_hover_text(
-                            "The proxy alone does not export: open the main file",
-                        )
-                        .clicked()
-                {
-                    self.ask = spec.clone().map(|s| (s, None));
-                }
-                if let Some(s) = spec.filter(|s| !s.photo) {
-                    if ui
-                        .button("Grab 360")
-                        .on_hover_text("This frame as a 360 JPEG")
-                        .clicked()
-                    {
-                        self.ask = Some((s.clone(), Some(true)));
+        // the item: its file (the browser's facts are by it), its files, length and picture, a video
+        let (f, files, len, dim, video) = match (&self.player, &self.photo, &self.movie) {
+            (Some(p), ..) => {
+                let p = p.lock().unwrap();
+                let w = &p.work;
+                let mut s: Vec<&str> = w.main.iter().map(|p| name(p)).collect();
+                s.extend(w.lrv.iter().map(|l| name(l)));
+                let (len, dim) = p.facts();
+                let f = w.main.first().or(w.lrv.as_ref()).cloned();
+                (f, s.join(" + "), Some(len), Some(dim), true)
+            }
+            (_, Some(p), _) => (
+                Some(p.path.clone()),
+                name(&p.path).into(),
+                None,
+                p.dims(),
+                false,
+            ),
+            (.., Some(m)) => {
+                let (len, dim) = m.facts();
+                (
+                    Some(m.path.clone()),
+                    name(&m.path).into(),
+                    Some(len),
+                    Some(dim),
+                    true,
+                )
+            }
+            _ => (None, String::new(), None, None, false),
+        };
+        let stem = (f.as_ref().and_then(|f| f.file_stem()))
+            .map_or(String::new(), |s| s.to_string_lossy().into());
+        let sub = f.map_or(String::new(), |f| self.about(&f, video, len, dim));
+        egui::Panel::top("lib bar")
+            .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(20, 12)))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    if browse::back(ui) {
+                        self.viewing = false;
                     }
-                    if ui
-                        .button("Grab view")
-                        .on_hover_text("This view as a JPEG")
-                        .clicked()
-                    {
-                        self.ask = Some((s, Some(false)));
-                    }
-                }
-                if let Some(p) = &self.player {
-                    let p = p.lock().unwrap();
-                    let w = &p.work;
-                    let mut s: Vec<&str> = w.main.iter().map(|p| name(p)).collect();
-                    if let Some(l) = &w.lrv {
-                        s.push(name(l));
-                    }
-                    ui.label(s.join(" + "));
-                }
-                if let Some(p) = &self.photo {
-                    ui.label(name(&p.path));
-                }
-                if let Some(m) = &self.movie {
-                    ui.label(name(&m.path));
+                    let spec = self.spec();
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if self.player.is_some() || self.photo.is_some() {
+                            let x = btn(ui, Some(viewer::EXPORT), "Export…", true, false, None, spec.is_some())
+                                .on_hover_text("Export settings for this file and view")
+                                .on_disabled_hover_text("The proxy alone does not export: open the main file");
+                            if x.clicked() {
+                                self.ask = spec.clone().map(|s| (s, None));
+                            }
+                        }
+                        if let Some(p) = &self.player {
+                            let f = p.lock().unwrap().work.main.first().cloned();
+                            if btn(ui, Some(viewer::ADD), "Add to edit", false, false, None, f.is_some())
+                                .on_hover_text("Append it to the editor's timeline")
+                                .on_disabled_hover_text("The editor takes the main file, not the proxy alone")
+                                .clicked()
+                            {
+                                self.add = f;
+                            }
+                        }
+                        // as shown: the view, or with the whole sphere showing the 360 frame
+                        if let Some(s) = spec.filter(|s| !s.photo) {
+                            let pano = s.view.mode == stitch::Mode::Equirect;
+                            if btn(ui, Some(viewer::GRAB), "Grab still", false, false, None, true)
+                                .on_hover_text(
+                                    "A JPEG of this frame as shown: the view, or with the whole sphere showing the \
+                                     360 frame; night frames get noise reduction",
+                                )
+                                .clicked()
+                            {
+                                self.ask = Some((s, Some(pano)));
+                            }
+                        }
+                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            browse::title(ui, &stem, &sub, &files)
+                        });
+                    });
+                });
+                if let Some(e) = &self.err {
+                    ui.colored_label(ui.visuals().error_fg_color, e);
                 }
             });
-            if let Some(e) = &self.err {
-                ui.colored_label(ui.visuals().error_fg_color, e);
-            }
-        });
         egui::CentralPanel::no_frame().show(ui, |ui| {
             match (&self.player, &mut self.photo, &mut self.movie) {
                 (Some(p), ..) => p.lock().unwrap().ui(ui, rs),

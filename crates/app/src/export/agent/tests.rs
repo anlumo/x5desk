@@ -1200,7 +1200,7 @@ fn agent_grab_parity() {
             dur,
             t: at,
             view: v,
-            look: player::Look::Perspective,
+            eye: player::Eye::default(),
             stab: x.stab,
             smooth: x.smooth,
             follow: None,

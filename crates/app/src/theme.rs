@@ -1,9 +1,9 @@
 //! The Darkroom look (the redesign's tokens): graphite surfaces, one amber accent for the next action, the current
 //! place and the picked item, red only for record and danger; Inter for text, JetBrains Mono for timecodes and numbers
 //! (bundled, SIL OFL 1.1: `fonts/README`). [`apply`] puts them into egui's style, which every screen picks up; what is
-//! drawn by hand takes the colours here. egui picks no font weight, so the weights are families of their own: Inter
-//! 400 (`Proportional`), 500 ([`medium`]) and 600 ([`semibold`]), JetBrains Mono 400 (`Monospace`) and 500
-//! (`Name("mono-medium")`).
+//! drawn by hand takes the colours here, and the parts several screens draw ([`btn`], [`caps`], [`icon`]). egui picks
+//! no font weight, so the weights are families of their own: Inter 400 (`Proportional`), 500 ([`medium`]) and 600
+//! ([`semibold`]), JetBrains Mono 400 (`Monospace`) and 500 ([`mono`]).
 
 use eframe::egui::{
     self, Color32, FontFamily, FontId, Pos2, Stroke, TextStyle, Vec2,
@@ -54,6 +54,11 @@ pub fn medium(size: f32) -> FontId {
 /// Inter 600: headings, names.
 pub fn semibold(size: f32) -> FontId {
     FontId::new(size, SEMIBOLD.clone())
+}
+
+/// JetBrains Mono 500: timecodes that lead.
+pub fn mono(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name("mono-medium".into()))
 }
 
 /// The look, app-wide: fonts, type sizes, colours, radii, spacing.
@@ -284,6 +289,79 @@ pub fn icon(p: &egui::Painter, r: egui::Rect, d: &str, w: f32, c: Color32) {
             false => egui::Shape::line(v, stroke),
         });
     }
+}
+
+/// A button of the design: `d`'s icon (if any) and `s`; amber when `main` (one per view), danger outlined when `bad`;
+/// `w`: its width (none: its content's).
+pub fn btn(
+    ui: &mut egui::Ui,
+    d: Option<&str>,
+    s: &str,
+    main: bool,
+    bad: bool,
+    w: Option<f32>,
+    on: bool,
+) -> egui::Response {
+    let f = if main { semibold(13.0) } else { medium(13.0) };
+    let (fg, fill, line) = match (main, bad, on) {
+        (_, _, false) => (OFF, RAISED, LINE),
+        (true, ..) => (INK, AMBER, AMBER),
+        (_, true, _) => (
+            DANGER,
+            egui::Color32::TRANSPARENT,
+            egui::Color32::from_rgb(0x3A, 0x2A, 0x2A),
+        ),
+        _ => (TEXT, RAISED, LINE),
+    };
+    let g = ui.painter().layout_no_wrap(s.into(), f, fg);
+    let iw = if d.is_some() { 22.0 } else { 0.0 };
+    let size = vec2(
+        w.unwrap_or(g.size().x + iw + 28.0),
+        if main { 38.0 } else { 34.0 },
+    );
+    let (r, res) = ui.allocate_exact_size(
+        size,
+        if on {
+            egui::Sense::click()
+        } else {
+            egui::Sense::hover()
+        },
+    );
+    res.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, on, s));
+    let p = ui.painter();
+    let hot = on && (res.hovered() || res.has_focus());
+    let fill = match (hot, main) {
+        (true, true) => AMBER.gamma_multiply(0.9),
+        (true, false) => LINE,
+        _ => fill,
+    };
+    p.rect(r, 8.0, fill, (1.0, line), egui::StrokeKind::Inside);
+    let x = r.center().x - (g.size().x + iw) / 2.0;
+    if let Some(d) = d {
+        icon(
+            p,
+            egui::Rect::from_center_size(pos2(x + 8.0, r.center().y), vec2(16.0, 16.0)),
+            d,
+            2.0,
+            fg,
+        );
+    }
+    p.galley(pos2(x + iw, r.center().y - g.size().y / 2.0), g, fg);
+    if on {
+        res.on_hover_cursor(egui::CursorIcon::PointingHand)
+    } else {
+        res
+    }
+}
+
+/// A small caps heading of a group (`THIS COMPUTER`, `FILES`).
+pub fn caps(ui: &mut egui::Ui, s: &str) {
+    ui.label(
+        egui::RichText::new(s.to_uppercase())
+            .font(semibold(11.0))
+            .color(QUIET)
+            .extra_letter_spacing(0.6),
+    );
 }
 
 #[cfg(test)]

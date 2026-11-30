@@ -5,7 +5,9 @@
 
 use crate::{
     clip::{self, Pic, Video},
-    player::{self, Aud, Cmd, FMT, Look, Tgt},
+    player::{self, Aud, Cmd, Eye, FMT, Tgt},
+    theme::{QUIET, caps},
+    viewer,
 };
 use eframe::{egui, egui_wgpu::RenderState};
 use media::audio;
@@ -32,6 +34,7 @@ pub struct Movie {
     want: Option<usize>,
     resume: bool,
     playing: bool,
+    looping: bool,
     /// the conversion: pipeline, a bind group per ring slot; its RGBA picture and that bound as an equirect
     pipe: wgpu::RenderPipeline,
     bg: Vec<wgpu::BindGroup>,
@@ -39,7 +42,7 @@ pub struct Movie {
     rv: wgpu::TextureView,
     pano: stitch::Pano,
     pv: Preview,
-    look: Look,
+    eye: Eye,
     view: View,
     tgt: Option<Tgt>,
     flat: Option<(egui::TextureId, RenderState)>,
@@ -56,7 +59,7 @@ impl Movie {
         cx: &Ctx,
         p: &Path,
         ctx: &egui::Context,
-        look: Option<Look>,
+        eye: Option<Eye>,
     ) -> Result<Movie, String> {
         let c = ctx.clone();
         let v = Video::open(g, &[p.to_path_buf()], move || c.request_repaint())?;
@@ -136,7 +139,7 @@ impl Movie {
                 })
             })
             .collect();
-        let look = look.unwrap_or(Look::Perspective);
+        let eye = eye.unwrap_or_default();
         Ok(Movie {
             g: g.clone(),
             path: p.to_path_buf(),
@@ -152,12 +155,13 @@ impl Movie {
             want: None,
             resume: false,
             playing: false,
+            looping: false,
             pipe,
             bg,
             rgba,
             rv,
-            look,
-            view: look.view(),
+            eye,
+            view: eye.view(),
             tgt: None,
             flat: None,
             size: [0; 2],
@@ -169,6 +173,11 @@ impl Movie {
 
     fn sphere(&self) -> bool {
         self.rgba.width() == 2 * self.rgba.height()
+    }
+
+    /// The length (s) and the picture's size.
+    pub fn facts(&self) -> (f64, [u32; 2]) {
+        (self.v.end, [self.rgba.width(), self.rgba.height()])
     }
 
     /// A frame is shown and no seek is pending.
@@ -224,7 +233,10 @@ impl Movie {
             return;
         };
         if self.playing && self.want.is_none() && now >= self.v.end {
-            self.play(false);
+            match self.looping {
+                true => self.seek(0),
+                false => self.play(false),
+            }
             return;
         }
         if let (Some(p), _) = self.v.take(now, false) {
@@ -257,81 +269,81 @@ impl Movie {
         rp.draw(0..3, 0..1);
     }
 
+    /// Shows frame `k` ± 1, paused.
+    fn step(&mut self, d: isize) {
+        self.play(false);
+        let k = self.want.or(self.held.map(|p| p.k)).unwrap_or(0);
+        self.seek(k.saturating_add_signed(d));
+    }
+
+    /// The side panel's View section (a flat video: it shows as it is), the seek bar and the transport row, the
+    /// picture with its overlays.
     pub fn ui(&mut self, ui: &mut egui::Ui, rs: &RenderState) {
-        if ui.input(|i| i.key_pressed(egui::Key::Space)) {
+        let (space, left, right) = ui.input(|i| {
+            (
+                i.key_pressed(egui::Key::Space),
+                i.key_pressed(egui::Key::ArrowLeft),
+                i.key_pressed(egui::Key::ArrowRight),
+            )
+        });
+        if space {
             self.play(!self.playing);
         }
-        egui::Panel::bottom("movie controls").show(ui, |ui| {
-            ui.add_space(4.0);
-            let (n, end) = (self.v.times.len(), self.v.end);
-            let k = self.want.or(self.held.map(|p| p.k)).unwrap_or(0);
-            let mut t = self.v.times[k];
-            ui.spacing_mut().slider_width = ui.available_width();
-            if ui
-                .add(egui::Slider::new(&mut t, 0.0..=end).show_value(false))
-                .changed()
-            {
-                let j = clip::frame_at(&self.v.times, t);
-                if j != k {
-                    self.seek(j);
+        if left || right {
+            self.step(if left { -1 } else { 1 });
+        }
+        let sphere = self.sphere();
+        viewer::side(ui, |ui| {
+            viewer::section(ui, true, |ui| match sphere {
+                true => self.dirty |= viewer::view(ui, &mut self.eye, &mut self.view),
+                false => {
+                    caps(ui, "View");
+                    let [w, h] = [self.rgba.width(), self.rgba.height()];
+                    let s = format!("A flat video ({w} × {h}, not 2:1): it shows as it is.");
+                    viewer::text(ui, &s, 12.0, QUIET);
                 }
-            }
-            ui.horizontal_wrapped(|ui| {
-                if ui
-                    .button(if self.playing { "Pause" } else { "Play" })
-                    .clicked()
-                {
-                    self.play(!self.playing);
-                }
-                let mmss = |t: f64| format!("{}:{:05.2}", (t / 60.0) as u32, t % 60.0);
-                ui.monospace(format!(
-                    "{k:>5} / {n}  {} / {}",
-                    mmss(self.v.times[k]),
-                    mmss(end)
-                ));
-                ui.separator();
-                // the slider sits in a horizontal of its own, which never wraps (as in the player)
-                if ui.available_size_before_wrap().x < 160.0 {
-                    ui.end_row();
-                }
-                ui.label(if self.sound { "Volume" } else { "No audio" });
-                let mut v = self.vol;
-                if ui
-                    .add_enabled(
-                        self.sound,
-                        egui::Slider::new(&mut v, 0.0..=1.0).show_value(false),
-                    )
-                    .changed()
-                {
-                    self.vol(v);
-                }
-                ui.separator();
-                ui.monospace(format!("{} × {}", self.rgba.width(), self.rgba.height()));
-                if self.sphere() {
-                    ui.separator();
-                    for (l, name) in Look::ALL {
-                        if ui.selectable_label(self.look == l, name).clicked() && self.look != l {
-                            self.look = l;
-                            self.view = View {
-                                yaw: self.view.yaw,
-                                ..l.view()
-                            };
-                            self.dirty = true;
-                        }
+            })
+        });
+        egui::Panel::bottom("movie controls")
+            .frame(viewer::under())
+            .show(ui, |ui| {
+                let (n, end) = (self.v.times.len(), self.v.end);
+                let k = self.want.or(self.held.map(|p| p.k)).unwrap_or(0);
+                if let (Some(t), ..) = viewer::seek(ui, self.v.times[k], end, &[]) {
+                    let j = clip::frame_at(&self.v.times, t);
+                    if j != k {
+                        self.seek(j);
                     }
                 }
+                ui.add_space(4.0);
+                ui.horizontal_wrapped(|ui| {
+                    if viewer::play(ui, self.playing) {
+                        self.play(!self.playing);
+                    }
+                    if viewer::ghost(ui, viewer::PREV, "Previous frame (←)", false).clicked() {
+                        self.step(-1);
+                    }
+                    if viewer::ghost(ui, viewer::NEXT, "Next frame (→)", false).clicked() {
+                        self.step(1);
+                    }
+                    viewer::timecode(ui, self.v.times[k], end);
+                    viewer::frames(ui, k, n);
+                    viewer::right(ui, viewer::quiet_w(ui, "Loop") + 114.0 + 34.0 + 16.0);
+                    if viewer::quiet(ui, Some(viewer::LOOP), "Loop", self.looping).clicked() {
+                        self.looping = !self.looping;
+                    }
+                    let mut v = self.vol;
+                    if viewer::volume(ui, &mut v, self.sound) {
+                        self.vol(v);
+                    }
+                    viewer::full(ui);
+                });
             });
-            if let Some(e) = &self.err {
-                ui.colored_label(ui.visuals().error_fg_color, e);
-            }
-            ui.add_space(2.0);
-        });
         egui::CentralPanel::no_frame().show(ui, |ui| {
             let (rect, resp) =
                 ui.allocate_exact_size(ui.available_size(), egui::Sense::click_and_drag());
-            let sphere = self.sphere();
             let r = match sphere {
-                true => self.look.fit(rect),
+                true => self.eye.fit(rect),
                 false => {
                     let (w, h) = (self.rgba.width() as f32, self.rgba.height() as f32);
                     let s = (rect.width() / w).min(rect.height() / h);
@@ -339,7 +351,7 @@ impl Movie {
                 }
             };
             if sphere {
-                self.dirty |= self.look.steer(ui, &resp, r, &mut self.view);
+                self.dirty |= self.eye.steer(ui, &resp, r, &mut self.view);
             }
             let ppp = ui.ctx().pixels_per_point();
             let size = [r.width(), r.height()].map(|x| ((x * ppp).round() as u32).max(1));
@@ -383,6 +395,21 @@ impl Movie {
             if let Some(id) = id {
                 let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
                 p.image(id, r, uv, egui::Color32::WHITE);
+            }
+            let mut lines = vec![];
+            if self.held.is_none() || self.want.is_some() {
+                lines.push("Decoding…".to_string());
+            }
+            lines.extend(self.err.clone());
+            if !sphere {
+                return viewer::chips(&p, rect, &[], &lines);
+            }
+            viewer::chips(&p, rect, &[self.eye.name()], &lines);
+            viewer::hint(&p, rect, "Drag to look around · scroll to zoom");
+            viewer::compass(&p, rect, &self.view);
+            if viewer::flip(ui, rect, &mut self.eye, &mut self.view) {
+                self.dirty = true;
+                ui.ctx().request_repaint();
             }
         });
     }

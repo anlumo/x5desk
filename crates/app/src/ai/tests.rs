@@ -581,3 +581,59 @@ fn auto_v635_music() {
         );
     }
 }
+
+/// The tracking states' three looks: followed (tracked, checked, found again) light grey and solid, darker than the
+/// white highlight marks; unsure (missing) dimmer and dashed; lost in the danger red; amber the selection's alone. On
+/// the band (`made`'s run, a point a frame): solid runs for the tracked frames, 4-point dashes 3 apart over the
+/// missing ones, and the run under the pointer with its frames.
+#[test]
+fn looks() {
+    use crate::theme::{AMBER, DANGER};
+    let lum = |c: egui::Color32| c.r() as u32 + c.g() as u32 + c.b() as u32;
+    let f = [State::Tracked, State::Checked, State::Found].map(look);
+    assert!(f.iter().all(|x| *x == f[0] && !x.1));
+    let (m, l) = (look(State::Miss), look(State::Lost));
+    assert!(m.1 && !l.1 && l.0 == DANGER);
+    assert!(lum(m.0) < lum(f[0].0) && lum(f[0].0) < lum(crate::player::MARK));
+    assert!([f[0].0, m.0, l.0].iter().all(|&c| c != AMBER));
+    let t = made();
+    let ctx = egui::Context::default();
+    let mut hits = vec![];
+    let mut o = ctx.run_ui(Default::default(), |ui| {
+        for at in [Some(20.5), Some(35.5), None] {
+            hits.push(strip(
+                ui.painter(),
+                &t,
+                egui::Rangef::new(0.0, 5.0),
+                |k| Some(k as f32),
+                at,
+            ));
+        }
+    });
+    o.textures_delta.clear();
+    assert_eq!(
+        hits,
+        [
+            Some((State::Tracked, 10, 30)),
+            Some((State::Miss, 30, 40)),
+            None
+        ]
+    );
+    let runs: Vec<(f32, f32, egui::Color32)> = (o.shapes.iter())
+        .filter_map(|c| match &c.shape {
+            egui::Shape::Rect(r) => Some((r.rect.left(), r.rect.right(), r.fill)),
+            _ => None,
+        })
+        .take(4)
+        .collect();
+    let (g, q) = (f[0].0, m.0);
+    assert_eq!(
+        runs,
+        [
+            (10.0, 30.0, g),
+            (30.0, 34.0, q),
+            (37.0, 40.0, q),
+            (40.0, 70.0, g)
+        ]
+    );
+}

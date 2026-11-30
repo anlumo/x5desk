@@ -15,7 +15,10 @@
 //! stitches in; an Effects job ([`Lab`]) brings its effect's hook maker, run on the export thread for the output's
 //! frame size and format.
 
-use crate::{clip, gyro, photo, player::Look};
+use crate::{
+    clip, gyro, photo,
+    player::{Eye, Look},
+};
 use eframe::egui;
 use glam::{Mat3, Quat, Vec2, Vec3};
 // `free`: neither the file nor its `.part` (a job's, in this process or another) is there, not even a dangling link
@@ -60,7 +63,8 @@ pub struct Spec {
     pub dur: f64,
     pub t: f64,
     pub view: View,
-    pub look: Look,
+    /// the Viewer's lens preset (or the whole sphere) `view` is in
+    pub eye: Eye,
     pub stab: gyro::Mode,
     pub smooth: f64,
     /// a flat output follows this tracked subject or auto framing instead of `view`'s direction
@@ -91,8 +95,8 @@ impl Spec {
             photo,
             dur,
             t: 0.0,
-            view: Look::Perspective.view(),
-            look: Look::Perspective,
+            view: Eye::default().view(),
+            eye: Eye::default(),
             stab: Some(stab::Lock::Horizon),
             smooth: gyro::SMOOTH,
             follow: None,
@@ -625,7 +629,7 @@ impl Exp {
             dur,
             t: 0.0,
             view: Look::Perspective.view(),
-            look: Look::Perspective,
+            eye: Eye::default(),
             stab: e.stab,
             smooth: e.smooth,
             follow: None,
@@ -750,10 +754,15 @@ impl Exp {
                 ui.label(format!("{dur:.2} s"));
             }
             if !self.set.pano {
-                let v = &s.view;
+                let (v, e) = (&s.view, s.eye);
+                let dw = if !e.sphere && e.lens.bends() && e.dewarp {
+                    ", Dewarp"
+                } else {
+                    ""
+                };
                 ui.label(format!(
-                    "· view: {} yaw {:.0}° pitch {:.0}° fov {:.0}°",
-                    Look::ALL.iter().find(|l| l.0 == s.look).map_or("", |l| l.1),
+                    "· view: {}{dw} yaw {:.0}° pitch {:.0}° fov {:.0}°",
+                    e.name(),
                     v.yaw,
                     v.pitch,
                     v.fov

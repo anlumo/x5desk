@@ -60,8 +60,8 @@ const KEYS: [(&str, &str, &str); 22] = [
     ("Viewers", "Drag", "Look around (360 views)"),
     (
         "Viewers",
-        "Drag (tracking on)",
-        "Draw a box around the subject to track",
+        "Drag (picking a subject)",
+        "Draw a box around the subject to track (Narrow, or Linear with Dewarp)",
     ),
     ("Viewers", "Scroll", "Zoom: narrower or wider field of view"),
     ("Viewers", "Double-click", "Reset the view"),
@@ -135,29 +135,32 @@ fn guide(p: Page) -> &'static [&'static str] {
                  opens any X5 recording (.insv, .lrv) or photo (.jpg, .insp); the files of one recording (both \
                  lenses, the proxy) open together, whichever you pick."
             ),
-            "The viewer stitches the two lenses live. Pick the view below it: perspective, Panini, equirect or tiny \
-             planet. Stabilisation follows the camera's gyro: off, free, horizon lock, direction lock or forward, \
-             with a smoothing time. Forward looks along the direction of travel rather than where the camera points \
-             (on a helmet, where the head turns); it first analyses the whole clip's motion (the line says how far), \
-             and keeps the horizon lock's heading while standing.",
+            "The viewer stitches the two lenses live. View: pick Tiny Planet, Wide, Linear or Narrow, or show the \
+             whole sphere (equirect). Drag to look around, scroll or use Zoom for the field of view, double-click to \
+             reset. Dewarp, on the picture, straightens the lines that bend at the edges of Wide and Linear; Narrow is \
+             always straight. Stabilisation follows the camera's gyro: off, free, horizon lock, direction lock or \
+             forward, with a smoothing time. Forward looks along the direction of travel rather than where the camera \
+             points (on a helmet, where the head turns); it first analyses the whole clip's motion (the line says how \
+             far), and keeps the horizon lock's heading while standing.",
             "When the full resolution falls behind, playback switches to the proxy. Paused, the frame shows with the \
-             AI seam (RAFT); while playing too, every few frames as the GPU allows (RAFT seam, below the viewer; the \
-             template seam once the GPU can't keep up).",
-            "Export… takes the file and the current view to the Export screen; Grab 360 and Grab view make a JPEG of \
-             the frame shown there.",
-            "Track a subject: turn it on and draw a box around a subject in the perspective view, or pause on a frame: \
-             its people and animals show boxed in any view, and a click on one picks it (a click elsewhere looks \
-             closer around it for a person or animal the boxes missed). It is tracked from that \
-             frame to the end on the AI models (loaded on first use, a minute's warm-up the first time); the bar \
-             under the seek bar shows where it was tracked (green), checked by the detector (teal), missing (amber), \
-             lost (red) and found again (blue). Then the view follows it, and a flat export takes that follow view.",
+             AI seam (RAFT); while playing too, every few frames as the GPU allows (Flow seams while playing, in the ⋯ \
+             menu beside the volume, with the proxy and the statistics; the template seam once the GPU can't keep \
+             up).",
+            "Export… takes the file and the current view to the Export screen; Grab still makes a JPEG of the frame as \
+             shown (the view, or the 360 frame with the whole sphere showing).",
+            "Follow a subject: Pick a subject, then click a person or animal on a paused frame (those found show \
+             boxed; a click elsewhere looks closer around it for one the boxes missed), or draw a box around a subject \
+             in Narrow or in Linear with Dewarp. It is tracked from that frame to the end on the AI models (loaded on \
+             first use, a minute's warm-up the first time); the band under the seek bar shows it followed (light \
+             grey), missing (dimmer, dashed) or lost (red: draw a new box); hover it for tracked, checked by the \
+             detector or found again. Then the view follows it, and a flat export takes that follow view.",
             "Auto framing: the view follows the clip's main subject (people first, then animals, sports gear, \
              vehicles; never the rider or whoever holds the camera; while riding, only people close by), and where \
              none wins the direction of travel. The first time it analyses the whole clip (the line says how far); \
              untick it and tick it again without a new analysis. A flat export takes it too.",
             "Blur faces and Blur license plates preview the export's privacy blur on the paused frame. Auto edit makes \
              an editor timeline of the clip's highlights, framed automatically; every highlight mark set while \
-             recording is among them. The marks show as yellow ticks on the seek bar.",
+             recording is among them. The marks show as white ticks on the seek bar.",
             "Search pictures ranks the recordings of the x5desk folder and the recent list by how well their pictures \
              match the words, best first, with the match beside each; Any tag keeps only those with a tag (night, \
              ride, road, city, forest, water, snow, indoor, people). The first search looks at a few frames of every \
@@ -180,7 +183,7 @@ fn guide(p: Page) -> &'static [&'static str] {
              playhead to the clip's end and the clip gets keys that keep it in view (its tracking states show along \
              the clip). Auto framing keys the whole clip at the playhead along its auto framing instead (its main \
              subject, else the direction of travel). A media file's menu (right click) has Auto edit: its highlights, framed automatically, onto \
-             the timeline, each highlight mark among them (marks show as yellow ticks on the clips). With Auto edit \
+             the timeline, each highlight mark among them (marks show as white ticks on the clips). With Auto edit \
              music chosen under Media, the music plays under them, ducked under their audio, and the cuts land on \
              its beats.",
         ],

@@ -21,6 +21,8 @@ use crate::{
     clip::{self, Pic, Video},
     gyro::{self, Stab},
     library::Work,
+    theme::{AMBER, OFF, QUIET, SECOND, TEXT, btn, caps},
+    viewer,
 };
 use eframe::{egui, egui_wgpu::RenderState};
 use media::{
@@ -43,8 +45,8 @@ use video::Gpu;
 
 /// The viewer's texture: egui samples it as sRGB values, which is what the preview writes into a non-sRGB target.
 pub const FMT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
-/// Highlight marks on the seek bar and the editor's timeline.
-pub const MARK: egui::Color32 = egui::Color32::from_rgb(255, 220, 40);
+/// Highlight marks on the seek bar and the editor's timeline: white, on a dark halo over the tracking band's grey.
+pub const MARK: egui::Color32 = crate::theme::TEXT;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Look {
@@ -115,35 +117,218 @@ impl Look {
         }
     }
 
-    /// A drag turns `v` with the pointer, scrolling zooms within the look's limits, a double click resets it; true
-    /// if it changed. `r`: the picture's rect.
+    /// [`steer`] within the look's limits, back to its view.
     pub fn steer(self, ui: &egui::Ui, resp: &egui::Response, r: egui::Rect, v: &mut View) -> bool {
-        let mut ch = false;
-        if resp.dragged() {
-            let d = resp.drag_delta();
-            // degrees per point: the picture follows the pointer
-            let k = if self == Look::Equirect {
-                360.0
-            } else {
-                v.fov.min(180.0)
-            } / r.width().max(1.0);
-            v.yaw = (v.yaw - d.x * k).rem_euclid(360.0);
-            v.pitch = (v.pitch + d.y * k).clamp(-90.0, 90.0);
+        steer(
+            ui,
+            resp,
+            r,
+            v,
+            self == Look::Equirect,
+            self.fov(),
+            self.view(),
+        )
+    }
+}
+
+/// A drag turns `v` with the pointer (`sphere`: the equirect, 360° across), scrolling zooms within `lim`, a double
+/// click resets it to `home`; true if it changed. `r`: the picture's rect.
+pub fn steer(
+    ui: &egui::Ui,
+    resp: &egui::Response,
+    r: egui::Rect,
+    v: &mut View,
+    sphere: bool,
+    lim: (f32, f32),
+    home: View,
+) -> bool {
+    let mut ch = false;
+    if resp.dragged() {
+        let d = resp.drag_delta();
+        // degrees per point: the picture follows the pointer
+        let k = if sphere { 360.0 } else { v.fov.min(180.0) } / r.width().max(1.0);
+        v.yaw = (v.yaw - d.x * k).rem_euclid(360.0);
+        v.pitch = (v.pitch + d.y * k).clamp(-90.0, 90.0);
+        ch = true;
+    }
+    if resp.hovered() {
+        let y = ui.input(|i| i.smooth_scroll_delta().y);
+        if y != 0.0 {
+            v.fov = (v.fov * (-y * 0.002).exp()).clamp(lim.0, lim.1);
             ch = true;
         }
-        if resp.hovered() {
-            let y = ui.input(|i| i.smooth_scroll_delta().y);
-            if y != 0.0 {
-                let (a, b) = self.fov();
-                v.fov = (v.fov * (-y * 0.002).exp()).clamp(a, b);
-                ch = true;
+    }
+    if resp.double_clicked() {
+        *v = home;
+        ch = true;
+    }
+    ch
+}
+
+/// The Viewer's lens presets, after the X5's (its MegaView is our Wide). Each is a field of view and a projection on
+/// `edit::Proj`'s axis (−Panini distance, 0 rectilinear, + the eye distance of a general perspective): the wider, the
+/// further out, up to the tiny planet's stereographic. Without Dewarp Wide and Linear keep some of a fisheye's bend,
+/// so their edges stretch less; Dewarp takes Linear to rectilinear and Wide, too wide for that, to Panini (verticals
+/// and the horizon straight). Their views are what a flat export of them gets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Lens {
+    Planet,
+    Wide,
+    Linear,
+    Narrow,
+}
+
+/// A preset: name, hook id, field of view (°) and its zoom range, axis without and with Dewarp.
+type Preset = (&'static str, &'static str, f32, [f32; 2], [f32; 2]);
+/// In [`Lens`]' order.
+const LENSES: [Preset; 4] = [
+    ("Tiny Planet", "planet", 280.0, [90.0, 350.0], [1.0, 1.0]),
+    ("Wide", "wide", 150.0, [100.0, 220.0], [0.5, -1.0]),
+    ("Linear", "linear", 100.0, [50.0, 140.0], [0.25, 0.0]),
+    ("Narrow", "narrow", 70.0, [30.0, 110.0], [0.0, 0.0]),
+];
+
+impl Lens {
+    pub const ALL: [Lens; 4] = [Lens::Planet, Lens::Wide, Lens::Linear, Lens::Narrow];
+
+    pub fn name(self) -> &'static str {
+        LENSES[self as usize].0
+    }
+
+    pub fn parse(s: &str) -> Option<Lens> {
+        Lens::ALL.into_iter().find(|l| LENSES[*l as usize].1 == s)
+    }
+
+    /// Dewarp changes it.
+    pub fn bends(self) -> bool {
+        let x = LENSES[self as usize].4;
+        x[0] != x[1]
+    }
+
+    /// Its view, level ahead (the tiny planet looking down).
+    pub fn view(self, dewarp: bool) -> View {
+        let (_, _, fov, _, x) = LENSES[self as usize];
+        let (v, x) = (View::default(), x[dewarp as usize]);
+        let pitch = if self == Lens::Planet { -90.0 } else { 0.0 };
+        if x > 0.0 {
+            View {
+                mode: Mode::Planet,
+                pitch,
+                fov,
+                planet: x,
+                ..v
             }
+        } else if x < 0.0 {
+            View {
+                fov,
+                panini: -x,
+                ..v
+            }
+        } else {
+            View { fov, ..v }
         }
-        if resp.double_clicked() {
-            *v = self.view();
-            ch = true;
+    }
+
+    pub fn fov(self) -> [f32; 2] {
+        LENSES[self as usize].3
+    }
+}
+
+/// How the Viewer shows a 360 picture: a lens preset with or without Dewarp, or the whole sphere (the equirect).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Eye {
+    pub lens: Lens,
+    pub dewarp: bool,
+    pub sphere: bool,
+}
+
+/// Linear with Dewarp: the rectilinear view the player always opened with.
+impl Default for Eye {
+    fn default() -> Eye {
+        Eye {
+            lens: Lens::Linear,
+            dewarp: true,
+            sphere: false,
         }
-        ch
+    }
+}
+
+impl Eye {
+    /// The `view=` hook's names: perspective is Linear with Dewarp, Panini Wide with Dewarp.
+    pub fn of(l: Look) -> Eye {
+        let e = Eye::default();
+        match l {
+            Look::Perspective => e,
+            Look::Panini => Eye {
+                lens: Lens::Wide,
+                ..e
+            },
+            Look::Equirect => Eye { sphere: true, ..e },
+            Look::Planet => Eye {
+                lens: Lens::Planet,
+                ..e
+            },
+        }
+    }
+
+    pub fn view(self) -> View {
+        match self.sphere {
+            true => Look::Equirect.view(),
+            false => self.lens.view(self.dewarp),
+        }
+    }
+
+    pub fn fov(self) -> [f32; 2] {
+        if self.sphere {
+            [360.0; 2]
+        } else {
+            self.lens.fov()
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        if self.sphere {
+            "Equirect"
+        } else {
+            self.lens.name()
+        }
+    }
+
+    /// Rectilinear: a box drawn on it is a subject (`ai::subject`).
+    pub fn straight(self) -> bool {
+        let v = self.view();
+        v.mode == Mode::Perspective && v.panini == 0.0
+    }
+
+    /// The picture's rect in `rect`: the equirect keeps its 2:1.
+    pub fn fit(self, rect: egui::Rect) -> egui::Rect {
+        match self.sphere {
+            true => Look::Equirect.fit(rect),
+            false => rect,
+        }
+    }
+
+    /// [`steer`] within the zoom range, back to the preset's view.
+    pub fn steer(self, ui: &egui::Ui, resp: &egui::Response, r: egui::Rect, v: &mut View) -> bool {
+        let [a, b] = self.fov();
+        steer(ui, resp, r, v, self.sphere, (a, b), self.view())
+    }
+
+    /// `v` turned to `to`'s preset: its view facing `v`'s yaw; Dewarp alone keeps the pitch and the zoom too.
+    pub fn turn(self, to: Eye, v: &View) -> View {
+        let [a, b] = to.fov();
+        let n = View {
+            yaw: v.yaw,
+            ..to.view()
+        };
+        match (self.lens == to.lens, self.sphere, to.sphere) {
+            (true, false, false) => View {
+                pitch: v.pitch,
+                fov: v.fov.clamp(a, b),
+                ..n
+            },
+            _ => n,
+        }
     }
 }
 
@@ -847,6 +1032,8 @@ pub struct Player {
     marks: Vec<f64>,
     iw: f32,
     stab: Stab,
+    /// the lock the stabilisation's switch turns on: the last picked
+    lock: stab::Lock,
     audio: Aud,
     clock: audio::Clock,
     a_off: f64,
@@ -866,7 +1053,7 @@ pub struct Player {
     playing: bool,
     looping: bool,
     vol: f32,
-    look: Look,
+    pub eye: Eye,
     view: View,
     tgt: Option<Tgt>,
     size: [u32; 2],
@@ -977,6 +1164,7 @@ impl Player {
             meta,
             marks,
             iw,
+            lock: stab.mode.unwrap_or(stab::Lock::Horizon),
             stab,
             audio,
             clock,
@@ -993,8 +1181,8 @@ impl Player {
             playing: false,
             looping: false,
             vol: 1.0,
-            look: Look::Perspective,
-            view: Look::Perspective.view(),
+            eye: Eye::default(),
+            view: Eye::default().view(),
             tgt: None,
             size: [0; 2],
             dirty: true,
@@ -1037,8 +1225,11 @@ impl Player {
             p.auto = t.autoedit.is_some();
             p.vol = t.vol.unwrap_or(p.vol).clamp(0.0, 1.0);
             p.audio.cmd(Cmd::Vol(p.vol));
-            if let Some(l) = t.look {
-                (p.look, p.view) = (l, l.view());
+            if let Some(e) = t.eye() {
+                (p.eye, p.view) = (e, e.view());
+            }
+            if !t.marks.is_empty() {
+                p.marks = t.marks.clone();
             }
             if let Some([y, x, f]) = t.aim {
                 (p.view.yaw, p.view.pitch) = (y, x);
@@ -1150,6 +1341,13 @@ impl Player {
     fn main_k(&self, p: &Pic) -> usize {
         let s = self.s();
         self.stab.frame(p.t, s.v.times[0], s.ff)
+    }
+
+    /// The length (s) and the picture's equirect size (the trailer's lens square, twice as wide).
+    pub fn facts(&self) -> (f64, [u32; 2]) {
+        let [w, h] = self.meta.dimension;
+        let dim = if w == h { [2 * w, w] } else { [w, h] };
+        (self.s().v.end, dim)
     }
 
     /// The stabilisation shown: lock and σ.
@@ -1481,9 +1679,9 @@ impl Player {
                 "x5desk: box: subject at yaw {y:.2}°, pitch {x:.2}°, {:.2}° × {:.2}°",
                 s.size.x, s.size.y
             );
-            let r = match self.look {
-                Look::Perspective => self.track(s),
-                _ => Err("Tracking: draw the box in the perspective view".into()),
+            let r = match self.eye.straight() {
+                true => self.track(s),
+                false => Err("Tracking: draw the box in Narrow, or Linear with Dewarp".into()),
             };
             if let Err(e) = r {
                 eprintln!("x5desk: box: {e}");
@@ -1565,7 +1763,7 @@ impl Player {
             dur: s.v.end,
             t: s.v.times[k],
             view: self.view,
-            look: self.look,
+            eye: self.eye,
             stab: self.stab.mode,
             smooth: self.stab.smooth,
             follow: (self.followed().cloned()).filter(|t| t.st() == ai::St::Done),
@@ -1661,260 +1859,343 @@ impl Player {
         if left || right {
             self.step(if left { -1 } else { 1 });
         }
-        egui::Panel::bottom("controls").show(ui, |ui| self.controls(ui));
+        viewer::side(ui, |ui| self.side(ui));
+        egui::Panel::bottom("controls")
+            .frame(viewer::under())
+            .show(ui, |ui| self.controls(ui));
         egui::CentralPanel::no_frame().show(ui, |ui| self.viewer(ui, rs));
     }
 
+    /// Under the picture: the seek bar with the highlight marks and the tracking band, the transport row.
     fn controls(&mut self, ui: &mut egui::Ui) {
         let s = self.s();
         let (n, end) = (s.v.times.len(), s.v.end);
         let k = self.want.or(self.held.map(|p| p.k)).unwrap_or(0);
-        let mut t = s.v.times[k];
-        ui.add_space(4.0);
-        ui.spacing_mut().slider_width = ui.available_width();
-        let under = ui.painter().add(egui::Shape::Noop);
-        let sr = ui.add(egui::Slider::new(&mut t, 0.0..=end).show_value(false));
-        // the marks across the rail, under the handle; the rail runs a handle's radius (egui's: height / 2.5) in from
-        // the ends
-        let (r, h) = (
-            sr.rect.shrink2(egui::vec2(0.0, 2.0)),
-            sr.rect.height() / 2.5,
-        );
-        let ticks: Vec<egui::Shape> = (self.marks.iter())
-            .map(|&m| {
-                let x = r.left()
-                    + h
-                    + (r.width() - 2.0 * h) * (m / end.max(1e-6)).clamp(0.0, 1.0) as f32;
-                egui::Shape::line_segment(
-                    [egui::pos2(x, r.top()), egui::pos2(x, r.bottom())],
-                    (2.0, MARK),
-                )
-            })
-            .collect();
-        ui.painter().set(under, ticks);
-        if sr.changed() {
+        let (to, x0, w) = viewer::seek(ui, s.v.times[k], end, &self.marks);
+        if let Some(t) = to {
             let j = clip::frame_at(&self.s().v.times, t);
             if j != k {
                 self.seek(j);
             }
         }
-        // the tracking run's states under the bar (the rail sits a handle's radius in from the ends)
+        // the tracking run's states under the rail, the finer state on hover
         if let Some(tr) = &self.trk
             && let Some(ts) = tr.times.get()
         {
-            let (r, _) =
-                ui.allocate_exact_size(egui::vec2(sr.rect.width(), 5.0), egui::Sense::hover());
-            let (x0, w) = (r.left() + r.height(), r.width() - 2.0 * r.height());
-            ai::strip(ui.painter(), tr, r.y_range(), |k| {
+            let (r, res) =
+                ui.allocate_exact_size(egui::vec2(ui.available_width(), 9.0), egui::Sense::hover());
+            let x = |k: usize| {
                 Some(x0 + w * (ts.get(k).copied().unwrap_or(end) / end.max(1e-6)) as f32)
-            });
-        }
-        ui.spacing_mut().slider_width = 90.0;
-        ui.horizontal_wrapped(|ui| {
-            if ui
-                .button(if self.playing { "Pause" } else { "Play" })
-                .clicked()
+            };
+            let y = egui::Rangef::new(r.top() + 2.0, r.top() + 7.0);
+            if let Some((s, a, b)) = ai::strip(ui.painter(), tr, y, x, res.hover_pos().map(|q| q.x))
             {
+                let tm = |f: usize| viewer::mmss(ts.get(f).copied().unwrap_or(end));
+                res.on_hover_text(format!("{}, {}–{}", ai::named(s), tm(a), tm(b - 1)));
+            }
+        }
+        ui.add_space(4.0);
+        ui.horizontal_wrapped(|ui| {
+            if viewer::play(ui, self.playing) {
                 if self.playing {
                     self.pause()
                 } else {
                     self.play()
                 }
             }
-            if ui.button("<").on_hover_text("Previous frame (←)").clicked() {
+            if viewer::ghost(ui, viewer::PREV, "Previous frame (←)", false).clicked() {
                 self.step(-1);
             }
-            if ui.button(">").on_hover_text("Next frame (→)").clicked() {
+            if viewer::ghost(ui, viewer::NEXT, "Next frame (→)", false).clicked() {
                 self.step(1);
             }
-            let mmss = |t: f64| format!("{}:{:05.2}", (t / 60.0) as u32, t % 60.0);
-            ui.monospace(format!(
-                "{k:>5} / {n}  {} / {}",
-                mmss(self.s().v.times[k]),
-                mmss(end)
-            ));
-            ui.separator();
-            ui.checkbox(&mut self.looping, "Loop");
-            // the slider sits in a horizontal of its own, which never wraps (the stabilisation pair below too)
-            if ui.available_size_before_wrap().x < 160.0 {
-                ui.end_row();
+            viewer::timecode(ui, self.s().v.times[k], end);
+            viewer::frames(ui, k, n);
+            if !self.marks.is_empty() {
+                viewer::marks(ui, self.marks.len());
             }
-            ui.label(if self.sound { "Volume" } else { "No audio" });
-            if ui
-                .add_enabled(
-                    self.sound,
-                    egui::Slider::new(&mut self.vol, 0.0..=1.0).show_value(false),
-                )
-                .changed()
-            {
+            viewer::right(ui, viewer::quiet_w(ui, "Loop") + 114.0 + 68.0 + 24.0);
+            if viewer::quiet(ui, Some(viewer::LOOP), "Loop", self.looping).clicked() {
+                self.looping = !self.looping;
+            }
+            if viewer::volume(ui, &mut self.vol, self.sound) {
                 self.audio.cmd(Cmd::Vol(self.vol));
             }
-            ui.separator();
-            let mut proxy = self.cur == 1;
-            let can = self.work.lrv.is_some() && !self.work.main.is_empty();
-            if ui
-                .add_enabled(can, egui::Checkbox::new(&mut proxy, "Proxy"))
-                .on_hover_text("Play the .lrv proxy")
-                .changed()
-            {
-                self.use_src(proxy as usize);
-            }
-            if ui
-                .checkbox(&mut self.flow, "RAFT seam")
-                .on_hover_text(
-                    "Optical flow at the seam while playing too, every few frames as the GPU allows (paused frames \
-                     always have it); off: the template seam while playing",
-                )
-                .changed()
-            {
-                (self.seam, self.dirty) = (None, true);
-            }
-            ui.separator();
-            for (l, name) in Look::ALL {
-                if ui.selectable_label(self.look == l, name).clicked() && self.look != l {
-                    self.look = l;
-                    self.view = View {
-                        yaw: self.view.yaw,
-                        ..l.view()
-                    };
-                    self.dirty = true;
-                }
-            }
-            ui.separator();
-            let main = !self.work.main.is_empty();
-            match self.trk.as_ref().map(|t| t.st()) {
-                Some(st) if !st.over() => {
-                    if ui.button("Cancel track").clicked() {
-                        self.trk.as_ref().unwrap().stop.store(true, Relaxed);
-                    }
-                }
-                over => {
-                    ui.add_enabled_ui(main, |ui| {
-                        ui.toggle_value(&mut self.arm, "Track a subject")
-                            .on_hover_text(
-                                "Paused, click a person or animal (those found are boxed), or drag a box around a \
-                                 subject in the perspective view: it is tracked from this frame on",
-                            )
-                            .on_disabled_hover_text("Tracking needs the main file");
-                    });
-                    if over.is_some() {
-                        if ui
-                            .checkbox(&mut self.follow, "Follow")
-                            .on_hover_text("The view follows the tracked subject (and so does a flat export)")
-                            .changed()
-                        {
-                            (self.framing, self.dirty) = (self.framing && !self.follow, true);
-                        }
-                        if ui.button("Clear track").clicked() {
-                            (self.trk, self.follow) = (None, false);
-                        }
-                    }
-                }
-            }
-            if ui
-                .add_enabled(main, egui::Checkbox::new(&mut self.framing, "Auto framing"))
-                .on_hover_text(
-                    "The view follows the clip's main subject, else the direction of travel (and so does a flat \
-                     export); the whole clip is analysed first, once",
-                )
-                .on_disabled_hover_text("Auto framing needs the main file")
-                .changed()
-            {
-                // the analysis once, again after a failure; it runs on while unticked
-                if self.framing
-                    && (self.frm.as_ref())
-                        .is_none_or(|t| matches!(t.st(), ai::St::Failed(_) | ai::St::Cancelled))
-                    && let Some(f) = self.work.main.first()
+            let m = viewer::more(ui, "Playback: the proxy, flow seams while playing, statistics");
+            egui::Popup::menu(&m).show(|ui| {
+                let mut proxy = self.cur == 1;
+                let can = self.work.lrv.is_some() && !self.work.main.is_empty();
+                if ui
+                    .add_enabled(can, egui::Checkbox::new(&mut proxy, "Play the proxy (.lrv)"))
+                    .on_hover_text("Play the .lrv proxy; it plays by itself when the full resolution falls behind")
+                    .changed()
                 {
-                    // framed for a flat 1080p export, as the hook's box
-                    let (f, st) = (f.clone(), self.stab());
-                    self.frm = Some(ai::Track::framing(&self.g, &self.cx, &self.ctx, f, st, 16.0 / 9.0));
+                    self.use_src(proxy as usize);
                 }
-                (self.follow, self.dirty) = (self.follow && !self.framing, true);
-            }
-            if ui
-                .toggle_value(&mut self.blur, "Blur faces")
-                .on_hover_text("Preview the export's face blur on the paused frame (the export starts with it on)")
-                .changed()
-            {
-                self.dirty = true;
-            }
-            if ui
-                .toggle_value(&mut self.plates, "Blur license plates")
-                .on_hover_text(
-                    "Preview the export's license plate blur on the paused frame (the export starts with it on)",
-                )
-                .changed()
-            {
-                self.dirty = true;
-            }
-            if ui
-                .add_enabled(main, egui::Button::new("Auto edit"))
+                if ui
+                    .checkbox(&mut self.flow, "Flow seams while playing")
+                    .on_hover_text(
+                        "Optical flow (RAFT) at the seam while playing too, every few frames as the GPU allows \
+                         (paused frames always have it); off: the template seam while playing",
+                    )
+                    .changed()
+                {
+                    (self.seam, self.dirty) = (None, true);
+                }
+                ui.checkbox(&mut self.show_stats, "Statistics")
+                    .on_hover_text("Playback pacing over the picture");
+            });
+            viewer::full(ui);
+        });
+    }
+
+    /// The side panel: View, Stabilise, Follow a subject, Privacy, Auto edit.
+    fn side(&mut self, ui: &mut egui::Ui) {
+        viewer::section(ui, false, |ui| {
+            self.dirty |= viewer::view(ui, &mut self.eye, &mut self.view);
+        });
+        viewer::section(ui, false, |ui| self.stabilise(ui));
+        viewer::section(ui, false, |ui| self.subject(ui));
+        viewer::section(ui, false, |ui| self.privacy(ui));
+        viewer::section(ui, true, |ui| {
+            caps(ui, "Auto edit");
+            let s = "The clip's highlights, framed, as an edit; every highlight mark among them.";
+            viewer::text(ui, s, 13.0, SECOND);
+            let main = !self.work.main.is_empty();
+            if btn(ui, Some(viewer::WAND), "Auto edit…", false, false, Some(ui.available_width()), main)
                 .on_hover_text(
                     "Highlights of this clip, framed automatically, as an editor timeline (cut to the beats of the \
                      editor's auto edit music, if one is chosen)",
                 )
+                .on_disabled_hover_text("Auto edit needs the main file")
                 .clicked()
             {
                 self.auto = true;
             }
-            ui.separator();
-            let st = &mut self.stab;
-            let was = (st.mode, st.smooth);
-            match &st.err {
-                Some(e) => {
-                    ui.label(format!("No stabilisation: {e}"));
-                }
-                None => {
-                    // a slider sits in a horizontal of its own, which never wraps: keep the pair together
-                    if ui.available_size_before_wrap().x < 300.0 {
-                        ui.end_row();
-                    }
-                    egui::ComboBox::from_id_salt("stab")
-                        .selected_text(
-                            gyro::MODES
-                                .iter()
-                                .find(|m| m.0 == st.mode)
-                                .map_or("", |m| m.1),
-                        )
-                        .show_ui(ui, |ui| {
-                            for (m, n) in gyro::MODES {
-                                ui.selectable_value(&mut st.mode, m, n);
-                            }
-                        })
-                        .response
-                        .on_hover_text("Stabilisation from the camera's gyro");
-                    ui.add_enabled(
-                        st.mode.is_some(),
-                        egui::Slider::new(&mut st.smooth, 0.0..=gyro::SMOOTH_MAX)
-                            .step_by(0.05)
-                            .suffix(" s")
-                            .text("Smoothing"),
-                    )
-                    .on_hover_text(
-                        "σ of the smoothed camera path (0: follow the camera; a lock still levels)",
-                    );
-                }
-            }
-            if (st.mode, st.smooth) != was {
-                st.ask();
-                self.dirty = true;
-            }
-            ui.separator();
-            ui.toggle_value(&mut self.show_stats, "Stats");
         });
-        if let Some(n) = &self.note {
-            ui.label(n);
-        }
-        ui.add_space(2.0);
     }
 
+    /// Stabilisation from the camera's gyro: on or off, the lock, the smoothing.
+    fn stabilise(&mut self, ui: &mut egui::Ui) {
+        const LOCKS: [stab::Lock; 4] = [
+            stab::Lock::Free,
+            stab::Lock::Horizon,
+            stab::Lock::Direction,
+            stab::Lock::Forward,
+        ];
+        let st = &mut self.stab;
+        let was = (st.mode, st.smooth);
+        ui.horizontal(|ui| {
+            caps(ui, "Stabilise");
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let ok = st.err.is_none();
+                if viewer::switch(ui, st.mode.is_some(), ok, "Stabilise")
+                    .on_hover_text("Stabilisation from the camera's gyro")
+                    .clicked()
+                {
+                    st.mode = st.mode.xor(Some(self.lock));
+                }
+            });
+        });
+        if let Some(e) = &st.err {
+            viewer::text(ui, &format!("No stabilisation: {e}"), 12.0, QUIET);
+            return;
+        }
+        let cur = st.mode.and_then(|m| LOCKS.iter().position(|&l| l == m));
+        let tips = [
+            "",
+            "",
+            "",
+            "Looks along the direction of travel, not where the camera points; reads the whole clip's motion first",
+        ];
+        let names = ["Free", "Horizon", "Direction", "Forward"];
+        if let Some(i) = viewer::seg(ui, "lock", &names, cur, 4, 12.0, &tips) {
+            (st.mode, self.lock) = (Some(LOCKS[i]), LOCKS[i]);
+        }
+        let mut sm = st.smooth as f32;
+        let shown = format!("{:.2} s", st.smooth);
+        if viewer::slider(
+            ui,
+            "Smoothing",
+            &shown,
+            &mut sm,
+            0.0,
+            gyro::SMOOTH_MAX as f32,
+            st.mode.is_some(),
+        )
+        .on_hover_text("σ of the smoothed camera path (0: follow the camera; a lock still levels)")
+        .changed()
+        {
+            st.smooth = (sm as f64 / 0.05).round() * 0.05;
+        }
+        if let Some(s) = &st.stage {
+            viewer::text(ui, &format!("Stabilising: {s}…"), 12.0, QUIET);
+        }
+        if (st.mode, st.smooth) != was {
+            st.ask();
+            self.dirty = true;
+        }
+    }
+
+    /// Tracking a subject (pick it on a paused frame or draw a box), following it, auto framing.
+    fn subject(&mut self, ui: &mut egui::Ui) {
+        caps(ui, "Follow a subject");
+        let s = "Pause and click a person or animal, or draw a box; the view turns with them.";
+        viewer::text(ui, s, 13.0, SECOND);
+        let main = !self.work.main.is_empty();
+        let run = self.trk.as_ref().map(|t| t.st());
+        // the button and auto framing on one row when it has room
+        let wide = ui.available_width() >= 260.0;
+        let bw = if wide {
+            ui.available_width() - 136.0
+        } else {
+            ui.available_width()
+        };
+        ui.horizontal(|ui| {
+            match &run {
+                Some(st) if !st.over() => {
+                    if btn(ui, None, "Stop tracking", false, true, Some(bw), true).clicked() {
+                        self.trk.as_ref().unwrap().stop.store(true, Relaxed);
+                    }
+                }
+                _ => {
+                    let tip = "Paused, click a person or animal (those found are boxed), or drag a box around a \
+                               subject in Narrow, or Linear with Dewarp: it is tracked from this frame on";
+                    if btn(ui, Some(viewer::PICK), "Pick a subject", self.arm, false, Some(bw), main)
+                        .on_hover_text(tip)
+                        .on_disabled_hover_text("Tracking needs the main file")
+                        .clicked()
+                    {
+                        self.arm = !self.arm;
+                    }
+                }
+            }
+            if wide {
+                self.framing(ui, main);
+            }
+        });
+        if !wide {
+            ui.horizontal(|ui| self.framing(ui, main));
+        }
+        if run.as_ref().is_some_and(|s| s.over()) {
+            ui.horizontal(|ui| {
+                let tip = "The view follows the tracked subject (and so does a flat export)";
+                if viewer::switch(ui, self.follow, true, "Follow")
+                    .on_hover_text(tip)
+                    .clicked()
+                {
+                    self.follow = !self.follow;
+                    (self.framing, self.dirty) = (self.framing && !self.follow, true);
+                }
+                ui.label(egui::RichText::new("Follow").color(SECOND));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if viewer::quiet(ui, None, "Clear", false)
+                        .on_hover_text("Forget the tracked subject")
+                        .clicked()
+                    {
+                        (self.trk, self.follow) = (None, false);
+                    }
+                });
+            });
+        }
+        let mut lines = vec![];
+        if let Some(t) = &self.trk {
+            lines.push(match t.st() {
+                ai::St::Done if self.follow => "Tracking: following the subject".into(),
+                st => st.line("Tracking"),
+            });
+        }
+        match self.frm.as_ref().map(|t| t.st()) {
+            Some(ai::St::Done) if self.framing => lines.push("Auto framing: following".into()),
+            Some(ai::St::Done) | None => {}
+            Some(st) => lines.push(st.line("Auto framing")),
+        }
+        for l in lines {
+            viewer::text(ui, &l, 12.0, QUIET);
+        }
+    }
+
+    /// Auto framing's label and switch: the analysis once (again after a failure), on while switched off.
+    fn framing(&mut self, ui: &mut egui::Ui, main: bool) {
+        let tip = "The view follows the clip's main subject, else the direction of travel (and so does a flat export); \
+                   the whole clip is analysed first, once";
+        let c = if main { SECOND } else { OFF };
+        ui.label(egui::RichText::new("Auto framing").color(c))
+            .on_hover_text(tip);
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if !viewer::switch(ui, self.framing, main, "Auto framing")
+                .on_hover_text(tip)
+                .on_disabled_hover_text("Auto framing needs the main file")
+                .clicked()
+            {
+                return;
+            }
+            self.framing = !self.framing;
+            if self.framing
+                && (self.frm.as_ref())
+                    .is_none_or(|t| matches!(t.st(), ai::St::Failed(_) | ai::St::Cancelled))
+                && let Some(f) = self.work.main.first()
+            {
+                // framed for a flat 1080p export, as the hook's box
+                let (f, st) = (f.clone(), self.stab());
+                self.frm = Some(ai::Track::framing(
+                    &self.g,
+                    &self.cx,
+                    &self.ctx,
+                    f,
+                    st,
+                    16.0 / 9.0,
+                ));
+            }
+            (self.follow, self.dirty) = (self.follow && !self.framing, true);
+        });
+    }
+
+    /// The privacy preview: the paused frame's faces and licence plates blurred as the export blurs them.
+    fn privacy(&mut self, ui: &mut egui::Ui) {
+        caps(ui, "Privacy");
+        let tip =
+            "Preview the export's face blur on the paused frame (the export starts with it on)";
+        if viewer::row(ui, "Blur faces", self.blur, tip) {
+            (self.blur, self.dirty) = (!self.blur, true);
+        }
+        let tip = "Preview the export's licence plate blur on the paused frame (the export starts with it on)";
+        if viewer::row(ui, "Blur licence plates", self.plates, tip) {
+            (self.plates, self.dirty) = (!self.plates, true);
+        }
+        let s = "The paused frame, as exports blur it. The holder's own face may stay sharp.";
+        viewer::text(ui, s, 12.0, QUIET);
+        if !(self.blur || self.plates) {
+            return;
+        }
+        let n = (self.regs.as_ref())
+            .filter(|r| Some(r.0) == self.fkey())
+            .map(|r| (r.2, r.1.len() - r.2));
+        let c = |n: usize, s| format!("{n} {s}{}", if n == 1 { "" } else { "s" });
+        let f = match (self.blur, self.plates) {
+            (true, false) => "faces",
+            (false, true) => "plates",
+            _ => "faces and plates",
+        };
+        let l = match (self.playing, n) {
+            (true, _) => "Pause on a frame to see it blurred".into(),
+            (_, Some((n, p))) => match (self.blur, self.plates) {
+                (true, false) => format!("Blurred: {}", c(n, "face")),
+                (false, true) => format!("Blurred: {}", c(p, "plate")),
+                _ => format!("Blurred: {}, {}", c(n, "face"), c(p, "plate")),
+            },
+            _ => format!("Finding {f}…"),
+        };
+        viewer::text(ui, &l, 12.0, TEXT);
+    }
+
+    /// The picture with its overlays: the view's chips, the hint, yaw and pitch, the Dewarp button; tracking's boxes.
     fn viewer(&mut self, ui: &mut egui::Ui, rs: &RenderState) {
         let (rect, resp) =
             ui.allocate_exact_size(ui.available_size(), egui::Sense::click_and_drag());
-        let r = self.look.fit(rect);
+        let r = self.eye.fit(rect);
         let mut live = None;
-        if self.arm && self.look == Look::Perspective {
+        if self.arm && self.eye.straight() {
             let (l, b) = ai::drag_box(ui, &resp, r, &mut self.from);
             live = l;
             if let Some(b) = b
@@ -1922,7 +2203,7 @@ impl Player {
             {
                 self.note = Some(e);
             }
-        } else if self.look.steer(ui, &resp, r, &mut self.view) {
+        } else if self.eye.steer(ui, &resp, r, &mut self.view) {
             // a hand on the view takes over from the follow view
             self.follow &= !resp.dragged();
             self.framing &= !resp.dragged();
@@ -1967,7 +2248,7 @@ impl Player {
         {
             for d in v {
                 for l in ai::outline(&self.view, r, d.dir, d.size) {
-                    pr.line(l, egui::Stroke::new(2.0, egui::Color32::YELLOW));
+                    pr.line(l, egui::Stroke::new(2.0, AMBER));
                 }
             }
         }
@@ -1976,106 +2257,64 @@ impl Player {
             && let Some((s, q)) = t.at(k).zip(t.turn(k, self.pose(&h).0.q))
         {
             for l in ai::outline(&self.view, r, q * s.raw, s.size) {
-                pr.line(l, egui::Stroke::new(2.0, ai::colour(s.state)));
+                ai::edge(&pr, l, s.state);
             }
+        }
+        // the chips: the view, the seam, the stabilisation, the proxy
+        let seam = match (self.playing, self.held) {
+            (true, _) if self.flow => match &self.seam {
+                Some(f) if f.off => "Template seam",
+                Some(f) if f.has => "Flow seams",
+                _ => "Flow seams…",
+            },
+            (false, Some(h)) if !self.raft_off => match &self.pano {
+                Some(x) if x.0 == self.pose(&h).1 => "AI seam",
+                _ if self.busy => "AI seam…",
+                _ => "Template seam",
+            },
+            _ => "Template seam",
+        };
+        let mut chips = vec![self.eye.name(), seam];
+        if let Some(m) = (gyro::MODES.iter()).find(|m| m.0 == self.stab.mode && m.0.is_some()) {
+            chips.push(m.1);
+        }
+        if self.cur == 1 {
+            chips.push("Proxy");
         }
         let mut lines = vec![];
         if self.held.is_none() || self.want.is_some() {
             lines.push("Decoding…".to_string());
         }
-        if self.arm {
-            let drag = match self.look {
-                Look::Perspective => ", or drag a box around one",
-                _ => "",
-            };
-            let n = (self.dets.as_ref())
-                .filter(|x| Some(x.0) == self.pkey())
-                .map(|x| x.1.len());
-            lines.push(match (self.playing, &self.dq, n) {
-                (true, ..) => format!("Tracking: pause to pick a subject{drag}"),
-                (_, Some((_, Some(_), _)), _) => "Tracking: picking…".into(),
-                (_, _, Some(n)) => {
-                    format!("Tracking: click a subject ({n} people and animals found){drag}")
-                }
-                _ => format!("Tracking: finding people and animals…{drag}"),
-            });
-        }
-        if let Some(t) = &self.trk {
-            lines.push(match t.st() {
-                ai::St::Done if self.follow => "Tracking: following the subject".into(),
-                st => st.line("Tracking"),
-            });
-        }
-        match self.frm.as_ref().map(|t| t.st()) {
-            Some(ai::St::Done) if self.framing => lines.push("Auto framing: following".into()),
-            Some(ai::St::Done) | None => {}
-            Some(st) => lines.push(st.line("Auto framing")),
-        }
-        if self.blur || self.plates {
-            let n = (self.regs.as_ref())
-                .filter(|r| Some(r.0) == self.fkey())
-                .map(|r| (r.2, r.1.len() - r.2));
-            let (w, f) = match (self.blur, self.plates) {
-                (true, false) => ("Face", "faces"),
-                (false, true) => ("Plate", "plates"),
-                _ => ("Face and plate", "faces and plates"),
-            };
-            lines.push(match (self.playing, n) {
-                (true, _) => format!("{w} blur preview: pause on a frame"),
-                (_, Some((n, p))) => {
-                    let c = |n: usize, s| format!("{n} {s}{}", if n == 1 { "" } else { "s" });
-                    match (self.blur, self.plates) {
-                        (true, false) => format!("{w} blur preview: {}", c(n, "face")),
-                        (false, true) => format!("{w} blur preview: {}", c(p, "plate")),
-                        _ => format!("{w} blur preview: {}, {}", c(n, "face"), c(p, "plate")),
-                    }
-                }
-                _ => format!("{w} blur preview: finding {f}…"),
-            });
-        }
-        if let Some(h) = self.held
-            && !self.playing
-            && !self.raft_off
-        {
-            let k = self.pose(&h).1;
-            lines.push(match &self.pano {
-                Some(x) if x.0 == k => "RAFT stitch".into(),
-                _ if self.busy => "RAFT stitching…".into(),
-                _ => "Template seam".into(),
-            });
-        }
-        if self.playing && self.flow {
-            lines.push(
-                match &self.seam {
-                    Some(f) if f.off => "Template seam: RAFT can't keep up",
-                    Some(f) if f.has => "RAFT seam",
-                    _ => "RAFT seam starting…",
-                }
-                .into(),
-            );
-        }
-        if let Some(s) = &self.stab.stage {
-            lines.push(format!("Stabilising: {s}…"));
-        }
+        lines.extend(self.note.clone());
         if self.show_stats {
             lines.push(self.stats.report());
         }
-        let mut y = rect.top() + 6.0;
-        for l in lines {
-            let g = p.layout(
-                l,
-                egui::FontId::monospace(12.0),
-                crate::theme::TEXT,
-                rect.width() - 12.0,
-            );
-            let at = egui::pos2(rect.left() + 6.0, y);
-            p.rect_filled(
-                egui::Rect::from_min_size(at, g.size()).expand(3.0),
-                3.0,
-                crate::theme::SCRIM,
-            );
-            y += g.size().y + 8.0;
-            p.galley(at, g, crate::theme::TEXT);
+        viewer::chips(&p, rect, &chips, &lines);
+        let hint = match self.arm {
+            false => "Drag to look around · scroll to zoom".into(),
+            true => {
+                let drag = match self.eye.straight() {
+                    true => ", or drag a box around one",
+                    false => "; to draw a box, pick Narrow, or Linear with Dewarp",
+                };
+                let n = (self.dets.as_ref())
+                    .filter(|x| Some(x.0) == self.pkey())
+                    .map(|x| x.1.len());
+                match (self.playing, &self.dq, n) {
+                    (true, ..) => format!("Pause to pick a subject{drag}"),
+                    (_, Some((_, Some(_), _)), _) => "Picking…".into(),
+                    (_, _, Some(n)) => {
+                        format!("Click a subject ({n} people and animals found){drag}")
+                    }
+                    _ => format!("Finding people and animals…{drag}"),
+                }
+            }
+        };
+        viewer::hint(&p, rect, &hint);
+        viewer::compass(&p, rect, &self.view);
+        if viewer::flip(ui, rect, &mut self.eye, &mut self.view) {
+            self.dirty = true;
+            ui.ctx().request_repaint();
         }
     }
 }
@@ -2110,7 +2349,7 @@ impl crate::live::Source for Player {
             f.pv.pose(&o);
         }
         let (w, h) = (w as f32, h as f32);
-        let (v, r) = match (pano, self.look) {
+        let (v, r) = match (pano, self.eye.sphere) {
             (true, _) => (
                 View {
                     mode: Mode::Equirect,
@@ -2118,8 +2357,8 @@ impl crate::live::Source for Player {
                 },
                 [0.0, 0.0, w, h],
             ),
-            // the equirect look keeps its 2:1 in a flat picture
-            (false, Look::Equirect) => {
+            // the whole sphere keeps its 2:1 in a flat picture
+            (false, true) => {
                 let (a, b) = (w.min(2.0 * h), h.min(w / 2.0));
                 (self.view, [(w - a) / 2.0, (h - b) / 2.0, a, b])
             }
@@ -2201,9 +2440,10 @@ mod verify;
 mod tests {
     use super::*;
 
-    /// The controls in narrow panels (the hardware run's COSMIC-tiled window, 753 px with the side panels, cut the
-    /// volume slider off at its right edge: a slider sits in a horizontal of its own, which a wrapping row does not
-    /// wrap): the slider, which follows its label, ends inside the panel.
+    /// The seek area in narrow panels (the hardware run's COSMIC-tiled window, 753 px with the side panels, once cut
+    /// the volume slider off at its right edge): the transport row wraps, and all it paints, the volume's slider
+    /// with its knob the last, ends inside the panel; at 420 px the right group (Loop, volume, menu, full screen)
+    /// goes on a row of its own, below the timecode's.
     #[test]
     fn narrow_controls() {
         let Some(d) = std::env::var_os("X5_SAMPLES").map(PathBuf::from) else {
@@ -2213,8 +2453,10 @@ mod tests {
         let g = Arc::new(Gpu::new().unwrap());
         let cx = Ctx::new(&g.device, &g.queue);
         let ctx = egui::Context::default();
+        crate::theme::apply(&ctx);
         let w = crate::library::pair(&d.join("v635.insv"));
         let mut p = Player::open(&g, &cx, w, &ctx, &still(&g, &cx), &gyro::worker(), None).unwrap();
+        p.marks = vec![1.0, 4.5];
         for width in (420..=760).step_by(20).map(|w| w as f32) {
             let input = egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
@@ -2233,22 +2475,151 @@ mod tests {
                 x.textures_delta.clear();
                 o = Some(x);
             }
-            // a label in a wrapping row is laid out from the row's start, its galley from there
-            let r = o
-                .unwrap()
-                .shapes
-                .iter()
-                .find_map(|c| match &c.shape {
-                    egui::Shape::Text(t) if t.galley.text() == "Volume" => {
+            let o = o.unwrap();
+            // the panel's own fill aside
+            let rects: Vec<egui::Rect> = (o.shapes.iter())
+                .map(|c| c.shape.visual_bounding_rect())
+                .filter(|r| r.is_finite() && r.left() > 0.0)
+                .collect();
+            let end = rects.iter().map(|r| r.right()).fold(0.0, f32::max);
+            assert!(
+                end <= width - 8.0,
+                "{width} px: it paints up to {end}, past the panel"
+            );
+            let text = |s: &str| {
+                (o.shapes.iter()).find_map(|c| match &c.shape {
+                    egui::Shape::Text(t) if t.galley.text().starts_with(s) => {
                         Some(t.galley.rect.translate(t.pos.to_vec2()))
                     }
                     _ => None,
                 })
+            };
+            let (tc, lp) = (text("0:00.00").unwrap(), text("Loop").unwrap());
+            if width == 420.0 {
+                assert!(
+                    lp.top() > tc.bottom(),
+                    "{width} px: Loop beside the timecode"
+                );
+            }
+        }
+    }
+
+    /// The lens presets: each one's projection and field of view, Dewarp's change (Wide to Panini, Linear to
+    /// rectilinear, Narrow and Tiny Planet as they are), the default the rectilinear view the player always opened
+    /// with; `view=`'s names and the hook ids; each preset's view through the editor's key (`to_edit`, a project
+    /// file saved and loaded, `export::view`) the same projection, distance and field of view.
+    #[test]
+    fn lenses() {
+        let p = |v: View| (v.mode, v.panini, v.planet, v.fov, v.pitch);
+        let l = |l: Lens, d| p(l.view(d));
+        assert_eq!(
+            l(Lens::Planet, false),
+            (Mode::Planet, 0.0, 1.0, 280.0, -90.0)
+        );
+        assert_eq!(l(Lens::Wide, false), (Mode::Planet, 0.0, 0.5, 150.0, 0.0));
+        assert_eq!(
+            l(Lens::Wide, true),
+            (Mode::Perspective, 1.0, 1.0, 150.0, 0.0)
+        );
+        assert_eq!(
+            l(Lens::Linear, false),
+            (Mode::Planet, 0.0, 0.25, 100.0, 0.0)
+        );
+        assert_eq!(
+            l(Lens::Linear, true),
+            (Mode::Perspective, 0.0, 1.0, 100.0, 0.0)
+        );
+        assert_eq!(
+            l(Lens::Narrow, false),
+            (Mode::Perspective, 0.0, 1.0, 70.0, 0.0)
+        );
+        for x in [Lens::Planet, Lens::Narrow] {
+            assert_eq!(l(x, true), l(x, false));
+        }
+        for x in Lens::ALL {
+            let ([a, b], f) = (x.fov(), x.view(false).fov);
+            assert!(a <= f && f <= b, "{x:?}");
+            assert_eq!(x.bends(), matches!(x, Lens::Wide | Lens::Linear));
+            assert_eq!(Lens::parse(LENSES[x as usize].1), Some(x));
+        }
+        assert_eq!(Lens::parse("megaview"), None);
+        let e = |lens, dewarp| Eye {
+            lens,
+            dewarp,
+            sphere: false,
+        };
+        let straight: Vec<Eye> = (Lens::ALL.iter())
+            .flat_map(|&x| [e(x, false), e(x, true)])
+            .filter(|e| e.straight())
+            .collect();
+        assert_eq!(
+            straight,
+            [
+                e(Lens::Linear, true),
+                e(Lens::Narrow, false),
+                e(Lens::Narrow, true)
+            ]
+        );
+        assert_eq!(p(Eye::default().view()), p(Look::Perspective.view()));
+        // the hook's names: the same projection the look had, in its preset
+        for (s, x) in [
+            ("perspective", Eye::default()),
+            ("panini", e(Lens::Wide, true)),
+            ("planet", e(Lens::Planet, true)),
+            (
+                "equirect",
+                Eye {
+                    sphere: true,
+                    ..Eye::default()
+                },
+            ),
+        ] {
+            let look = Look::parse(s).unwrap();
+            assert_eq!(Eye::of(look), x, "{s}");
+            let (a, b) = (x.view(), look.view());
+            assert_eq!(
+                (a.mode, a.panini, a.planet, a.pitch),
+                (b.mode, b.panini, b.planet, b.pitch),
+                "{s}"
+            );
+        }
+        // Dewarp alone keeps where it looks and the zoom (within the range); another preset only the heading
+        let v = View {
+            yaw: 30.0,
+            pitch: 10.0,
+            fov: 230.0,
+            ..e(Lens::Wide, false).view()
+        };
+        let w = e(Lens::Wide, false).turn(e(Lens::Wide, true), &v);
+        assert_eq!(p(w), (Mode::Perspective, 1.0, 1.0, 220.0, 10.0));
+        assert_eq!(w.yaw, 30.0);
+        let n = e(Lens::Wide, false).turn(e(Lens::Narrow, true), &v);
+        assert_eq!((p(n), n.yaw), (l(Lens::Narrow, true), 30.0));
+        // the editor's keys and project files
+        let mut pj = edit::Project::new(edit::Rate { num: 30, den: 1 }).unwrap();
+        let f = pj.file("/v/a.insv", 10.0).unwrap();
+        pj.insert(0, edit::Clip::new(f, 0.0, 9.0)).unwrap();
+        let eyes: Vec<Eye> = (Lens::ALL.iter())
+            .flat_map(|&x| [e(x, false), e(x, true)])
+            .collect();
+        for (i, x) in eyes.iter().enumerate() {
+            let k = crate::editor::to_edit(&x.view());
+            pj.key(edit::On::Out, i as f64, k, edit::Ease::Hold)
                 .unwrap();
-            let end = r.right() + 4.0 + 90.0;
+        }
+        let back = edit::Project::load(&pj.save()).unwrap();
+        let keys = &back.tl().out.view;
+        assert_eq!(keys.len(), eyes.len());
+        for (k, x) in keys.iter().zip(&eyes) {
+            let (a, b) = (::export::view(&k.v), x.view());
+            assert_eq!(
+                (a.mode, a.panini, a.planet),
+                (b.mode, b.panini, b.planet),
+                "{x:?}"
+            );
             assert!(
-                end <= width - 8.0,
-                "{width} px: the slider ends at {end}, past the panel"
+                (a.fov - b.fov).abs() < 1e-3 && (a.pitch - b.pitch).abs() < 1e-3,
+                "{x:?}"
             );
         }
     }
@@ -2442,8 +2813,8 @@ mod tests {
                 // the box nearest a pole, the view on it
                 ("pole", Look::Perspective, py, pp),
             ] {
-                (p.look, p.view) = (
-                    l,
+                (p.eye, p.view) = (
+                    Eye::of(l),
                     View {
                         yaw,
                         pitch,

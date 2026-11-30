@@ -611,36 +611,72 @@ pub fn keys(t: &Track, a: f64, b: f64, every: f64, v: &edit::View) -> Vec<edit::
         .collect()
 }
 
-/// A timeline colour per tracker state: tracked green, checked by the detector teal, missing amber, lost red, found
-/// again blue.
-pub fn colour(s: State) -> egui::Color32 {
+/// A tracker state's look, colour and dashed: followed (tracked, checked by the detector, found again) light grey and
+/// solid, darker than the white highlight marks; unsure (missing) dimmer and dashed; lost in the danger red, the one
+/// to act on (a new box). Amber stays the selection's.
+pub fn look(s: State) -> (egui::Color32, bool) {
+    use crate::theme::{DANGER, QUIET, SECOND};
     match s {
-        State::Tracked => egui::Color32::from_rgb(70, 190, 90),
-        State::Checked => egui::Color32::from_rgb(60, 170, 170),
-        State::Miss => egui::Color32::from_rgb(235, 170, 40),
-        State::Lost => egui::Color32::from_rgb(220, 60, 50),
-        State::Found => egui::Color32::from_rgb(70, 130, 240),
+        State::Lost => (DANGER, false),
+        State::Miss => (QUIET, true),
+        _ => (SECOND, false),
     }
 }
 
-/// Paints the track's states as runs between `y` rows at `x(frame)` (None: off screen).
-pub fn strip(p: &egui::Painter, t: &Track, y: egui::Rangef, x: impl Fn(usize) -> Option<f32>) {
+/// A tracker state's own name, finer than its look.
+pub fn named(s: State) -> &'static str {
+    match s {
+        State::Tracked => "Tracked",
+        State::Checked => "Checked by the detector",
+        State::Miss => "Missing",
+        State::Lost => "Lost: draw a new box",
+        State::Found => "Found again",
+    }
+}
+
+/// Paints a box's side `l` (`outline`) in state `s`'s look, over a dark halo that keeps the grey on bright footage.
+pub fn edge(p: &egui::Painter, l: Vec<egui::Pos2>, s: State) {
+    let (c, dash) = look(s);
+    p.line(l.clone(), egui::Stroke::new(4.0, crate::theme::SCRIM));
+    let k = egui::Stroke::new(2.0, c);
+    match dash {
+        true => p.add(egui::Shape::dashed_line(&l, k, 6.0, 4.0)),
+        false => p.line(l, k),
+    };
+}
+
+/// Paints the track's states in their looks as runs between `y` rows at `x(frame)` (None: off screen); the run under
+/// `at` (a pointer's x), if any: its state and frames `a..b`, for the tooltip.
+pub fn strip(
+    p: &egui::Painter,
+    t: &Track,
+    y: egui::Rangef,
+    x: impl Fn(usize) -> Option<f32>,
+    at: Option<f32>,
+) -> Option<(State, usize, usize)> {
     let smp = lock(&t.smp);
-    let mut i = 0;
+    let (mut i, mut hit) = (0, None);
     while i < smp.len() {
         let s = smp[i].state;
         let j = (i..smp.len())
             .find(|&j| smp[j].state != s)
             .unwrap_or(smp.len());
         if let (Some(a), Some(b)) = (x(t.k0 + i), x(t.k0 + j)) {
-            p.rect_filled(
-                egui::Rect::from_x_y_ranges(a..=b.max(a + 1.0), y),
-                0.0,
-                colour(s),
-            );
+            let ((c, dash), b) = (look(s), b.max(a + 1.0));
+            // dashes 4 on, 3 off from the run's start
+            let mut u = a;
+            while u < b {
+                let e = if dash { (u + 4.0).min(b) } else { b };
+                p.rect_filled(egui::Rect::from_x_y_ranges(u..=e, y), 0.0, c);
+                u = e + 3.0;
+            }
+            if at.is_some_and(|q| (a..b).contains(&q)) {
+                hit = Some((s, t.k0 + i, t.k0 + j));
+            }
         }
         i = j;
     }
+    hit
 }
 
 /// A box drawn by dragging on a viewer, corner to corner: the box while dragged (to paint over the picture); on
@@ -672,12 +708,12 @@ pub fn drag_box(
     )
 }
 
-/// Paints a box being drawn.
+/// Paints a box being drawn: the selection's amber.
 pub fn paint_box(p: &egui::Painter, b: egui::Rect) {
     p.rect_stroke(
         b,
         0.0,
-        egui::Stroke::new(2.0, egui::Color32::YELLOW),
+        egui::Stroke::new(2.0, crate::theme::AMBER),
         egui::StrokeKind::Middle,
     );
 }

@@ -11,10 +11,10 @@ x5desk is a personal project. It is not affiliated with, endorsed by or supporte
 
 - **Library and player.** One browser of the recordings and photos in your x5desk folder, exports and recent files, on
   the connected camera and on a card, by day, with details and the next action beside them. Opens X5 recordings
-  (`.insv`, `.lrv`) and photos (`.insp`, `.jpg`) and stitches the two lenses live. Views: perspective, Panini,
-  equirect, tiny planet. Stabilisation from the camera's gyro: free, horizon lock, direction lock, or a forward view
-  along the direction of travel. The seam is aligned by optical flow (RAFT). Frame grabs as JPEG, with noise reduction
-  on night footage.
+  (`.insv`, `.lrv`) and photos (`.insp`, `.jpg`) and stitches the two lenses live. Views: the X5's lens presets (Tiny
+  Planet, Wide, Linear, Narrow) with Dewarp, a zoom, or the whole sphere. Stabilisation from the camera's gyro: free,
+  horizon lock, direction lock, or a forward view along the direction of travel. The seam is aligned by optical flow
+  (RAFT). Frame grabs as JPEG, with noise reduction on night footage.
 - **Tracking and framing.** Follow a subject you box or click on a paused frame, or let auto framing pick the clip's
   main subject. Faces and licence plates can be blurred. Highlights become an auto edit, cut to a music
   track's beats if you give it one.

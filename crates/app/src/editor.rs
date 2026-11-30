@@ -102,6 +102,8 @@ pub struct Hook {
     /// tracking: the box drawn once the editor is set up, 0..1 of the export preset's flat frame (16:9 for a 360
     /// preset) whatever the window
     pub tbox: Option<[f32; 4]>,
+    /// highlight marks (s) every file shows on the timeline instead of its own
+    pub marks: Vec<f64>,
 }
 
 /// A tracking or auto framing run for clip `k` (of file `path`, source `a..b`), keyed as view `v` turned onto the
@@ -262,6 +264,8 @@ pub struct Editor {
     /// test hook: playback statistics (frames shown, start: wall time and playhead); play once idle
     log: Option<(u64, Option<(std::time::Instant, f64)>)>,
     autoplay: bool,
+    /// test hook: the highlight marks every file shows instead of its own (`marks=`)
+    marks: Option<Vec<f64>>,
     /// tracking: the run, armed (a box drawn in the viewer starts one), the box being drawn
     trk: Option<Trk>,
     arm: bool,
@@ -391,6 +395,7 @@ impl Editor {
             hook,
             log: None,
             autoplay: false,
+            marks: None,
             trk: None,
             arm: false,
             from: None,
@@ -1168,9 +1173,12 @@ impl Editor {
     /// being made (a thread making another setting's asks again when it is done).
     fn info(&mut self, p: &str) -> Option<&Info> {
         if !self.info.contains_key(p) {
-            let i = Info::open(p);
+            let mut i = Info::open(p);
             if let Err(e) = &i {
                 self.err = Some(format!("{}: {e}", name(p)));
+            }
+            if let (Ok(i), Some(m)) = (&mut i, &self.marks) {
+                i.marks = m.clone();
             }
             self.info.insert(p.into(), i);
         }
@@ -1509,6 +1517,7 @@ impl Editor {
     }
 
     fn apply(&mut self, h: Hook) {
+        self.marks = (!h.marks.is_empty()).then(|| h.marks.clone());
         let mut r = Ok(());
         if let Some(p) = &h.project {
             r = self.load(p);
@@ -1998,7 +2007,7 @@ impl Editor {
             && let Some(s) = t.t.at(h.k)
         {
             for l in ai::outline(&v, r, s.raw, s.size) {
-                p.line(l, egui::Stroke::new(2.0, ai::colour(s.state)));
+                ai::edge(&p, l, s.state);
             }
         }
         let tl = self.pj.tl();
@@ -2319,10 +2328,28 @@ impl Editor {
                 && let Some(ts) = t.t.times.get()
             {
                 let y = (r.bottom() - 5.0)..=(r.bottom() - 1.0);
-                ai::strip(&cp, &t.t, y.into(), |f| {
+                // the finer state under the pointer, a few points above the band too
+                let band =
+                    egui::Rect::from_x_y_ranges(r.x_range(), (r.bottom() - 9.0)..=r.bottom());
+                let at = ptr.filter(|q| band.contains(*q)).map(|q| q.x);
+                let x = |f: usize| {
                     let s = ts.get(f).copied()?;
                     tl.from_track(On::Clip(k), s.clamp(c.a, c.b)).map(xt)
-                });
+                };
+                if let Some((s, a, b)) = ai::strip(&cp, &t.t, y.into(), x, at) {
+                    let tm = |f: usize| mmss(ts.get(f).copied().unwrap_or(0.0));
+                    ui.interact(
+                        band,
+                        ui.make_persistent_id(("ed band", k)),
+                        egui::Sense::hover(),
+                    )
+                    .show_tooltip_text(format!(
+                        "{}, {}–{}",
+                        ai::named(s),
+                        tm(a),
+                        tm(b - 1)
+                    ));
+                }
             }
             // highlight marks in the clip's source span: ticks up from its bottom
             if c.hold == 0.0

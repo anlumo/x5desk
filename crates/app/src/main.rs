@@ -9,8 +9,11 @@
 //!
 //! Test hooks: `X5DESK_SHOT=<file.png>` (with `X5DESK_SHOT_AFTER=<s>`, default 1) saves a screenshot once that time has
 //! passed and the player has nothing pending, then exits. `X5DESK_TEST=<tokens>` (comma separated) sets up the first
-//! file opened: `play`, `loop`, `vol=<0..1>` (default 0.1 under the hook), `view=perspective|panini|equirect|planet`,
-//! `seek=<frame>`, `proxy`, `stats=<s>` (play, print pacing statistics after s seconds, exit), `novsync` (present
+//! file opened: `play`, `loop`, `vol=<0..1>` (default 0.1 under the hook), `view=perspective|panini|equirect|planet`
+//! (in the Viewer Linear with Dewarp, Wide with Dewarp, the whole sphere, Tiny Planet), `lens=planet|wide|linear|narrow`
+//! (the Viewer's lens preset), `dewarp=on|off` (default on), `marks=<s>[/<s>…]` (highlight marks shown instead of the
+//! file's, in the player and on the editor's timeline; auto edit reads the file's), `seek=<frame>`, `proxy`,
+//! `stats=<s>` (play, print pacing statistics after s seconds, exit), `novsync` (present
 //! without waiting for vblank, repaint on a 60 Hz timer: for a compositor that sends no frame callbacks, e.g. with the
 //! display off), `full` (no automatic switch to the proxy), `stab=off|free|horizon|direction` (default horizon),
 //! `smooth=<s>` (the stabilisation's σ, default 0.5), `camera[=album|downloads|settings|wireless]` (follow the USB bus
@@ -100,6 +103,7 @@ mod png;
 mod replay;
 mod settings;
 mod theme;
+mod viewer;
 mod webcam;
 
 // the camera code without its UI (`cam`): the screens use these as modules of the app's own
@@ -124,6 +128,11 @@ pub struct Test {
     pub looping: bool,
     pub vol: Option<f32>,
     pub look: Option<player::Look>,
+    /// the Viewer's lens preset, Dewarp (on unless `dewarp=off`)
+    pub lens: Option<player::Lens>,
+    pub dewarp: Option<bool>,
+    /// highlight marks shown instead of the file's (s): the player's and the editor's timeline
+    pub marks: Vec<f64>,
     pub seek: Option<usize>,
     pub proxy: bool,
     pub stats: Option<f64>,
@@ -183,6 +192,23 @@ fn quad(v: &str) -> Option<[f32; 4]> {
 }
 
 impl Test {
+    /// The Viewer's lens preset, Dewarp, the whole sphere: `lens=` and `dewarp=`, else `view=`'s look; None: neither.
+    pub fn eye(&self) -> Option<player::Eye> {
+        let e = match (self.lens, self.look) {
+            (Some(lens), _) => player::Eye {
+                lens,
+                ..Default::default()
+            },
+            (_, Some(l)) => player::Eye::of(l),
+            _ if self.dewarp.is_some() => player::Eye::default(),
+            _ => return None,
+        };
+        Some(player::Eye {
+            dewarp: self.dewarp.unwrap_or(e.dewarp),
+            ..e
+        })
+    }
+
     fn parse(s: &str) -> Test {
         let mut t = Test {
             vol: Some(0.1),
@@ -223,6 +249,12 @@ impl Test {
                     if let Some(h) = &mut t.cap {
                         h.look = t.look
                     }
+                }
+                "lens" => t.lens = player::Lens::parse(v),
+                "dewarp" => t.dewarp = Some(v != "off"),
+                "marks" => {
+                    t.marks = v.split('/').filter_map(|x| x.parse().ok()).collect();
+                    t.ed.marks = t.marks.clone();
                 }
                 "stab" => t.stab = gyro::parse(v),
                 "smooth" => t.smooth = v.parse().ok(),

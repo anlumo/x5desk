@@ -662,7 +662,7 @@ impl Render for Agent {
             dur,
             t: asked[0],
             view: v,
-            look: player::Look::Perspective,
+            eye: player::Eye::default(),
             stab: x.stab,
             smooth: x.smooth,
             follow: None,
