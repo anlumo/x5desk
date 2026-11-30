@@ -294,9 +294,9 @@ impl Voice {
         let mp4::Codec::Aac { asc, .. } = &t.codec else {
             unreachable!("an AAC track")
         };
-        let dec = Aac::new(asc).map_err(|e| format!("clip {k}: AAC: {e}"))?;
+        let dec = Aac::new(asc).map_err(|e| tr!("clip {k}: AAC: {e}", k, e))?;
         if dec.rate as f64 != R {
-            return Err(format!("clip {k}: audio at {} Hz", dec.rate));
+            return Err(tr!("clip {k}: audio at {rate} Hz", k, rate = dec.rate));
         }
         let (sh, ts, n) = (t.shift(m.timescale), t.timescale as i64, tl.frames(k));
         let s = (tl.content(k, tl.out.fps.t(j - n.start)) * R).round() as i64;
@@ -362,7 +362,7 @@ impl Voice {
                     self.src
                         .resize(self.src.len() + 2 * gap.max(0) as usize, 0.0);
                     m.read(&x, &mut self.pkt)
-                        .map_err(|e| format!("clip {}: audio: {e}", self.k))?;
+                        .map_err(|e| tr!("clip {k}: audio: {e}", k = self.k, e))?;
                     let ch = self.dec.ch.max(1) as usize;
                     match self.dec.decode(&self.pkt) {
                         Ok(pcm) => (pcm.chunks_exact(ch))
@@ -460,7 +460,7 @@ fn run(sh: &Sh, rg: &[AtomicU32], m: &Mix, t0: f64, cv: &mut Conv) -> Result<(),
     let mut music = None;
     if let Some(mu) = tl.out.music.as_ref().filter(|_| !sh.quit.load(Relaxed)) {
         let p = m.files.get(mu.file as usize).ok_or("music file")?;
-        let err = |x: std::io::Error| format!("music {}: {x}", p.display());
+        let err = |x: std::io::Error| tr!("music {file}: {x}", file = p.display(), x);
         let mut x = Music::open(p).map_err(err)?;
         let len = if x.duration > 0.0 {
             x.duration
@@ -527,9 +527,7 @@ fn run(sh: &Sh, rg: &[AtomicU32], m: &Mix, t0: f64, cv: &mut Conv) -> Result<(),
             b.resize(2 * n as usize, 0.0);
             if q > *mt {
                 let s = mt.saturating_sub(p) as usize;
-                let got = mu
-                    .read(&mut b[2 * s..])
-                    .map_err(|x| format!("music: {x}"))?;
+                let got = mu.read(&mut b[2 * s..]).map_err(|x| tr!("music: {x}", x))?;
                 b.truncate(2 * (s + got));
                 *mt = q;
             }

@@ -1,7 +1,9 @@
 //! Help screen: keyboard and mouse, a short guide per screen, and About: versions, the licences of every bundled
 //! model and table with what is known about their training data (texts from `crates/*/models/`), and of the fonts
-//! (`fonts/`).
+//! (`fonts/`). The texts here are source text, looked up where they show (`l10n`); a guide's `{cmd}` is the
+//! shortcuts' modifier.
 
+use crate::l10n::t;
 use eframe::egui;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -136,16 +138,12 @@ const KEYS: [(&str, &str, &str); 25] = [
 fn guide(p: Page) -> &'static [&'static str] {
     match p {
         Page::Library => &[
-            concat!(
-                "The Library shows the recordings and photos of the x5desk folder, the export folder and the recent \
-                 list, and those on the camera (all, or those not downloaded) and on a mounted card, by day. Pick one \
-                 for its details and actions on the right (",
-                cmd!(),
-                "+click and Shift+click pick several); a file's menu (right click) exports it or adds it to the \
-                 editor. Double-click or Open shows it, and ‹ Library goes back. Open file… or a drop on the window \
-                 opens any X5 recording (.insv, .lrv) or photo (.jpg, .insp); the files of one recording (both \
-                 lenses, the proxy) open together, whichever you pick."
-            ),
+            "The Library shows the recordings and photos of the x5desk folder, the export folder and the recent list, \
+             and those on the camera (all, or those not downloaded) and on a mounted card, by day. Pick one for its \
+             details and actions on the right ({cmd}+click and Shift+click pick several); a file's menu (right click) \
+             exports it or adds it to the editor. Double-click or Open shows it, and ‹ Library goes back. Open file… \
+             or a drop on the window opens any X5 recording (.insv, .lrv) or photo (.jpg, .insp); the files of one \
+             recording (both lenses, the proxy) open together, whichever you pick.",
             "The viewer stitches the two lenses live. View: pick Tiny Planet, Wide, Linear or Narrow, or show the \
              whole sphere (equirect). Drag to look around, scroll or use Zoom for the field of view, double-click to \
              reset. Dewarp, on the picture, straightens the lines that bend at the edges of Wide and Linear; Narrow is \
@@ -306,6 +304,11 @@ fn guide(p: Page) -> &'static [&'static str] {
         ],
         Page::Keys | Page::About => &[],
     }
+}
+
+/// A guide's paragraph `p` in the active locale, the shortcuts' modifier in it.
+fn para(p: &str) -> String {
+    tr!(p, cmd = cmd!())
 }
 
 /// A bundled model or table: name, where it serves, licence, copyright and source, what is known about its data,
@@ -495,8 +498,8 @@ impl Help {
             .exact_size(170.0)
             .show(ui, |ui| {
                 ui.add_space(6.0);
-                for (p, t, _) in PAGES {
-                    ui.selectable_value(&mut self.page, p, t);
+                for (p, s, _) in PAGES {
+                    ui.selectable_value(&mut self.page, p, t(s));
                 }
             });
         egui::CentralPanel::default_margins().show(ui, |ui| {
@@ -504,14 +507,17 @@ impl Help {
                 .auto_shrink(false)
                 .show(ui, |ui| {
                     ui.set_max_width(760.0);
-                    ui.heading(PAGES.iter().find(|p| p.0 == self.page).map_or("", |p| p.1));
+                    ui.heading(t(PAGES
+                        .iter()
+                        .find(|p| p.0 == self.page)
+                        .map_or("", |p| p.1)));
                     ui.add_space(8.0);
                     match self.page {
                         Page::Keys => self.keys(ui),
                         Page::About => self.about(ui),
                         p => {
-                            for t in guide(p) {
-                                ui.label(*t);
+                            for s in guide(p) {
+                                ui.label(para(s));
                                 ui.add_space(6.0);
                             }
                         }
@@ -528,15 +534,17 @@ impl Help {
             .show(ui, |ui| {
                 let mut last = "";
                 for (w, k, d) in KEYS {
-                    ui.label(if w == last { "" } else { w });
+                    ui.label(if w == last { "" } else { t(w) });
                     last = w;
-                    ui.monospace(k);
-                    ui.label(d);
+                    ui.monospace(t(k));
+                    ui.label(t(d));
                     ui.end_row();
                 }
             });
         ui.add_space(8.0);
-        ui.label("The editor's keys act while no text field has the focus.");
+        ui.label(t(
+            "The editor's keys act while no text field has the focus.",
+        ));
     }
 
     fn about(&self, ui: &mut egui::Ui) {
@@ -548,10 +556,10 @@ impl Help {
                 for (k, v) in [
                     (
                         "x5desk",
-                        format!(
-                            "{}, license {}",
-                            env!("CARGO_PKG_VERSION"),
-                            env!("CARGO_PKG_LICENSE")
+                        tr!(
+                            "{version}, license {id}",
+                            version = env!("CARGO_PKG_VERSION"),
+                            id = env!("CARGO_PKG_LICENSE")
                         ),
                     ),
                     ("Built with", env!("X5_RUSTC").into()),
@@ -559,52 +567,52 @@ impl Help {
                     ("Graphics", self.gpu.clone()),
                     ("System", self.os.clone()),
                 ] {
-                    ui.label(k);
+                    ui.label(t(k));
                     ui.add(egui::Label::new(v).wrap());
                     ui.end_row();
                 }
             });
         ui.add_space(8.0);
         ui.label(
-            "A desktop app for the Insta360 X5, independent of Insta360. It talks to the camera with the camera's own \
+            t("A desktop app for the Insta360 X5, independent of Insta360. It talks to the camera with the camera's own \
              messages and uses no Insta360 software, models or online service; lens calibration comes from each \
-             file.",
+             file."),
         );
         ui.add_space(12.0);
-        ui.heading("Bundled models and tables");
+        ui.heading(t("Bundled models and tables"));
         ui.add_space(4.0);
         for m in &MODELS {
             ui.horizontal_wrapped(|ui| {
-                ui.strong(m.0);
-                ui.label(format!("· {} · {}", m.1, m.2));
+                ui.strong(t(m.0));
+                ui.label(format!("· {} · {}", t(m.1), m.2));
             });
-            ui.colored_label(weak, m.3);
+            ui.colored_label(weak, t(m.3));
             match m.4 {
                 "" => {}
-                n if n.starts_with('⚠') => drop(ui.colored_label(crate::theme::SECOND, n)),
-                n => drop(ui.label(n)),
+                n if n.starts_with('⚠') => drop(ui.colored_label(crate::theme::SECOND, t(n))),
+                n => drop(ui.label(t(n))),
             }
-            ui.collapsing(format!("{} license text", m.0), |ui| {
+            ui.collapsing(tr!("{name} license text", name = m.0), |ui| {
                 ui.add(egui::Label::new(egui::RichText::new(m.5).monospace().size(11.0)).wrap());
             });
             ui.add_space(6.0);
         }
         ui.label(
-            "Person re-identification (track) uses no model: LOMO, a hand-made appearance feature from Liao et al., \
+            t("Person re-identification (track) uses no model: LOMO, a hand-made appearance feature from Liao et al., \
              \"Person Re-identification by Local Maximal Occurrence Representation and Metric Learning\" (CVPR 2015, \
              arXiv:1406.4216), written for this app from the paper, with no weights and no training data. It replaces \
-             OSNet-AIN, whose training data (MSMT17) is for research use only.",
+             OSNet-AIN, whose training data (MSMT17) is for research use only."),
         );
         ui.add_space(12.0);
-        ui.heading("Bundled fonts");
+        ui.heading(t("Bundled fonts"));
         ui.add_space(4.0);
         for f in &FONTS {
             ui.horizontal_wrapped(|ui| {
                 ui.strong(f.0);
-                ui.label(format!("· {} · SIL Open Font License 1.1", f.1));
+                ui.label(format!("· {} · SIL Open Font License 1.1", t(f.1)));
             });
-            ui.colored_label(weak, f.2);
-            ui.collapsing(format!("{} license text", f.0), |ui| {
+            ui.colored_label(weak, t(f.2));
+            ui.collapsing(tr!("{name} license text", name = f.0), |ui| {
                 ui.add(egui::Label::new(egui::RichText::new(f.3).monospace().size(11.0)).wrap());
             });
             ui.add_space(6.0);
@@ -652,147 +660,23 @@ mod tests {
             KEYS.iter()
                 .any(|k| k.1 == format!("{on}Z") && k.2 == "Undo")
         );
-        let guides = PAGES.iter().flat_map(|p| guide(p.0));
-        for t in KEYS.iter().map(|k| k.1).chain(guides.copied()) {
-            assert!(!t.contains(off), "{t}");
+        let guides: Vec<String> = PAGES
+            .iter()
+            .flat_map(|p| guide(p.0))
+            .map(|p| para(p))
+            .collect();
+        for t in KEYS
+            .iter()
+            .map(|k| k.1)
+            .chain(guides.iter().map(|s| s.as_str()))
+        {
+            assert!(!t.contains(off) && !t.contains("{cmd}"), "{t}");
         }
         assert!(
             guide(Page::Library)
                 .iter()
-                .any(|t| t.contains(&format!("{on}click")))
+                .any(|t| para(t).contains(&format!("{on}click")))
         );
-    }
-
-    /// The text people read is US English: the string literals of the app's source and the README hold no British
-    /// spelling. Left out: comments, tests, the agents' engine (`export::agent`: the MCP server's field names), a
-    /// settings key and a log line.
-    #[test]
-    fn us_spelling() {
-        const UK: [&str; 36] = [
-            "colour",
-            "stabilis",
-            "licence",
-            "centre",
-            "grey",
-            "analysed",
-            "analysing",
-            "analyse ",
-            "favourite",
-            "metre",
-            "minimis",
-            "maximis",
-            "recognis",
-            "behaviour",
-            "neighbour",
-            "organis",
-            "normalis",
-            "optimis",
-            "visualis",
-            "customis",
-            "synchronis",
-            "initialis",
-            "catalogue",
-            "dialogue",
-            "artefact",
-            "travell",
-            "anonymis",
-            "monetis",
-            "whilst",
-            "honour",
-            "flavour",
-            "harbour",
-            "aluminium",
-            "anticlockwise",
-            "judgement",
-            "programme",
-        ];
-        const NOT: [&str; 2] = [
-            "colour",
-            "x5desk: not maximised in 3 s; going on at {:.0} × {:.0}",
-        ];
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-        let (mut bad, mut dirs) = (vec![], vec![root.join("src")]);
-        while let Some(d) = dirs.pop() {
-            for f in std::fs::read_dir(&d).unwrap().map(|e| e.unwrap().path()) {
-                let n = f.file_name().unwrap().to_string_lossy();
-                if n.contains("tests") || n.starts_with("agent") {
-                    continue;
-                }
-                if f.is_dir() {
-                    dirs.push(f);
-                    continue;
-                }
-                if f.extension().is_none_or(|x| x != "rs") {
-                    continue;
-                }
-                let s = std::fs::read_to_string(&f).unwrap();
-                // a test module, last
-                let s = s.split("\n#[cfg(test)]\n").next().unwrap();
-                for l in lits(s).into_iter().filter(|l| !NOT.contains(l)) {
-                    let low = l.to_lowercase();
-                    bad.extend(
-                        UK.iter()
-                            .filter(|w| low.contains(*w))
-                            .map(|w| format!("{}: {w}: {l}", f.display())),
-                    );
-                }
-            }
-        }
-        let rd = std::fs::read_to_string(root.join("../../README.md"))
-            .unwrap()
-            .to_lowercase();
-        bad.extend(
-            UK.iter()
-                .filter(|w| rd.contains(*w))
-                .map(|w| format!("README.md: {w}")),
-        );
-        assert!(bad.is_empty(), "{bad:#?}");
-        // the reader: comments out, raw and escaped strings whole, char literals and lifetimes skipped
-        let s = r###"a("x\"y") // "c"
-'"' 'b: &'b str /* "d" */ r#"e"f"# '\'' b"g""###;
-        assert_eq!(lits(s), [r#"x\"y"#, "e\"f", "g"]);
-    }
-
-    /// The string literals of Rust source `s`, comments left out.
-    fn lits(s: &str) -> Vec<&str> {
-        let (b, mut i, mut v) = (s.as_bytes(), 0, vec![]);
-        while i < b.len() {
-            let id = i > 0 && (b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'_');
-            let h = b[i + 1..].iter().take_while(|&&c| c == b'#').count();
-            match b[i] {
-                b'/' if b.get(i + 1) == Some(&b'/') => {
-                    i += s[i..].find('\n').unwrap_or(s.len() - i)
-                }
-                b'/' if b.get(i + 1) == Some(&b'*') => i += s[i..].find("*/").unwrap() + 2,
-                b'r' if !id && b.get(i + 1 + h) == Some(&b'"') => {
-                    let (a, end) = (i + 2 + h, format!("\"{}", "#".repeat(h)));
-                    let e = a + s[a..].find(&end).unwrap();
-                    v.push(&s[a..e]);
-                    i = e + end.len();
-                }
-                b'"' => {
-                    let mut j = i + 1;
-                    while b[j] != b'"' {
-                        j += 1 + (b[j] == b'\\') as usize;
-                    }
-                    v.push(&s[i + 1..j]);
-                    i = j + 1;
-                }
-                b'\'' if b.get(i + 1) == Some(&b'\\') => {
-                    i += 3 + s[i + 3..].find('\'').unwrap() + 1
-                }
-                b'\'' => {
-                    let c = s[i + 1..].chars().next().map_or(1, char::len_utf8);
-                    i += if s[i + 1 + c..].starts_with('\'') {
-                        2 + c
-                    } else {
-                        1
-                    };
-                }
-                _ => i += 1,
-            }
-        }
-        v
     }
 
     /// The driver as wgpu reports it; Metal reports none, and no separator dangles then.

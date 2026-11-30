@@ -13,7 +13,7 @@
 //! Locks: the models' mutex first; around each network call `BURN` (burn submits throughout), never inside `GATE`,
 //! which the decode and stitch submits hold shared in between (the UI's retry takes BURN, then GATE).
 
-use crate::{BURN, GATE, export::Hold, gyro};
+use crate::{BURN, GATE, export::Hold, gyro, l10n::t};
 use eframe::egui;
 use glam::{Quat, Vec2, Vec3};
 use std::{
@@ -90,7 +90,10 @@ impl Models {
         mut f: impl FnMut(usize) -> Result<(), String>,
     ) -> Result<(), String> {
         let r = (0..n).try_for_each(|i| {
-            self.say(&format!("{what}: {} of {n}", i + 1), ctx);
+            self.say(
+                &tr!("{what}: {k} of {n}", what = t(what), k = i + 1, n),
+                ctx,
+            );
             f(i)
         });
         self.say("", ctx);
@@ -183,7 +186,7 @@ impl Models {
     ) -> Result<T, String> {
         if m.as_ref().is_none_or(|x| x.0.as_ptr() != Arc::as_ptr(g)) {
             *m = None;
-            self.say("Loading the AI models…", ctx);
+            self.say(t("Loading the AI models…"), ctx);
             let r = {
                 let _b = BURN.lock();
                 track::Ai::new(&g.instance, &g.adapter, &g.device, &g.queue)
@@ -250,15 +253,16 @@ impl St {
 
     /// The progress line of a job doing `what`.
     pub fn line(&self, what: &str) -> String {
+        let what = t(what);
         match self {
             St::Wait => match MODELS.note() {
-                n if n.is_empty() => format!("{what}: waiting for the AI models…"),
+                n if n.is_empty() => tr!("{what}: waiting for the AI models…", what),
                 n => format!("{what}: {n}"),
             },
-            St::Run(k, n) => format!("{what}: {k} of {n} frames"),
-            St::Done => format!("{what}: done"),
-            St::Failed(e) => format!("{what} failed: {e}"),
-            St::Cancelled => format!("{what}: cancelled"),
+            St::Run(k, n) => tr!("{what}: {k} of {n} frames", what, k, n),
+            St::Done => tr!("{what}: done", what),
+            St::Failed(e) => tr!("{what} failed: {e}", what, e),
+            St::Cancelled => tr!("{what}: canceled", what),
         }
     }
 }
@@ -345,7 +349,7 @@ impl Track {
                 .collect(),
         );
         if self.k0 >= c.times.len() {
-            return Err(format!("frame {} of {}", self.k0, c.times.len()));
+            return Err(tr!("frame {k} of {n}", k = self.k0, n = c.times.len()));
         }
         let ks: Vec<usize> = (self.k0..=k1.min(c.times.len() - 1)).collect();
         let n = ks.len();
@@ -542,7 +546,7 @@ pub fn poses(
     match stab.0 {
         Some(l) => c
             .poses(l, stab.1)
-            .ok_or("no IMU record to stabilize with".into())
+            .ok_or(t("no IMU record to stabilize with").into())
             .map(Some),
         None => Ok(None),
     }
@@ -625,13 +629,13 @@ pub fn look(s: State) -> (egui::Color32, bool) {
 
 /// A tracker state's own name, finer than its look.
 pub fn named(s: State) -> &'static str {
-    match s {
+    t(match s {
         State::Tracked => "Tracked",
         State::Checked => "Checked by the detector",
         State::Miss => "Missing",
         State::Lost => "Lost: draw a new box",
         State::Found => "Found again",
-    }
+    })
 }
 
 /// Paints a box's side `l` (`outline`) in state `s`'s look, over a dark halo that keeps the grey on bright footage.

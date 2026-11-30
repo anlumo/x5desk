@@ -12,6 +12,7 @@ use crate::{
     camera::{self, Taps},
     conf::{self, CHECKED, SWITCHED, Shot, Slot, show},
     feed::Feed,
+    l10n::{t, tx},
     player::{Eye, Lens},
     theme::*,
     viewer,
@@ -432,8 +433,8 @@ impl Capture {
                 let id = f.render(rs, size, dirty).filter(|_| f.ready());
                 if !f.ready() {
                     lines.push(match &self.st.cal {
-                        None => "Waiting for the camera's calibration…".into(),
-                        Some(_) => "Waiting for the camera's picture…".into(),
+                        None => t("Waiting for the camera's calibration…").into(),
+                        Some(_) => t("Waiting for the camera's picture…").into(),
                     });
                 }
                 (id, stats.then(|| f.report()), f.err(), f.ready())
@@ -442,7 +443,7 @@ impl Capture {
                 let mut w = self.web.as_ref().unwrap().lock().unwrap();
                 let id = w.render(rs, size, dirty).filter(|_| w.pano().is_some());
                 if w.pano().is_none() {
-                    lines.push("Waiting for the Webcam Mode's picture…".into());
+                    lines.push(t("Waiting for the Webcam Mode's picture…").into());
                 }
                 let ready = w.pano().is_some();
                 (id, stats.then(|| w.report()), w.err().or(w.note()), ready)
@@ -458,19 +459,27 @@ impl Capture {
         let mut chips: Vec<(Option<Color32>, String)> = vec![];
         match self.src {
             Src::Preview => {
-                chips.push((ready.then_some(GREEN), "Live".into()));
+                chips.push((ready.then_some(GREEN), t("Live").into()));
                 if let Some(x) = &self.st.params {
-                    chips.push((None, format!("{} × {} · {} fps", x.width, x.height, x.fps)));
+                    chips.push((
+                        None,
+                        tr!(
+                            "{w} × {h} · {fps} fps",
+                            w = x.width,
+                            h = x.height,
+                            fps = x.fps
+                        ),
+                    ));
                 }
             }
             Src::Webcam => {
-                chips.push((ready.then_some(GREEN), "Webcam Mode".into()));
+                chips.push((ready.then_some(GREEN), t("Webcam Mode").into()));
                 chips.push((
                     None,
                     match &self.web_in {
-                        webcam::Input::File(f) => format!(
-                            "replaying {}",
-                            f.file_name().unwrap_or_default().to_string_lossy()
+                        webcam::Input::File(f) => tr!(
+                            "replaying {file}",
+                            file = f.file_name().unwrap_or_default().to_string_lossy()
                         ),
                         webcam::Input::Uvc(w, h) => format!("{w} × {h}"),
                     },
@@ -587,7 +596,7 @@ impl Capture {
                 Src::Preview => "Stop the live preview",
                 Src::Webcam => "Stop Webcam Mode",
             };
-            if ui.button(s).clicked() {
+            if ui.button(t(s)).clicked() {
                 self.want = false;
                 ui.close();
             }
@@ -639,7 +648,7 @@ impl Capture {
         p.text(
             rect.center() - vec2(0.0, 30.0),
             Align2::CENTER_CENTER,
-            s,
+            t(s),
             semibold(15.0),
             SECOND,
         );
@@ -648,7 +657,7 @@ impl Capture {
         }
         let w = ui
             .painter()
-            .layout_no_wrap(b.into(), semibold(13.0), TEXT)
+            .layout_no_wrap(t(b).into(), semibold(13.0), TEXT)
             .size()
             .x
             + 28.0;
@@ -669,9 +678,12 @@ impl Capture {
             caps(ui, "Webcam Mode");
             let mut w = self.web_in.clone();
             match &w {
-                webcam::Input::File(p) => {
-                    viewer::text(ui, &format!("Replaying {}.", p.display()), 12.0, SECOND)
-                }
+                webcam::Input::File(p) => viewer::text(
+                    ui,
+                    &tr!("Replaying {file}.", file = p.display()),
+                    12.0,
+                    SECOND,
+                ),
                 webcam::Input::Uvc(..) => {
                     viewer::text(
                         ui,
@@ -711,7 +723,7 @@ impl Capture {
         let mut v = vec![(
             "Capture",
             match st {
-                pb::CaptureState::Idle => "idle".into(),
+                pb::CaptureState::Idle => crate::l10n::t("idle").into(),
                 x => format!("{}{t}", x.as_str_name().to_lowercase().replace('_', " ")),
             },
             false,
@@ -733,13 +745,15 @@ impl Capture {
             _ => {}
         }
         if let Some((_, n)) = &s.cal {
-            v.push(("Live calibration", format!("{n}, from the camera"), false));
+            v.push(("Live calibration", tr!("{n}, from the camera", n), false));
         }
         if let Some(cf) = &s.conf {
             let b = cf
                 .block(s.both)
-                .map_or("no block for this lens setting", |b| &b.name);
-            v.push(("/CONF", format!("version {}, {b}", cf.version), false));
+                .map_or(crate::l10n::t("no block for this lens setting"), |b| {
+                    &b.name
+                });
+            v.push(("/CONF", tr!("version {v}, {b}", v = cf.version, b), false));
         }
         v.push(("Notifications", format!("{} · {}", s.notes, s.last), false));
         v
@@ -748,11 +762,11 @@ impl Capture {
     /// The panel's shooting face: MODE, the shutter, SETTINGS.
     pub fn shoot(&mut self, ui: &mut Ui) {
         let s = self.st.clone();
-        let say = |ui: &mut Ui, t: &str| {
+        let say = |ui: &mut Ui, w: &str| {
             viewer::section(ui, true, |ui| {
-                viewer::text(ui, t, 13.0, SECOND);
+                viewer::text(ui, w, 13.0, SECOND);
                 if let Some((n, e)) = &s.note {
-                    viewer::text(ui, n, 12.0, if *e { DANGER } else { QUIET });
+                    viewer::text(ui, &tx(n), 12.0, if *e { DANGER } else { QUIET });
                 }
             })
         };
@@ -815,7 +829,7 @@ impl Capture {
                         vec2(cw, h),
                     );
                     let on = *x == m;
-                    let label = conf::label(x);
+                    let label = t(conf::label(x));
                     let mut res =
                         ui.interact(c, ui.make_persistent_id(("mode", x)), Sense::click());
                     res.widget_info(|| WidgetInfo::selected(Role::RadioButton, true, on, label));
@@ -836,9 +850,9 @@ impl Capture {
                     p.text(c.center(), Align2::CENTER_CENTER, label, f, TEXT);
                     if new(x) {
                         p.circle_filled(c.right_top() + vec2(-8.0, 8.0), 3.0, AMBER);
-                        res = res.on_hover_text(
+                        res = res.on_hover_text(t(
                             "Untested: the switch to this mode has not run on an X5 yet; its request is unit-tested",
-                        );
+                        ));
                     }
                     if res
                         .on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -858,7 +872,7 @@ impl Capture {
             }
         });
         let Some(md) = b.mode(&m) else {
-            return say(ui, &format!("/CONF has no mode {m}"));
+            return say(ui, &tr!("/CONF has no mode {m}", m));
         };
         let ([main, more], timer, other) = rows(&s, md, &m);
         let y0 = ui.cursor().top();
@@ -874,7 +888,7 @@ impl Capture {
             if more.is_empty() && other.is_empty() {
                 return;
             }
-            let s = format!("More settings of this mode ({})", more.len());
+            let s = tr!("More settings of this mode ({n})", n = more.len());
             let d = if self.more {
                 "M6 9l6 6 6-6"
             } else {
@@ -913,10 +927,10 @@ impl Capture {
         let cur = (groups.iter().flat_map(|g| &g.1)).find(|c| c.0 == m);
         let (t, new) = match all {
             true => (
-                cur.map_or(conf::label(m).to_owned(), |c| c.1.clone()),
+                cur.map_or(t(conf::label(m)).to_owned(), |c| c.1.clone()),
                 cur.is_some_and(|c| !c.2),
             ),
-            false => (format!("More modes ({})", rest.len()), false),
+            false => (tr!("More modes ({n})", n = rest.len()), false),
         };
         ui.horizontal(|ui| {
             let w = ui.available_width() - if new { 60.0 } else { 0.0 };
@@ -929,13 +943,13 @@ impl Capture {
                         if l.is_empty() {
                             continue;
                         }
-                        ui.label(egui::RichText::new(*name).size(11.0).color(QUIET));
+                        ui.label(egui::RichText::new(crate::l10n::t(name)).size(11.0).color(QUIET));
                         for (x, label, tested) in l {
                             let mut j = egui::text::LayoutJob::default();
                             j.append(label, 0.0, egui::TextFormat::simple(medium(13.0), TEXT));
                             if !tested {
                                 let f = egui::TextFormat::simple(FontId::proportional(11.0), AMBER);
-                                j.append(" untested", 0.0, f);
+                                j.append(crate::l10n::t(" untested"), 0.0, f);
                             }
                             if ui.selectable_label(x.as_str() == m, j).clicked() && x != m {
                                 let _ = self.w.tx.send(Cmd::Mode(x.clone()));
@@ -971,7 +985,7 @@ impl Capture {
         };
         ui.horizontal(|ui| {
             let g = ui.painter().layout(
-                r.label.into(),
+                t(r.label).into(),
                 FontId::proportional(13.0),
                 if r.wired { SECOND } else { OFF },
                 lw - 6.0,
@@ -1055,7 +1069,7 @@ impl Capture {
                 })
                 .inner;
             if !tip.is_empty() {
-                res.on_hover_text(tip);
+                res.on_hover_text(t(tip));
             }
             if tag {
                 untested(ui, UNV);
@@ -1113,7 +1127,7 @@ impl Capture {
             let tip =
                 "While recording: flags this moment in the recording. Auto edit always keeps it.";
             btn(ui, Some(FLAG), "Highlight", false, false, None, run)
-                .on_hover_text(tip)
+                .on_hover_text(crate::l10n::t(tip))
                 .clicked()
         };
         ui.horizontal(|ui| {
@@ -1185,7 +1199,7 @@ impl Capture {
             );
         }
         if let Some((n, e)) = &s.note {
-            viewer::text(ui, n, 12.0, if *e { DANGER } else { QUIET });
+            viewer::text(ui, &tx(n), 12.0, if *e { DANGER } else { QUIET });
         }
     }
 }
@@ -1197,14 +1211,14 @@ fn mono_f() -> FontId {
 
 /// "untested" in amber, with its tooltip.
 pub fn untested(ui: &mut Ui, tip: &str) {
-    ui.label(egui::RichText::new("untested").size(11.0).color(AMBER))
-        .on_hover_text(tip);
+    ui.label(egui::RichText::new(t("untested")).size(11.0).color(AMBER))
+        .on_hover_text(t(tip));
 }
 
 /// The width of a choice in [`pills`] of `s`.
 fn pill_w(ui: &Ui, s: &str, f: f32) -> f32 {
     ui.painter()
-        .layout_no_wrap(s.into(), medium(f), TEXT)
+        .layout_no_wrap(t(s).into(), medium(f), TEXT)
         .size()
         .x
         + 20.0
@@ -1237,13 +1251,13 @@ pub fn pills(
     };
     let (mut x, mut hit) = (r.left() + 3.0, None);
     let more = ((r.width() - pills_w(ui, items, f)) / items.len() as f32).max(0.0);
-    for (i, s) in items.iter().enumerate() {
+    for (i, s) in items.iter().map(|s| t(s)).enumerate() {
         let w = pill_w(ui, s, f) + more;
         let c = Rect::from_min_size(pos2(x, r.top() + 3.0), vec2(w, r.height() - 6.0));
         x += w + 2.0;
         let on = cur == Some(i);
         let mut res = ui.interact(c, ui.make_persistent_id((id, i)), Sense::click());
-        res.widget_info(|| WidgetInfo::selected(Role::RadioButton, true, on, *s));
+        res.widget_info(|| WidgetInfo::selected(Role::RadioButton, true, on, s));
         let hot = res.hovered() || res.has_focus();
         let p = ui.painter();
         if on || hot {
@@ -1255,8 +1269,8 @@ pub fn pills(
             _ => SECOND,
         };
         p.text(c.center(), Align2::CENTER_CENTER, s, medium(f), fg);
-        if let Some(t) = tips.get(i).filter(|t| !t.is_empty()) {
-            res = res.on_hover_text(*t);
+        if let Some(tip) = tips.get(i).filter(|t| !t.is_empty()) {
+            res = res.on_hover_text(t(tip));
         }
         if res
             .on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -1271,7 +1285,7 @@ pub fn pills(
 /// The width of an [`over`] button of `s`.
 fn over_w(ui: &Ui, s: &str) -> f32 {
     ui.painter()
-        .layout_no_wrap(s.into(), medium(12.0), TEXT)
+        .layout_no_wrap(t(s).into(), medium(12.0), TEXT)
         .size()
         .x
         + 24.0
@@ -1280,7 +1294,7 @@ fn over_w(ui: &Ui, s: &str) -> f32 {
 /// The Dewarp button's width ([`viewer::dewarp`]).
 fn dewarp_w(ui: &Ui) -> f32 {
     ui.painter()
-        .layout_no_wrap("Dewarp".into(), semibold(13.0), TEXT)
+        .layout_no_wrap(t("Dewarp").into(), semibold(13.0), TEXT)
         .size()
         .x
         + 51.0
@@ -1289,6 +1303,7 @@ fn dewarp_w(ui: &Ui) -> f32 {
 /// A button on the footage in `r`, on its scrim: `s` bright while `on`.
 fn over(ui: &mut Ui, r: Rect, s: &str, on: bool, tip: &str) -> Response {
     let res = ui.interact(r, ui.make_persistent_id(("over", s)), Sense::click());
+    let (s, tip) = (t(s), t(tip));
     res.widget_info(|| WidgetInfo::selected(Role::Button, true, on, s));
     let hot = res.hovered() || res.has_focus();
     let p = ui.painter();
@@ -1368,31 +1383,34 @@ fn words(m: &str, run: Option<u64>, timer: Option<u64>, left: (u32, u32)) -> (St
     let shot = conf::shot(m);
     let fit = match (shot, left) {
         (Shot::Photo(_) | Shot::Lapse(L::Interval | L::Starlapse), (n, _)) if n > 0 => {
-            format!(" · {n} photos fit")
+            tr!(" · {n} photos fit", n)
         }
         (Shot::Rec(_) | Shot::Lapse(L::Video), (_, s)) if s > 0 => {
-            format!(" · {} fit at this resolution", hm(s))
+            tr!(" · {left} fit at this resolution", left = hm(s))
         }
         _ => String::new(),
     };
-    let what = match shot {
+    let what = t(match shot {
         Shot::Lapse(L::Interval) => "interval",
         Shot::Lapse(L::Starlapse) => "starlapse",
         Shot::Lapse(_) => "timelapse",
         _ => "recording",
-    };
+    });
     match (shot, run, timer) {
-        (_, _, Some(t)) => (
-            "Cancel self-timer".into(),
-            format!("Photo in {t} s · Space bar"),
+        (_, _, Some(s)) => (
+            t("Cancel self-timer").into(),
+            tr!("Photo in {s} s · Space bar", s),
         ),
         (Shot::None, ..) => (
-            "Streamed by this app".into(),
-            "Stream, on the rail, sends it".into(),
+            t("Streamed by this app").into(),
+            t("Stream, on the rail, sends it").into(),
         ),
-        (Shot::Photo(_), ..) => ("Take photo".into(), format!("Space bar{fit}")),
-        (_, Some(t), _) => (format!("Stop {what}"), format!("{} · Space bar", clock(t))),
-        _ => (format!("Start {what}"), format!("Space bar{fit}")),
+        (Shot::Photo(_), ..) => (t("Take photo").into(), tr!("Space bar{fit}", fit)),
+        (_, Some(s), _) => (
+            tr!("Stop {what}", what),
+            tr!("{t} · Space bar", t = clock(s)),
+        ),
+        _ => (tr!("Start {what}", what), tr!("Space bar{fit}", fit)),
     }
 }
 
@@ -1400,10 +1418,11 @@ fn words(m: &str, run: Option<u64>, timer: Option<u64>, left: (u32, u32)) -> (St
 fn shown(sl: Slot, v: &str) -> String {
     let s = show(sl, v).replace("iso", "ISO");
     let mut c = s.chars();
-    match c.next() {
+    let s = match c.next() {
         Some(f) => f.to_uppercase().chain(c).collect(),
         None => s,
-    }
+    };
+    t(&s).into()
 }
 
 /// How many mode cards show in rows of `cols` with `room` points for them: two rows, one when two don't fit, `total`
@@ -1441,7 +1460,7 @@ fn cards(b: &conf::Block) -> Cards {
             let c = l.iter().map(|m| {
                 (
                     m.clone(),
-                    conf::label(m).to_owned(),
+                    t(conf::label(m)).to_owned(),
                     SWITCHED.contains(&m.as_str()),
                 )
             });

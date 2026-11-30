@@ -355,7 +355,7 @@ fn run(
                     match d {
                         Ok(d) => dec = Some(d),
                         Err(e) => {
-                            fail(format!("decoder: {e}"));
+                            fail(tr!("decoder: {e}", e));
                             return;
                         }
                     }
@@ -378,7 +378,7 @@ fn run(
                             lock().take(&g, u64::MAX, false);
                         }
                         Err(e) => {
-                            fail(format!("frame at {} ms: {e}", fr.ts));
+                            fail(tr!("frame at {ms} ms: {e}", ms = fr.ts, e));
                             break None;
                         }
                     }

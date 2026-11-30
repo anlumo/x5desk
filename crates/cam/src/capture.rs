@@ -287,7 +287,7 @@ impl W {
             let now = self.st.mode.as_deref().unwrap_or("a mode not known");
             return Out::No(match self.st.mode.as_ref() == Some(&w.mode) {
                 true => format!("the camera's lens or sub-mode changed in {now}: check again"),
-                false => format!("the camera is in {now} now, not {}", w.mode),
+                false => format!("the camera is in {now} now, not {mode}", mode = w.mode),
             });
         }
         match c {
@@ -319,7 +319,10 @@ impl W {
                 let ms = self.st.since.map_or(0, |t| t.elapsed().as_millis() as u64);
                 cam.highlight(ms).wait().map(|_| {
                     self.note(
-                        format!("highlight marked at {:.1} s", ms as f64 / 1e3),
+                        format!(
+                            "highlight marked at {s} s",
+                            s = format_args!("{:.1}", ms as f64 / 1e3)
+                        ),
                         false,
                     );
                     sent
@@ -654,7 +657,7 @@ impl W {
         // an interval's or starlapse's stop may name no file
         match v.uri.is_empty() {
             true => self.note("timelapse stopped", false),
-            false => self.note(format!("recorded {}", v.uri), false),
+            false => self.note(format!("recorded {uri}", uri = v.uri), false),
         }
         Ok(Out::Sent(Some(v.uri).filter(|u| !u.is_empty())))
     }
@@ -689,7 +692,10 @@ impl W {
                 self.note(format!("capture stopped: {e:?}"), true);
                 self.load();
             }
-            Note::Shutdown(x) => self.note(format!("the camera shuts down: {:?}", x.cause()), true),
+            Note::Shutdown(x) => self.note(
+                format!("the camera shuts down: {cause:?}", cause = x.cause()),
+                true,
+            ),
             Note::CardFull => self.note("the SD card is full", true),
             Note::Card(_) | Note::Mode(_) | Note::Params(_) | Note::Photo(_) => self.load(),
             _ => {}

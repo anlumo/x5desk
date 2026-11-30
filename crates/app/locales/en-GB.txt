@@ -1,0 +1,306 @@
+# x5desk in British English (en-GB): each entry is a text of the app as it is written in US English, after "<", and
+# then the same text in this language, after ">". The app shows a text with no entry as it is.
+#
+# - A long text may go on several lines: each next line starts with "<" or ">" again, and they join with one space.
+# - {name} is a value the app puts in, such as a number or a file name: keep every one of the text's, in any order.
+# - \n is a line break. A text that starts with a space keeps it: two spaces after the "<" or ">".
+# - A line that starts with "#" is a note like this one; blank lines separate entries.
+# - When a text of the app changes, its entry has to change with it: the app's tests name entries whose text the app
+#   no longer has, and texts with a US spelling that have no entry here.
+#
+# This catalog holds the texts whose British spelling differs: colour, centre, grey, licence (the noun), analyse,
+# favourite, stabilise and stabilisation, minimise, authorise, cancelled. The notes under "#" say where each group is.
+
+# app/ai
+< {what}: canceled
+> {what}: cancelled
+
+< no IMU record to stabilize with
+> no IMU record to stabilise with
+
+# app/bt
+< pairing canceled
+> pairing cancelled
+
+< authorized
+> authorised
+
+< authorization status {s}
+> authorisation status {s}
+
+# app/camera
+< Favorites
+> Favourites
+
+< Mark {n} item as favorite on the camera?
+> Mark {n} item as favourite on the camera?
+
+< Mark {n} items as favorite on the camera?
+> Mark {n} items as favourite on the camera?
+
+< Unmark {n} item as favorite on the camera?
+> Unmark {n} item as favourite on the camera?
+
+< Unmark {n} items as favorite on the camera?
+> Unmark {n} items as favourite on the camera?
+
+# app/capture
+< The whole frame flat, 360° across and 180° high, centered where the view looks
+> The whole frame flat, 360° across and 180° high, centred where the view looks
+
+# app/editor
+< Color
+> Colour
+
+< These views are for {mode} stabilization, the timeline has another: set it in Reframe first
+> These views are for {mode} stabilisation, the timeline has another: set it in Reframe first
+
+< These views are for another stabilization than the timeline's
+> These views are for another stabilisation than the timeline's
+
+< {file}: stabilization: {e}
+> {file}: stabilisation: {e}
+
+< Stabilizing…
+> Stabilising…
+
+< The clip at the playhead gets keys over all of it that follow its main subject, else the direction of travel (its
+< whole recording is analyzed first)
+> The clip at the playhead gets keys over all of it that follow its main subject, else the direction of travel (its
+> whole recording is analysed first)
+
+< Stabilization · the whole edit
+> Stabilisation · the whole edit
+
+< Stabilization
+> Stabilisation
+
+< Stabilization from the camera's gyro, for every clip
+> Stabilisation from the camera's gyro, for every clip
+
+< Its look and color adjustments
+> Its look and colour adjustments
+
+< Drawn on every frame after the color; sphere placements belong to a 360 export.
+> Drawn on every frame after the colour; sphere placements belong to a 360 export.
+
+# app/editor/doc
+< Auto color
+> Auto colour
+
+# app/export
+<  · license plates blurred
+>  · licence plates blurred
+
+< license plates
+> licence plates
+
+< faces and license plates
+> faces and licence plates
+
+# app/export/activity
+< Canceled
+> Cancelled
+
+< Take the done, failed and canceled jobs off the list
+> Take the done, failed and cancelled jobs off the list
+
+# app/export/sheet
+< Color adjustments
+> Colour adjustments
+
+< Color matching
+> Colour matching
+
+< Match the two lenses' color at the seam
+> Match the two lenses' colour at the seam
+
+< Blur license plates
+> Blur licence plates
+
+< Find license plates first (a plate detector on the vehicles YOLOX finds), then blur them in every frame
+> Find licence plates first (a plate detector on the vehicles YOLOX finds), then blur them in every frame
+
+# app/help
+< The viewer stitches the two lenses live. View: pick Tiny Planet, Wide, Linear or Narrow, or show the whole sphere
+< (equirect). Drag to look around, scroll or use Zoom for the field of view, double-click to reset. Dewarp, on the
+< picture, straightens the lines that bend at the edges of Wide and Linear; Narrow is always straight. Stabilization
+< follows the camera's gyro: off, free, horizon lock, direction lock or forward, with a smoothing time. Forward looks
+< along the direction of travel rather than where the camera points (on a helmet, where the head turns); it first
+< analyzes the whole clip's motion (the line says how far), and keeps the horizon lock's heading while standing.
+> The viewer stitches the two lenses live. View: pick Tiny Planet, Wide, Linear or Narrow, or show the whole sphere
+> (equirect). Drag to look around, scroll or use Zoom for the field of view, double-click to reset. Dewarp, on the
+> picture, straightens the lines that bend at the edges of Wide and Linear; Narrow is always straight. Stabilisation
+> follows the camera's gyro: off, free, horizon lock, direction lock or forward, with a smoothing time. Forward looks
+> along the direction of travel rather than where the camera points (on a helmet, where the head turns); it first
+> analyses the whole clip's motion (the line says how far), and keeps the horizon lock's heading while standing.
+
+< Follow a subject: Pick a subject, then click a person or animal on a paused frame (those found show boxed; a click
+< elsewhere looks closer around it for one the boxes missed), or draw a box around a subject in Narrow or in Linear
+< with Dewarp. It is tracked from that frame to the end on the AI models (loaded on first use, a minute's warm-up the
+< first time); the band under the seek bar shows it followed (light gray), missing (dimmer, dashed) or lost (red: draw
+< a new box); hover it for tracked, checked by the detector or found again. Then the view follows it, and a flat
+< export takes that follow view.
+> Follow a subject: Pick a subject, then click a person or animal on a paused frame (those found show boxed; a click
+> elsewhere looks closer around it for one the boxes missed), or draw a box around a subject in Narrow or in Linear
+> with Dewarp. It is tracked from that frame to the end on the AI models (loaded on first use, a minute's warm-up the
+> first time); the band under the seek bar shows it followed (light grey), missing (dimmer, dashed) or lost (red: draw
+> a new box); hover it for tracked, checked by the detector or found again. Then the view follows it, and a flat
+> export takes that follow view.
+
+< Auto framing: the view follows the clip's main subject (people first, then animals, sports gear, vehicles; never the
+< rider or whoever holds the camera; while riding, only people close by), and where none wins the direction of travel.
+< The first time it analyzes the whole clip (the line says how far); untick it and tick it again without a new
+< analysis. A flat export takes it too.
+> Auto framing: the view follows the clip's main subject (people first, then animals, sports gear, vehicles; never the
+> rider or whoever holds the camera; while riding, only people close by), and where none wins the direction of travel.
+> The first time it analyses the whole clip (the line says how far); untick it and tick it again without a new
+> analysis. A flat export takes it too.
+
+< Blur faces and Blur license plates preview the export's privacy blur on the paused frame. Auto edit makes an editor
+< timeline of the clip's highlights, framed automatically; every highlight mark set while recording is among them. The
+< marks show as white ticks on the seek bar.
+> Blur faces and Blur licence plates preview the export's privacy blur on the paused frame. Auto edit makes an editor
+> timeline of the clip's highlights, framed automatically; every highlight mark set while recording is among them. The
+> marks show as white ticks on the seek bar.
+
+< The inspector's tabs work on the selected clip. Clip: in and out, speed and its ramps, a freeze frame, reverse.
+< Reframe: a lens preset (Tiny Planet, Wide, Linear, Narrow) with Dewarp, yaw, pitch, roll and zoom, as in the Viewer;
+< K or Add key at playhead keeps the view as a key, and keys ease between views. Under them: keys on the clip or the
+< timeline, the camera movement presets, and the whole edit's stabilization.
+> The inspector's tabs work on the selected clip. Clip: in and out, speed and its ramps, a freeze frame, reverse.
+> Reframe: a lens preset (Tiny Planet, Wide, Linear, Narrow) with Dewarp, yaw, pitch, roll and zoom, as in the Viewer;
+> K or Add key at playhead keeps the view as a key, and keys ease between views. Under them: keys on the clip or the
+> timeline, the camera movement presets, and the whole edit's stabilisation.
+
+< Color: a look (ours or an imported .cube) and adjustments per clip, each with a button that puts it on every clip.
+< Audio: the clip's volume, its points and mute; the music for the whole edit, which ducks under the clips' audio; a
+< wind filter and voice denoise. Effects: the effects on the clip's recording (see Effects) and, under Overlays, text,
+< a PNG sticker or watermark, a nadir patch over the tripod.
+> Colour: a look (ours or an imported .cube) and adjustments per clip, each with a button that puts it on every clip.
+> Audio: the clip's volume, its points and mute; the music for the whole edit, which ducks under the clips' audio; a
+> wind filter and voice denoise. Effects: the effects on the clip's recording (see Effects) and, under Overlays, text,
+> a PNG sticker or watermark, a nadir patch over the tripod.
+
+< New Sky finds the sky with a segmentation network and puts a gradient or a 360 picture of yours (Picture…: an
+< equirect JPEG or PNG, such as a 360 photo) in its place, fixed to the world as the camera turns; Match the scene
+< pulls its color and brightness towards the sky it replaces. Night skies, white skies over white walls, wires and
+< leaves against the sky are where it misses.
+> New Sky finds the sky with a segmentation network and puts a gradient or a 360 picture of yours (Picture…: an
+> equirect JPEG or PNG, such as a 360 photo) in its place, fixed to the world as the camera turns; Match the scene
+> pulls its colour and brightness towards the sky it replaces. Night skies, white skies over white walls, wires and
+> leaves against the sky are where it misses.
+
+< Freeze Trail, Echo Trail and the subject presets follow a subject tracked in that recording, on the Reframe tab
+< (Follow a subject) or in the Viewer; Passing Vehicle takes the vehicles overtaking close by that auto framing found
+< (Key the clip by auto framing, or Auto framing in the Viewer). With Blur faces or Blur license plates on in the
+< Export sheet, a pass blurs them before the effect runs.
+> Freeze Trail, Echo Trail and the subject presets follow a subject tracked in that recording, on the Reframe tab
+> (Follow a subject) or in the Viewer; Passing Vehicle takes the vehicles overtaking close by that auto framing found
+> (Key the clip by auto framing, or Auto framing in the Viewer). With Blur faces or Blur licence plates on in the
+> Export sheet, a pass blurs them before the effect runs.
+
+< The camera's album is in the Library (Insta360 X5: Album, Not downloaded), each recording or photo one item (its
+< lens files, proxy and raw together; an AEB shot's brackets too). Download copies the picked items into the download
+< folder, four connections at a time; a stopped download resumes where it stopped, also after a restart (Activity ›
+< Downloads). Favorite and Delete act on the camera after a confirmation.
+> The camera's album is in the Library (Insta360 X5: Album, Not downloaded), each recording or photo one item (its
+> lens files, proxy and raw together; an AEB shot's brackets too). Download copies the picked items into the download
+> folder, four connections at a time; a stopped download resumes where it stopped, also after a restart (Activity ›
+> Downloads). Favourite and Delete act on the camera after a confirmation.
+
+< The outputs keep running while the window is hidden or minimized.
+> The outputs keep running while the window is hidden or minimised.
+
+< 360 exports carry spherical metadata; flat ones follow the view. Options: a look and adjustments, optical-flow seams
+< (RAFT), color matching between the lenses, stabilization, privacy blur of faces and license plates (plates are found
+< on the vehicles the detector sees), and a wind filter and voice denoise of the audio. Still of this frame sets Grab
+< still's JPEG quality and noise reduction (as strong as the frame is noisy: night footage gets cleaner, daylight
+< stays as it is) and grabs the 360 frame or the view. Save as names the file and its folder; a name in use gets a
+< number, nothing is replaced.
+> 360 exports carry spherical metadata; flat ones follow the view. Options: a look and adjustments, optical-flow seams
+> (RAFT), colour matching between the lenses, stabilisation, privacy blur of faces and licence plates (plates are
+> found on the vehicles the detector sees), and a wind filter and voice denoise of the audio. Still of this frame sets
+> Grab still's JPEG quality and noise reduction (as strong as the frame is noisy: night footage gets cleaner, daylight
+> stays as it is) and grabs the 360 frame or the view. Save as names the file and its folder; a name in use gets a
+> number, nothing is replaced.
+
+< Export keeps what you set: the next sheet and the next start show the settings as you left them. The range, the view
+< and the stabilization come with each file from the player; a blur previewed in the player turns that blur on for its
+< export. The folder you pick is kept with Export too.
+> Export keeps what you set: the next sheet and the next start show the settings as you left them. The range, the view
+> and the stabilisation come with each file from the player; a blur previewed in the player turns that blur on for its
+> export. The folder you pick is kept with Export too.
+
+< YOLOX-nano license plates
+> YOLOX-nano licence plates
+
+< license plate detection for the privacy blur (track)
+> licence plate detection for the privacy blur (track)
+
+< ⚠ The base weights were trained on COCO 2017. The fine-tune added Open Images V7 (images under CC BY 2.0), UC3M-LP
+< (CC BY 4.0), a Romanian license plate dataset (MIT), our own X5 footage, whose boxes were judged by eye among
+< candidates from several detectors, the earlier YOLOv9-t one (trained with GPL-3.0 code) included, and street photos
+< of a Vietnamese plate dataset on Hugging Face (hoanglvuit/Vietnam_License_Plate_Segment_Datasets) that states no
+< license, so its terms are unknown. Details: crates/track/models/README. Check the datasets' terms before any
+< commercial use.
+> ⚠ The base weights were trained on COCO 2017. The fine-tune added Open Images V7 (images under CC BY 2.0), UC3M-LP
+> (CC BY 4.0), a Romanian licence plate dataset (MIT), our own X5 footage, whose boxes were judged by eye among
+> candidates from several detectors, the earlier YOLOv9-t one (trained with GPL-3.0 code) included, and street photos
+> of a Vietnamese plate dataset on Hugging Face (hoanglvuit/Vietnam_License_Plate_Segment_Datasets) that states no
+> licence, so its terms are unknown. Details: crates/track/models/README. Check the datasets' terms before any
+> commercial use.
+
+< ⚠ Trained on YFCC-15M (Flickr photos under Creative Commons licenses, some of them non-commercial), distilled from
+< and started with OpenCLIP ViT-B/16, which was trained on LAION-2B (web images whose rights stay with their owners).
+< The weights are published under MIT. Check the datasets' terms before any commercial use.
+> ⚠ Trained on YFCC-15M (Flickr photos under Creative Commons licences, some of them non-commercial), distilled from
+> and started with OpenCLIP ViT-B/16, which was trained on LAION-2B (web images whose rights stay with their owners).
+> The weights are published under MIT. Check the datasets' terms before any commercial use.
+
+< {version}, license {id}
+> {version}, licence {id}
+
+< {name} license text
+> {name} licence text
+
+# app/library/browse
+< Favorite
+> Favourite
+
+< Unmark as favorite on the camera
+> Unmark as favourite on the camera
+
+< Mark as favorite on the camera
+> Mark as favourite on the camera
+
+# app/player
+< Stabilize
+> Stabilise
+
+< Stabilization from the camera's gyro
+> Stabilisation from the camera's gyro
+
+< No stabilization: {e}
+> No stabilisation: {e}
+
+< Stabilizing: {stage}…
+> Stabilising: {stage}…
+
+< The view follows the clip's main subject, else the direction of travel (and so does a flat export); the whole clip
+< is analyzed first, once
+> The view follows the clip's main subject, else the direction of travel (and so does a flat export); the whole clip
+> is analysed first, once
+
+< Preview the export's license plate blur on the paused frame (the export starts with it on)
+> Preview the export's licence plate blur on the paused frame (the export starts with it on)
+
+# cam/camera
+< connection canceled
+> connection cancelled
+
+< favorites: {e}
+> favourites: {e}
+
+< favorite flag set on {n} files
+> favourite flag set on {n} files

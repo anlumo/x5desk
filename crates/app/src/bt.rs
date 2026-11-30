@@ -7,6 +7,7 @@
 //! A worker thread owns the adapter (opened on first use) and the camera handle and runs one flow at a time; commands
 //! that come meanwhile wait for it. The UI sends commands and draws the state the worker reports.
 
+use crate::l10n::t;
 use ble::{Ble, Camera, Dev, Error, Event, Pending, Step, code, msg, pb};
 use eframe::egui;
 use prost::Message;
@@ -120,14 +121,14 @@ struct W {
 /// `AuthorizeReply::status` and `AuthNote::outcome` as the user reads them.
 fn why(e: &Error) -> String {
     match e {
-        Error::Unauthorized(2) | Error::Refused(3) => "the camera is busy".into(),
+        Error::Unauthorized(2) | Error::Refused(3) => t("the camera is busy").into(),
         Error::Unauthorized(3..=6) => {
-            "another phone, watch or remote holds the camera's connection".into()
+            t("another phone, watch or remote holds the camera's connection").into()
         }
-        Error::Unauthorized(7) => "the camera is asleep".into(),
-        Error::Refused(1) => "refused on the camera".into(),
-        Error::Refused(2) => "the camera's prompt timed out".into(),
-        Error::Timeout => "no answer in time".into(),
+        Error::Unauthorized(7) => t("the camera is asleep").into(),
+        Error::Refused(1) => t("refused on the camera").into(),
+        Error::Refused(2) => t("the camera's prompt timed out").into(),
+        Error::Timeout => t("no answer in time").into(),
         e => e.to_string(),
     }
 }
@@ -135,20 +136,20 @@ fn why(e: &Error) -> String {
 /// The scan row's words for an adapter that is off, may not be used, or could not be opened.
 fn down(e: &Error) -> String {
     match e {
-        Error::Off => "Bluetooth is off.".into(),
+        Error::Off => t("Bluetooth is off.").into(),
         // btleplug reports an adapter that is resetting or has no LE as one that may not be used
-        Error::Denied => {
+        Error::Denied => t(
             "Bluetooth is not available: allow x5desk (or the terminal that started it) in System \
-                          Settings > Privacy & Security > Bluetooth."
-                .into()
-        }
-        e => format!("Bluetooth: {e}"),
+                            Settings > Privacy & Security > Bluetooth.",
+        )
+        .into(),
+        e => tr!("Bluetooth: {e}", e),
     }
 }
 
 /// `WifiConnectionResult` of station mode.
 pub fn joined(r: i32) -> &'static str {
-    match r {
+    t(match r {
         0 | 5 => "joined",
         1 => "timed out",
         2 => "could not connect",
@@ -157,7 +158,7 @@ pub fn joined(r: i32) -> &'static str {
         6 => "network not found",
         11 => "channel not allowed in this country",
         _ => "failed",
-    }
+    })
 }
 
 impl W {
@@ -223,7 +224,7 @@ impl W {
     fn need(&mut self) -> Option<Camera> {
         let c = self.cam.clone();
         if c.is_none() {
-            self.note("connect to a camera first", true)
+            self.note(t("connect to a camera first"), true)
         }
         c
     }
@@ -242,7 +243,7 @@ impl W {
                     Err(e) => {
                         self.again = on && matches!(e, Error::Off | Error::Denied);
                         self.refused(&e);
-                        self.note(format!("scan: {e}"), true)
+                        self.note(tr!("scan: {e}", e), true)
                     }
                 }
             }
@@ -254,7 +255,7 @@ impl W {
             }
             Cmd::Close => {
                 self.close();
-                self.note("disconnected", false)
+                self.note(t("disconnected"), false)
             }
             Cmd::Pair => {
                 if let Some(c) = self.need() {
@@ -269,7 +270,7 @@ impl W {
                         drop(c.deauthorize())
                     }
                     (self.flow, self.st.busy) = (None, None);
-                    self.note("pairing canceled", false)
+                    self.note(t("pairing canceled"), false)
                 }
             }
             Cmd::Wake(s) => {
@@ -285,24 +286,24 @@ impl W {
             }
             Cmd::Step(x) => {
                 let s = match *x {
-                    Step::Beacon(None) => "wake advertisement on".into(),
+                    Step::Beacon(None) => t("wake advertisement on").into(),
                     Step::Beacon(Some(e)) => {
-                        format!("no wake advertisement ({e}): looking for the camera")
+                        tr!("no wake advertisement ({e}): looking for the camera", e)
                     }
-                    Step::Seen(a) => format!(
-                        "camera seen{}",
-                        a.rssi.map_or("".into(), |r| format!(" at {r} dBm"))
-                    ),
-                    Step::Retry(e) => format!("connect failed ({e}), trying again"),
-                    Step::Connected(_) => "connected".into(),
-                    Step::Ident(o) => format!("camera answers: {}", o.model),
-                    Step::Synced(_) => "settings read".into(),
-                    Step::Auth(0) => "authorized".into(),
-                    Step::Auth(1) => "allow this computer on the camera's screen".into(),
-                    Step::Auth(7) => "camera asleep, asking again".into(),
-                    Step::Auth(s) => format!("authorization status {s}"),
-                    Step::OpenWifi => "switching the camera's Wi-Fi on".into(),
-                    Step::Ready => "camera ready, its Wi-Fi is up".into(),
+                    Step::Seen(a) => match a.rssi {
+                        Some(r) => tr!("camera seen at {r} dBm", r),
+                        None => t("camera seen").into(),
+                    },
+                    Step::Retry(e) => tr!("connect failed ({e}), trying again", e),
+                    Step::Connected(_) => t("connected").into(),
+                    Step::Ident(o) => tr!("camera answers: {model}", model = o.model),
+                    Step::Synced(_) => t("settings read").into(),
+                    Step::Auth(0) => t("authorized").into(),
+                    Step::Auth(1) => t("allow this computer on the camera's screen").into(),
+                    Step::Auth(7) => t("camera asleep, asking again").into(),
+                    Step::Auth(s) => tr!("authorization status {s}", s),
+                    Step::OpenWifi => t("switching the camera's Wi-Fi on").into(),
+                    Step::Ready => t("camera ready, its Wi-Fi is up").into(),
                 };
                 self.st.steps.push(s)
             }
@@ -342,7 +343,7 @@ impl W {
         let l = c.link().clone();
         if l.first.is_none() {
             self.note(
-                "connected, but the camera sent nothing: it ignores Bluetooth while it is connected by USB",
+                t("connected, but the camera sent nothing: it ignores Bluetooth while it is connected by USB"),
                 true,
             )
         }
@@ -359,13 +360,13 @@ impl W {
                 Ok(c) => {
                     self.connected(c);
                     if self.st.note.as_ref().is_none_or(|n| !n.1) {
-                        self.note("connected", false)
+                        self.note(t("connected"), false)
                     }
                 }
                 Err(e) => {
                     (self.st.conn, self.st.dev) = (Conn::Off, None);
                     self.refused(&e);
-                    self.note(format!("connect: {e}"), true)
+                    self.note(tr!("connect: {e}", e), true)
                 }
             }
         }
@@ -374,27 +375,27 @@ impl W {
             Flow::Pair(p) => p.poll().map(|r| match r {
                 Ok(()) => {
                     self.st.paired = true;
-                    ("this computer is allowed on the camera".into(), false)
+                    (t("this computer is allowed on the camera").into(), false)
                 }
-                Err(e) => (format!("pairing: {}", why(&e)), true),
+                Err(e) => (tr!("pairing: {e}", e = why(&e)), true),
             }),
             Flow::Wake(p) => p.poll().map(|r| match r {
                 Ok(c) => {
                     self.connected(c);
                     self.st.paired = true;
-                    ("camera awake, its Wi-Fi is up".into(), false)
+                    (t("camera awake, its Wi-Fi is up").into(), false)
                 }
                 Err(e) => {
                     self.refused(&e);
-                    (format!("wake-up: {}", why(&e)), true)
+                    (tr!("wake-up: {e}", e = why(&e)), true)
                 }
             }),
             Flow::Ap(p) => p.poll().map(|r| match r {
                 Ok(w) => {
                     self.st.ap = Some((w.ssid, w.password));
-                    ("access point read".into(), false)
+                    (t("access point read").into(), false)
                 }
-                Err(e) => (format!("access point: {}", why(&e)), true),
+                Err(e) => (tr!("access point: {e}", e = why(&e)), true),
             }),
             Flow::Join(s, p) => p.poll().map(|r| match r {
                 Ok(r) => {
@@ -402,16 +403,19 @@ impl W {
                     let k = r.result;
                     self.st.sta = Some((k, s.clone(), ip.clone()));
                     let ok = matches!(k, 0 | 5);
-                    (
-                        format!(
-                            "the camera {} {s}{}",
-                            joined(k),
-                            if ok { format!(" at {ip}") } else { "".into() }
+                    let r = joined(k);
+                    let n = match ok {
+                        true => tr!(
+                            "the camera {result} {ssid} at {ip}",
+                            result = r,
+                            ssid = s,
+                            ip
                         ),
-                        !ok,
-                    )
+                        false => tr!("the camera {result} {ssid}", result = r, ssid = s),
+                    };
+                    (n, !ok)
                 }
-                Err(e) => (format!("station mode: {}", why(&e)), true),
+                Err(e) => (tr!("station mode: {e}", e = why(&e)), true),
             }),
             Flow::Mode(c, p) => match p.poll() {
                 // a mode that cannot be read leaves the connection to tell
@@ -427,18 +431,23 @@ impl W {
                     self.st.sta = (!ap && !i.ip.is_empty()).then_some((i.result, i.ssid, i.ip));
                     let n = match (ap, &self.st.sta) {
                         (true, _) => {
-                            "the camera's Wi-Fi is in access-point mode: no station connection"
+                            t("the camera's Wi-Fi is in access-point mode: no station connection")
                                 .into()
                         }
-                        (_, None) => "the camera reports no station connection".into(),
-                        (_, Some((k, s, ip))) => format!("the camera {} {s} at {ip}", joined(*k)),
+                        (_, None) => t("the camera reports no station connection").into(),
+                        (_, Some((k, s, ip))) => tr!(
+                            "the camera {result} {ssid} at {ip}",
+                            result = joined(*k),
+                            ssid = s,
+                            ip
+                        ),
                     };
                     (
                         n,
                         (self.st.sta.as_ref()).is_some_and(|x| !matches!(x.0, 0 | 5)),
                     )
                 }
-                Err(e) => (format!("station connection: {}", why(&e)), true),
+                Err(e) => (tr!("station connection: {e}", e = why(&e)), true),
             }),
         };
         match done {
@@ -483,7 +492,7 @@ impl W {
         if let Some(e) = lost {
             self.cam = None;
             self.close();
-            self.note(format!("Bluetooth link lost: {e}"), true)
+            self.note(tr!("Bluetooth link lost: {e}", e), true)
         }
     }
 }
@@ -580,10 +589,10 @@ impl Bt {
         let mut act = None;
         let (s, tx) = (&self.st, self.tx.clone());
         let send = |c| drop(tx.send(c));
-        let quiet = |ui: &mut egui::Ui, t: &str| viewer::text(ui, t, 12.0, QUIET);
-        let head = |ui: &mut egui::Ui, t: &str| {
+        let quiet = |ui: &mut egui::Ui, s: &str| viewer::text(ui, s, 12.0, QUIET);
+        let head = |ui: &mut egui::Ui, s: &str| {
             ui.add_space(4.0);
-            ui.label(egui::RichText::new(t).font(semibold(13.0)).color(TEXT));
+            ui.label(egui::RichText::new(t(s)).font(semibold(13.0)).color(TEXT));
         };
         if usb {
             viewer::text(
@@ -593,7 +602,7 @@ impl Bt {
                 12.0,
                 DANGER,
             );
-            if ui.button("Use USB").clicked() {
+            if ui.button(t("Use USB")).clicked() {
                 act = Some(Act::Usb);
             }
         }
@@ -611,23 +620,20 @@ impl Bt {
                     ui.spinner();
                 });
             }
-            (_, true, n) => quiet(
-                ui,
-                &format!("{n} camera{} found", if n == 1 { "" } else { "s" }),
-            ),
+            (_, true, n) => quiet(ui, &trn!(n, "{n} camera found", "{n} cameras found", n)),
             _ => quiet(ui, "Switch Scan on to look for cameras nearby."),
         }
         for x in &s.seen {
             let age = x.at.elapsed().as_secs();
             let sig = match (age, x.rssi) {
-                (5.., _) => format!("seen {age} s ago"),
-                (_, Some(r)) => format!("{r} dBm"),
+                (5.., _) => tr!("seen {age} s ago", age),
+                (_, Some(r)) => tr!("{r} dBm", r),
                 _ => "".into(),
             };
             let wifi = match x.ap.map(|p| p.wifi) {
-                None | Some(0) => "Wi-Fi off".into(),
-                Some(255) => "Wi-Fi not started".into(),
-                Some(t) => format!("Wi-Fi on for {t} s more"),
+                None | Some(0) => t("Wi-Fi off").into(),
+                Some(255) => t("Wi-Fi not started").into(),
+                Some(n) => tr!("Wi-Fi on for {n} s more", n),
             };
             ui.horizontal_wrapped(|ui| {
                 ui.label(egui::RichText::new(format!("X5 {}", x.token)).font(semibold(13.0)));
@@ -636,22 +642,22 @@ impl Bt {
                         .size(12.0)
                         .color(QUIET),
                 )
-                .on_hover_text("Signal strength, and the camera's own Wi-Fi");
+                .on_hover_text(t("Signal strength, and the camera's own Wi-Fi"));
             });
             ui.horizontal(|ui| {
                 let me = s.dev.as_ref() == Some(&x.dev);
                 if ui
-                    .add_enabled(free && !(me && on), egui::Button::new("Connect"))
+                    .add_enabled(free && !(me && on), egui::Button::new(t("Connect")))
                     .clicked()
                 {
                     send(Cmd::Connect(x.dev.clone()));
                 }
                 if ui
-                    .add_enabled(free && x.token != "?", egui::Button::new("Wake"))
+                    .add_enabled(free && x.token != "?", egui::Button::new(t("Wake")))
                     .on_hover_text(
-                        "Connect to a camera in standby (screen dark after a short press of its power button), pair \
+                        t("Connect to a camera in standby (screen dark after a short press of its power button), pair \
                          and switch its Wi-Fi on. Needs the camera's Bluetooth wake-up setting on. The X5's screen \
-                         stays dark.",
+                         stays dark."),
                     )
                     .clicked()
                 {
@@ -662,9 +668,9 @@ impl Bt {
         ui.horizontal_wrapped(|ui| {
             match (s.conn, &s.dev) {
                 (Conn::On, Some(d)) => {
-                    let t = s.seen.iter().find(|x| x.dev == *d).map_or("", |x| &x.token);
+                    let tok = s.seen.iter().find(|x| x.dev == *d).map_or("", |x| &x.token);
                     ui.label(
-                        egui::RichText::new(format!("Connected to X5 {t}")).font(semibold(13.0)),
+                        egui::RichText::new(tr!("Connected to X5 {tok}", tok)).font(semibold(13.0)),
                     );
                     if let Some(l) = &s.link {
                         ui.label(
@@ -673,20 +679,20 @@ impl Bt {
                                 .color(QUIET),
                         );
                     }
-                    if ui.button("Disconnect").clicked() {
+                    if ui.button(t("Disconnect")).clicked() {
                         send(Cmd::Close);
                     }
                 }
                 (Conn::Connecting, _) => {
-                    ui.label("Connecting…");
+                    ui.label(t("Connecting…"));
                     ui.spinner();
                 }
                 _ => quiet(ui, "Not connected over Bluetooth."),
             }
             if let Some(b) = s.busy {
-                ui.label(b);
+                ui.label(t(b));
                 ui.spinner();
-                if b.starts_with("Pairing") && ui.button("Cancel").clicked() {
+                if b.starts_with("Pairing") && ui.button(t("Cancel")).clicked() {
                     send(Cmd::Cancel);
                 }
             }
@@ -695,7 +701,7 @@ impl Bt {
             viewer::text(ui, n, 12.0, if *e { DANGER } else { SECOND });
         }
         if !s.steps.is_empty() {
-            ui.collapsing("Wake-up steps", |ui| {
+            ui.collapsing(t("Wake-up steps"), |ui| {
                 for x in &s.steps {
                     ui.label(format!("· {x}"));
                 }
@@ -704,7 +710,7 @@ impl Bt {
         if ui
             .add_enabled(
                 on && free,
-                egui::Button::new(if s.paired { "Paired ✔" } else { "Pair…" }),
+                egui::Button::new(t(if s.paired { "Paired ✔" } else { "Pair…" })),
             )
             .clicked()
         {
@@ -716,7 +722,7 @@ impl Bt {
              computer for Bluetooth and Wi-Fi.",
         );
         if ui
-            .add_enabled(on && free, egui::Button::new("Read access point"))
+            .add_enabled(on && free, egui::Button::new(t("Read access point")))
             .clicked()
         {
             send(Cmd::Ap);
@@ -724,17 +730,17 @@ impl Bt {
         match &s.ap {
             Some((ssid, pw)) => {
                 ui.horizontal_wrapped(|ui| {
-                    ui.label("Name");
+                    ui.label(t("Name"));
                     ui.monospace(ssid);
                 });
                 ui.horizontal_wrapped(|ui| {
-                    ui.label("Password");
+                    ui.label(t("Password"));
                     ui.monospace(if self.show {
                         pw.clone()
                     } else {
                         "•".repeat(pw.chars().count())
                     });
-                    ui.toggle_value(&mut self.show, "Show");
+                    ui.toggle_value(&mut self.show, t("Show"));
                 });
             }
             None => quiet(
@@ -753,10 +759,10 @@ impl Bt {
             "The camera joins your Wi-Fi network, and x5desk connects to it there. The network's name and password go \
              to the camera over Bluetooth: connect and pair first. This changes the camera's Wi-Fi setting.",
         );
-        let field = |ui: &mut egui::Ui, t: &mut String, hint: &str, pw: bool| {
+        let field = |ui: &mut egui::Ui, v: &mut String, hint: &str, pw: bool| {
             ui.add(
-                egui::TextEdit::singleline(t)
-                    .hint_text(hint)
+                egui::TextEdit::singleline(v)
+                    .hint_text(t(hint))
                     .password(pw)
                     .desired_width(f32::INFINITY),
             )
@@ -766,7 +772,7 @@ impl Bt {
         if ui
             .add_enabled(
                 on && free && !self.ssid.is_empty(),
-                egui::Button::new("Join…"),
+                egui::Button::new(t("Join…")),
             )
             .clicked()
         {
@@ -777,8 +783,8 @@ impl Bt {
                    a simulated camera";
         ui.horizontal(|ui| {
             if ui
-                .add_enabled(on && free, egui::Button::new("Read station connection"))
-                .on_hover_text(tip)
+                .add_enabled(on && free, egui::Button::new(t("Read station connection")))
+                .on_hover_text(t(tip))
                 .clicked()
             {
                 send(Cmd::Sta);
@@ -786,15 +792,30 @@ impl Bt {
             untested(ui, tip);
         });
         if let Some((k, ssid, ip)) = &s.sta {
-            let t = format!("The camera {} {ssid}", joined(*k));
+            let r = joined(*k);
             match k {
                 0 | 5 => viewer::text(
                     ui,
-                    &format!("{t}: its address there is {ip}."),
+                    &tr!(
+                        "The camera {result} {ssid}: its address there is {ip}.",
+                        result = r,
+                        ssid,
+                        ip
+                    ),
                     12.0,
                     SECOND,
                 ),
-                _ => viewer::text(ui, &format!("{t} (result {k})."), 12.0, DANGER),
+                _ => viewer::text(
+                    ui,
+                    &tr!(
+                        "The camera {result} {ssid} (result {k}).",
+                        result = r,
+                        ssid,
+                        k
+                    ),
+                    12.0,
+                    DANGER,
+                ),
             }
         }
         field(
@@ -803,13 +824,13 @@ impl Bt {
             "Camera address, e.g. 192.168.1.57",
             false,
         )
-        .on_hover_text(
+        .on_hover_text(t(
             "Filled in by a join or a read; or type the address your router gave the camera",
-        );
+        ));
         let a = self.addr.trim().parse::<IpAddr>();
         if ui
-            .add_enabled(a.is_ok(), egui::Button::new("Connect over Wi-Fi"))
-            .on_hover_text("The Camera place connects to the camera at this address")
+            .add_enabled(a.is_ok(), egui::Button::new(t("Connect over Wi-Fi")))
+            .on_hover_text(t("The Camera place connects to the camera at this address"))
             .clicked()
             && let Ok(a) = a
         {
@@ -819,18 +840,18 @@ impl Bt {
             let mut go = None;
             let r = egui::Modal::new(egui::Id::unique("bt join")).show(ui.ctx(), |ui| {
                 ui.set_max_width(420.0);
-                ui.heading("Station mode");
-                ui.label(format!(
-                    "Make the camera join \"{}\"? It changes the camera's Wi-Fi setting; the camera's own network may \
-                     go off while it is on yours.",
-                    self.ssid
+                ui.heading(t("Station mode"));
+                ui.label(tr!(
+                    "Make the camera join \"{ssid}\"? It changes the camera's Wi-Fi setting; the camera's own network \
+                     may go off while it is on yours.",
+                    ssid = self.ssid
                 ));
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
-                    if ui.button("Join").clicked() {
+                    if ui.button(t("Join")).clicked() {
                         go = Some(true);
                     }
-                    if ui.button("Cancel").clicked() {
+                    if ui.button(t("Cancel")).clicked() {
                         go = Some(false);
                     }
                 });

@@ -1,10 +1,12 @@
 //! The Darkroom look (the redesign's tokens): graphite surfaces, one amber accent for the next action, the current
 //! place and the picked item, red only for record and danger; Inter for text, JetBrains Mono for timecodes and numbers
 //! (bundled, SIL OFL 1.1: `fonts/README`). [`apply`] puts them into egui's style, which every screen picks up; what is
-//! drawn by hand takes the colours here, and the parts several screens draw ([`btn`], [`caps`], [`icon`]). egui picks
+//! drawn by hand takes the colours here, and the parts several screens draw ([`btn`], [`caps`], [`icon`]; their text is
+//! source text, looked up here: `l10n`). egui picks
 //! no font weight, so the weights are families of their own: Inter 400 (`Proportional`), 500 ([`medium`]) and 600
 //! ([`semibold`]), JetBrains Mono 400 (`Monospace`) and 500 ([`mono`]).
 
+use crate::l10n::t;
 use eframe::egui::{
     self, Color32, FontFamily, FontId, Pos2, Stroke, TextStyle, Vec2,
     epaint::text::{FontData, FontDefinitions, FontTweak, VariationCoords},
@@ -304,7 +306,7 @@ pub fn btn(
     w: Option<f32>,
     on: bool,
 ) -> egui::Response {
-    let f = if main { semibold(13.0) } else { medium(13.0) };
+    let (f, s) = (if main { semibold(13.0) } else { medium(13.0) }, t(s));
     let (fg, fill, line) = match (main, bad, on) {
         (_, _, false) => (OFF, RAISED, LINE),
         (true, ..) => (INK, AMBER, AMBER),
@@ -359,7 +361,7 @@ pub fn btn(
 /// A small caps heading of a group (`THIS COMPUTER`, `FILES`).
 pub fn caps(ui: &mut egui::Ui, s: &str) {
     ui.label(
-        egui::RichText::new(s.to_uppercase())
+        egui::RichText::new(t(s).to_uppercase())
             .font(semibold(11.0))
             .color(QUIET)
             .extra_letter_spacing(0.6),

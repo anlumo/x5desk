@@ -400,14 +400,11 @@ pub fn empty(b: &pb::Battery) -> bool {
 
 pub fn battery(b: &pb::Battery) -> String {
     let (l, c) = level(b);
-    format!(
-        "{l} %{}",
-        match (c, low(b)) {
-            (true, _) => ", charging",
-            (_, true) => ", low",
-            _ => "",
-        }
-    )
+    match (c, low(b)) {
+        (true, _) => format!("{l} %, charging"),
+        (_, true) => format!("{l} %, low"),
+        _ => format!("{l} %"),
+    }
 }
 
 impl W {
@@ -522,7 +519,7 @@ impl W {
                         self.note("the card was removed", false)
                     }
                     (_, Some(r)) => {
-                        self.note(format!("card mounted at {}", r.display()), false);
+                        self.note(format!("card mounted at {path}", path = r.display()), false);
                         self.source(Some(r))
                     }
                     _ => self.info(),
@@ -564,7 +561,7 @@ impl W {
                     self.lost = false;
                     (self.info.conn, self.info.since) = (Conn::Off, None);
                     self.info();
-                    self.note("connection cancelled", false)
+                    self.note("connection canceled", false)
                 } else if self.cam.is_some() {
                     self.close();
                     self.note("disconnected", false)
@@ -647,9 +644,16 @@ impl W {
                         }
                     });
                 let ms = t.elapsed().as_secs_f64() * 1e3;
-                let mut conn = vec![(format!("connected to {} in {ms:.0} ms", id.model), false)];
+                let ms = format_args!("{ms:.0}");
+                let mut conn = vec![(
+                    format!("connected to {model} in {ms} ms", model = id.model),
+                    false,
+                )];
                 if let Some(b) = id.battery.as_ref().filter(|b| low(b)) {
-                    conn.push((format!("{}: charge the camera", battery(b)), true))
+                    conn.push((
+                        format!("{level}: charge the camera", level = battery(b)),
+                        true,
+                    ))
                 }
                 (self.info.battery, self.info.id) = (id.battery, Some(id));
                 self.info.conn = Conn::On;
@@ -1028,10 +1032,10 @@ impl W {
                 Err(e) => return self.note(format!("delete: capture status: {e}"), true),
             }
         }
-        let what = match c {
-            Cmd::Delete(_) => "delete",
-            Cmd::Fav(_) => "favourites",
-            Cmd::Format => "format",
+        let what: fn(link::Error) -> String = match c {
+            Cmd::Delete(_) => |e| format!("delete: {e}"),
+            Cmd::Fav(_) => |e| format!("favorites: {e}"),
+            Cmd::Format => |e| format!("format: {e}"),
             _ => return,
         };
         let r: link::Result<String> = match c {
@@ -1083,7 +1087,7 @@ impl W {
                     });
                     cam.set_favorites(f.collect()).wait()?;
                 }
-                Ok(format!("favourite flag set on {} files", v.len()))
+                Ok(format!("favorite flag set on {n} files", n = v.len()))
             })(),
             Cmd::Format => cam
                 .format(pb::Volume::Camera)
@@ -1093,7 +1097,7 @@ impl W {
         };
         match r {
             Ok(s) => self.note(s, false),
-            Err(e) => self.note(format!("{what}: {e}"), true),
+            Err(e) => self.note(what(e), true),
         }
         self.opts();
         self.album();

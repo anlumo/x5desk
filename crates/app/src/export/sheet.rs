@@ -78,10 +78,16 @@ const FOOT: f32 = 70.0;
 /// A preset card's title and its line: `5760 × 2880 · 120 Mbit/s`, or with the size in the name its codec first.
 pub(crate) fn card_text(i: usize) -> (String, String) {
     let (_, n, _, [w, h], c, _, mbps) = PRESETS[i];
-    let c = if c == Codec::H264 { "H.264" } else { "HEVC" };
+    let (c, n, mbps) = (
+        if c == Codec::H264 { "H.264" } else { "HEVC" },
+        t(n),
+        format_args!("{mbps:.0}"),
+    );
     match n.rsplit_once(' ') {
-        Some((t, _)) if n.contains('×') => (t.into(), format!("{c} · {mbps:.0} Mbit/s")),
-        _ => (n.into(), format!("{w} × {h} · {mbps:.0} Mbit/s")),
+        Some((s, _)) if n.contains('×') => {
+            (s.into(), tr!("{codec} · {mbps} Mbit/s", codec = c, mbps))
+        }
+        _ => (n.into(), tr!("{w} × {h} · {mbps} Mbit/s", w, h, mbps)),
     }
 }
 
@@ -129,30 +135,37 @@ pub(crate) fn soundtrack(e: &Tl) -> Option<f64> {
 /// `328 MB`, `1.6 TB`: a size estimated or free.
 pub(crate) fn about(b: u64) -> String {
     match b {
-        0..999_500_000 => format!("{:.0} MB", (b as f64 / 1e6).max(1.0)),
-        999_500_000..999_500_000_000 => format!("{:.1} GB", b as f64 / 1e9),
-        _ => format!("{:.1} TB", b as f64 / 1e12),
+        0..999_500_000 => tr!(
+            "{n} MB",
+            n = format_args!("{:.0}", (b as f64 / 1e6).max(1.0))
+        ),
+        999_500_000..999_500_000_000 => tr!("{n} GB", n = format_args!("{:.1}", b as f64 / 1e9)),
+        _ => tr!("{n} TB", n = format_args!("{:.1}", b as f64 / 1e12)),
     }
 }
 
 /// The footer's size: `About 5 MB`, and the audio's part of it when there is audio: `About 5 MB, 0.7 MB of it audio`.
 pub(crate) fn size_text(b: u64, audio: u64) -> String {
+    let size = about(b);
     match audio {
-        0 => format!("About {}", about(b)),
+        0 => tr!("About {size}", size),
         a @ ..9_950_000 => {
-            let mb = (a as f64 / 1e6).max(0.1);
-            format!("About {}, {mb:.1} MB of it audio", about(b))
+            let mb = format_args!("{:.1}", (a as f64 / 1e6).max(0.1));
+            tr!("About {size}, {mb} MB of it audio", size, mb)
         }
-        a => format!("About {}, {} of it audio", about(b), about(a)),
+        a => tr!("About {size}, {audio} of it audio", size, audio = about(a)),
     }
 }
 
 /// `under a minute`, `about 1:12`: how long `frames` take at `fps`.
 pub(crate) fn takes(frames: f64, fps: f64) -> String {
     match (frames / fps).round() as u64 {
-        0..60 => "under a minute".into(),
-        s @ 60..3600 => format!("about {}:{:02}", s / 60, s % 60),
-        s => format!("about {}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60),
+        0..60 => t("under a minute").into(),
+        s @ 60..3600 => tr!("about {t}", t = format_args!("{}:{:02}", s / 60, s % 60)),
+        s => tr!(
+            "about {t}",
+            t = format_args!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
+        ),
     }
 }
 
@@ -176,10 +189,10 @@ pub(crate) fn tilde(p: &Path) -> String {
 /// Why `n` cannot name a file, if it cannot.
 fn bad_name(n: &str) -> Option<&'static str> {
     match n.trim() {
-        "" => Some("Give the file a name."),
-        "." | ".." => Some("That name is no file's."),
+        "" => Some(t("Give the file a name.")),
+        "." | ".." => Some(t("That name is no file's.")),
         n if n.contains(['/', '\0']) || cfg!(windows) && n.contains(['\\', ':']) => {
-            Some("A name holds no folders: pick the folder with Change….")
+            Some(t("A name holds no folders: pick the folder with Change…."))
         }
         _ => None,
     }
@@ -203,7 +216,7 @@ pub(crate) fn merge(mut k: Set, a: &Set, b: &Set) -> Set {
 
 /// Text of `size` points in `c`, wrapped at `w`.
 fn galley(ui: &Ui, s: &str, f: FontId, c: Color32, w: f32) -> std::sync::Arc<egui::Galley> {
-    ui.painter().layout(s.into(), f, c, w)
+    ui.painter().layout(t(s).into(), f, c, w)
 }
 
 /// Small, wrapped, quiet: a group's note.
@@ -228,7 +241,7 @@ pub(crate) fn row(ui: &mut Ui, s: &str, sub: Option<&str>, on: bool, tip: &str) 
     let res = ui.scope_builder(egui::UiBuilder::new().max_rect(sr), |ui| {
         viewer::switch(ui, on, true, s)
     });
-    res.inner.on_hover_text(tip).clicked()
+    res.inner.on_hover_text(t(tip)).clicked()
 }
 
 /// A labelled slider row: `s` (`lw` wide), the rail, `shown` at the right; `ok`: usable.
@@ -244,7 +257,7 @@ pub(crate) fn bar(
     ok: bool,
     shown: &str,
 ) -> Response {
-    let w = ui.available_width();
+    let (w, s) = (ui.available_width(), t(s));
     let (r, _) = ui.allocate_exact_size(vec2(w, 20.0), Sense::hover());
     let p = ui.painter();
     let c = if ok { SECOND } else { OFF };
@@ -272,6 +285,7 @@ pub(crate) fn bar(
 
 /// A bordered button of `s`, 30 tall (Change…, Activity's actions).
 pub(crate) fn small(ui: &mut Ui, s: &str, on: bool) -> Response {
+    let s = t(s);
     let g = galley(
         ui,
         s,
@@ -550,7 +564,7 @@ impl Exp {
             let r = match std::mem::take(&mut sh.of) {
                 Of::Clip => match self.src.clone() {
                     Some(s) => self.push(s, self.set, self.range, false, None, name),
-                    None => Err("Open a file in the library first.".into()),
+                    None => Err(t("Open a file in the library first.").into()),
                 },
                 Of::Tl(e) => {
                     let r = self.timeline((*e).clone(), self.set, name);
@@ -589,12 +603,12 @@ impl Exp {
         };
         let frames = |d: f64| {
             sh.rate.map_or(String::new(), |r| {
-                format!(" · {} frames", (d / r.t(1)).round())
+                tr!(" · {n} frames", n = (d / r.t(1)).round())
             })
         };
         let x = &self.set;
         let line = match (&sh.of, &self.src) {
-            (Of::Clip, Some(s)) if s.photo => format!("{} · photo", stem(&s.files[0])),
+            (Of::Clip, Some(s)) if s.photo => tr!("{name} · photo", name = stem(&s.files[0])),
             (Of::Clip, Some(s)) => {
                 let mut l = format!(
                     "{} · {}{}",
@@ -606,41 +620,37 @@ impl Exp {
                 if !x.pano {
                     let (v, e) = (&s.view, s.eye);
                     let dw = if !e.sphere && e.lens.bends() && e.dewarp {
-                        ", Dewarp"
+                        t(", Dewarp")
                     } else {
                         ""
                     };
-                    l += &format!(
-                        " · {}{dw}, yaw {:.0}° pitch {:.0}° fov {:.0}°",
-                        e.name(),
-                        v.yaw,
-                        v.pitch,
-                        v.fov
+                    l += &tr!(
+                        " · {lens}{dw}, yaw {yaw}° pitch {pitch}° fov {fov}°",
+                        lens = t(e.name()),
+                        dw,
+                        yaw = format_args!("{:.0}", v.yaw),
+                        pitch = format_args!("{:.0}", v.pitch),
+                        fov = format_args!("{:.0}", v.fov)
                     );
                     if let Some(f) = &s.follow {
-                        l += if f.auto {
+                        l += t(if f.auto {
                             ", framed automatically"
                         } else {
                             ", following the tracked subject"
-                        }
+                        })
                     }
                 }
                 l
             }
             (Of::Tl(e), _) => {
                 let (d, n) = (e.tl.dur(), e.tl.clips.len());
-                let s = if n == 1 { "" } else { "s" };
-                format!(
-                    "{} · {} · {n} clip{s}{}",
-                    e.name,
-                    viewer::mmss(d),
-                    frames(d)
-                )
+                let c = trn!(n, "{n} clip", "{n} clips", n);
+                format!("{} · {} · {c}{}", e.name, viewer::mmss(d), frames(d))
             }
             (Of::Lab(s, [a, b], l), _) => {
                 format!(
                     "{} · {} · {}{}",
-                    l.name,
+                    t(&l.name),
                     stem(&s.files[0]),
                     viewer::mmss(b - a),
                     frames(b - a)
@@ -664,7 +674,7 @@ impl Exp {
                         ui.set_width(tw);
                         ui.spacing_mut().item_spacing.y = 2.0;
                         ui.label(
-                            egui::RichText::new("Export")
+                            egui::RichText::new(t("Export"))
                                 .font(semibold(18.0))
                                 .color(TEXT),
                         );
@@ -742,8 +752,10 @@ impl Exp {
                 .map(Some)
                 .chain([None])
                 .map(|i| {
-                    let (t, s) =
-                        i.map_or(("Custom…".into(), "Size, codec, rate".into()), card_text);
+                    let (t, s) = i.map_or(
+                        (t("Custom…").into(), t("Size, codec, rate").into()),
+                        card_text,
+                    );
                     let t = galley(ui, &t, semibold(13.0), TEXT, tw);
                     let s = galley(ui, &s, FontId::proportional(12.0), SECOND, tw);
                     let d = (i == Some(self.dflt))
@@ -852,12 +864,12 @@ impl Exp {
                             x.deep &= h265;
                             ui.add_space(8.0);
                             if viewer::switch(ui, x.deep, h265, "10-bit")
-                                .on_hover_text("H.265 Main 10 (H.264 is 8-bit)")
+                                .on_hover_text(t("H.265 Main 10 (H.264 is 8-bit)"))
                                 .clicked()
                             {
                                 x.deep = !x.deep
                             }
-                            ui.label(egui::RichText::new("10-bit").color(if h265 {
+                            ui.label(egui::RichText::new(t("10-bit")).color(if h265 {
                                 TEXT
                             } else {
                                 OFF
@@ -884,13 +896,15 @@ impl Exp {
                                     _ = ui.add(
                                         egui::DragValue::new(&mut x.mbps)
                                             .range(1.0..=400.0)
-                                            .suffix(" Mbit/s"),
+                                            .suffix(t(" Mbit/s")),
                                     )
                                 }
                                 Some(v) => {
                                     _ = ui
-                                        .add(egui::DragValue::new(v).range(10..=45).prefix("QP "))
-                                        .on_hover_text("Lower is better and bigger")
+                                        .add(
+                                            egui::DragValue::new(v).range(10..=45).prefix(t("QP ")),
+                                        )
+                                        .on_hover_text(t("Lower is better and bigger"))
                                 }
                             }
                         });
@@ -898,12 +912,13 @@ impl Exp {
                         if fps {
                             lab(ui, "Frame rate");
                             egui::ComboBox::from_id_salt("fps")
-                                .selected_text(
-                                    FPS.iter().find(|f| f.0 == x.fps).map_or("", |f| f.1),
-                                )
+                                .selected_text(t(FPS
+                                    .iter()
+                                    .find(|f| f.0 == x.fps)
+                                    .map_or("", |f| f.1)))
                                 .show_ui(ui, |ui| {
                                     for (f, n) in FPS {
-                                        ui.selectable_value(&mut x.fps, f, n);
+                                        ui.selectable_value(&mut x.fps, f, t(n));
                                     }
                                 });
                             ui.end_row();
@@ -950,7 +965,7 @@ impl Exp {
             };
             let [a, b] = match fixed {
                 Some((s, r)) => {
-                    ui.label(egui::RichText::new(s).color(SECOND));
+                    ui.label(egui::RichText::new(t(s)).color(SECOND));
                     r
                 }
                 None => {
@@ -977,11 +992,11 @@ impl Exp {
                                     .range(0.0..=dur)
                                     .speed(0.05)
                                     .max_decimals(2)
-                                    .suffix(" s")
+                                    .suffix(t(" s"))
                             };
-                            ui.add(dv(a)).on_hover_text("In");
-                            ui.label("to");
-                            ui.add(dv(b)).on_hover_text("Out");
+                            ui.add(dv(a)).on_hover_text(t("In"));
+                            ui.label(t("to"));
+                            ui.add(dv(b)).on_hover_text(t("Out"));
                         });
                         *a = a.min(*b);
                     }
@@ -989,7 +1004,7 @@ impl Exp {
                 }
             };
             ui.label(
-                egui::RichText::new(format!("{} to {}", viewer::mmss(a), viewer::mmss(b)))
+                egui::RichText::new(tr!("{a} to {b}", a = viewer::mmss(a), b = viewer::mmss(b)))
                     .font(FontId::monospace(12.0))
                     .color(QUIET),
             );
@@ -1008,17 +1023,17 @@ impl Exp {
                 return;
             }
             egui::ComboBox::from_id_salt("look")
-                .selected_text(x.look.map_or("None", |l| l.name()))
+                .selected_text(t(x.look.map_or("None", |l| l.name())))
                 .width(ui.available_width())
                 .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut x.look, None, "None");
+                    ui.selectable_value(&mut x.look, None, t("None"));
                     for l in fx::Look::ALL {
-                        ui.selectable_value(&mut x.look, Some(l), l.name());
+                        ui.selectable_value(&mut x.look, Some(l), t(l.name()));
                     }
                 });
             match x.look {
                 None => {
-                    let all: Vec<&str> = fx::Look::ALL.iter().map(|l| l.name()).collect();
+                    let all: Vec<&str> = fx::Look::ALL.iter().map(|l| t(l.name())).collect();
                     note(ui, &all.join(", "));
                 }
                 Some(_) => {
@@ -1037,7 +1052,7 @@ impl Exp {
                 }
             }
             egui::CollapsingHeader::new(
-                egui::RichText::new("Color adjustments")
+                egui::RichText::new(t("Color adjustments"))
                     .size(12.0)
                     .color(SECOND),
             )
@@ -1101,24 +1116,25 @@ impl Exp {
             }
             if !photo && matches!(sh.of, Of::Clip) {
                 ui.horizontal(|ui| {
-                    ui.label("Stabilization");
+                    ui.label(t("Stabilization"));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         egui::ComboBox::from_id_salt("xstab")
-                            .selected_text(
-                                gyro::MODES
-                                    .iter()
-                                    .find(|m| m.0 == x.stab)
-                                    .map_or("", |m| m.1),
-                            )
+                            .selected_text(t(gyro::MODES
+                                .iter()
+                                .find(|m| m.0 == x.stab)
+                                .map_or("", |m| m.1)))
                             .show_ui(ui, |ui| {
                                 for (m, n) in gyro::MODES {
-                                    ui.selectable_value(&mut x.stab, m, n);
+                                    ui.selectable_value(&mut x.stab, m, t(n));
                                 }
                             });
                     });
                 });
                 if x.stab.is_some() {
-                    let (mut v, s) = (x.smooth as f32, format!("{:.2} s", x.smooth));
+                    let (mut v, s) = (
+                        x.smooth as f32,
+                        tr!("{n} s", n = format_args!("{:.2}", x.smooth)),
+                    );
                     let hi = gyro::SMOOTH_MAX as f32;
                     if bar(ui, "xsmooth", "Smoothing", 72.0, &mut v, 0.0, hi, true, &s).changed() {
                         x.smooth = ((v as f64) / 0.05).round() * 0.05
@@ -1197,26 +1213,27 @@ impl Exp {
     /// Stills of the frame shown: a grab of it as 360 or the view, with the grabs' JPEG quality and noise reduction
     /// (the Viewer's Grab still takes them too).
     fn stills(&mut self, ui: &mut Ui, sh: &mut Sheet, cw: f32) {
-        let t = self.src.as_ref().map_or(0.0, |s| s.t);
+        let at = self.src.as_ref().map_or(0.0, |s| s.t);
         let mut grab = None;
         cols(ui, cw, |ui, i| match i {
             0 => group(ui, "Still of this frame", 8.0, |ui| {
-                let m = viewer::mmss(t);
+                let m = viewer::mmss(at);
                 note(
                     ui,
-                    &format!(
-                        "The frame at {m} as a JPEG, now; the Viewer's Grab still takes these settings."
+                    &tr!(
+                        "The frame at {m} as a JPEG, now; the Viewer's Grab still takes these settings.",
+                        m
                     ),
                 );
                 ui.horizontal(|ui| {
                     if small(ui, "Grab 360", true)
-                        .on_hover_text("The 360 frame")
+                        .on_hover_text(t("The 360 frame"))
                         .clicked()
                     {
                         grab = Some(true)
                     }
                     if small(ui, "Grab view", true)
-                        .on_hover_text("The view, as a flat export frames it")
+                        .on_hover_text(t("The view, as a flat export frames it"))
                         .clicked()
                     {
                         grab = Some(false)
@@ -1245,16 +1262,19 @@ impl Exp {
                 }
                 let s = format!("{:.2}", x.nr);
                 bar(ui, "xnr", "Noise reduction", 112.0, &mut x.nr, 0.0, 1.0, true, &s).on_hover_text(
-                    "Non-local means on grabbed frames, as strong as the frame is noisy: night footage gets cleaner, \
-                     daylight stays as it is; 0: off. Videos are not touched",
+                    t("Non-local means on grabbed frames, as strong as the frame is noisy: night footage gets cleaner, \
+                     daylight stays as it is; 0: off. Videos are not touched"),
                 );
             }
         });
         if let Some(p) = grab {
             match self.grab(p) {
                 Ok(_) => {
-                    let k = if p { "360" } else { "view" };
-                    sh.grabbed = Some(format!("A {k} still of {} queued", viewer::mmss(t)));
+                    let m = viewer::mmss(at);
+                    sh.grabbed = Some(match p {
+                        true => tr!("A 360 still of {m} queued", m),
+                        false => tr!("A view still of {m} queued", m),
+                    });
                     self.err = None;
                 }
                 Err(e) => self.err = Some(e),
@@ -1270,7 +1290,7 @@ impl Exp {
         let mut change = false;
         group(ui, "Save as", 8.0, |ui| {
             ui.spacing_mut().item_spacing.y = 4.0;
-            ui.label(egui::RichText::new("Name").size(12.0).color(SECOND));
+            ui.label(egui::RichText::new(t("Name")).size(12.0).color(SECOND));
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 12.0;
                 let nw = (bw * 0.56).max(200.0);
@@ -1283,7 +1303,7 @@ impl Exp {
                 }
                 let b = ui
                     .painter()
-                    .layout_no_wrap("Change…".into(), medium(12.0), TEXT)
+                    .layout_no_wrap(t("Change…").into(), medium(12.0), TEXT)
                     .size()
                     .x
                     + 22.0;
@@ -1300,7 +1320,7 @@ impl Exp {
                     .galley(pos2(r.left(), r.center().y - g.size().y / 2.0), g, SECOND);
                 res.on_hover_text(self.dest.display().to_string());
                 change = small(ui, "Change…", true)
-                    .on_hover_text("Pick the folder exports go to")
+                    .on_hover_text(t("Pick the folder exports go to"))
                     .clicked();
             });
             note(ui, "A name in use gets a number; nothing is replaced.");
@@ -1338,43 +1358,57 @@ impl Exp {
         };
         let [ow, oh] = x.size();
         let mut l1 = match (photo, size) {
-            (true, _) => format!("One JPEG, {ow} × {oh}"),
+            (true, _) => tr!("One JPEG, {ow} × {oh}", ow, oh),
             (_, Some(b)) => size_text(b, (abr.unwrap_or(0.0) * len / 8.0).round() as u64),
-            _ => "Constant quality: the size depends on the picture".into(),
+            _ => t("Constant quality: the size depends on the picture").into(),
         };
-        if let Some(t) = &time {
-            l1 += &format!(" · {t} on this GPU");
+        if let Some(time) = &time {
+            l1 += &tr!(" · {time} on this GPU", time);
         }
         let full = size.zip(free).is_some_and(|(b, f)| b > f);
         if full {
-            l1 += " · more than the disk has free";
+            l1 += t(" · more than the disk has free");
         }
         // why Export can't (a timeline's sizes are checked as it queues), else why it did not
         let why = match (&sh.of, &self.src) {
             (Of::Clip, Some(s)) => x.check(s, false, self.range),
             (Of::Lab(s, r, _), _) => x.check(s, false, *r),
-            (Of::Tl(e), _) => (e.tl.clips.is_empty()).then(|| "The timeline is empty.".into()),
+            (Of::Tl(e), _) => (e.tl.clips.is_empty()).then(|| t("The timeline is empty.").into()),
             _ => None,
         }
         .or_else(|| bad_name(&sh.name).map(Into::into));
         let (ok, why) = (why.is_none(), why.or(self.err.clone()));
         let l2 = match (&why, &sh.grabbed) {
             (Some(e), _) => e.clone(),
-            (_, Some(g)) => format!("{g} · runs in Activity, you can keep working"),
+            (_, Some(g)) => tr!("{g} · runs in Activity, you can keep working", g),
             _ => match free {
-                Some(f) => format!(
-                    "{} free on this disk · runs in Activity, you can keep working",
-                    about(f)
+                Some(f) => tr!(
+                    "{size} free on this disk · runs in Activity, you can keep working",
+                    size = about(f)
                 ),
-                None => "Runs in Activity, you can keep working".into(),
+                None => t("Runs in Activity, you can keep working").into(),
             },
         };
-        let au = abr.map_or("no audio".into(), |a| {
-            format!("its audio at {:.0} kbit/s", a / 1e3)
+        let au = abr.map_or(t("no audio").into(), |a| {
+            tr!(
+                "its audio at {n} kbit/s",
+                n = format_args!("{:.0}", a / 1e3)
+            )
         });
         let tip = [
-            size.map(|_| format!("Video at {:.0} Mbit/s and {au}", x.mbps)),
-            fps.map(|f| format!("From the last export like this one (same output, seam and blur), {f:.1} frames/s")),
+            size.map(|_| {
+                tr!(
+                    "Video at {n} Mbit/s and {au}",
+                    n = format_args!("{:.0}", x.mbps),
+                    au
+                )
+            }),
+            fps.map(|f| {
+                tr!(
+                    "From the last export like this one (same output, seam and blur), {n} frames/s",
+                    n = format_args!("{f:.1}")
+                )
+            }),
         ];
         let tip = tip.into_iter().flatten().collect::<Vec<_>>().join("\n");
         let mut out = None;
@@ -1458,7 +1492,7 @@ fn group(ui: &mut Ui, title: &str, gap: f32, add: impl FnOnce(&mut Ui)) {
 
 /// A row's label in the Custom… grid.
 fn lab(ui: &mut Ui, s: &str) {
-    ui.label(egui::RichText::new(s).color(SECOND));
+    ui.label(egui::RichText::new(t(s)).color(SECOND));
 }
 
 /// The design's segmented choice `w` wide; the one clicked.

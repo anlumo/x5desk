@@ -2,14 +2,16 @@
 //! preset, the audio output, the thumbnail cache's limit, this installation's client id (the camera remembers it once
 //! its user allows the connection, over Bluetooth and Wi-Fi), and the Export sheet's settings and the editor's wind
 //! filter and denoise as the user last left them (`export.<key>`, `editor.<key>`: [`vals`]; the export folder picked
-//! last, `export_dest`). The download folder and auto-connect stay in the camera screen's own file (`camera`); this
-//! page edits them through it. The UI is plain English, dates read YYYY-MM-DD, sizes in decimal units.
+//! last, `export_dest`), the text's locale (`lang`, a tag of `l10n::LOCALES`; none: the system's). The download folder
+//! and auto-connect stay in the camera screen's own file (`camera`); this page edits them through it. Dates read
+//! YYYY-MM-DD, sizes in decimal units.
 
 use crate::{
     album,
     camera::Cam,
     editor::doc,
     export::{self, PRESETS, Set},
+    l10n::{self, t},
 };
 use cpal::traits::{DeviceTrait, HostTrait};
 use eframe::egui;
@@ -40,6 +42,8 @@ pub struct Prefs {
     pub ed: (Option<f32>, Option<f32>),
     /// the export folder the user picked last (`export::Exp::picked`)
     pub dest: Option<PathBuf>,
+    /// the locale picked in Settings (`l10n::LOCALES`); None: the system's
+    pub lang: Option<usize>,
     file: Option<PathBuf>,
     /// a test hook's (`prefs=`): no thumbnail cache, as without a file
     hook: bool,
@@ -305,6 +309,7 @@ impl Prefs {
             exp: None,
             ed: (None, None),
             dest: None,
+            lang: None,
             file,
             hook: false,
         };
@@ -320,6 +325,7 @@ impl Prefs {
                 Some(("cache", v)) => p.cache = v.parse().unwrap_or(p.cache),
                 Some(("id", v)) => p.id = v.into(),
                 Some(("export_dest", v)) => p.dest = Some(v.into()),
+                Some(("lang", v)) => p.lang = l10n::find(v),
                 _ => {}
             }
         }
@@ -372,6 +378,7 @@ impl Prefs {
                 "export_dest",
                 self.dest.as_ref().and_then(|d| d.to_str()).map(Into::into),
             ),
+            ("lang", self.lang.map(|i| l10n::LOCALES[i].0.into())),
         ] {
             if let Some(v) = v {
                 s += &format!("{k}={v}\n");
@@ -423,6 +430,14 @@ impl Prefs {
         })
     }
 
+    /// The text's locale: the one picked, else the system's; under a test hook the one picked, else the source.
+    pub fn locale(&self) -> usize {
+        match self.hook {
+            true => self.lang.unwrap_or(0),
+            false => l10n::pick(self.lang, &l10n::system()),
+        }
+    }
+
     /// The default preset's index.
     pub fn preset(&self) -> Option<usize> {
         let k = self.preset.as_deref()?;
@@ -435,14 +450,14 @@ const CAPS: [u64; 5] = [250, 500, 1000, 2000, 5000];
 
 fn mb(b: u64) -> String {
     match b {
-        0..1_000_000_000 => format!("{:.1} MB", b as f64 / 1e6),
-        _ => format!("{:.2} GB", b as f64 / 1e9),
+        0..1_000_000_000 => tr!("{n} MB", n = format_args!("{:.1}", b as f64 / 1e6)),
+        _ => tr!("{n} GB", n = format_args!("{:.2}", b as f64 / 1e9)),
     }
 }
 
 pub struct Settings {
     pub p: Prefs,
-    /// the shared device: name and value per row
+    /// the shared device: name and value per row (source text where it is words)
     gpu: Vec<(&'static str, String)>,
     /// its decode checks' counts, which change ([`checks`])
     #[cfg(target_os = "linux")]
@@ -484,9 +499,17 @@ fn checks(c: &video::gpu::Checks) -> Option<String> {
     let (r, f) = (c.redone.load(Relaxed), c.failed.load(Relaxed));
     let m = c
         .read()
-        .map_or(String::new(), |m| format!(" (redone from {m} memory)"));
-    let s = if r == 1 { "" } else { "s" };
-    c.on.then(|| format!("{r} picture{s} recovered{m}, {f} could not be decoded"))
+        .map_or(String::new(), |m| tr!(" (redone from {m} memory)", m));
+    c.on.then(|| {
+        trn!(
+            r,
+            "{r} picture recovered{m}, {f} could not be decoded",
+            "{r} pictures recovered{m}, {f} could not be decoded",
+            r,
+            m,
+            f
+        )
+    })
 }
 
 /// Codec operations of a video queue, as text.
@@ -638,15 +661,31 @@ impl Settings {
         };
         let weak = ui.visuals().weak_text_color();
         egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-            ui.heading("General");
+            ui.heading(t("General"));
             grid(ui, "set general", &mut |ui| {
-                ui.label("Language");
-                ui.label("English. Dates read year-month-day, sizes are in decimal units (1 MB = 1 000 000 bytes).");
+                ui.label(t("Language"));
+                let mut v = vec!["System"];
+                v.extend(l10n::LOCALES.map(|l| l.1));
+                let tip = "The system's language where x5desk has it, else English (US)";
+                let cur = Some(self.p.lang.map_or(0, |i| i + 1));
+                let w = egui::vec2(120.0 * v.len() as f32, 36.0);
+                let pick = ui.allocate_ui(w, |ui| crate::viewer::seg(ui, "set lang", &v, cur, v.len(), 13.0, &[tip]));
+                if let Some(i) = pick.inner.filter(|&i| Some(i) != cur) {
+                    self.p.lang = i.checked_sub(1);
+                    self.p.save();
+                    l10n::set(self.p.locale());
+                }
                 ui.end_row();
-                ui.label("Download folder");
+                ui.label("");
+                ui.colored_label(
+                    weak,
+                    t("Dates read year-month-day, sizes are in decimal units (1 MB = 1 000 000 bytes)."),
+                );
+                ui.end_row();
+                ui.label(t("Download folder"));
                 ui.horizontal_wrapped(|ui| {
                     ui.monospace(cam.dest().display().to_string());
-                    if ui.button("Change…").clicked() {
+                    if ui.button(t("Change…")).clicked() {
                         cam.pick_dest();
                     }
                 });
@@ -654,10 +693,10 @@ impl Settings {
                 ui.label("");
                 ui.colored_label(
                     weak,
-                    "Camera downloads and card imports go here; the Library lists the recordings in it.",
+                    t("Camera downloads and card imports go here; the Library lists the recordings in it."),
                 );
                 ui.end_row();
-                ui.label("Default export preset");
+                ui.label(t("Default export preset"));
                 let cur = self.p.preset();
                 egui::ComboBox::from_id_salt("set preset")
                     .selected_text(export::PRESETS[cur.unwrap_or(0)].1)
@@ -675,11 +714,11 @@ impl Settings {
                 ui.end_row();
             });
             ui.add_space(12.0);
-            ui.heading("Audio");
+            ui.heading(t("Audio"));
             grid(ui, "set audio", &mut |ui| {
-                ui.label("Output");
+                ui.label(t("Output"));
                 let name = |id: &Option<String>| match id {
-                    None => "System default".to_string(),
+                    None => t("System default").to_string(),
                     Some(i) => (self.outs.iter().find(|o| o.0 == *i)).map_or(i.clone(), |o| o.1.clone()),
                 };
                 let mut pick = None;
@@ -687,7 +726,7 @@ impl Settings {
                     .selected_text(name(&self.p.audio))
                     .width(320.0)
                     .show_ui(ui, |ui| {
-                        if ui.selectable_label(self.p.audio.is_none(), "System default").clicked() {
+                        if ui.selectable_label(self.p.audio.is_none(), t("System default")).clicked() {
                             pick = Some(None);
                         }
                         for (i, n) in &self.outs {
@@ -696,7 +735,7 @@ impl Settings {
                             }
                         }
                         if self.listing.is_some() {
-                            ui.label("Listing devices…");
+                            ui.label(t("Listing devices…"));
                         }
                     });
                 if let Some(a) = pick {
@@ -708,27 +747,27 @@ impl Settings {
                 ui.label("");
                 ui.colored_label(
                     weak,
-                    "The player and the live outputs play here from the next file opened, the editor's preview from \
-                     its next start.",
+                    t("The player and the live outputs play here from the next file opened, the editor's preview from \
+                     its next start."),
                 );
                 ui.end_row();
             });
             ui.add_space(12.0);
-            ui.heading("Thumbnail cache");
+            ui.heading(t("Thumbnail cache"));
             grid(ui, "set cache", &mut |ui| {
-                ui.label("In use");
+                ui.label(t("In use"));
                 ui.horizontal(|ui| {
                     match (self.cache.dir(), self.usage) {
-                        (None, _) => ui.label("no cache folder"),
-                        (_, Some((n, b))) => ui.label(format!("{n} thumbnails, {}", mb(b))),
-                        _ => ui.label("measuring…"),
+                        (None, _) => ui.label(t("no cache folder")),
+                        (_, Some((n, b))) => ui.label(tr!("{n} thumbnails, {size}", n, size = mb(b))),
+                        _ => ui.label(t("measuring…")),
                     };
-                    if ui.button("Clear").on_hover_text("Thumbnails come from the camera again").clicked() {
+                    if ui.button(t("Clear")).on_hover_text(t("Thumbnails come from the camera again")).clicked() {
                         self.disk(ui.ctx(), Some(0));
                     }
                 });
                 ui.end_row();
-                ui.label("Limit");
+                ui.label(t("Limit"));
                 let mut c = self.p.cache;
                 egui::ComboBox::from_id_salt("set cache cap")
                     .selected_text(mb(c))
@@ -748,43 +787,43 @@ impl Settings {
                     self.disk(ui.ctx(), Some(c));
                 }
                 ui.end_row();
-                ui.label("Folder");
-                ui.monospace(self.cache.dir().map_or("none".into(), |d| d.display().to_string()));
+                ui.label(t("Folder"));
+                ui.monospace(self.cache.dir().map_or(t("none").into(), |d| d.display().to_string()));
                 ui.end_row();
             });
             ui.add_space(12.0);
-            ui.heading("Graphics");
+            ui.heading(t("Graphics"));
             grid(ui, "set gpu", &mut |ui| {
                 for (k, v) in &self.gpu {
-                    ui.label(*k);
-                    ui.label(v);
+                    ui.label(t(k));
+                    ui.label(t(v));
                     ui.end_row();
                 }
                 #[cfg(target_os = "linux")]
                 if let Some(v) = checks(&self.checks) {
-                    ui.label("Decode checks");
+                    ui.label(t("Decode checks"));
                     ui.label(v);
                     ui.end_row();
                     ui.label("");
                     ui.colored_label(
                         weak,
-                        "The driver reports whether each picture finished decoding. One it left unfinished is decoded \
+                        t("The driver reports whether each picture finished decoding. One it left unfinished is decoded \
                          again before it is shown or exported: recovered pictures are correct. One still unfinished \
-                         after three tries is used as it came out. Counted since x5desk started.",
+                         after three tries is used as it came out. Counted since x5desk started."),
                     );
                     ui.end_row();
                 }
             });
             ui.add_space(12.0);
-            ui.heading("Camera link");
+            ui.heading(t("Camera link"));
             grid(ui, "set id", &mut |ui| {
-                ui.label("Client id");
+                ui.label(t("Client id"));
                 ui.monospace(&self.p.id);
                 ui.end_row();
                 ui.label("");
                 ui.colored_label(
                     weak,
-                    "The camera remembers this computer by it once you allow the connection on the camera.",
+                    t("The camera remembers this computer by it once you allow the connection on the camera."),
                 );
                 ui.end_row();
             });
@@ -796,7 +835,9 @@ impl Settings {
 mod tests {
     use super::*;
 
-    /// Saved and read back; a new file gets an id of its own, kept across loads; unknown lines are skipped.
+    /// Saved and read back; a new file gets an id of its own, kept across loads; unknown lines are skipped. The
+    /// language: none (System) until picked, a tag of `l10n::LOCALES` after, an unknown one System again; under a
+    /// test hook the source unless one is picked.
     #[test]
     fn persist() {
         let d = std::env::var_os("X5_FIXTURES")
@@ -806,22 +847,33 @@ mod tests {
         let f = d.join("settings");
         let mut p = Prefs::load(Some(f.clone()));
         assert_eq!(
-            (p.preset(), p.audio.as_ref(), p.cache),
-            (None, None, album::CAP)
+            (p.preset(), p.audio.as_ref(), p.cache, p.lang),
+            (None, None, album::CAP, None)
         );
         let id = p.id.clone();
         assert!(id.len() == 36 && id.as_bytes()[14] == b'4', "{id}");
         assert_ne!(id, Prefs::load(None).id);
-        (p.preset, p.audio, p.cache) = (
+        (p.preset, p.audio, p.cache, p.lang) = (
             Some("flat1080".into()),
             Some("alsa:pipewire".into()),
             500_000_000,
+            l10n::find("en-GB"),
         );
         p.save();
         std::fs::write(&f, std::fs::read_to_string(&f).unwrap() + "colour=blue\n").unwrap();
         let q = Prefs::load(Some(f.clone()));
         assert_eq!(q, p);
         assert_eq!(q.preset(), Some(4));
+        assert!(
+            std::fs::read_to_string(&f)
+                .unwrap()
+                .contains("\nlang=en-GB\n")
+        );
+        std::fs::write(&f, std::fs::read_to_string(&f).unwrap() + "lang=xx-YY\n").unwrap();
+        assert_eq!(Prefs::load(Some(f.clone())).lang, None);
+        // a test hook's: the one picked, else the source, never the system's
+        let h = Prefs::hook(None);
+        assert_eq!((h.locale(), Prefs { lang: p.lang, ..h }.locale()), (0, 1));
         std::fs::remove_dir_all(&d).unwrap();
     }
 

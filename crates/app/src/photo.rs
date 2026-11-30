@@ -3,6 +3,7 @@
 //! through crate stitch's preview from an equirect in every view mode. Any other picture shows as it is: an `.insp`
 //! taken with the stitching off (two fisheyes side by side; their stitching is not here yet), a flat frame grab.
 
+use crate::l10n::t;
 use crate::{
     export::Spec,
     player::{Eye, FMT, Tgt},
@@ -44,9 +45,9 @@ pub fn flat(p: &Path, w: u32, h: u32) -> Option<String> {
     match media::insv::Trailer::open(p).map_or(0, |t| t.meta.category) {
         6 => None,
         0 if w == 2 * h => None,
-        0 => Some(format!("{w} × {h} is not a 360 photo (2:1)")),
-        2 | 5 => Some("an unstitched dual-fisheye photo (the camera's stitching was off): photo stitching is not supported yet".into()),
-        c => Some(format!("not a 360 photo (Insta360 file category {c})")),
+        0 => Some(tr!("{w} × {h} is not a 360 photo (2:1)", w, h)),
+        2 | 5 => Some(t("an unstitched dual-fisheye photo (the camera's stitching was off): photo stitching is not supported yet").into()),
+        c => Some(tr!("not a 360 photo (Insta360 file category {c})", c)),
     }
 }
 
@@ -54,8 +55,11 @@ pub fn flat(p: &Path, w: u32, h: u32) -> Option<String> {
 pub fn upload(g: &Gpu, px: &[u8], w: u32, h: u32) -> Result<wgpu::Texture, String> {
     let max = g.device.limits().max_texture_dimension_2d;
     if w > max || h > max {
-        return Err(format!(
-            "{w} × {h}: larger than the GPU's {max} px textures"
+        return Err(tr!(
+            "{w} × {h}: larger than the GPU's {max} px textures",
+            w,
+            h,
+            max
         ));
     }
     let size = wgpu::Extent3d {
@@ -216,8 +220,8 @@ impl Photo {
                     caps(ui, "View");
                     let s = match (&self.note, &self.err) {
                         (_, Some(e)) => e.clone(),
-                        (Some(n), _) => format!("Shown as it is: {n}"),
-                        _ => "Decoding…".into(),
+                        (Some(n), _) => tr!("Shown as it is: {n}", n),
+                        _ => t("Decoding…").into(),
                     };
                     viewer::text(ui, &s, 12.0, QUIET);
                 }
@@ -230,7 +234,7 @@ impl Photo {
             p.rect_filled(rect, 0.0, crate::theme::VIDEO);
             let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
             let Some(pic) = &mut self.pic else {
-                let l = self.err.clone().unwrap_or_else(|| "Decoding…".into());
+                let l = self.err.clone().unwrap_or_else(|| t("Decoding…").into());
                 return viewer::chips(&p, rect, &[], &[l]);
             };
             if !sphere {

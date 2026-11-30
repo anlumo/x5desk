@@ -94,8 +94,12 @@
 //! full height, e.g. on a host without a monitor, shows the rail's names at 0.75). Library: `lib=folder|exports|recent|
 //! album|new|card` (the browser's source at start; `album` and `new` follow no USB bus: with `replay=` the simulated
 //! camera's), `pick=<text>` (select the first tile with a file whose name holds this, once it shows), `find=<words>`
-//! (the picture search's words), `tag=<name>` (its tag filter, e.g. `city`).
+//! (the picture search's words), `tag=<name>` (its tag filter, e.g. `city`). Locale: `lang=en-US|en-GB` (the text's
+//! locale, picked as in Settings' Language; without it the `prefs=` file's choice, else en-US: under the hook never
+//! the system's).
 
+#[macro_use]
+mod l10n;
 mod ai;
 mod bt;
 mod camera;
@@ -127,6 +131,7 @@ use cam::dirs::mine;
 pub use cam::dirs::{private, videos, xdg};
 use cam::{album, awake, conf, disk, dl};
 use eframe::{egui, egui_wgpu};
+use l10n::t;
 use std::{
     cell::RefCell,
     ffi::OsString,
@@ -208,6 +213,8 @@ pub struct Test {
     pub pick: Option<String>,
     pub find: Option<String>,
     pub tag: Option<String>,
+    /// the text's locale (`l10n::LOCALES`)
+    pub lang: Option<usize>,
 }
 
 /// `x0/y0/x1/y1`.
@@ -361,6 +368,7 @@ impl Test {
                 "lpre" => t.lab.pre = true,
                 "lexp" => t.lab.exp = Some(v.into()),
                 "lsheet" => t.lab.sheet = true,
+                "lang" => t.lang = l10n::find(v),
                 // main's, before the MCP dispatch
                 "zoom" => t.zoom = v.parse().ok(),
                 "gpu-open-fail" => {}
@@ -518,6 +526,7 @@ fn place(t: Tab) -> usize {
 /// for names (`full` false); `n`: a count on its corner (0: none).
 fn spot(ui: &mut egui::Ui, (name, d, _): Place, on: bool, full: bool, n: usize) -> bool {
     use theme::*;
+    let name = t(name);
     let h = if full { 56.0 } else { 40.0 };
     let (r, res) = ui.allocate_exact_size(egui::vec2(60.0, h), egui::Sense::click());
     res.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, on, name));
@@ -586,8 +595,8 @@ fn chip(ui: &mut egui::Ui, i: &camera::Info, b: Option<&link::pb::Battery>) {
     p.circle_filled(egui::pos2(x + 3.5, r.top() + 8.0 + gh / 2.0), 3.5, dot);
     p.galley(egui::pos2(x + 12.0, r.top() + 8.0), g, TEXT);
     let s = match b {
-        Some(b) => format!("{via} · {}%", camera::level(b).0),
-        None => via.into(),
+        Some(b) => tr!("{via} · {level}%", via = t(via), level = camera::level(b).0),
+        None => t(via).into(),
     };
     let at = egui::pos2(r.center().x, r.top() + 11.0 + gh);
     p.text(
@@ -598,12 +607,16 @@ fn chip(ui: &mut egui::Ui, i: &camera::Info, b: Option<&link::pb::Battery>) {
         if low { DANGER } else { SECOND },
     );
     res.on_hover_text(match b {
-        Some(b) if low => format!(
-            "{}\nBattery {}: charge the X5, it shuts down when the battery is empty",
-            camera::status(i),
-            camera::battery(b)
+        Some(b) if low => tr!(
+            "{status}\nBattery {level}: charge the X5, it shuts down when the battery is empty",
+            status = camera::status(i),
+            level = camera::battery(b)
         ),
-        Some(b) => format!("{}\nBattery {}", camera::status(i), camera::battery(b)),
+        Some(b) => tr!(
+            "{status}\nBattery {level}",
+            status = camera::status(i),
+            level = camera::battery(b)
+        ),
         None => camera::status(i),
     });
 }
@@ -699,12 +712,15 @@ impl App {
             test.is_some(),
         );
         // a test-hook run leaves the user's settings alone
-        let prefs = match &test {
+        let mut prefs = match &test {
             Some(t) => settings::Prefs::hook(t.prefs.clone()),
             None => settings::Prefs::load(
                 crate::xdg("XDG_CONFIG_HOME", ".config").map(|d| d.join("x5desk").join("settings")),
             ),
         };
+        // `lang=`: picked as in Settings
+        prefs.lang = test.as_ref().and_then(|t| t.lang).or(prefs.lang);
+        l10n::set(prefs.locale());
         (exp.set, exp.kept, exp.picked) = (prefs.set(), prefs.exp, prefs.dest.clone());
         exp.dflt = prefs.preset().unwrap_or(0);
         // the folder picked last, unless a hook names one or it is gone (an unplugged disk: not made again)
@@ -1107,8 +1123,8 @@ impl eframe::App for App {
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 2.0;
-                            for &(t, name) in screens {
-                                ui.selectable_value(&mut self.tab, t, name);
+                            for &(s, name) in screens {
+                                ui.selectable_value(&mut self.tab, s, t(name));
                             }
                         })
                     });
@@ -1118,7 +1134,7 @@ impl eframe::App for App {
                 Tab::Library => match frame.wgpu_render_state() {
                     Some(rs) => self.lib.ui(ui, rs, &mut self.cam),
                     None => {
-                        ui.label("No wgpu renderer.");
+                        ui.label(t("No wgpu renderer."));
                     }
                 },
                 Tab::Live => match frame.wgpu_render_state() {
@@ -1129,13 +1145,13 @@ impl eframe::App for App {
                             .show(ui, |ui| self.live.ui(ui, rs));
                     }
                     None => {
-                        ui.label("No wgpu renderer.");
+                        ui.label(t("No wgpu renderer."));
                     }
                 },
                 Tab::Camera => match frame.wgpu_render_state() {
                     Some(rs) => self.cam.ui(ui, rs, &mut self.cap),
                     None => {
-                        ui.label("No wgpu renderer.");
+                        ui.label(t("No wgpu renderer."));
                     }
                 },
                 Tab::Downloads => {
@@ -1150,7 +1166,7 @@ impl eframe::App for App {
                         self.ed.ui(ui, rs, &media, &mut self.lab, self.exp.set);
                     }
                     None => {
-                        ui.label("No wgpu renderer.");
+                        ui.label(t("No wgpu renderer."));
                     }
                 },
                 Tab::Export => {

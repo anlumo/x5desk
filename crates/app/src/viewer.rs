@@ -2,9 +2,11 @@
 //! share. One side panel of sections, the first the View: the lens presets, what Dewarp does, the zoom and the whole
 //! sphere. Under the picture the seek bar (the highlight marks white on a halo, the tracking band under it) and the
 //! transport row; over it the chips (view, seam, stabilisation), the hint, yaw and pitch, the Dewarp button. And the
-//! Darkroom's controls they are made of: switch, segmented choice, slider, quiet buttons.
+//! Darkroom's controls they are made of: switch, segmented choice, slider, quiet buttons. Their labels and tips are
+//! source text, looked up here (`l10n`).
 
 use crate::{
+    l10n::t,
     player::{Eye, Lens, MARK},
     theme::*,
 };
@@ -79,14 +81,14 @@ pub fn section(ui: &mut Ui, last: bool, add: impl FnOnce(&mut Ui)) {
 
 /// Wrapped text: `s` in colour `c`, `size` points.
 pub fn text(ui: &mut Ui, s: &str, size: f32, c: egui::Color32) {
-    ui.add(egui::Label::new(egui::RichText::new(s).size(size).color(c)).wrap());
+    ui.add(egui::Label::new(egui::RichText::new(t(s)).size(size).color(c)).wrap());
 }
 
 /// The design's switch, 36 × 20: amber with the knob at the right while `on`; `ok`: usable.
 pub fn switch(ui: &mut Ui, on: bool, ok: bool, label: &str) -> Response {
     let s = if ok { Sense::click() } else { Sense::hover() };
     let (r, res) = ui.allocate_exact_size(vec2(36.0, 20.0), s);
-    res.widget_info(|| WidgetInfo::selected(Role::Switch, ok, on, label));
+    res.widget_info(|| WidgetInfo::selected(Role::Switch, ok, on, t(label)));
     let (p, a) = (ui.painter(), if ok { 1.0 } else { 0.4 });
     p.rect_filled(r, 10.0, if on { AMBER } else { LINE }.gamma_multiply(a));
     let x = if on {
@@ -104,6 +106,7 @@ pub fn switch(ui: &mut Ui, on: bool, ok: bool, label: &str) -> Response {
 
 /// A row of the side panel: `s` and its switch at the right; true when switched.
 pub fn row(ui: &mut Ui, s: &str, on: bool, tip: &str) -> bool {
+    let (s, tip) = (t(s), t(tip));
     ui.horizontal(|ui| {
         ui.label(s);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -133,7 +136,7 @@ pub fn seg(
         .rect(r, 9.0, SURFACE, (1.0, LINE), egui::StrokeKind::Inside);
     let cw = (w - 6.0 - (cols - 1) as f32 * gap) / cols as f32;
     let mut hit = None;
-    for (i, s) in items.iter().enumerate() {
+    for (i, s) in items.iter().map(|s| t(s)).enumerate() {
         let (y, x) = ((i / cols) as f32, (i % cols) as f32);
         let c = Rect::from_min_size(
             r.min + vec2(3.0 + x * (cw + gap), 3.0 + y * (30.0 + gap)),
@@ -141,7 +144,7 @@ pub fn seg(
         );
         let on = cur == Some(i);
         let mut res = ui.interact(c, ui.make_persistent_id((id, i)), Sense::click());
-        res.widget_info(|| WidgetInfo::selected(Role::RadioButton, true, on, *s));
+        res.widget_info(|| WidgetInfo::selected(Role::RadioButton, true, on, s));
         let hot = res.hovered() || res.has_focus();
         let p = ui.painter();
         if on || hot {
@@ -149,8 +152,8 @@ pub fn seg(
         }
         let fg = if on || hot { TEXT } else { SECOND };
         p.text(c.center(), Align2::CENTER_CENTER, s, medium(f), fg);
-        if let Some(t) = tips.get(i).filter(|t| !t.is_empty()) {
-            res = res.on_hover_text(*t);
+        if let Some(tip) = tips.get(i).filter(|t| !t.is_empty()) {
+            res = res.on_hover_text(t(tip));
         }
         if res.clicked() {
             hit = Some(i);
@@ -217,7 +220,7 @@ pub fn slider(
 ) -> Response {
     let l = ui
         .horizontal(|ui| {
-            let l = ui.label(egui::RichText::new(s).color(if ok { SECOND } else { OFF }));
+            let l = ui.label(egui::RichText::new(t(s)).color(if ok { SECOND } else { OFF }));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.label(egui::RichText::new(shown).font(mono(12.0)).color(TEXT));
             });
@@ -230,6 +233,7 @@ pub fn slider(
 
 /// A quiet icon button, 34 square: raised while `on`.
 pub fn ghost(ui: &mut Ui, d: &str, tip: &str, on: bool) -> Response {
+    let tip = t(tip);
     let (r, res) = ui.allocate_exact_size(vec2(34.0, 34.0), Sense::click());
     res.widget_info(|| WidgetInfo::selected(Role::Button, true, on, tip));
     let hot = res.hovered() || res.has_focus();
@@ -250,6 +254,7 @@ pub fn ghost(ui: &mut Ui, d: &str, tip: &str, on: bool) -> Response {
 
 /// A quiet button of `s` with `d`'s icon, 30 tall: raised while `on`.
 pub fn quiet(ui: &mut Ui, d: Option<&str>, s: &str, on: bool) -> Response {
+    let s = t(s);
     let g = ui
         .painter()
         .layout_no_wrap(s.into(), medium(12.0), egui::Color32::PLACEHOLDER);
@@ -277,7 +282,7 @@ pub fn quiet(ui: &mut Ui, d: Option<&str>, s: &str, on: bool) -> Response {
 /// The play / pause button, an amber disc 40 across; true when clicked.
 pub fn play(ui: &mut Ui, playing: bool) -> bool {
     let (r, res) = ui.allocate_exact_size(vec2(40.0, 40.0), Sense::click());
-    let s = if playing { "Pause" } else { "Play" };
+    let s = t(if playing { "Pause" } else { "Play" });
     res.widget_info(|| WidgetInfo::labeled(Role::Button, true, s));
     let hot = res.hovered() || res.has_focus();
     let p = ui.painter();
@@ -303,7 +308,7 @@ pub fn play(ui: &mut Ui, playing: bool) -> bool {
             p.add(egui::Shape::convex_polygon(v, INK, egui::Stroke::NONE));
         }
     }
-    res.on_hover_text("Play / pause (Space)").clicked()
+    res.on_hover_text(t("Play / pause (Space)")).clicked()
 }
 
 /// The timecode shown and the length: `0:10.00 / 0:21.86`.
@@ -317,7 +322,7 @@ pub fn timecode(ui: &mut Ui, t: f64, end: f64) {
 
 /// `frame 300 of 655`.
 pub fn frames(ui: &mut Ui, k: usize, n: usize) {
-    let s = format!("frame {k} of {n}");
+    let s = tr!("frame {k} of {n}", k, n);
     ui.label(
         egui::RichText::new(s)
             .font(FontId::monospace(12.0))
@@ -327,7 +332,7 @@ pub fn frames(ui: &mut Ui, k: usize, n: usize) {
 
 /// How many highlight marks the clip has, beside a mark.
 pub fn marks(ui: &mut Ui, n: usize) {
-    let s = format!("{n} highlight mark{}", if n == 1 { "" } else { "s" });
+    let s = trn!(n, "{n} highlight mark", "{n} highlight marks", n);
     let g = ui
         .painter()
         .layout_no_wrap(s.clone(), FontId::proportional(12.0), QUIET);
@@ -340,8 +345,9 @@ pub fn marks(ui: &mut Ui, n: usize) {
         g,
         QUIET,
     );
-    res.on_hover_text(format!(
-        "{s}: set on the camera while recording; auto edit always keeps them"
+    res.on_hover_text(tr!(
+        "{marks}: set on the camera while recording; auto edit always keeps them",
+        marks = s
     ));
 }
 
@@ -360,7 +366,7 @@ pub fn volume(ui: &mut Ui, v: &mut f32, sound: bool) -> bool {
     let s = Rect::from_x_y_ranges((r.left() + 24.0)..=r.right(), r.y_range());
     let c = slide(ui, s, ui.make_persistent_id("volume"), v, 0.0, 1.0, sound).changed();
     if !sound {
-        res.on_hover_text("No audio");
+        res.on_hover_text(t("No audio"));
     }
     c
 }
@@ -381,6 +387,7 @@ pub fn full(ui: &mut Ui) {
 
 /// The playback menu's button: three dots.
 pub fn more(ui: &mut Ui, tip: &str) -> Response {
+    let tip = t(tip);
     let (r, res) = ui.allocate_exact_size(vec2(34.0, 34.0), Sense::click());
     res.widget_info(|| WidgetInfo::labeled(Role::Button, true, tip));
     let hot = res.hovered() || res.has_focus();
@@ -411,7 +418,7 @@ pub fn right(ui: &mut Ui, w: f32) {
 pub fn quiet_w(ui: &Ui, s: &str) -> f32 {
     let g = ui
         .painter()
-        .layout_no_wrap(s.into(), medium(12.0), egui::Color32::PLACEHOLDER);
+        .layout_no_wrap(t(s).into(), medium(12.0), egui::Color32::PLACEHOLDER);
     g.size().x + 42.0
 }
 
@@ -437,12 +444,12 @@ pub fn seek(ui: &mut Ui, t: f64, end: f64, marks: &[f64]) -> (Option<f64>, f32, 
     }
     p.circle_filled(pos2(xs(t), y), 10.0, AMBER.gamma_multiply(0.35));
     p.circle_filled(pos2(xs(t), y), 7.0, TEXT);
-    res.widget_info(|| WidgetInfo::slider(true, t, "Seek"));
+    res.widget_info(|| WidgetInfo::slider(true, t, crate::l10n::t("Seek")));
     let near = res
         .hover_pos()
         .and_then(|h| marks.iter().find(|&&m| (xs(m) - h.x).abs() <= 3.0));
     if let Some(&m) = near {
-        res.on_hover_text(format!("Highlight mark, {}", mmss(m)));
+        res.on_hover_text(tr!("Highlight mark, {at}", at = mmss(m)));
     }
     (to, x0, w)
 }
@@ -451,7 +458,7 @@ pub fn seek(ui: &mut Ui, t: f64, end: f64, marks: &[f64]) -> (Option<f64>, f32, 
 pub fn chips(p: &egui::Painter, r: Rect, chips: &[&str], lines: &[String]) {
     let mut at = r.min + vec2(16.0, 16.0);
     for s in chips {
-        let g = p.layout_no_wrap(s.to_string(), medium(12.0), TEXT);
+        let g = p.layout_no_wrap(t(s).to_string(), medium(12.0), TEXT);
         let c = Rect::from_min_size(at, g.size() + vec2(18.0, 8.0));
         p.rect_filled(c, 6.0, SCRIM);
         p.galley(at + vec2(9.0, 4.0), g, TEXT);
@@ -475,7 +482,7 @@ pub fn chips(p: &egui::Painter, r: Rect, chips: &[&str], lines: &[String]) {
 /// A short confirmation at the bottom middle of the picture `r`, as small as the chips: `s`, in the danger color
 /// when `bad`, and the action `act` after it; the chip's response and whether the action was clicked.
 pub fn toast(ui: &mut Ui, r: Rect, s: &str, act: Option<&str>, bad: bool) -> (Response, bool) {
-    let p = ui.painter();
+    let (s, act, p) = (t(s), act.map(t), ui.painter());
     let a = act.map(|a| p.layout_no_wrap(a.into(), medium(12.0), AMBER));
     let aw = a.as_ref().map_or(0.0, |a| a.size().x + 14.0);
     let c = if bad { DANGER } else { TEXT };
@@ -511,7 +518,7 @@ pub fn toast(ui: &mut Ui, r: Rect, s: &str, act: Option<&str>, bad: bool) -> (Re
 /// The hint at the picture's top right.
 pub fn hint(p: &egui::Painter, r: Rect, s: &str) {
     let g = p.layout(
-        s.into(),
+        t(s).into(),
         FontId::proportional(12.0),
         SECOND,
         r.width() / 2.0,
@@ -528,7 +535,11 @@ pub fn hint(p: &egui::Painter, r: Rect, s: &str) {
 /// clockwise), the angles.
 pub fn compass(p: &egui::Painter, r: Rect, v: &View) {
     let yaw = (v.yaw + 180.0).rem_euclid(360.0) - 180.0;
-    let s = format!("yaw {:.0}° · pitch {:.0}°", yaw, v.pitch);
+    let s = tr!(
+        "yaw {yaw}° · pitch {pitch}°",
+        yaw = format_args!("{yaw:.0}"),
+        pitch = format_args!("{:.0}", v.pitch)
+    );
     let g = p.layout_no_wrap(s, mono(12.0), TEXT);
     let card = Align2::LEFT_BOTTOM.anchor_size(
         r.left_bottom() + vec2(16.0, -16.0),
@@ -565,9 +576,11 @@ pub fn dewarp(ui: &mut Ui, r: Rect, e: Eye) -> bool {
         return false;
     }
     let (ok, on) = (e.lens.bends(), e.lens.bends() && e.dewarp);
-    let g =
-        ui.painter()
-            .layout_no_wrap("Dewarp".into(), semibold(13.0), egui::Color32::PLACEHOLDER);
+    let g = ui.painter().layout_no_wrap(
+        t("Dewarp").into(),
+        semibold(13.0),
+        egui::Color32::PLACEHOLDER,
+    );
     let b = Align2::RIGHT_BOTTOM.anchor_size(
         r.right_bottom() + vec2(-16.0, -16.0),
         vec2(g.size().x + 51.0, 38.0),
@@ -577,7 +590,7 @@ pub fn dewarp(ui: &mut Ui, r: Rect, e: Eye) -> bool {
         ui.make_persistent_id("dewarp"),
         if ok { Sense::click() } else { Sense::hover() },
     );
-    res.widget_info(|| WidgetInfo::selected(Role::Button, ok, on, "Dewarp"));
+    res.widget_info(|| WidgetInfo::selected(Role::Button, ok, on, t("Dewarp")));
     let hot = ok && (res.hovered() || res.has_focus());
     let (fg, line) = match (ok, on) {
         (false, _) => (OFF, LINE),
@@ -600,7 +613,7 @@ pub fn dewarp(ui: &mut Ui, r: Rect, e: Eye) -> bool {
         true => "Straightens the lines that bend at the edges (Wide and Linear)",
         false => "Narrow is always straight",
     };
-    res.on_hover_text(tip).clicked()
+    res.on_hover_text(t(tip)).clicked()
 }
 
 /// The View section for a 360 picture: the lens presets, what Dewarp does, the zoom, the whole sphere; true when the
@@ -620,9 +633,9 @@ pub fn view(ui: &mut Ui, e: &mut Eye, v: &mut View) -> bool {
     let ([a, b], mut z) = (e.fov(), if e.sphere { 360.0 } else { v.fov });
     let zoom = slider(ui, "Zoom", &format!("{z:.0}°"), &mut z, a, b, !e.sphere).changed();
     if quiet(ui, None, "Show the whole sphere (equirect)", e.sphere)
-        .on_hover_text(
+        .on_hover_text(t(
             "The whole frame flat, 360° across and 180° high, centered where the view looks",
-        )
+        ))
         .clicked()
     {
         to.sphere = !e.sphere;

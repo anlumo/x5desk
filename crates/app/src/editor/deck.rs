@@ -37,13 +37,16 @@ pub struct Info {
 impl Info {
     pub fn open(path: &str) -> Result<Info, String> {
         let w = crate::library::pair(std::path::Path::new(path));
-        let first = w.main.first().ok_or("no full-resolution file")?;
+        let first = w
+            .main
+            .first()
+            .ok_or(crate::l10n::t("no full-resolution file"))?;
         let tr =
-            media::insv::Trailer::open(first).map_err(|e| format!("no Insta360 trailer ({e})"))?;
+            media::insv::Trailer::open(first).map_err(|e| tr!("no Insta360 trailer ({e})", e))?;
         let marks = tr.marks().map_err(|e| e.to_string())?;
         let meta = tr.meta;
         if meta.calib.is_empty() {
-            return Err("no lens calibration in the trailer".into());
+            return Err(crate::l10n::t("no lens calibration in the trailer").into());
         }
         Ok(Info {
             frame: Pose::euler(0.0, 0.0, if meta.stream == 4 { 180.0 } else { 0.0 }),

@@ -136,12 +136,12 @@ fn mic(sh: &Arc<Mutex<Sh>>) -> Option<Mic> {
                 #[cfg(test)]
                 s.raw.push((t0 + mic::ns(k as i64) as u64, x.to_vec()));
             },
-            move |m| lock(&s3).note = Some(format!("No sound from the X5's microphone ({m})")),
+            move |m| lock(&s3).note = Some(tr!("No sound from the X5's microphone ({m})", m)),
         )?;
         lock(sh).asc = Some(asc);
         Ok(m)
     });
-    m.map_err(|e| lock(sh).note = Some(format!("No sound from the X5's microphone ({e})")))
+    m.map_err(|e| lock(sh).note = Some(tr!("No sound from the X5's microphone ({m})", m = e)))
         .ok()
 }
 
@@ -173,7 +173,7 @@ fn run(src: Input, sh: Arc<Mutex<Sh>>, quit: Arc<AtomicBool>, wake: impl Fn()) {
                 });
                 s.dec.push(t.elapsed().as_secs_f32() * 1e3);
             }
-            Err(e) => s.err = Some(format!("MJPEG: {e}")),
+            Err(e) => s.err = Some(tr!("MJPEG: {e}", e)),
         }
         drop(s);
         wake();
@@ -181,13 +181,13 @@ fn run(src: Input, sh: Arc<Mutex<Sh>>, quit: Arc<AtomicBool>, wake: impl Fn()) {
     match src {
         // V4L2 only: macOS keeps a UVC camera for AVFoundation
         #[cfg(not(all(target_os = "linux", target_pointer_width = "64")))]
-        Input::Uvc(..) => fail("Webcam Mode: UVC capture is Linux only".into()),
+        Input::Uvc(..) => fail(crate::l10n::t("Webcam Mode: UVC capture is Linux only").into()),
         #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
         Input::Uvc(w, h) => {
             let mut j = vec![];
             let mut u = match media::uvc::Uvc::find().and_then(|p| media::uvc::Uvc::open(p, w, h)) {
                 Ok(u) => u,
-                Err(e) => return fail(format!("Webcam Mode: {e}")),
+                Err(e) => return fail(tr!("Webcam Mode: {e}", e)),
             };
             let m = mic(&sh);
             // a stop waits for the reader on the UI thread: this long at most (a mode switch sends nothing for ~1.7 s),
@@ -208,7 +208,7 @@ fn run(src: Input, sh: Arc<Mutex<Sh>>, quit: Arc<AtomicBool>, wake: impl Fn()) {
             drop(u);
             drop(m);
             if let Some(e) = e {
-                fail(format!("Webcam Mode: {e}"))
+                fail(tr!("Webcam Mode: {e}", e))
             }
         }
         Input::File(p) => {
@@ -218,7 +218,7 @@ fn run(src: Input, sh: Arc<Mutex<Sh>>, quit: Arc<AtomicBool>, wake: impl Fn()) {
             };
             let fs: Vec<&[u8]> = mjpeg::frames(&b).collect();
             if fs.is_empty() {
-                return fail(format!("{}: no JPEG", p.display()));
+                return fail(tr!("{file}: no JPEG", file = p.display()));
             }
             let (t0, period) = (Instant::now(), Duration::from_nanos(1_000_000_000 / 30));
             for i in 0.. {
@@ -644,10 +644,10 @@ impl Drop for Webcam {
 impl crate::live::Source for Webcam {
     /// Without its microphone (the Capture screen says why) the outputs' sound is silence.
     fn name(&self) -> &str {
-        match lock(&self.sh).note {
+        crate::l10n::t(match lock(&self.sh).note {
             Some(_) => "Webcam Mode without sound",
             None => "Webcam Mode",
-        }
+        })
     }
 
     fn tick(&mut self, at: u64) {

@@ -18,6 +18,7 @@
 //! - PipeWire: `live::pw::Cam` at the clock's rate in the mode the consumer picked (flat 1920 × 1080 or the
 //!   3840 × 1920 equirect), NV12 / BGRx through a conversion pass.
 
+use crate::l10n::t;
 use eframe::{egui, egui_wgpu::RenderState};
 use live::{
     dmabuf::{Fmt, Ring},
@@ -495,7 +496,7 @@ fn encode(
                         t = if n == 0 { Instant::now() } else { t };
                         n += 1;
                     }
-                    Err(x) => break format!("encoder: {x}"),
+                    Err(x) => break tr!("encoder: {x}", x),
                 }
             }
             Err(Disconnected) if n == 0 => return,
@@ -510,10 +511,10 @@ fn encode(
                     (n, t) = (n - 1, Instant::now());
                 }
                 Ok(false) if t.elapsed() > Duration::from_secs(1) => {
-                    break "encoder: no packet within 1 s".into();
+                    break crate::l10n::t("encoder: no packet within 1 s").into();
                 }
                 Ok(false) => {}
-                Err(x) => break format!("encoder: {x}"),
+                Err(x) => break tr!("encoder: {x}", x),
             },
         }
     };
@@ -843,24 +844,27 @@ impl Live {
             s.st.clone()
         };
         let (was, mut go) = (self.set.clone(), false);
-        ui.heading("Live");
+        ui.heading(t("Live"));
         ui.horizontal_wrapped(|ui| {
-            ui.label("Source");
+            ui.label(t("Source"));
             for (p, n) in [
                 (Pick::Player, "Player"),
                 (Pick::Preview, "Camera live preview"),
                 (Pick::Webcam, "Webcam Mode"),
             ] {
-                ui.selectable_value(&mut self.pick, p, n);
+                ui.selectable_value(&mut self.pick, p, t(n));
             }
         });
         match (&st.name, self.pick) {
-            (Some(n), Pick::Player) => ui.label(format!("{n}: its view, or the 360° picture")),
-            (Some(n), _) => ui.label(format!(
-                "{n}: the Capture screen's view, or the 360° picture"
+            (Some(n), Pick::Player) => {
+                ui.label(tr!("{n}: its view, or the 360° picture", n = t(n)))
+            }
+            (Some(n), _) => ui.label(tr!(
+                "{n}: the Capture screen's view, or the 360° picture",
+                n = t(n)
             )),
-            (None, Pick::Player) => ui.label("Nothing playing. Open a video in the Library."),
-            (None, _) => ui.label("Off: start it on the Capture screen."),
+            (None, Pick::Player) => ui.label(t("Nothing playing. Open a video in the Library.")),
+            (None, _) => ui.label(t("Off: start it on the Capture screen.")),
         };
         ui.add_space(6.0);
         // the picture the RTMP resolution asks for, smaller
@@ -891,29 +895,29 @@ impl Live {
                 p.id,
                 egui::vec2(w, w * p.tex.height() as f32 / p.tex.width() as f32),
             ));
-            ui.label(if pano {
+            ui.label(t(if pano {
                 "360° equirect"
             } else {
                 "Reframed view"
-            });
+            }));
         }
         if st.made.0 > 0 {
-            ui.label(format!(
-                "Output clock: {} frames made, {} of them over a frame late (at most {:.0} ms); {} ticks missed (the \
-                 output thread stalled, or the source had no picture: a seek)",
-                st.made.0,
-                st.made.1,
-                st.made.2 as f64 / 1e6,
-                st.missed
+            ui.label(tr!(
+                "Output clock: {made} frames made, {late} of them over a frame late (at most {ms} ms); {missed} ticks \
+                 missed (the output thread stalled, or the source had no picture: a seek)",
+                made = st.made.0,
+                late = st.made.1,
+                ms = format_args!("{:.0}", st.made.2 as f64 / 1e6),
+                missed = st.missed
             ));
         }
         ui.add_space(8.0);
         ui.separator();
-        ui.heading("RTMP");
+        ui.heading(t("RTMP"));
         let streaming = st.rtmp.is_some();
         ui.add_enabled_ui(!streaming, |ui| {
             egui::Grid::new("rtmp").num_columns(2).show(ui, |ui| {
-                ui.label("Server URL");
+                ui.label(t("Server URL"));
                 let hide = self.set.key.trim().is_empty() && !self.show_key;
                 let mut lay = |ui: &egui::Ui, b: &dyn egui::TextBuffer, _: f32| {
                     let t = if hide {
@@ -933,23 +937,23 @@ impl Live {
                 };
                 ui.add(
                     egui::TextEdit::singleline(&mut self.set.url)
-                        .hint_text("rtmp://host/app")
+                        .hint_text(t("rtmp://host/app"))
                         .layouter(&mut lay)
                         .desired_width(360.0),
                 );
                 ui.end_row();
-                ui.label("Stream key");
+                ui.label(t("Stream key"));
                 ui.horizontal(|ui| {
                     ui.add(
                         egui::TextEdit::singleline(&mut self.set.key)
                             .password(!self.show_key)
-                            .hint_text("empty: the URL's last segment")
+                            .hint_text(t("empty: the URL's last segment"))
                             .desired_width(300.0),
                     );
-                    ui.toggle_value(&mut self.show_key, "Show");
+                    ui.toggle_value(&mut self.show_key, t("Show"));
                 });
                 ui.end_row();
-                ui.label("Resolution");
+                ui.label(t("Resolution"));
                 egui::ComboBox::from_id_salt("res")
                     .selected_text(RES[self.set.res].0)
                     .show_ui(ui, |ui| {
@@ -958,61 +962,61 @@ impl Live {
                         }
                     });
                 ui.end_row();
-                ui.label("Frame rate");
+                ui.label(t("Frame rate"));
                 egui::ComboBox::from_id_salt("fps")
-                    .selected_text(format!("{} fps", self.set.fps))
+                    .selected_text(tr!("{n} fps", n = self.set.fps))
                     .show_ui(ui, |ui| {
                         for f in FPS {
-                            ui.selectable_value(&mut self.set.fps, f, format!("{f} fps"));
+                            ui.selectable_value(&mut self.set.fps, f, tr!("{n} fps", n = f));
                         }
                     })
                     .response
-                    .on_hover_text("Every output's rate: RTMP, OBS and the PipeWire camera");
+                    .on_hover_text(t("Every output's rate: RTMP, OBS and the PipeWire camera"));
                 ui.end_row();
-                ui.label("Bitrate");
+                ui.label(t("Bitrate"));
                 ui.add(
                     egui::DragValue::new(&mut self.set.kbps)
                         .range(500..=50000)
                         .speed(50)
-                        .suffix(" kbit/s"),
+                        .suffix(t(" kbit/s")),
                 );
                 ui.end_row();
             });
         });
         go |= ui
-            .button(if streaming {
+            .button(t(if streaming {
                 "Stop streaming"
             } else {
                 "Start streaming"
-            })
+            }))
             .clicked();
         if let Some(r) = &st.rtmp {
             let s = &r.st;
             let up = r.t0.abs_diff(mono()) / 1_000_000_000;
-            ui.monospace(format!(
-                "{:?} {}:{:02}:{:02} · {:.0} kbit/s · {} frames to the encoder · sent {} video, {} audio · dropped {} \
-                 frames ({} network, {} encoder) · repeated {} (no picture: a seek) · reconnects {}",
-                s.state,
-                up / 3600,
-                up / 60 % 60,
-                up % 60,
-                r.kbps,
-                r.f,
-                s.sent[0],
-                s.sent[1],
-                s.drop[0] + r.skip,
-                s.drop[0],
-                r.skip,
-                r.rep,
-                s.reconnects
+            ui.monospace(tr!(
+                "{state} {up} · {kbps} kbit/s · {frames} frames to the encoder · sent {video} video, {audio} audio · \
+                 dropped {dropped} frames ({net} network, {enc} encoder) · repeated {rep} (no picture: a seek) · \
+                 reconnects {re}",
+                state = format_args!("{:?}", s.state),
+                up = format_args!("{}:{:02}:{:02}", up / 3600, up / 60 % 60, up % 60),
+                kbps = format_args!("{:.0}", r.kbps),
+                frames = r.f,
+                video = s.sent[0],
+                audio = s.sent[1],
+                dropped = s.drop[0] + r.skip,
+                net = s.drop[0],
+                enc = r.skip,
+                rep = r.rep,
+                re = s.reconnects
             ));
             for e in [&s.err, &r.err].into_iter().flatten() {
                 ui.colored_label(ui.visuals().error_fg_color, e);
             }
             if let Some(a) = st.rate.filter(|&a| a != r.rate) {
-                ui.label(format!(
-                    "The source's audio is {a} Hz, the stream's {} Hz: silence until the stream restarts.",
-                    r.rate
+                ui.label(tr!(
+                    "The source's audio is {a} Hz, the stream's {b} Hz: silence until the stream restarts.",
+                    a,
+                    b = r.rate
                 ));
             }
         }
@@ -1021,23 +1025,29 @@ impl Live {
         }
         ui.add_space(8.0);
         ui.separator();
-        ui.heading("OBS");
-        ui.checkbox(&mut self.set.obs, "Serve the x5desk OBS source")
-            .on_hover_text("OBS: add an \"X5 Camera (x5desk)\" source (plugin x5desk-obs.so)");
+        ui.heading(t("OBS"));
+        ui.checkbox(&mut self.set.obs, t("Serve the x5desk OBS source"))
+            .on_hover_text(t(
+                "OBS: add an \"X5 Camera (x5desk)\" source (plugin x5desk-obs.so)",
+            ));
         if let Some(os) = &st.obs {
             if let Some(p) = &self.sock {
-                ui.label(format!("At {}", p.display()));
+                ui.label(tr!("At {path}", path = p.display()));
             }
             for ((_, name, w, h, _), o) in OBS.iter().zip(os) {
                 let m = o.m.map_or(String::new(), |m| format!(", modifier {m:#x}"));
-                ui.monospace(format!(
-                    "{name:>4} ({w} × {h}): {}{m} · sent {} · skipped {} (all buffers held) · missed {} (a client \
-                     holds {} frames)",
-                    if o.on { "watched" } else { "not watched" },
-                    o.sent,
-                    o.skip,
-                    o.held,
-                    obs::HOLD
+                ui.monospace(tr!(
+                    "{name} ({w} × {h}): {state}{m} · sent {sent} · skipped {skip} (all buffers held) · missed \
+                     {held} (a client holds {hold} frames)",
+                    name = format_args!("{name:>4}"),
+                    w,
+                    h,
+                    state = t(if o.on { "watched" } else { "not watched" }),
+                    m,
+                    sent = o.sent,
+                    skip = o.skip,
+                    held = o.held,
+                    hold = obs::HOLD
                 ));
                 if let Some(e) = &o.err {
                     ui.colored_label(ui.visuals().error_fg_color, e);
@@ -1049,26 +1059,34 @@ impl Live {
         }
         ui.add_space(8.0);
         ui.separator();
-        ui.heading("PipeWire camera");
-        ui.checkbox(&mut self.set.cam, format!("Publish \"{CAM}\""))
-            .on_hover_text(
+        ui.heading(t("PipeWire camera"));
+        ui.checkbox(&mut self.set.cam, tr!("Publish \"{name}\"", name = CAM))
+            .on_hover_text(t(
                 "A PipeWire video source: 1920 × 1080 reframed view or 3840 × 1920 equirect",
-            );
+            ));
         if let Some(c) = &st.cam {
-            let node = c.node.map_or("registering".into(), |n| format!("node {n}"));
+            let node = c
+                .node
+                .map_or(t("registering").into(), |n| tr!("node {n}", n));
             let m = match c.mode {
-                Some(m) => format!(
-                    "streaming {:?} {} × {}{} · sent {}",
-                    m.fmt,
-                    m.w,
-                    m.h,
-                    m.modifier
+                Some(m) => tr!(
+                    "streaming {fmt} {w} × {h}{m} · sent {sent}",
+                    fmt = format_args!("{:?}", m.fmt),
+                    w = m.w,
+                    h = m.h,
+                    m = m
+                        .modifier
                         .map_or(" (MemFd)".into(), |x| format!(", modifier {x:#x}")),
-                    c.sent
+                    sent = c.sent
                 ),
-                None => "no consumer".into(),
+                None => t("no consumer").into(),
             };
-            ui.monospace(format!("{node} · {} fps · {m}", c.fps));
+            ui.monospace(tr!(
+                "{node} · {fps} fps · {mode}",
+                node,
+                fps = c.fps,
+                mode = m
+            ));
             if let Some(e) = &c.err {
                 ui.colored_label(ui.visuals().error_fg_color, e);
             }
@@ -1207,7 +1225,7 @@ impl Outs {
                 }
                 self.obs = Some((s, Default::default()));
             }
-            Err(e) => self.st.err[1] = Some(format!("OBS socket: {e}")),
+            Err(e) => self.st.err[1] = Some(tr!("OBS socket: {e}", e)),
         }
     }
 
@@ -1229,7 +1247,7 @@ impl Outs {
                     sent: 0,
                 })
             }
-            Err(e) => self.st.err[2] = Some(format!("PipeWire: {e}")),
+            Err(e) => self.st.err[2] = Some(tr!("PipeWire: {e}", e)),
         }
     }
 
@@ -1250,7 +1268,7 @@ impl Outs {
         let s = &self.set;
         let (_, w, h, pano) = RES[s.res];
         if s.url.trim().is_empty() {
-            return Err("no RTMP URL".into());
+            return Err(t("no RTMP URL").into());
         }
         let c = video::Cfg {
             codec: video::Codec::H264,
@@ -1265,9 +1283,9 @@ impl Outs {
             full: false,
             chroma: 0,
         };
-        let e = Encoder::new(&self.g, &c).map_err(|e| format!("H.264 encoder: {e}"))?;
+        let e = Encoder::new(&self.g, &c).map_err(|e| tr!("H.264 encoder: {e}", e))?;
         let [sps, pps] = &e.params[..] else {
-            return Err("H.264 encoder: not one SPS and one PPS".into());
+            return Err(t("H.264 encoder: not one SPS and one PPS").into());
         };
         // the source's rate if the encoder has it, else 48 kHz; always stereo
         let rate = self
@@ -1276,7 +1294,7 @@ impl Outs {
             .and_then(|a| media::mp4::asc_info(a).ok())
             .map_or(48000, |a| if a.0 == 44100 { a.0 } else { 48000 });
         let enc =
-            aacenc::Enc::new(rate, 2, AKBPS * 1000).map_err(|e| format!("AAC encoder: {e}"))?;
+            aacenc::Enc::new(rate, 2, AKBPS * 1000).map_err(|e| tr!("AAC encoder: {e}", e))?;
         let meta = flv::Meta {
             w,
             h,
@@ -1293,7 +1311,7 @@ impl Outs {
             lag: 1000,
         };
         let (url, key) = dest(&s.url, &s.key);
-        let r = Arc::new(Rtmp::start(url, key, cfg).map_err(|e| format!("RTMP: {e}"))?);
+        let r = Arc::new(Rtmp::start(url, key, cfg).map_err(|e| tr!("RTMP: {e}", e))?);
         let pic = tex(&self.g, w, h, wgpu::TextureFormat::Rgba8Unorm);
         let pv = pic.create_view(&Default::default());
         let yuv = stitch::Yuv::new(
@@ -1554,7 +1572,7 @@ impl Outs {
                         cf = Some((fr, k, views, pic, sent));
                     }
                     Ok(None) => {}
-                    Err(e) => st.err[2] = Some(format!("PipeWire frame: {e}")),
+                    Err(e) => st.err[2] = Some(tr!("PipeWire frame: {e}", e)),
                 }
             }
             if *vis {
@@ -1628,7 +1646,7 @@ impl Outs {
                         }
                     }
                     Err(video::Error::Full) => t.skip += 1,
-                    Err(e) => *t.err.lock().unwrap() = Some(format!("encoder input: {e}")),
+                    Err(e) => *t.err.lock().unwrap() = Some(tr!("encoder input: {e}", e)),
                 }
             }
             if let Some((s, outs)) = obs.as_mut().filter(|_| ready) {
@@ -1674,7 +1692,7 @@ impl Outs {
             }
             match fr.queue(d) {
                 Ok(()) => *sent += 1,
-                Err(e) => st.err[2] = Some(format!("PipeWire frame: {e}")),
+                Err(e) => st.err[2] = Some(tr!("PipeWire frame: {e}", e)),
             }
         }
         if let Some(ts) = gt.filter(|_| ready)

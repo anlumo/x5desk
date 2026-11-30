@@ -1349,7 +1349,7 @@ fn real_writes() {
             let said = |r: &Real| {
                 r.said[a..]
                     .iter()
-                    .find(|s| s.0.starts_with("favourite"))
+                    .find(|s| s.0.starts_with("favorite"))
                     .cloned()
             };
             if !r.pump(10.0, |r| said(r).is_some()) {

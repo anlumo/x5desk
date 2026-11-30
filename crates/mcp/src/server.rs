@@ -1382,7 +1382,7 @@ impl Conn {
                 "connect:",
                 "the X5 is in app mode",
                 "disconnect the camera first",
-                "connection cancelled",
+                "connection canceled",
             ];
             w.iter().any(|w| t.starts_with(w))
         };

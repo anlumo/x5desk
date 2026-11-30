@@ -30,25 +30,29 @@ pub(crate) fn status(st: &St, before: Option<&str>) -> (Option<f32>, String, Str
     let f = |k: usize, n: usize| Some(k as f32 / n.max(1) as f32);
     match st {
         St::Queued => {
-            let s = before.map_or("next".into(), |b| format!("after {b}"));
-            (None, "Queued".into(), s, false)
+            let s = before.map_or(t("next").into(), |b| tr!("after {b}", b));
+            (None, t("Queued").into(), s, false)
         }
         St::Pass(k, n, w) => (
             f(*k, *n),
-            format!("Finding {w}"),
-            format!("{k} of {n} frames"),
+            tr!("Finding {what}", what = t(w)),
+            tr!("{k} of {n} frames", k, n),
             false,
         ),
-        St::Run(p) if p.done == 0 => (Some(0.0), "Starting".into(), String::new(), false),
+        St::Run(p) if p.done == 0 => (Some(0.0), t("Starting").into(), String::new(), false),
         St::Run(p) => (
             f(p.done as usize, p.total as usize),
-            format!("{} of {} frames", p.done, p.total),
-            format!("{:.1} frames/s · {} left", p.fps, mmss(p.eta)),
+            tr!("{k} of {n} frames", k = p.done, n = p.total),
+            tr!(
+                "{fps} frames/s · {eta} left",
+                fps = format_args!("{:.1}", p.fps),
+                eta = mmss(p.eta)
+            ),
             false,
         ),
-        St::Done(_, s) => (None, format!("Done in {}", mmss(*s)), String::new(), false),
-        St::Failed(e) => (None, "Failed".into(), e.clone(), true),
-        St::Cancelled => (None, "Cancelled".into(), String::new(), false),
+        St::Done(_, s) => (None, tr!("Done in {t}", t = mmss(*s)), String::new(), false),
+        St::Failed(e) => (None, t("Failed").into(), e.clone(), true),
+        St::Cancelled => (None, t("Canceled").into(), String::new(), false),
     }
 }
 
@@ -74,7 +78,7 @@ pub(crate) fn reveal(p: &Path) -> Result<(), String> {
     let c = Command::new("xdg-open")
         .arg(p.parent().unwrap_or(p))
         .spawn();
-    let mut c = c.map_err(|e| format!("Show in folder: {e}"))?;
+    let mut c = c.map_err(|e| tr!("Show in folder: {e}", e))?;
     // reaped off the UI thread
     thread::spawn(move || c.wait());
     Ok(())
@@ -94,21 +98,23 @@ impl Exp {
                     ui.vertical(|ui| {
                         ui.spacing_mut().item_spacing.y = 2.0;
                         ui.label(
-                            egui::RichText::new("Activity")
+                            egui::RichText::new(t("Activity"))
                                 .font(semibold(20.0))
                                 .color(TEXT),
                         );
                         let s = match (run, wait) {
-                            (0, 0) => "Nothing running · exports".into(),
-                            (r, 0) => format!("{r} running · exports"),
-                            (0, w) => format!("{w} waiting · exports"),
-                            (r, w) => format!("{r} running · {w} waiting · exports"),
+                            (0, 0) => t("Nothing running · exports").into(),
+                            (r, 0) => tr!("{r} running · exports", r),
+                            (0, w) => tr!("{w} waiting · exports", w),
+                            (r, w) => tr!("{r} running · {w} waiting · exports", r, w),
                         };
                         ui.label(egui::RichText::new(s).size(12.0).color(QUIET));
                     });
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         clear = btn(ui, None, "Clear finished", false, false, None, over > 0)
-                            .on_hover_text("Take the done, failed and cancelled jobs off the list")
+                            .on_hover_text(t(
+                                "Take the done, failed and canceled jobs off the list",
+                            ))
                             .clicked();
                     });
                 });
@@ -189,7 +195,7 @@ impl Exp {
                 for (j, &i) in mine.iter().enumerate() {
                     // a waiting job comes after the one before it, the first after the one running
                     let before = match (g, j) {
-                        (1, 0) if run > 0 => Some("the export running now".into()),
+                        (1, 0) if run > 0 => Some(t("the export running now").into()),
                         (1, j) if j > 0 => Some(name(&self.items[mine[j - 1]].path)),
                         _ => None,
                     };
@@ -216,7 +222,7 @@ impl Exp {
         }
         if let St::Done(p, _) = st {
             s2 = match (p.total, std::fs::metadata(&it.path)) {
-                (1, _) => "JPEG".into(),
+                (1, _) => t("JPEG").into(),
                 (_, Ok(m)) => crate::camera::mb(m.len()),
                 _ => String::new(),
             };
@@ -263,7 +269,7 @@ impl Exp {
                         let aw: f32 = (acts.iter())
                             .map(|a| {
                                 ui.painter()
-                                    .layout_no_wrap(a.0.into(), medium(12.0), TEXT)
+                                    .layout_no_wrap(t(a.0).into(), medium(12.0), TEXT)
                                     .size()
                                     .x
                                     + 28.0
@@ -283,7 +289,7 @@ impl Exp {
                                 ui.spacing_mut().item_spacing.y = 3.0;
                                 // the name, cut short to leave its tag room
                                 let p = ui.painter();
-                                let g = p.layout_no_wrap("Export".into(), medium(11.0), SECOND);
+                                let g = p.layout_no_wrap(t("Export").into(), medium(11.0), SECOND);
                                 let mut j = egui::text::LayoutJob::simple_singleline(
                                     name(&it.path),
                                     semibold(13.0),
@@ -296,14 +302,14 @@ impl Exp {
                                 let (r, res) =
                                     ui.allocate_exact_size(vec2(mw, 18.0), Sense::hover());
                                 let y = r.center().y;
-                                let t = egui::Rect::from_center_size(
+                                let tag = egui::Rect::from_center_size(
                                     pos2(r.left() + n.size().x + 14.0 + g.size().x / 2.0, y),
                                     g.size() + vec2(12.0, 2.0),
                                 );
                                 let p = ui.painter();
                                 p.galley(pos2(r.left(), y - n.size().y / 2.0), n, TEXT);
-                                p.rect(t, 4.0, RAISED, (1.0, LINE), egui::StrokeKind::Inside);
-                                p.galley(t.center() - g.size() / 2.0, g, SECOND);
+                                p.rect(tag, 4.0, RAISED, (1.0, LINE), egui::StrokeKind::Inside);
+                                p.galley(tag.center() - g.size() / 2.0, g, SECOND);
                                 res.on_hover_text(it.path.display().to_string());
                                 ui.add(
                                     egui::Label::new(
@@ -369,7 +375,7 @@ impl Exp {
         ui.spacing_mut().item_spacing.y = 10.0;
         caps(ui, "Where files go");
         ui.horizontal(|ui| {
-            ui.label(egui::RichText::new("Exports").size(12.0).color(QUIET));
+            ui.label(egui::RichText::new(t("Exports")).size(12.0).color(QUIET));
             ui.add(
                 egui::Label::new(
                     egui::RichText::new(sheet::tilde(&self.dest)).font(FontId::monospace(12.0)),
@@ -395,8 +401,8 @@ impl Exp {
             ));
         }
         let free = self.disk.as_ref().and_then(|d| d.2);
-        let s = free.map_or("Its free space is unknown".into(), |f| {
-            format!("{} free", sheet::about(f))
+        let s = free.map_or(t("Its free space is unknown").into(), |f| {
+            tr!("{size} free", size = sheet::about(f))
         });
         ui.label(egui::RichText::new(s).size(12.0).color(SECOND));
     }

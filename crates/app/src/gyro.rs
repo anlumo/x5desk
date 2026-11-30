@@ -3,6 +3,7 @@
 //! device (`export::travel`, kept for the process). [`Stab`] is a player's side of it: the setting, the poses shown,
 //! and the mapping of any of the clip's videos (the `.lrv` too) onto the posed one by time.
 
+use crate::l10n::t;
 use eframe::egui;
 use media::insv::{EXPOSURE, Exposure, Trailer};
 use stab::{KI, KP, Lock, Opts, Pose, Track};
@@ -82,7 +83,7 @@ fn load(f: &Path) -> Result<Clip, String> {
         t.frames(EXPOSURE).map_err(|e| e.to_string())?,
     );
     if imu.len() < 2 || ex.is_empty() {
-        return Err("no IMU or exposure record in the trailer".into());
+        return Err(crate::l10n::t("no IMU or exposure record in the trailer").into());
     }
     Ok(Clip {
         tr: Track::new(&imu, KP, KI),
@@ -109,7 +110,7 @@ pub fn worker() -> mpsc::Sender<Req> {
                 None => {
                     if clip.as_ref().is_none_or(|c| c.0 != r.file) {
                         let _ =
-                            r.tx.send(Msg::Stage("reading and integrating the IMU".into()));
+                            r.tx.send(Msg::Stage(t("reading and integrating the IMU").into()));
                         r.ctx.request_repaint();
                         clip = Some((r.file.clone(), load(&r.file)));
                     }
@@ -125,14 +126,16 @@ pub fn worker() -> mpsc::Sender<Req> {
                             std::slice::from_ref(&r.file),
                             &r.stop,
                             &mut |i, n| {
-                                say(format!(
-                                    "finding the direction of travel, {i} of {n} frames"
+                                say(tr!(
+                                    "finding the direction of travel, {i} of {n} frames",
+                                    i,
+                                    n
                                 ))
                             },
                         )
                         .map(Some),
                         (Lock::Forward, None) => {
-                            Err("no GPU for the forward view's analysis".into())
+                            Err(t("no GPU for the forward view's analysis").into())
                         }
                         _ => Ok(None),
                     };
@@ -143,7 +146,7 @@ pub fn worker() -> mpsc::Sender<Req> {
                     (clip.as_ref().unwrap().1.as_ref().map_err(Clone::clone))
                         .and_then(|c| Ok((c, ahead?)))
                         .map(|(c, ahead)| {
-                            say("smoothing the camera path".into());
+                            say(t("smoothing the camera path").into());
                             let o = Opts {
                                 lock: r.key.0,
                                 smooth: f64::from_bits(r.key.1),
@@ -255,7 +258,7 @@ impl Stab {
             return;
         }
         self.want = Some(k);
-        self.stage = Some("queued".into());
+        self.stage = Some(t("queued").into());
         if self.stop.load(Relaxed) {
             self.stop = Arc::new(AtomicBool::new(false));
         }
@@ -283,7 +286,7 @@ impl Stab {
                         Ok((p, s)) => (self.have, self.took, new) = (Some((k, p)), s, true),
                         // the analysis failed (no GPU, one lens): the horizon lock instead
                         Err(e) if k.0 == Lock::Forward => {
-                            self.note = Some(format!("Forward view: {e}; horizon lock instead"));
+                            self.note = Some(tr!("Forward view: {e}; horizon lock instead", e));
                             self.mode = Some(Lock::Horizon);
                             self.ask();
                         }

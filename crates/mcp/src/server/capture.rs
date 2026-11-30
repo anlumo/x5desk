@@ -1028,7 +1028,7 @@ impl Conn {
             items.iter().map(|i| (i.flag().to_string(), a.on)).collect(),
         ));
         let n = self
-            .noted(seq, &["favourite flag set", "favourites:"], 40.0)
+            .noted(seq, &["favorite flag set", "favorites:"], 40.0)
             .await
             .ok_or("no answer from the camera within 40 s; camera_status shows its notes")?;
         if n.2 {

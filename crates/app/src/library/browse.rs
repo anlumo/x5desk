@@ -13,6 +13,7 @@ use super::{Library, Spec, find, photo};
 use crate::{
     album::{self, Cache, Item, Kind, Sort, View},
     camera::{self, Cam, Conn, Shelf},
+    l10n::t,
     theme::*,
 };
 use cam::work::{ext, key};
@@ -285,6 +286,11 @@ const WEEK: [&str; 7] = [
     "Saturday",
     "Sunday",
 ];
+/// The weekdays' and months' short names (a locale may shorten them otherwise).
+const WK: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+const MON: [&str; 12] = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
 const MONTHS: [&str; 12] = [
     "January",
     "February",
@@ -300,8 +306,9 @@ const MONTHS: [&str; 12] = [
     "December",
 ];
 
-/// A date YYYYMMDDhhmmss's weekday, day, month and year names, time; None when it is none.
-fn when(d: u64) -> Option<(&'static str, u64, &'static str, u64, u64, u64, u64)> {
+/// A date YYYYMMDDhhmmss's weekday, day, month and year (the weekday and month as indexes of [`WEEK`] and [`MONTHS`]),
+/// time; None when it is none.
+fn when(d: u64) -> Option<(usize, u64, usize, u64, u64, u64, u64)> {
     let (y, m, dd) = (
         d / 10_000_000_000,
         (d / 100_000_000 % 100) as u32,
@@ -310,49 +317,72 @@ fn when(d: u64) -> Option<(&'static str, u64, &'static str, u64, u64, u64, u64)>
     let w = (days(y as i64, m, dd as u32) + 3).rem_euclid(7) as usize;
     (1..=12).contains(&m).then(|| {
         let t = d % 1_000_000;
-        (
-            WEEK[w],
-            dd,
-            MONTHS[m as usize - 1],
-            y,
-            t / 10000,
-            t / 100 % 100,
-            t % 100,
-        )
+        (w, dd, m as usize - 1, y, t / 10000, t / 100 % 100, t % 100)
     })
 }
 
 /// `Friday 16 January 2026`.
 fn day(d: u64) -> String {
-    when(d).map_or("Date unknown".into(), |(w, dd, m, y, ..)| {
-        format!("{w} {dd} {m} {y}")
+    when(d).map_or(t("Date unknown").into(), |(w, dd, m, y, ..)| {
+        tr!(
+            "{weekday} {day} {month} {year}",
+            weekday = t(WEEK[w]),
+            day = dd,
+            month = t(MONTHS[m]),
+            year = y
+        )
     })
 }
 
 /// `Sat 17 Jan, 16:34`.
 fn short(d: u64) -> String {
     when(d).map_or("".into(), |(w, dd, m, _, h, mi, _)| {
-        format!("{} {dd} {}, {h}:{mi:02}", &w[..3], &m[..3])
+        tr!(
+            "{wd} {day} {mon}, {time}",
+            wd = t(WK[w]),
+            day = dd,
+            mon = t(MON[m]),
+            time = hm2(h, mi)
+        )
     })
 }
 
 /// `Fri 16 Jan 2026, 19:52`.
 fn dated(d: u64) -> String {
     when(d).map_or("".into(), |(w, dd, m, y, h, mi, _)| {
-        format!("{} {dd} {} {y}, {h}:{mi:02}", &w[..3], &m[..3])
+        tr!(
+            "{wd} {day} {mon} {year}, {time}",
+            wd = t(WK[w]),
+            day = dd,
+            mon = t(MON[m]),
+            year = y,
+            time = hm2(h, mi)
+        )
     })
 }
 
 /// `Saturday 17 January 2026, 16:34:12`.
 fn long(d: u64) -> String {
     when(d).map_or("".into(), |(w, dd, m, y, h, mi, s)| {
-        format!("{w} {dd} {m} {y}, {h}:{mi:02}:{s:02}")
+        tr!(
+            "{weekday} {day} {month} {year}, {time}",
+            weekday = t(WEEK[w]),
+            day = dd,
+            month = t(MONTHS[m]),
+            year = y,
+            time = format_args!("{h}:{mi:02}:{s:02}")
+        )
     })
 }
 
 /// `15:29`.
 fn hm(d: u64) -> String {
-    when(d).map_or("".into(), |(.., h, mi, _)| format!("{h}:{mi:02}"))
+    when(d).map_or("".into(), |(.., h, mi, _)| hm2(h, mi))
+}
+
+/// `15:29` of hour `h` and minute `mi`.
+fn hm2(h: u64, mi: u64) -> String {
+    format!("{h}:{mi:02}")
 }
 
 /// `VID_20260116_152935_00_603.insv` → `VID …603`; another name: its stem.
@@ -414,11 +444,11 @@ fn line(it: &Item, tr: Option<&Tr>) -> String {
                 v.push(res(w, h));
             }
             if let Some(f) = tr.map(|t| t.fps).filter(|f| *f > 0.0) {
-                v.push(format!("{} fps", rate(f)))
+                v.push(tr!("{n} fps", n = rate(f)))
             }
         }
         _ => {
-            v.push(if pano { "360 photo" } else { "photo" }.into());
+            v.push(t(if pano { "360 photo" } else { "photo" }).into());
             if w > 0 {
                 v.push(format!("{w} × {h}"))
             }
@@ -709,7 +739,7 @@ fn file(it: &Item) -> Option<PathBuf> {
 
 /// A label over footage: `s` on the scrim with its corner `a` at `at`, an icon (`d`) before it.
 fn badge(p: &egui::Painter, at: egui::Pos2, a: Align2, s: &str, f: FontId, d: Option<&str>) {
-    let g = p.layout_no_wrap(s.into(), f, TEXT);
+    let g = p.layout_no_wrap(t(s).into(), f, TEXT);
     let iw = if d.is_some() { 16.0 } else { 0.0 };
     let r = a.anchor_size(at, vec2(g.size().x + iw + 12.0, g.size().y + 4.0));
     p.rect_filled(r, 5.0, SCRIM);
@@ -740,6 +770,7 @@ const BACK: &str = "M15 5l-7 7 7 7";
 
 /// A source's row: its name and count; true when clicked.
 fn row(ui: &mut Ui, w: f32, on: bool, name: &str, n: Option<usize>) -> bool {
+    let name = t(name);
     let (r, res) = ui.allocate_exact_size(vec2(w, 32.0), Sense::click());
     res.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, on, name));
     let hot = res.hovered() || res.has_focus();
@@ -771,7 +802,7 @@ fn row(ui: &mut Ui, w: f32, on: bool, name: &str, n: Option<usize>) -> bool {
 fn quiet(ui: &mut Ui, s: &str) {
     ui.horizontal(|ui| {
         ui.add_space(8.0);
-        ui.add(egui::Label::new(egui::RichText::new(s).color(QUIET)).wrap());
+        ui.add(egui::Label::new(egui::RichText::new(t(s)).color(QUIET)).wrap());
     });
 }
 
@@ -786,8 +817,8 @@ fn group(ui: &mut Ui, s: &str) {
 
 /// A link in the accent colour.
 fn link(ui: &mut Ui, s: &str, c: egui::Color32) -> bool {
-    let r =
-        ui.add(egui::Label::new(egui::RichText::new(s).size(12.0).color(c)).sense(Sense::click()));
+    let r = ui
+        .add(egui::Label::new(egui::RichText::new(t(s)).size(12.0).color(c)).sense(Sense::click()));
     r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
 }
 
@@ -864,20 +895,20 @@ impl Library {
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
             ui.label(
-                egui::RichText::new("Library")
+                egui::RichText::new(t("Library"))
                     .font(semibold(20.0))
                     .color(TEXT),
             );
             let s = match self.br.src {
                 Src::Card => (cam.info.disk.iter())
                     .find(|v| Some(v.root.as_path()) == cam.card())
-                    .map_or("Card".into(), |v| v.name()),
-                s => s.name().into(),
+                    .map_or(t("Card").into(), |v| v.name()),
+                s => t(s.name()).into(),
             };
             let v = &self.br.view;
             let o = SORTS.iter().find(|x| (x.0, x.1) == (v.sort, v.desc));
-            let t = format!("{s} · {}", o.map_or("", |x| x.2).to_lowercase());
-            ui.label(egui::RichText::new(t).size(12.0).color(QUIET));
+            let l = format!("{s} · {}", t(o.map_or("", |x| x.2)).to_lowercase());
+            ui.label(egui::RichText::new(l).size(12.0).color(QUIET));
         });
     }
 
@@ -911,23 +942,25 @@ impl Library {
                             "Shows the items with this in a file name",
                         ),
                     };
-                    let t = egui::TextEdit::singleline(q)
+                    let te = egui::TextEdit::singleline(q)
                         .frame(egui::Frame::NONE)
-                        .hint_text(hint)
+                        .hint_text(t(hint))
                         .desired_width(210.0);
-                    let r = ui.add(t).on_hover_text(tip);
+                    let r = ui.add(te).on_hover_text(t(tip));
                     used = local && (r.changed() || r.gained_focus());
                 });
             });
         if local {
             egui::ComboBox::from_id_salt("tag")
-                .selected_text(self.tag.map_or("Any tag", |i| find::TAGS[i].0))
+                .selected_text(t(self.tag.map_or("Any tag", |i| find::TAGS[i].0)))
                 .show_ui(ui, |ui| {
                     used |= ui
-                        .selectable_value(&mut self.tag, None, "Any tag")
+                        .selectable_value(&mut self.tag, None, t("Any tag"))
                         .clicked();
-                    for (i, t) in find::TAGS.iter().enumerate() {
-                        used |= ui.selectable_value(&mut self.tag, Some(i), t.0).clicked();
+                    for (i, g) in find::TAGS.iter().enumerate() {
+                        used |= ui
+                            .selectable_value(&mut self.tag, Some(i), t(g.0))
+                            .clicked();
                     }
                 });
         }
@@ -946,7 +979,10 @@ impl Library {
                         (Some(Kind::Photo), false, "Photos"),
                         (None, true, "Favorites"),
                     ] {
-                        if ui.selectable_label((v.kind, v.fav) == (k, f), s).clicked() {
+                        if ui
+                            .selectable_label((v.kind, v.fav) == (k, f), t(s))
+                            .clicked()
+                        {
                             (v.kind, v.fav) = (k, f)
                         }
                     }
@@ -954,10 +990,13 @@ impl Library {
             });
         let o = SORTS.iter().find(|x| (x.0, x.1) == (v.sort, v.desc));
         egui::ComboBox::from_id_salt("sort")
-            .selected_text(o.map_or("", |x| x.2))
+            .selected_text(t(o.map_or("", |x| x.2)))
             .show_ui(ui, |ui| {
                 for (s, d, n) in SORTS {
-                    if ui.selectable_label((v.sort, v.desc) == (s, d), n).clicked() {
+                    if ui
+                        .selectable_label((v.sort, v.desc) == (s, d), t(n))
+                        .clicked()
+                    {
                         (v.sort, v.desc) = (s, d)
                     }
                 }
@@ -1000,7 +1039,7 @@ impl Library {
                     let (r, res) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::click());
                     let c = if res.hovered() { TEXT } else { QUIET };
                     icon(ui.painter(), r, AGAIN, 2.0, c);
-                    if res.on_hover_text("List the files again").clicked() {
+                    if res.on_hover_text(t("List the files again")).clicked() {
                         cam.refresh()
                     }
                 });
@@ -1216,9 +1255,9 @@ impl Library {
                         let tags = f.is_some() && src.local().is_some();
                         let th = tw / 2.0 + 6.0 + 20.0 + 18.0 + if tags { 24.0 } else { 0.0 };
                         if let Some(f) = f.filter(|f| !f.wait.is_empty()) {
-                            ui.weak(format!(
-                                "Looking at the pictures of {} recordings…",
-                                f.wait.len()
+                            ui.weak(tr!(
+                                "Looking at the pictures of {n} recordings…",
+                                n = f.wait.len()
                             ));
                             ui.add_space(8.0);
                         }
@@ -1243,7 +1282,7 @@ impl Library {
                                            es: &[Ent],
                                            away: bool| {
                             ui.horizontal(|ui| {
-                                ui.label(egui::RichText::new(h).font(semibold(14.0)).color(TEXT));
+                                ui.label(egui::RichText::new(t(h)).font(semibold(14.0)).color(TEXT));
                                 ui.with_layout(
                                     egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| match &more {
@@ -1323,9 +1362,9 @@ impl Library {
                                             .map(|u| album::name(u))
                                             .collect::<Vec<_>>();
                                         let res = match gone {
-                                            true => res.on_hover_text(format!(
-                                                "{}: not there (on a card that is not mounted?)",
-                                                it.uris[0]
+                                            true => res.on_hover_text(tr!(
+                                                "{file}: not there (on a card that is not mounted?)",
+                                                file = it.uris[0]
                                             )),
                                             false => res.on_hover_text(tip.join("\n")),
                                         };
@@ -1341,10 +1380,10 @@ impl Library {
                                                 b.cur[i].kind == Kind::Video,
                                             );
                                             res.context_menu(|ui| {
-                                                if ui.button("Export…").clicked() {
+                                                if ui.button(t("Export…")).clicked() {
                                                     exp = Some(p.clone());
                                                 }
-                                                if v && ui.button("Add to editor").clicked() {
+                                                if v && ui.button(t("Add to editor")).clicked() {
                                                     add = Some(p.clone());
                                                 }
                                             });
@@ -1360,19 +1399,21 @@ impl Library {
                         for (k, &(a, d)) in rs.iter().enumerate() {
                             let es = &ents[a..rs.get(k + 1).map_or(ents.len(), |x| x.0)];
                             let h = match (search, by) {
-                                (true, _) => "Matches".into(),
+                                (true, _) => t("Matches").into(),
                                 (_, true) => day(d * 1_000_000),
-                                _ => format!("{} items", es.len()),
+                                _ => tr!("{n} items", n = es.len()),
                             };
                             let nv = es
                                 .iter()
                                 .filter(|&&e| b.item(e, items).kind == Kind::Video)
                                 .count();
                             let mut s = vec![];
-                            for (n, w) in [(nv, "video"), (es.len() - nv, "photo")] {
-                                if n > 0 {
-                                    s.push(format!("{n} {w}{}", if n == 1 { "" } else { "s" }))
-                                }
+                            if nv > 0 {
+                                s.push(trn!(nv, "{n} video", "{n} videos", n = nv))
+                            }
+                            let np = es.len() - nv;
+                            if np > 0 {
+                                s.push(trn!(np, "{n} photo", "{n} photos", n = np))
                             }
                             let bytes: u64 = es.iter().map(|&e| self.bytes(e, items)).sum();
                             let sum = format!("{} · {}", s.join(", "), camera::mb(bytes));
@@ -1385,7 +1426,7 @@ impl Library {
                                 None => "On the camera, not downloaded",
                             };
                             let more =
-                                (extra.len() > cols).then(|| format!("Show all {}", extra.len()));
+                                (extra.len() > cols).then(|| tr!("Show all {n}", n = extra.len()));
                             section(ui, h, "", more, &extra[..extra.len().min(cols)], true);
                         }
                     });
@@ -1447,28 +1488,31 @@ impl Library {
         let (i, v) = (&cam.info, &self.br.view);
         let filtered = v.kind.is_some() || v.fav || !v.find.is_empty();
         let any = self.br.items.iter().any(|v| !v.is_empty()) || !cam.items().is_empty();
-        match self.br.src {
+        t(match self.br.src {
             _ if search => match &self.find {
-                Some(f) if !f.wait.is_empty() => "Looking at the pictures…".into(),
-                _ => "No recordings match.".into(),
+                Some(f) if !f.wait.is_empty() => "Looking at the pictures…",
+                _ => "No recordings match.",
             },
-            _ if filtered && any => "Nothing here matches the filter.".into(),
-            Src::Folder => "Nothing in the x5desk folder yet: download from the camera, import a card, or open a \
-                            file with Open file…"
-                .into(),
-            Src::Exports => "No exports in the export folder yet.".into(),
-            Src::Recent => "Nothing opened yet.".into(),
-            Src::New if !cam.items().is_empty() => "Everything on the camera is downloaded.".into(),
-            Src::Card => "No camera files on this card.".into(),
+            _ if filtered && any => "Nothing here matches the filter.",
+            Src::Folder => {
+                "Nothing in the x5desk folder yet: download from the camera, import a card, or open a file with \
+                 Open file…"
+            }
+            Src::Exports => "No exports in the export folder yet.",
+            Src::Recent => "Nothing opened yet.",
+            Src::New if !cam.items().is_empty() => "Everything on the camera is downloaded.",
+            Src::Card => "No camera files on this card.",
             _ => match i.conn {
-                Conn::On if i.busy => "The camera is capturing.".into(),
-                Conn::On => "No files on the camera.".into(),
-                Conn::Connecting => "Connecting…".into(),
-                Conn::Off => "Connect the camera to see its files: by USB in app mode, by USB as a disk (mass \
-                              storage), or over Wi-Fi (Camera › Wireless)."
-                    .into(),
+                Conn::On if i.busy => "The camera is capturing.",
+                Conn::On => "No files on the camera.",
+                Conn::Connecting => "Connecting…",
+                Conn::Off => {
+                    "Connect the camera to see its files: by USB in app mode, by USB as a disk (mass storage), or \
+                     over Wi-Fi (Camera › Wireless)."
+                }
             },
-        }
+        })
+        .into()
     }
 
     /// A tile's bytes: its local files', else its camera item's first file's.
@@ -1491,7 +1535,7 @@ impl Library {
         r: Rect,
         e: Ent,
         it: &Item,
-        t: Option<Option<&egui::TextureHandle>>,
+        th: Option<Option<&egui::TextureHandle>>,
         sel: bool,
         (away, whole): (bool, bool),
         on: bool,
@@ -1502,7 +1546,7 @@ impl Library {
         let img = Rect::from_min_size(r.min, vec2(r.width(), r.width() / 2.0));
         p.rect_filled(img, 8.0, RAISED);
         let dim = |c: egui::Color32| if on { c } else { c.gamma_multiply(0.4) };
-        match t {
+        match th {
             Some(Some(t)) => {
                 let s = t.size_vec2();
                 // flat photos (4096 × 4096, 5056 × 2144) keep their aspect inside the 2:1 box
@@ -1519,7 +1563,7 @@ impl Library {
                 p.text(
                     img.center(),
                     Align2::CENTER_CENTER,
-                    s,
+                    crate::l10n::t(s),
                     FontId::proportional(12.0),
                     QUIET,
                 );
@@ -1527,7 +1571,7 @@ impl Library {
         }
         let pad = vec2(6.0, 6.0);
         if it.brackets > 0 {
-            let s = format!("AEB · {} brackets", it.brackets);
+            let s = tr!("AEB · {n} brackets", n = it.brackets);
             badge(
                 &p,
                 img.right_bottom() - pad,
@@ -1596,7 +1640,7 @@ impl Library {
         let sz = match (self.bytes(e, cam.items()), e.loc) {
             (0, _) => String::new(),
             (_, None) if it.uris.len() > 1 && it.kind != Kind::Video => {
-                format!("{} files", it.uris.len())
+                tr!("{n} files", n = it.uris.len())
             }
             (b, _) => camera::mb(b),
         };
@@ -1628,7 +1672,7 @@ impl Library {
             .chain(
                 (0..find::TAGS.len())
                     .filter(|i| m >> i & 1 == 1)
-                    .map(|i| find::TAGS[i].0.into()),
+                    .map(|i| t(find::TAGS[i].0).into()),
             )
             .map(|s| (s, false))
             .collect();
@@ -1693,10 +1737,10 @@ impl Library {
         ui.spacing_mut().item_spacing.y = 8.0;
         if es.is_empty() {
             ui.add_space(8.0);
-            let s = "Pick an item to see its details; a double-click opens it.";
+            let s = t("Pick an item to see its details; a double-click opens it.");
             ui.add(egui::Label::new(egui::RichText::new(s).color(QUIET)).wrap());
             let n = b.ents.len();
-            if b.src.local().is_none() && n > 0 && link(ui, &format!("Select all {n}"), AMBER) {
+            if b.src.local().is_none() && n > 0 && link(ui, &tr!("Select all {n}", n), AMBER) {
                 let k = b.ents.iter().map(|&e| b.key(e, items).to_owned()).collect();
                 self.br.sel = k;
             }
@@ -1716,7 +1760,7 @@ impl Library {
         let (cams, away): (Vec<&Item>, Vec<&Item>) = (cams.iter().collect(), away.iter().collect());
         if es.len() > 1 {
             ui.label(
-                egui::RichText::new(format!("{} items", es.len()))
+                egui::RichText::new(tr!("{n} items", n = es.len()))
                     .font(semibold(15.0))
                     .color(TEXT),
             );
@@ -1741,12 +1785,12 @@ impl Library {
         let (r, _) = ui.allocate_exact_size(vec2(w, w / 2.0), Sense::hover());
         let p = ui.painter();
         p.rect_filled(r, 10.0, RAISED);
-        let t = (k.as_ref().and_then(|k| cam.thumb(&k.key)).flatten()).or_else(|| {
+        let th = (k.as_ref().and_then(|k| cam.thumb(&k.key)).flatten()).or_else(|| {
             e.loc
                 .and_then(|_| self.br.pics.shelf.get(&it.key))
                 .flatten()
         });
-        if let Some(t) = t {
+        if let Some(t) = th {
             let s = t.size_vec2();
             let fitted =
                 Rect::from_center_size(r.center(), s * (r.width() / s.x).min(r.height() / s.y));
@@ -1776,7 +1820,7 @@ impl Library {
             None,
         );
         if it.brackets > 0 {
-            let s = format!("AEB · {} brackets", it.brackets);
+            let s = tr!("AEB · {n} brackets", n = it.brackets);
             badge(
                 p,
                 r.right_bottom() - pad,
@@ -1810,10 +1854,12 @@ impl Library {
         let mut rows: Vec<(&str, String)> = vec![(
             "Shot",
             match (it.brackets, it.kind) {
-                (n @ 1.., _) => format!("AEB: {n} brackets, kept as one photo"),
+                (n @ 1.., _) => tr!("AEB: {n} brackets, kept as one photo", n),
                 (_, Kind::Video) => (tr.as_ref().filter(|t| t.fps > 0.0))
-                    .map_or("Video".into(), |t| format!("Video at {} fps", rate(t.fps))),
-                _ => "Photo".into(),
+                    .map_or(t("Video").into(), |x| {
+                        tr!("Video at {n} fps", n = rate(x.fps))
+                    }),
+                _ => t("Photo").into(),
             },
         )];
         if dw > 0 {
@@ -1823,7 +1869,7 @@ impl Library {
             ));
         }
         if it.brackets > 0 {
-            rows.push(("Shown", "Bracket 1, the EV 0 one".into()));
+            rows.push(("Shown", t("Bracket 1, the EV 0 one").into()));
         }
         if it.kind == Kind::Video {
             if it.ms > 0 {
@@ -1842,28 +1888,28 @@ impl Library {
                     (1, _) => "One file",
                     _ => "Both, a file each",
                 };
-                rows.push(("Lenses", lens.into()));
+                rows.push(("Lenses", t(lens).into()));
             }
             if let Some(m) = tr.as_ref().and_then(|t| t.marks) {
                 rows.push((
                     "Highlights",
                     if m == 0 {
-                        "None marked".into()
+                        t("None marked").into()
                     } else {
-                        format!("{m} marked")
+                        tr!("{m} marked", m)
                     },
                 ));
             }
         }
         rows.push((
             "Stored",
-            match (e.loc.is_some() || have, k.is_some(), card) {
+            t(match (e.loc.is_some() || have, k.is_some(), card) {
                 (true, true, false) => "On this computer and the camera",
                 (true, true, true) => "On this computer and the card",
                 (false, true, false) => "On the camera only",
                 (false, true, true) => "On the card only",
                 _ => "On this computer",
-            }
+            })
             .into(),
         ));
         egui::Grid::new("lib facts")
@@ -1871,7 +1917,7 @@ impl Library {
             .spacing([16.0, 8.0])
             .show(ui, |ui| {
                 for (a, v) in rows {
-                    ui.label(egui::RichText::new(a).size(12.0).color(QUIET));
+                    ui.label(egui::RichText::new(t(a)).size(12.0).color(QUIET));
                     ui.add(egui::Label::new(egui::RichText::new(v).size(12.0).color(TEXT)).wrap());
                     ui.end_row();
                 }
@@ -1960,23 +2006,21 @@ impl Library {
             }
         } else if !away.is_empty() {
             let n: usize = away.iter().map(|it| it.uris.len()).sum();
-            let (v, what) = match card {
-                true => ("Import", "Copy into the x5desk folder"),
-                false => ("Download", "Copy into the x5desk folder"),
-            };
-            let s = match one {
-                Some(_) => format!("{v} {n} files"),
-                None => format!("{v} {} items", away.len()),
+            let s = match (card, one.is_some()) {
+                (true, true) => tr!("Import {n} files", n),
+                (false, true) => tr!("Download {n} files", n),
+                (true, false) => tr!("Import {n} items", n = away.len()),
+                (false, false) => tr!("Download {n} items", n = away.len()),
             };
             let q = away.iter().any(|it| cam.queued(it));
             if btn(ui, Some(DOWN), &s, true, false, Some(w), !q)
-                .on_hover_text(what)
+                .on_hover_text(t("Copy into the x5desk folder"))
                 .clicked()
             {
                 cam.download(away)
             }
             if q {
-                let s = "In the download queue (Camera › Downloads)";
+                let s = t("In the download queue (Camera › Downloads)");
                 ui.label(egui::RichText::new(s).size(12.0).color(QUIET));
             }
         }
@@ -1996,13 +2040,13 @@ impl Library {
                     let half = if v { (w - 8.0) / 2.0 } else { w };
                     let a = v
                         && btn(ui, None, "Add to edit", false, false, Some(half), true)
-                            .on_hover_text("Append it to the editor's timeline")
+                            .on_hover_text(t("Append it to the editor's timeline"))
                             .clicked();
                     if a {
                         self.add = Some(p.clone())
                     }
                     let x = btn(ui, None, "Export…", false, false, Some(half), true)
-                        .on_hover_text("Export settings for this file");
+                        .on_hover_text(t("Export settings for this file"));
                     if x.clicked() {
                         self.export(&p)
                     }
@@ -2025,14 +2069,16 @@ impl Library {
                 Some(w - 44.0),
                 on,
             );
-            if d.on_disabled_hover_text("Connect the camera").clicked() {
+            if d.on_disabled_hover_text(t("Connect the camera")).clicked() {
                 cam.delete(cams)
             }
             let (r, res) = ui.allocate_exact_size(
                 vec2(36.0, 36.0),
                 if on { Sense::click() } else { Sense::hover() },
             );
-            res.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, on, all, "Favorite"));
+            res.widget_info(|| {
+                egui::WidgetInfo::selected(egui::Role::Button, on, all, t("Favorite"))
+            });
             let p = ui.painter();
             let fill = if res.hovered() && on { LINE } else { RAISED };
             p.rect(r, 8.0, fill, (1.0, LINE), egui::StrokeKind::Inside);
@@ -2073,7 +2119,7 @@ impl Library {
                 true => "Unmark as favorite on the camera",
                 false => "Mark as favorite on the camera",
             };
-            if res.on_hover_text(tip).clicked() {
+            if res.on_hover_text(t(tip)).clicked() {
                 cam.fav(cams, !all)
             }
         });
@@ -2089,7 +2135,7 @@ impl Library {
         thread::spawn(move || {
             let p = rfd::FileDialog::new()
                 .add_filter(
-                    "X5 video or photo",
+                    t("X5 video or photo"),
                     &["insv", "lrv", "mp4", "jpg", "jpeg", "insp"],
                 )
                 .pick_file();
@@ -2119,7 +2165,7 @@ impl Library {
         if let Some([w, h]) = dim.filter(|d| d[0] > 0) {
             v.push(match (video, w == 2 * h) {
                 (true, _) => res(w, h),
-                (false, true) => format!("360 photo · {w} × {h}"),
+                (false, true) => tr!("360 photo · {w} × {h}", w, h),
                 _ => format!("{w} × {h}"),
             });
         }
@@ -2146,9 +2192,9 @@ pub(super) fn title(ui: &mut Ui, name: &str, sub: &str, files: &str) {
 pub(super) fn back(ui: &mut Ui) -> bool {
     let g = ui
         .painter()
-        .layout_no_wrap("Library".into(), medium(13.0), SECOND);
+        .layout_no_wrap(t("Library").into(), medium(13.0), SECOND);
     let (r, res) = ui.allocate_exact_size(vec2(g.size().x + 32.0, 30.0), Sense::click());
-    res.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Library"));
+    res.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, t("Library")));
     let hot = res.hovered() || res.has_focus();
     let c = if hot { TEXT } else { SECOND };
     let p = ui.painter();
@@ -2163,7 +2209,7 @@ pub(super) fn back(ui: &mut Ui) -> bool {
         c,
     );
     p.galley(pos2(r.left() + 26.0, r.center().y - g.size().y / 2.0), g, c);
-    res.on_hover_text("Back to the browser").clicked()
+    res.on_hover_text(t("Back to the browser")).clicked()
 }
 
 /// The sorts: the album's order and direction, its name.

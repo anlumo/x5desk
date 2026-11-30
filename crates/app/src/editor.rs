@@ -31,6 +31,7 @@ use crate::{
         sheet::{bar as inline, dashed, row as toggle},
     },
     gyro,
+    l10n::t,
     lab::Lab,
     player::{self, Eye, Lens, Look},
     theme::*,
@@ -433,7 +434,7 @@ fn tick_label(t: f64, step: f64) -> String {
 
 /// A bordered icon button `w` square (undo, redo, add, remove); greyed unless `on`.
 fn square(ui: &mut Ui, d: &str, w: f32, tip: &str, on: bool) -> Response {
-    let s = if on { Sense::click() } else { Sense::hover() };
+    let (s, tip) = (if on { Sense::click() } else { Sense::hover() }, t(tip));
     let (r, res) = ui.allocate_exact_size(vec2(w, w), s);
     res.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, on, tip));
     let hot = on && (res.hovered() || res.has_focus());
@@ -457,7 +458,7 @@ fn square(ui: &mut Ui, d: &str, w: f32, tip: &str, on: bool) -> Response {
 /// A bordered button of the timeline's toolbar and the inspector, 30 tall: `d`'s icon (if any) and `s`; greyed unless
 /// `on`.
 fn tool(ui: &mut Ui, d: Option<&str>, s: &str, on: bool) -> Response {
-    let c = if on { TEXT } else { OFF };
+    let (c, s) = (if on { TEXT } else { OFF }, t(s));
     let g = ui.painter().layout_no_wrap(s.into(), medium(12.0), c);
     let iw = if d.is_some() { 20.0 } else { 0.0 };
     let sense = if on { Sense::click() } else { Sense::hover() };
@@ -494,6 +495,7 @@ fn tool(ui: &mut Ui, d: Option<&str>, s: &str, on: bool) -> Response {
 
 /// A pill of the design (speed ramps, volume shapes), 30 tall; raised while `on`.
 fn chip(ui: &mut Ui, s: &str, on: bool) -> Response {
+    let s = t(s);
     let g = ui.painter().layout_no_wrap(s.into(), medium(12.0), TEXT);
     let (r, res) = ui.allocate_exact_size(vec2(g.size().x + 22.0, 30.0), Sense::click());
     res.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, s));
@@ -509,7 +511,11 @@ fn chip(ui: &mut Ui, s: &str, on: bool) -> Response {
 fn head(ui: &mut Ui, title: &str, sub: &str) {
     ui.vertical(|ui| {
         ui.spacing_mut().item_spacing.y = 2.0;
-        ui.label(egui::RichText::new(title).font(semibold(15.0)).color(TEXT));
+        ui.label(
+            egui::RichText::new(t(title))
+                .font(semibold(15.0))
+                .color(TEXT),
+        );
         viewer::text(ui, sub, 12.0, QUIET);
     });
 }
@@ -524,7 +530,7 @@ fn rule(ui: &mut Ui) {
 
 /// A small label over a field (In, Out, Yaw).
 fn above(ui: &mut Ui, s: &str) -> Response {
-    ui.label(egui::RichText::new(s).size(12.0).color(SECOND))
+    ui.label(egui::RichText::new(t(s)).size(12.0).color(SECOND))
 }
 
 /// A field of the design for a number (34 tall, mono, on the surface): drag to change it, click to type.
@@ -760,7 +766,7 @@ impl Editor {
         let main = w
             .main
             .first()
-            .ok_or_else(|| format!("{}: no full-resolution file", p.display()))?;
+            .ok_or_else(|| tr!("{file}: no full-resolution file", file = p.display()))?;
         let (rate, dur) = crate::export::probe(main)?;
         let s = main.to_string_lossy().to_string();
         let f = self.pj.file(&s, dur).map_err(|e| e.0)?;
@@ -916,7 +922,7 @@ impl Editor {
     /// A key at the playhead from the viewer's view.
     pub fn key_here(&mut self) {
         let Some(on) = self.on() else {
-            self.err = Some("The playhead is outside the timeline.".into());
+            self.err = Some(t("The playhead is outside the timeline.").into());
             return;
         };
         let v = to_edit(&self.shown());
@@ -933,23 +939,23 @@ impl Editor {
     pub fn track(&mut self, s: track::Subject) -> Result<(), String> {
         let v = self.shown();
         if self.pano || look_of(&v) != Look::Perspective {
-            return Err("Tracking: draw the box in the perspective view".into());
+            return Err(t("Tracking: draw the box in the perspective view").into());
         }
         let (i, ..) = self
             .cur()
-            .ok_or("Tracking: the frame at the playhead is not shown yet")?;
+            .ok_or(t("Tracking: the frame at the playhead is not shown yet"))?;
         let d = &self.decks[i];
-        let (k, k0) = (d.k.ok_or("no clip")?.0, d.held.ok_or("no frame")?.k);
+        let (k, k0) = (d.k.ok_or(t("no clip"))?.0, d.held.ok_or(t("no frame"))?.k);
         let c = self.pj.tl().clips[k].clone();
         if c.hold > 0.0 || c.rev {
-            return Err("Tracking follows clips that play forwards".into());
+            return Err(t("Tracking follows clips that play forwards").into());
         }
         let k1 = clip::frame_at(&d.s.v.times, c.b);
         let path = self.pj.tl().files[c.file as usize].path.clone();
         let f = self
             .info(&path)
             .and_then(|i| i.files.first().cloned())
-            .ok_or("no main file")?;
+            .ok_or(t("no main file"))?;
         if let Some(t) = &self.trk {
             t.t.stop.store(true, std::sync::atomic::Ordering::Relaxed);
         }
@@ -983,22 +989,22 @@ impl Editor {
         let v = self.shown();
         if self.pano || !matches!(look_of(&v), Look::Perspective | Look::Panini) {
             return Err(
-                "Auto framing keys a perspective or Panini view (not the 360 frame)".into(),
+                t("Auto framing keys a perspective or Panini view (not the 360 frame)").into(),
             );
         }
         let tl = self.pj.tl();
         let k = (tl.at(self.t.min(tl.dur() - 1e-6).max(0.0)))
-            .ok_or("Auto framing: no clip at the playhead")?
+            .ok_or(t("Auto framing: no clip at the playhead"))?
             .k;
         let c = tl.clips[k].clone();
         if c.hold > 0.0 || c.rev {
-            return Err("Auto framing frames clips that play forwards".into());
+            return Err(t("Auto framing frames clips that play forwards").into());
         }
         let path = tl.files[c.file as usize].path.clone();
         let f = self
             .info(&path)
             .and_then(|i| i.files.first().cloned())
-            .ok_or("no main file")?;
+            .ok_or(t("no main file"))?;
         if let Some(t) = &self.trk {
             t.t.stop.store(true, std::sync::atomic::Ordering::Relaxed);
         }
@@ -1024,7 +1030,7 @@ impl Editor {
             return;
         };
         t.keyed = true;
-        let w = ["Tracking", "Auto framing"][t.t.auto as usize];
+        let w = crate::l10n::t(["Tracking", "Auto framing"][t.t.auto as usize]);
         match t.t.st() {
             ai::St::Done => {}
             ai::St::Failed(e) => {
@@ -1047,11 +1053,11 @@ impl Editor {
             .get(k)
             .is_none_or(|c| tl.files[c.file as usize].path != path || c.a > s0 || c.b < s0)
         {
-            self.err = Some(format!("{w}: the clip changed while it was tracked"));
+            self.err = Some(tr!("{w}: the clip changed while it was tracked", w));
             return;
         }
         if keys.len() < 2 {
-            self.err = Some(format!("{w}: too short a track for keys"));
+            self.err = Some(tr!("{w}: too short a track for keys", w));
             return;
         }
         let (lo, hi) = (keys[0].t, keys[keys.len() - 1].t);
@@ -1076,7 +1082,10 @@ impl Editor {
     pub fn auto(&mut self, p: &Path, stab: (gyro::Mode, f64)) {
         let f = crate::library::pair(p).main.into_iter().next();
         let Some(f) = f else {
-            self.err = Some(format!("{}: auto edit needs the main file", p.display()));
+            self.err = Some(tr!(
+                "{file}: auto edit needs the main file",
+                file = p.display()
+            ));
             return;
         };
         if self.pj.tl().is_empty() {
@@ -1142,15 +1151,15 @@ impl Editor {
     /// one undo step; an empty timeline takes its frame rate and `stab`. Its music, if any, becomes the timeline's,
     /// moved with the clips (earlier clips play without). Returns the first new clip's index.
     pub fn put(&mut self, tl: edit::Timeline, stab: (gyro::Mode, f64)) -> Result<usize, String> {
-        let f0 = tl.files.first().ok_or("no file")?;
+        let f0 = tl.files.first().ok_or(t("no file"))?;
         let empty = self.pj.tl().is_empty();
         if !empty && stab != (self.x.stab, self.x.smooth) {
-            return Err(format!(
-                "These views are for {} stabilization, the timeline has another: set it in Reframe first",
-                gyro::MODES
+            return Err(tr!(
+                "These views are for {mode} stabilization, the timeline has another: set it in Reframe first",
+                mode = t(gyro::MODES
                     .iter()
                     .find(|m| m.0 == stab.0)
-                    .map_or("", |m| m.1)
+                    .map_or("", |m| m.1))
             ));
         }
         let r = self.pj.file(&f0.path, f0.dur).and_then(|f| {
@@ -1308,7 +1317,7 @@ impl Editor {
     pub fn cube(&mut self, p: &Path) -> Result<(), String> {
         let k = (self.sel)
             .filter(|&k| k < self.pj.tl().clips.len())
-            .ok_or("Select a clip for the look.")?;
+            .ok_or(t("Select a clip for the look."))?;
         let id = std::fs::canonicalize(p)
             .unwrap_or_else(|_| p.to_path_buf())
             .to_string_lossy()
@@ -1365,10 +1374,10 @@ impl Editor {
     pub fn job(&self) -> Result<Tl, String> {
         let tl = self.pj.tl();
         if tl.is_empty() {
-            return Err("The timeline is empty.".into());
+            return Err(t("The timeline is empty.").into());
         }
         if tl.clips.iter().any(|c| c.rev && c.hold == 0.0) {
-            return Err("Reversed clips do not export yet.".into());
+            return Err(t("Reversed clips do not export yet.").into());
         }
         let music = tl.out.music.as_ref().map(|m| m.file as usize);
         let files: Vec<Vec<PathBuf>> = (tl.files.iter().enumerate())
@@ -1381,7 +1390,7 @@ impl Editor {
         // face pass reads a clip's main files)
         if let Some(c) = tl.clips.iter().find(|c| files[c.file as usize].is_empty()) {
             let p = &tl.files[c.file as usize].path;
-            return Err(format!("{}: no full-resolution file", name(p)));
+            return Err(tr!("{file}: no full-resolution file", file = name(p)));
         }
         let mut cubes = HashMap::new();
         let looks = (tl.clips.iter())
@@ -1467,7 +1476,8 @@ impl Editor {
             return;
         };
         if st != (self.x.stab, self.x.smooth) {
-            self.err = Some("These views are for another stabilization than the timeline's".into());
+            self.err =
+                Some(t("These views are for another stabilization than the timeline's").into());
             return;
         }
         let file = self.pj.tl().clips[k].file;
@@ -1532,7 +1542,7 @@ impl Editor {
                     .and_then(|_| effects::Clip::open(Path::new(&path)))
                     .and_then(|c| {
                         c.poses(lock, s)
-                            .ok_or("no IMU record to stabilize with".into())
+                            .ok_or(crate::l10n::t("no IMU record to stabilize with").into())
                     });
                 let _ = tx.send((path, key, r));
                 ctx.request_repaint();
@@ -1588,7 +1598,7 @@ impl Editor {
                 continue;
             }
             if let Err(e) = &r {
-                self.err = Some(format!("{}: stabilization: {e}", name(&p)));
+                self.err = Some(tr!("{file}: stabilization: {e}", file = name(&p), e));
             }
             if let Some(Ok(i)) = self.info.get_mut(&p) {
                 i.poses = Some((k, r.map(Into::into)));
@@ -1603,7 +1613,7 @@ impl Editor {
                     self.dirty = true;
                 }
                 Err(e) => {
-                    self.err = Some(format!("RAFT stitch: {e}"));
+                    self.err = Some(tr!("RAFT stitch: {e}", e));
                     self.raft_off = true;
                 }
             }
@@ -1926,15 +1936,15 @@ impl Editor {
                 f = f.set_directory(d);
             }
             let p = match d {
-                Dlg::Add => f.add_filter("X5 video", &["insv", "mp4"]).pick_file(),
-                Dlg::Open => f.add_filter("x5desk project", &["x5edit"]).pick_file(),
+                Dlg::Add => f.add_filter(t("X5 video"), &["insv", "mp4"]).pick_file(),
+                Dlg::Open => f.add_filter(t("x5desk project"), &["x5edit"]).pick_file(),
                 Dlg::Save => f
-                    .add_filter("x5desk project", &["x5edit"])
+                    .add_filter(t("x5desk project"), &["x5edit"])
                     .set_file_name("project.x5edit")
                     .save_file(),
-                Dlg::Music | Dlg::Beat => f.add_filter("Music", &MUSIC).pick_file(),
-                Dlg::Png | Dlg::Nadir => f.add_filter("PNG", &["png"]).pick_file(),
-                Dlg::Cube => f.add_filter("Cube LUT", &["cube"]).pick_file(),
+                Dlg::Music | Dlg::Beat => f.add_filter(t("Music"), &MUSIC).pick_file(),
+                Dlg::Png | Dlg::Nadir => f.add_filter(t("PNG"), &["png"]).pick_file(),
+                Dlg::Cube => f.add_filter(t("Cube LUT"), &["cube"]).pick_file(),
             };
             let _ = tx.send(p);
             ctx.request_repaint();
@@ -2084,16 +2094,18 @@ impl Editor {
             tl.out.fps.num as f64 / tl.out.fps.den as f64,
         );
         let title = (self.path.as_ref().and_then(|p| p.file_stem()))
-            .map_or("Untitled".into(), |s| s.to_string_lossy().into_owned());
-        let sub = format!(
-            "{n} clip{} · {} · {}",
-            if n == 1 { "" } else { "s" },
-            mmss(tl.dur()),
-            if self.modified() {
+            .map_or(t("Untitled").into(), |s| s.to_string_lossy().into_owned());
+        let sub = trn!(
+            n,
+            "{n} clip · {len} · {state}",
+            "{n} clips · {len} · {state}",
+            n,
+            len = mmss(tl.dur()),
+            state = t(if self.modified() {
                 "not saved"
             } else {
                 "saved"
-            }
+            })
         );
         let ((u, r), cmd) = (
             self.history(),
@@ -2108,7 +2120,7 @@ impl Editor {
             let b = ui.painter().layout_no_wrap(sub, FontId::proportional(12.0), QUIET);
             let w = a.size().x.max(b.size().x) + 12.0;
             let (pr, res) = ui.allocate_exact_size(vec2(w, 38.0), Sense::click());
-            res.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Project"));
+            res.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, t("Project")));
             let p = ui.painter();
             if res.hovered() || res.has_focus() {
                 p.rect_filled(pr, 7.0, SURFACE);
@@ -2116,48 +2128,49 @@ impl Editor {
             let (ah, y) = (a.size().y, pr.center().y - (a.size().y + b.size().y + 1.0) / 2.0);
             p.galley(pos2(pr.left() + 6.0, y), a, TEXT);
             p.galley(pos2(pr.left() + 6.0, y + ah + 1.0), b, QUIET);
-            let at = self.path.as_ref().map_or("Not saved yet".into(), |p| p.display().to_string());
-            let res = (res.on_hover_text(format!("{at} · {fps:.2} fps\nNew, Open…, Save, Save as…")))
+            let at = self.path.as_ref().map_or(t("Not saved yet").into(), |p| p.display().to_string());
+            let fps = format_args!("{fps:.2}");
+            let res = (res.on_hover_text(tr!("{at} · {fps} fps\nNew, Open…, Save, Save as…", at, fps)))
                 .on_hover_cursor(egui::CursorIcon::PointingHand);
             egui::Popup::menu(&res).show(|ui| {
-                if ui.button("New").clicked() {
+                if ui.button(t("New")).clicked() {
                     self.blank();
                 }
-                if ui.button("Open…").clicked() {
+                if ui.button(t("Open…")).clicked() {
                     self.dialog(Dlg::Open);
                 }
-                if ui.add_enabled(self.path.is_some(), egui::Button::new("Save")).clicked()
+                if ui.add_enabled(self.path.is_some(), egui::Button::new(t("Save"))).clicked()
                     && let Some(p) = self.path.clone()
                     && let Err(e) = self.save(&p)
                 {
                     self.err = Some(e);
                 }
-                if ui.button("Save as…").clicked() {
+                if ui.button(t("Save as…")).clicked() {
                     self.dialog(Dlg::Save);
                 }
             });
             ui.add_space(6.0);
-            if square(ui, UNDO, 34.0, &format!("Undo ({cmd}+Z), {u} steps"), u > 0).clicked() {
+            if square(ui, UNDO, 34.0, &tr!("Undo ({cmd}+Z), {u} steps", cmd, u), u > 0).clicked() {
                 self.undo();
             }
-            if square(ui, REDO, 34.0, &format!("Redo ({cmd}+Shift+Z), {r} steps"), r > 0).clicked() {
+            if square(ui, REDO, 34.0, &tr!("Redo ({cmd}+Shift+Z), {r} steps", cmd, r), r > 0).clicked() {
                 self.redo();
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let some = !self.pj.tl().is_empty();
                 if btn(ui, Some(viewer::EXPORT), "Export…", true, false, None, some)
-                    .on_hover_text("The Export sheet for the timeline, with the preset the viewer frames for")
-                    .on_disabled_hover_text("The timeline is empty")
+                    .on_hover_text(t("The Export sheet for the timeline, with the preset the viewer frames for"))
+                    .on_disabled_hover_text(t("The timeline is empty"))
                     .clicked()
                 {
                     self.sheet();
                 }
                 egui::ComboBox::from_id_salt("ed preset")
-                    .selected_text(PRESETS[self.preset].1)
+                    .selected_text(t(PRESETS[self.preset].1))
                     .height(400.0)
                     .show_ui(ui, |ui| {
                         for (i, p) in PRESETS.iter().enumerate() {
-                            ui.selectable_value(&mut self.preset, i, p.1);
+                            ui.selectable_value(&mut self.preset, i, t(p.1));
                         }
                         ui.separator();
                         let tip = "Optical-flow seams on every exported frame (slower); off: the template seam";
@@ -2166,7 +2179,7 @@ impl Editor {
                         }
                     })
                     .response
-                    .on_hover_text("The export preset the viewer frames for");
+                    .on_hover_text(t("The export preset the viewer frames for"));
                 ui.allocate_ui(vec2(112.0, 36.0), |ui| {
                     ui.set_width(112.0);
                     let tips = ["The export preset's flat frame", "The whole sphere, as a 360 export renders it"];
@@ -2243,17 +2256,17 @@ impl Editor {
                         pt.text(pos2(x, r.top() + 28.0), Align2::LEFT_TOP, len, FontId::monospace(12.0), QUIET);
                         res
                     });
-                    let res = r.inner.on_hover_text(format!(
-                        "{}\nDrag onto the timeline, or double-click to append it; right-click for Auto edit",
-                        p.display()
+                    let res = r.inner.on_hover_text(tr!(
+                        "{file}\nDrag onto the timeline, or double-click to append it; right-click for Auto edit",
+                        file = p.display()
                     ));
                     if res.double_clicked() {
                         add = Some(p.clone());
                     }
                     res.context_menu(|ui| {
                         if ui
-                            .button("Auto edit")
-                            .on_hover_text("Its highlights, framed automatically, onto the timeline")
+                            .button(t("Auto edit"))
+                            .on_hover_text(t("Its highlights, framed automatically, onto the timeline"))
                             .clicked()
                         {
                             auto = Some(p.clone());
@@ -2273,7 +2286,7 @@ impl Editor {
                 ui.spacing_mut().item_spacing.y = 8.0;
                 caps(ui, "Auto edit music");
                 ui.horizontal(|ui| {
-                    let s = (self.beat.as_ref()).map_or("No music".into(), |p| name(&p.to_string_lossy()).to_string());
+                    let s = (self.beat.as_ref()).map_or(t("No music").into(), |p| name(&p.to_string_lossy()).to_string());
                     ui.add(egui::Label::new(egui::RichText::new(s).color(SECOND)).truncate());
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if self.beat.is_some() && square(ui, CLOSE, 28.0, "No music for auto edits", true).clicked() {
@@ -2281,8 +2294,8 @@ impl Editor {
                         }
                         if tool(ui, None, "Choose…", true)
                             .on_hover_text(
-                                "MP3, FLAC, WAV, Ogg Vorbis, M4A: it plays under an auto edit's highlights, ducked \
-                                 under their audio, the cuts on its beats",
+                                t("MP3, FLAC, WAV, Ogg Vorbis, M4A: it plays under an auto edit's highlights, ducked \
+                                 under their audio, the cuts on its beats"),
                             )
                             .clicked()
                         {
@@ -2447,7 +2460,7 @@ impl Editor {
         p.rect_filled(tc, 6.0, SCRIM);
         p.galley(tc.min + vec2(8.0, 3.0), g, TEXT);
         if let Some(s) = large
-            .map(|_| "Effect preview · click to close".into())
+            .map(|_| t("Effect preview · click to close").into())
             .or_else(|| self.chip())
         {
             let g = p.layout_no_wrap(s, medium(12.0), TEXT);
@@ -2460,46 +2473,49 @@ impl Editor {
         }
         let mut lines = vec![];
         if self.arm {
-            lines.push("Tracking: drag a box around the subject".into());
+            lines.push(t("Tracking: drag a box around the subject").into());
         }
-        if let Some(t) = self.trk.as_ref().filter(|t| !t.keyed) {
+        if let Some(k) = self.trk.as_ref().filter(|k| !k.keyed) {
             lines.push(
-                t.t.st()
-                    .line(["Tracking", "Auto framing"][t.t.auto as usize]),
+                k.t.st()
+                    .line(["Tracking", "Auto framing"][k.t.auto as usize]),
             );
         }
         if let Some(a) = &self.auto {
             lines.push(a.st().line("Auto edit"));
         }
         if tl.is_empty() {
-            lines.push("Drag recordings from Media onto the timeline.".into());
+            lines.push(t("Drag recordings from Media onto the timeline.").into());
         }
         if self.decks.iter().any(|d| d.want.is_some()) {
-            lines.push("Decoding…".into());
+            lines.push(t("Decoding…").into());
         }
         if self.free.is_some() && !self.pano {
-            lines.push(format!(
-                "View not keyed: press K for a key at {} ({})",
-                mmss(self.t),
-                if self.whole {
+            lines.push(tr!(
+                "View not keyed: press K for a key at {at} ({track})",
+                at = mmss(self.t),
+                track = t(if self.whole {
                     "timeline track"
                 } else {
                     "clip track"
-                }
+                })
             ));
         }
         if !self.posed() {
-            lines.push("Stabilizing…".into());
+            lines.push(t("Stabilizing…").into());
         }
         if let Some(p) = &self.mq.0 {
-            lines.push(format!("Reading {}…", name(&p.to_string_lossy())));
+            lines.push(tr!("Reading {file}…", file = name(&p.to_string_lossy())));
         }
         if let (false, false, Some(c)) = (self.playing, self.raft_off, self.cur()) {
-            lines.push(match &self.seam {
-                Some(s) if s.0 == c.2 => "RAFT stitch".into(),
-                _ if self.busy => "RAFT stitching…".into(),
-                _ => "Template seam".into(),
-            });
+            lines.push(
+                t(match &self.seam {
+                    Some(s) if s.0 == c.2 => "RAFT stitch",
+                    _ if self.busy => "RAFT stitching…",
+                    _ => "Template seam",
+                })
+                .into(),
+            );
         }
         let mut y = tc.bottom() + 6.0;
         for l in lines {
@@ -2512,8 +2528,8 @@ impl Editor {
         // the errors from the bottom up
         let errs = [
             self.err.clone(),
-            self.vw.err.as_ref().map(|e| format!("Overlay: {e}")),
-            self.vw.bad.as_ref().map(|e| format!("Look: {e}")),
+            self.vw.err.as_ref().map(|e| tr!("Overlay: {e}", e)),
+            self.vw.bad.as_ref().map(|e| tr!("Look: {e}", e)),
         ];
         let mut y = rect.bottom() - 10.0;
         for e in errs.into_iter().flatten() {
@@ -2533,27 +2549,26 @@ impl Editor {
         let tl = self.pj.tl();
         let e = tl.at(self.t.min(tl.dur() - 1e-6).max(0.0));
         match self.tab {
-            Tab::View if self.pano => Some("360 frame".into()),
+            Tab::View if self.pano => Some(t("360 frame").into()),
             Tab::View => {
                 let i = eye_of(&self.shown(), self.eye);
                 Some(match (i.sphere, i.lens.bends()) {
-                    (true, _) => "Whole sphere".into(),
-                    (_, true) => format!(
-                        "{} · Dewarp {}",
-                        i.name(),
-                        if i.dewarp { "on" } else { "off" }
-                    ),
-                    _ => i.name().into(),
+                    (true, _) => t("Whole sphere").into(),
+                    (_, true) => match i.dewarp {
+                        true => tr!("{lens} · Dewarp on", lens = t(i.name())),
+                        false => tr!("{lens} · Dewarp off", lens = t(i.name())),
+                    },
+                    _ => t(i.name()).into(),
                 })
             }
             Tab::Colour => e.map(|e| match e.clip.look.as_str() {
-                "" => "No look".into(),
-                l => format!("{} · {:.0} %", name(l), 100.0 * e.clip.amt),
+                "" => t("No look").into(),
+                l => format!("{} · {:.0} %", t(name(l)), 100.0 * e.clip.amt),
             }),
             Tab::Audio => match (self.x.wind, self.x.denoise) {
-                (Some(_), Some(_)) => Some("Wind filter and denoise on".into()),
-                (Some(_), None) => Some("Wind filter on".into()),
-                (None, Some(_)) => Some("Voice denoise on".into()),
+                (Some(_), Some(_)) => Some(t("Wind filter and denoise on").into()),
+                (Some(_), None) => Some(t("Wind filter on").into()),
+                (None, Some(_)) => Some(t("Voice denoise on").into()),
                 _ => None,
             },
             _ => None,
@@ -2597,13 +2612,20 @@ impl Editor {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
             if tool(ui, Some(SPLIT), "Split", true)
-                .on_hover_text("Split at the playhead (S)")
+                .on_hover_text(t("Split at the playhead (S)"))
                 .clicked()
             {
                 self.split();
             }
-            let f = tool(ui, None, &format!("Freeze {:.2} s", self.hold), true)
-                .on_hover_text("Hold the frame at the playhead; right-click for how long");
+            let f = tool(
+                ui,
+                None,
+                &tr!("Freeze {n} s", n = format_args!("{:.2}", self.hold)),
+                true,
+            )
+            .on_hover_text(t(
+                "Hold the frame at the playhead; right-click for how long",
+            ));
             if f.clicked() {
                 self.freeze();
             }
@@ -2612,12 +2634,12 @@ impl Editor {
                     egui::DragValue::new(&mut self.hold)
                         .range(0.1..=10.0)
                         .speed(0.05)
-                        .prefix("for ")
-                        .suffix(" s"),
+                        .prefix(t("for "))
+                        .suffix(t(" s")),
                 );
             });
             if tool(ui, None, "Delete", self.sel.is_some())
-                .on_hover_text("Delete the selected clip (Del)")
+                .on_hover_text(t("Delete the selected clip (Del)"))
                 .clicked()
                 && let Some(k) = self.sel
             {
@@ -2625,7 +2647,7 @@ impl Editor {
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if tool(ui, None, "Fit", true)
-                    .on_hover_text("The whole timeline in view")
+                    .on_hover_text(t("The whole timeline in view"))
                     .clicked()
                 {
                     let d = self.pj.tl().dur().max(1.0) as f32;
@@ -2638,7 +2660,7 @@ impl Editor {
                 if viewer::slide(ui, r, id, &mut z, 4f32.ln(), 400f32.ln(), true).changed() {
                     self.zoom = z.exp();
                 }
-                ui.label(egui::RichText::new("Zoom").size(12.0).color(SECOND));
+                ui.label(egui::RichText::new(t("Zoom")).size(12.0).color(SECOND));
             });
         });
         ui.add_space(2.0);
@@ -2652,7 +2674,7 @@ impl Editor {
             for (s, hh) in ["", "V1", "A1", "Music"].into_iter().zip(rows) {
                 let at = pos2(nr.left(), y + hh / 2.0);
                 ui.painter()
-                    .text(at, Align2::LEFT_CENTER, s, semibold(11.0), QUIET);
+                    .text(at, Align2::LEFT_CENTER, t(s), semibold(11.0), QUIET);
                 y += hh + rg;
             }
             // following the playhead jumps: an animated scroll asked for again before it ends overshoots
@@ -2905,7 +2927,11 @@ impl Editor {
             }
             let mut tag = short(path);
             if c.hold > 0.0 {
-                tag = format!("Freeze {:.2} s · {tag}", c.hold);
+                tag = tr!(
+                    "Freeze {n} s · {tag}",
+                    n = format_args!("{:.2}", c.hold),
+                    tag
+                );
             } else if let (Some(lo), Some(hi)) = (
                 c.speed.iter().map(|s| s.1).reduce(f64::min),
                 c.speed.iter().map(|s| s.1).reduce(f64::max),
@@ -2916,7 +2942,7 @@ impl Editor {
                 };
             }
             if !c.view.is_empty() {
-                tag += " · reframed";
+                tag += crate::l10n::t(" · reframed");
             }
             if !c.look.is_empty() {
                 tag += &format!(" · {}", name(&c.look));
@@ -2962,7 +2988,7 @@ impl Editor {
                     ("Move later", k + 1 < n, Menu::Mv(k + 1)),
                     ("Delete", true, Menu::Del),
                 ] {
-                    if ui.add_enabled(on, egui::Button::new(s)).clicked() {
+                    if ui.add_enabled(on, egui::Button::new(t(s))).clicked() {
                         acts.push(Act::Menu(k, m));
                     }
                 }
@@ -3050,7 +3076,11 @@ impl Editor {
                     )
                     .on_hover_cursor(egui::CursorIcon::Grab)
                     .on_hover_ui(|ui| {
-                        ui.label(format!("{v:.2}× at source {}", mmss(s)));
+                        ui.label(tr!(
+                            "{v}× at source {at}",
+                            v = format_args!("{v:.2}"),
+                            at = mmss(s)
+                        ));
                     });
                 // from where the button went down: the key keeps under the pointer through the drag threshold
                 if kh.drag_started()
@@ -3239,7 +3269,11 @@ impl Editor {
                     )
                     .on_hover_cursor(egui::CursorIcon::Grab)
                     .on_hover_ui(|ui| {
-                        ui.label(format!("gain {g:.2} at source {}", mmss(x)));
+                        ui.label(tr!(
+                            "gain {g} at source {at}",
+                            g = format_args!("{g:.2}"),
+                            at = mmss(x)
+                        ));
                     });
                 if vh.drag_started() {
                     acts.push(Act::Begin);
@@ -3299,10 +3333,10 @@ impl Editor {
                     icon(&p.with_clip_rect(r), i, NOTE, 1.75, SECOND);
                     let mut s = name(&f.path).to_string();
                     if m.gain != 1.0 {
-                        s += &format!(" · gain {:.2}", m.gain);
+                        s += &tr!(" · gain {g}", g = format_args!("{:.2}", m.gain));
                     }
                     if m.duck {
-                        s += " · ducked";
+                        s += t(" · ducked");
                     }
                     let g = p.layout_no_wrap(s, FontId::proportional(12.0), SECOND);
                     p.with_clip_rect(r.shrink(1.0)).galley(
@@ -3318,7 +3352,7 @@ impl Editor {
                 dashed(&p, r, 5.0, egui::Stroke::new(1.0, LINE));
                 // in the middle of what shows of it
                 let c = r.intersect(ui.clip_rect()).center();
-                let s = "Drop music here, or Audio › Import…";
+                let s = t("Drop music here, or Audio › Import…");
                 p.text(
                     c,
                     Align2::CENTER_CENTER,
@@ -3380,19 +3414,22 @@ impl Editor {
                 } else {
                     medium(13.0)
                 };
-                ui.painter()
-                    .layout_no_wrap(n.to_string(), f, egui::Color32::PLACEHOLDER)
+                ui.painter().layout_no_wrap(
+                    crate::l10n::t(n).to_string(),
+                    f,
+                    egui::Color32::PLACEHOLDER,
+                )
             })
             .collect();
         let tw: f32 = gs.iter().map(|g| g.size().x).sum();
         let pad = ((r.width() - 24.0 - tw - 8.0) / 10.0).clamp(3.0, 10.0);
         let mut x = r.left() + 12.0;
-        for ((t, n), g) in TABS.iter().zip(gs) {
+        for ((k, n), g) in TABS.iter().zip(gs) {
             let tr =
                 Rect::from_min_size(pos2(x, r.top() + 10.0), vec2(g.size().x + 2.0 * pad, 34.0));
-            let on = *t == self.tab;
+            let on = *k == self.tab;
             let res = ui.interact(tr, ui.make_persistent_id(("ed tab", *n)), Sense::click());
-            res.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, on, *n));
+            res.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, on, t(n)));
             let c = if on || res.hovered() { TEXT } else { SECOND };
             let p = ui.painter();
             p.galley(
@@ -3408,7 +3445,7 @@ impl Editor {
                 );
             }
             if res.clicked() {
-                self.tab = *t;
+                self.tab = *k;
             }
             x = tr.right() + 2.0;
         }
@@ -3442,7 +3479,12 @@ impl Editor {
         let f = &tl.files[tl.clips[k].file as usize].path;
         head(
             ui,
-            &format!("Clip {} of {} · {}", k + 1, tl.clips.len(), short(f)),
+            &tr!(
+                "Clip {k} of {n} · {file}",
+                k = k + 1,
+                n = tl.clips.len(),
+                file = short(f)
+            ),
             sub,
         );
         Some(k)
@@ -3464,16 +3506,17 @@ impl Editor {
         let stem = Path::new(&f.path)
             .file_stem()
             .map_or(String::new(), |s| s.to_string_lossy().into());
-        let sub = format!(
-            "{stem} · on the timeline from {}, {} frames",
-            mmss(tl.out.fps.t(n.start)),
-            n.end - n.start
+        let sub = tr!(
+            "{stem} · on the timeline from {at}, {n} frames",
+            stem,
+            at = mmss(tl.out.fps.t(n.start)),
+            n = n.end - n.start
         );
-        head(ui, &format!("Clip {} of {total}", k + 1), &sub);
+        head(ui, &tr!("Clip {k} of {total}", k = k + 1, total), &sub);
         if c.hold > 0.0 {
             viewer::text(
                 ui,
-                &format!("A freeze frame of source {}", mmss(c.a)),
+                &tr!("A freeze frame of source {at}", at = mmss(c.a)),
                 13.0,
                 SECOND,
             );
@@ -3481,7 +3524,7 @@ impl Editor {
             let r = viewer::slider(
                 ui,
                 "Hold",
-                &format!("{:.2} s", c.hold),
+                &tr!("{n} s", n = format_args!("{:.2}", c.hold)),
                 &mut h,
                 fd as f32,
                 10.0,
@@ -3501,9 +3544,10 @@ impl Editor {
                             let l = above(ui, s);
                             tc(ui, w, v, 0.0, f.dur)
                                 .labelled_by(l.id)
-                                .on_hover_text(format!(
-                                    "{s} point in the recording: drag, or click to type"
-                                ))
+                                .on_hover_text(match s {
+                                    "In" => t("In point in the recording: drag, or click to type"),
+                                    _ => t("Out point in the recording: drag, or click to type"),
+                                })
                         })
                         .inner
                     };
@@ -3519,7 +3563,7 @@ impl Editor {
                 let s = c.speed.first().map_or(1.0, |s| s.1);
                 let mut u = s.ln() as f32;
                 let r = viewer::slider(ui, "Speed", &format!("{s:.2}×"), &mut u, lo, hi, true)
-                    .on_hover_text("Its speed throughout (a ramp: keys below)");
+                    .on_hover_text(t("Its speed throughout (a ramp: keys below)"));
                 let (s, a) = (((u as f64).exp() * 100.0).round() / 100.0, c.a);
                 self.step(&r, |pj| {
                     pj.speed(k, if s == 1.0 { vec![] } else { vec![(a, s)] })
@@ -3529,7 +3573,7 @@ impl Editor {
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
                 if chip(ui, "1× – 2× – 1×", false)
-                    .on_hover_text("Up to twice the speed over the clip's middle half, and back")
+                    .on_hover_text(t("Up to twice the speed over the clip's middle half, and back"))
                     .clicked()
                 {
                     let (a, b) = (c.a, c.b);
@@ -3537,7 +3581,7 @@ impl Editor {
                     self.ed(|p| p.speed(k, vec![(a, 1.0), (a + m, 2.0), (b - m, 2.0), (b, 1.0)]));
                 }
                 if chip(ui, "Key at playhead", false)
-                    .on_hover_text("A speed key at the playhead: keys sit on source time; the speed runs straight between them")
+                    .on_hover_text(t("A speed key at the playhead: keys sit on source time; the speed runs straight between them"))
                     .clicked()
                 {
                     let tl = self.pj.tl();
@@ -3556,18 +3600,18 @@ impl Editor {
                             v.dedup_by(|q, p| q.0 - p.0 < edit::GAP);
                             self.ed(|p| p.speed(k, v));
                         }
-                        None => self.err = Some("The playhead is not inside this clip.".into()),
+                        None => self.err = Some(t("The playhead is not inside this clip.").into()),
                     }
                 }
                 if chip(ui, "Freeze frame", false)
-                    .on_hover_text("Hold the frame at the playhead (how long: right-click Freeze on the timeline)")
+                    .on_hover_text(t("Hold the frame at the playhead (how long: right-click Freeze on the timeline)"))
                     .clicked()
                 {
                     self.freeze();
                 }
                 if !c.speed.is_empty()
                     && chip(ui, "1×", false)
-                        .on_hover_text("Remove the speed keys")
+                        .on_hover_text(t("Remove the speed keys"))
                         .clicked()
                 {
                     self.ed(|p| p.speed(k, vec![]));
@@ -3638,13 +3682,13 @@ impl Editor {
         let w = (ui.available_width() - 8.0) / 2.0;
         ui.horizontal(|ui| {
             if btn(ui, None, "Duplicate", false, false, Some(w), true)
-                .on_hover_text("A copy right after it")
+                .on_hover_text(t("A copy right after it"))
                 .clicked()
             {
                 self.ed(|p| p.dup(k));
             }
             if btn(ui, None, "Delete", false, true, Some(w), true)
-                .on_hover_text("Del")
+                .on_hover_text(t("Del"))
                 .clicked()
             {
                 self.delete(k);
@@ -3685,29 +3729,33 @@ impl Editor {
         let on = self.on();
         let keys = on.and_then(|o| tl.track(o)).unwrap_or_default().to_vec();
         let title = match on {
-            Some(On::Out) => "The timeline's keys".to_string(),
-            Some(On::Clip(k)) => format!(
-                "Clip {} of {} · {}",
-                k + 1,
-                tl.clips.len(),
-                short(&tl.files[tl.clips[k].file as usize].path)
+            Some(On::Out) => t("The timeline's keys").to_string(),
+            Some(On::Clip(k)) => tr!(
+                "Clip {k} of {n} · {file}",
+                k = k + 1,
+                n = tl.clips.len(),
+                file = short(&tl.files[tl.clips[k].file as usize].path)
             ),
-            None => "No clip at the playhead".into(),
+            None => t("No clip at the playhead").into(),
         };
         let at = on.and_then(|o| tl.to_track(o, self.t));
         let place = match (keys.len(), at) {
-            (0, _) => ", no keys yet".to_string(),
+            (0, _) => t(", no keys yet").to_string(),
             (_, None) => String::new(),
             (n, Some(x)) => match keys.iter().position(|k| (k.t - x).abs() < 1e-3) {
-                Some(j) => format!(", on key {}", j + 1),
+                Some(j) => tr!(", on key {k}", k = j + 1),
                 None => match keys.partition_point(|k| k.t < x) {
-                    0 => ", before key 1".into(),
-                    i if i == n => format!(", after key {n}"),
-                    i => format!(", between keys {i} and {}", i + 1),
+                    0 => t(", before key 1").into(),
+                    i if i == n => tr!(", after key {n}", n),
+                    i => tr!(", between keys {i} and {j}", i, j = i + 1),
                 },
             },
         };
-        head(ui, &title, &format!("Playhead at {}{place}", mmss(self.t)));
+        head(
+            ui,
+            &title,
+            &tr!("Playhead at {at}{place}", at = mmss(self.t), place),
+        );
         let mut v = self.shown();
         let v0 = v;
         let e = eye_of(&v, self.eye);
@@ -3771,8 +3819,8 @@ impl Editor {
             above(ui, "Keys");
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if tool(ui, None, "Add key at playhead", on.is_some())
-                    .on_hover_text("K: the viewer's view as a key")
-                    .on_disabled_hover_text("Move the playhead onto a clip")
+                    .on_hover_text(t("K: the viewer's view as a key"))
+                    .on_disabled_hover_text(t("Move the playhead onto a clip"))
                     .clicked()
                 {
                     self.key_here();
@@ -3784,7 +3832,7 @@ impl Editor {
         let tl = self.pj.tl();
         for (i, key) in keys.iter().enumerate() {
             let Some(on) = on else { break };
-            let t = tl.from_track(on, key.t);
+            let at = tl.from_track(on, key.t);
             let picked = self.key == Some((on, i));
             let w = ui.available_width();
             let (r, res) = ui.allocate_exact_size(vec2(w, 30.0), Sense::click());
@@ -3804,7 +3852,7 @@ impl Editor {
                 c + vec2(-d, 0.0),
             ];
             p.add(egui::Shape::convex_polygon(dia, AMBER, egui::Stroke::NONE));
-            let tc = t.map_or("–".into(), mmss);
+            let tc = at.map_or("–".into(), mmss);
             p.text(
                 pos2(r.left() + 28.0, r.center().y),
                 Align2::LEFT_CENTER,
@@ -3813,9 +3861,10 @@ impl Editor {
                 TEXT,
             );
             let [y, ..] = key.v.ypr();
-            let s = format!(
-                "{} · yaw {y:.0}°",
-                eye_of(&export::view(&key.v), self.eye).name()
+            let s = tr!(
+                "{lens} · yaw {y}°",
+                lens = t(eye_of(&export::view(&key.v), self.eye).name()),
+                y = format_args!("{y:.0}")
             );
             p.text(
                 pos2(r.left() + 100.0, r.center().y),
@@ -3834,13 +3883,13 @@ impl Editor {
                 2.0,
                 if hot { TEXT } else { QUIET },
             );
-            if xr.on_hover_text("Delete this key").clicked() {
+            if xr.on_hover_text(t("Delete this key")).clicked() {
                 act = Some((i, false));
-            } else if res.on_hover_text("The playhead to this key").clicked() {
+            } else if res.on_hover_text(t("The playhead to this key")).clicked() {
                 act = Some((i, true));
             }
         }
-        let ease_of = |e: Ease| EASES.iter().find(|x| x.0 == e).map_or("", |x| x.1);
+        let ease_of = |e: Ease| t(EASES.iter().find(|x| x.0 == e).map_or("", |x| x.1));
         // the picked key's easing, which new keys take too
         let pk = (self.key)
             .filter(|k| Some(k.0) == on)
@@ -3855,11 +3904,11 @@ impl Editor {
                 .selected_text(ease_of(ease))
                 .show_ui(ui, |ui| {
                     for (x, n) in EASES {
-                        ui.selectable_value(&mut ease, x, n);
+                        ui.selectable_value(&mut ease, x, t(n));
                     }
                 })
                 .response
-                .on_hover_text("The easing into the picked key, and new keys'");
+                .on_hover_text(t("The easing into the picked key, and new keys'"));
             match &run {
                 Some(st) if !st.over() => {
                     if btn(ui, None, "Stop", false, true, Some(half), true)
@@ -3873,8 +3922,8 @@ impl Editor {
                     let tip = "Drag a box around a subject in the viewer: it is followed from the playhead to the clip's \
                                end, and the clip gets keys that keep it in view";
                     if btn(ui, Some(viewer::PICK), "Follow a subject", self.arm, false, Some(half), straight)
-                        .on_hover_text(tip)
-                        .on_disabled_hover_text("Tracking needs a straight view: Narrow, or Linear with Dewarp")
+                        .on_hover_text(t(tip))
+                        .on_disabled_hover_text(t("Tracking needs a straight view: Narrow, or Linear with Dewarp"))
                         .clicked()
                     {
                         self.arm = !self.arm;
@@ -3895,10 +3944,10 @@ impl Editor {
         let fits = !self.pano && matches!(look_of(&v), Look::Perspective | Look::Panini);
         if btn(ui, Some(viewer::WAND), "Key the clip by auto framing", false, false, Some(ui.available_width()), fits)
             .on_hover_text(
-                "The clip at the playhead gets keys over all of it that follow its main subject, else the direction of \
-                 travel (its whole recording is analyzed first)",
+                t("The clip at the playhead gets keys over all of it that follow its main subject, else the direction of \
+                 travel (its whole recording is analyzed first)"),
             )
-            .on_disabled_hover_text("Auto framing keys a straight or Wide view, not the 360 frame")
+            .on_disabled_hover_text(t("Auto framing keys a straight or Wide view, not the 360 frame"))
             .clicked()
             && let Err(e) = self.frame()
         {
@@ -3944,14 +3993,16 @@ impl Editor {
             self.whole = i == 1;
         }
         if viewer::quiet(ui, None, "Show the whole sphere (equirect)", e.sphere)
-            .on_hover_text("The whole frame flat as the view, 360° across and 180° high")
+            .on_hover_text(t(
+                "The whole frame flat as the view, 360° across and 180° high",
+            ))
             .clicked()
         {
             to.sphere = !e.sphere;
         }
         if v.mode == Mode::Planet {
             viewer::slider(ui, "Planet distance", &format!("{:.2}", v.planet), &mut v.planet, 0.0, 1.0, true)
-                .on_hover_text("1 stereographic (tiny planet), 0 rectilinear: between them Wide and Linear without Dewarp");
+                .on_hover_text(t("1 stereographic (tiny planet), 0 rectilinear: between them Wide and Linear without Dewarp"));
         }
         if look_of(&v) == Look::Panini {
             viewer::slider(
@@ -3963,7 +4014,7 @@ impl Editor {
                 1.0,
                 true,
             )
-            .on_hover_text("How far Wide with Dewarp keeps verticals straight");
+            .on_hover_text(t("How far Wide with Dewarp keeps verticals straight"));
         }
         if to != e {
             (v, self.eye) = (e.turn(to, &v), to);
@@ -4027,7 +4078,7 @@ impl Editor {
             true,
             &s,
         )
-        .on_hover_text("Orbit's turns");
+        .on_hover_text(t("Orbit's turns"));
         let (v, d) = (to_edit(&self.shown()), self.pdur);
         let right = edit::View {
             q: (glam::Quat::from_rotation_y(-std::f32::consts::FRAC_PI_2) * v.q).normalize(),
@@ -4036,13 +4087,13 @@ impl Editor {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
             if chip(ui, "Orbit", false)
-                .on_hover_text("Turns about the vertical")
+                .on_hover_text(t("Turns about the vertical"))
                 .clicked()
             {
                 self.preset(edit::view::preset::orbit(v, d, self.turns));
             }
             if chip(ui, "Whip pan", false)
-                .on_hover_text("A fast pan 90° to the right")
+                .on_hover_text(t("A fast pan 90° to the right"))
                 .clicked()
             {
                 self.preset(edit::view::preset::whip(v, right, d, 20.0));
@@ -4072,7 +4123,7 @@ impl Editor {
             caps(ui, "Stabilization · the whole edit");
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if viewer::switch(ui, lock.is_some(), true, "Stabilization")
-                    .on_hover_text("Stabilization from the camera's gyro, for every clip")
+                    .on_hover_text(t("Stabilization from the camera's gyro, for every clip"))
                     .clicked()
                 {
                     lock = lock.xor(Some(stab::Lock::Horizon));
@@ -4091,7 +4142,7 @@ impl Editor {
             lock = Some(LOCKS[i]);
         }
         let mut sm = smooth as f32;
-        let s = format!("{smooth:.2} s");
+        let s = tr!("{n} s", n = format_args!("{smooth:.2}"));
         if viewer::slider(
             ui,
             "Smoothing",
@@ -4101,7 +4152,9 @@ impl Editor {
             gyro::SMOOTH_MAX as f32,
             lock.is_some(),
         )
-        .on_hover_text("σ of the smoothed camera path (0: follow the camera; a lock still levels)")
+        .on_hover_text(t(
+            "σ of the smoothed camera path (0: follow the camera; a lock still levels)",
+        ))
         .changed()
         {
             smooth = (sm as f64 / 0.05).round() * 0.05;
@@ -4139,11 +4192,15 @@ impl Editor {
         let mut id = c.look.clone();
         egui::ComboBox::from_id_salt("ed look")
             .width(ui.available_width())
-            .selected_text(if id.is_empty() { "None" } else { name(&id) })
+            .selected_text(if id.is_empty() {
+                t("None")
+            } else {
+                t(name(&id))
+            })
             .show_ui(ui, |ui| {
-                ui.selectable_value(&mut id, String::new(), "None");
+                ui.selectable_value(&mut id, String::new(), t("None"));
                 for l in fx::Look::ALL {
-                    ui.selectable_value(&mut id, l.name().to_string(), l.name());
+                    ui.selectable_value(&mut id, l.name().to_string(), t(l.name()));
                 }
                 // the .cube files imported
                 let mut own: Vec<&String> = (self.vw.cubes.keys())
@@ -4165,7 +4222,9 @@ impl Editor {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
             if tool(ui, None, "Import .cube…", true)
-                .on_hover_text("A 1D or 3D LUT (Adobe / Resolve .cube) as this clip's look")
+                .on_hover_text(t(
+                    "A 1D or 3D LUT (Adobe / Resolve .cube) as this clip's look",
+                ))
                 .clicked()
             {
                 self.dialog(Dlg::Cube);
@@ -4186,7 +4245,7 @@ impl Editor {
             caps(ui, "Adjustments");
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if viewer::quiet(ui, None, "Reset", false)
-                    .on_hover_text("All back to none")
+                    .on_hover_text(t("All back to none"))
                     .clicked()
                 {
                     a = fx::Params::default();
@@ -4223,11 +4282,11 @@ impl Editor {
         match self.sel.filter(|&k| k < tl.clips.len()) {
             Some(k) if tl.clips[k].hold == 0.0 => {
                 let c = tl.clips[k].clone();
-                let title = format!(
-                    "Clip {} of {} · {}",
-                    k + 1,
-                    tl.clips.len(),
-                    short(&tl.files[c.file as usize].path)
+                let title = tr!(
+                    "Clip {k} of {n} · {file}",
+                    k = k + 1,
+                    n = tl.clips.len(),
+                    file = short(&tl.files[c.file as usize].path)
                 );
                 let mut mute = c.mute;
                 ui.horizontal_top(|ui| {
@@ -4239,12 +4298,12 @@ impl Editor {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
                         ui.add_space(0.0);
                         if viewer::switch(ui, mute, true, "Mute")
-                            .on_hover_text("No sound from this clip")
+                            .on_hover_text(t("No sound from this clip"))
                             .clicked()
                         {
                             mute = !mute;
                         }
-                        ui.label(egui::RichText::new("Mute").color(SECOND));
+                        ui.label(egui::RichText::new(t("Mute")).color(SECOND));
                     });
                 });
                 if mute != c.mute {
@@ -4262,7 +4321,7 @@ impl Editor {
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
                     if chip(ui, "Point at playhead", false)
-                        .on_hover_text("A volume point at the playhead, at the volume there: drag it on the timeline")
+                        .on_hover_text(t("A volume point at the playhead, at the volume there: drag it on the timeline"))
                         .clicked()
                     {
                         let tl = self.pj.tl();
@@ -4278,25 +4337,25 @@ impl Editor {
                                 v.insert(i, (x, if c.mute { 1.0 } else { g }));
                                 self.ed(|p| p.edit(k, |c| c.vol = v));
                             }
-                            None => self.err = Some("The playhead is not inside this clip.".into()),
+                            None => self.err = Some(t("The playhead is not inside this clip.").into()),
                         }
                     }
                     let fade = (0.5f64).min(0.5 * (c.b - c.a));
-                    if chip(ui, "Fade in", false).on_hover_text("From silence over half a second").clicked() {
+                    if chip(ui, "Fade in", false).on_hover_text(t("From silence over half a second")).clicked() {
                         let mut v = c.vol.clone();
                         v.retain(|p| p.0 > c.a + fade);
                         let g = c.vol.first().map_or(1.0, |p| p.1);
                         v.splice(0..0, [(c.a, 0.0), (c.a + fade, g)]);
                         self.ed(|p| p.edit(k, |c| c.vol = v));
                     }
-                    if chip(ui, "Fade out", false).on_hover_text("To silence over half a second").clicked() {
+                    if chip(ui, "Fade out", false).on_hover_text(t("To silence over half a second")).clicked() {
                         let mut v = c.vol.clone();
                         v.retain(|p| p.0 < c.b - fade);
                         let g = c.vol.last().map_or(1.0, |p| p.1);
                         v.extend([(c.b - fade, g), (c.b, 0.0)]);
                         self.ed(|p| p.edit(k, |c| c.vol = v));
                     }
-                    if chip(ui, "Flat", false).on_hover_text("No points: the volume above throughout").clicked() {
+                    if chip(ui, "Flat", false).on_hover_text(t("No points: the volume above throughout")).clicked() {
                         self.ed(|p| p.edit(k, |c| c.vol.clear()));
                     }
                 });
@@ -4368,7 +4427,7 @@ impl Editor {
                                     ui.add(egui::Label::new(s).wrap());
                                     ui.horizontal(|ui| {
                                         ui.spacing_mut().item_spacing.x = 0.0;
-                                        let s = format!("{} · from ", mmss(f.dur));
+                                        let s = tr!("{len} · from ", len = mmss(f.dur));
                                         ui.label(egui::RichText::new(s).font(FontId::monospace(12.0)).color(QUIET));
                                         ui.scope(|ui| {
                                             let s = ui.style_mut();
@@ -4388,7 +4447,7 @@ impl Editor {
                                                         false => mmss(t),
                                                     }),
                                             )
-                                            .on_hover_text("Where in the music the edit starts: drag, or click to type seconds")
+                                            .on_hover_text(t("Where in the music the edit starts: drag, or click to type seconds"))
                                         })
                                         .inner
                                     })
@@ -4400,7 +4459,7 @@ impl Editor {
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             let gone = square(ui, CLOSE, 28.0, "Remove the music", true).clicked();
                             if tool(ui, None, "Replace…", true)
-                                .on_hover_text("MP3, FLAC, WAV, Ogg Vorbis, M4A")
+                                .on_hover_text(t("MP3, FLAC, WAV, Ogg Vorbis, M4A"))
                                 .clicked()
                             {
                                 self.dialog(Dlg::Music);
@@ -4431,12 +4490,12 @@ impl Editor {
             }
             None => {
                 ui.horizontal(|ui| {
-                    ui.label(egui::RichText::new("No music").color(SECOND));
+                    ui.label(egui::RichText::new(t("No music")).color(SECOND));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if tool(ui, None, "Import…", true)
-                            .on_hover_text(
+                            .on_hover_text(t(
                                 "MP3, FLAC, WAV, Ogg Vorbis, M4A, ducked under the clips",
-                            )
+                            ))
                             .clicked()
                         {
                             self.dialog(Dlg::Music);
@@ -4580,13 +4639,13 @@ impl Editor {
                 });
             }
             if tool(ui, None, "Sticker…", true)
-                .on_hover_text("A PNG, as a sticker or watermark")
+                .on_hover_text(t("A PNG, as a sticker or watermark"))
                 .clicked()
             {
                 self.dialog(Dlg::Png);
             }
             if tool(ui, None, "Nadir patch", true)
-                .on_hover_text("A disc over the tripod at the bottom of the sphere")
+                .on_hover_text(t("A disc over the tripod at the bottom of the sphere"))
                 .clicked()
             {
                 self.x.over.push(Over {
@@ -4601,7 +4660,7 @@ impl Editor {
                 });
             }
             if tool(ui, None, "Nadir logo…", true)
-                .on_hover_text("A PNG over the tripod")
+                .on_hover_text(t("A PNG over the tripod"))
                 .clicked()
             {
                 self.dialog(Dlg::Nadir);
@@ -4614,9 +4673,9 @@ impl Editor {
                 rule(ui);
                 ui.horizontal(|ui| {
                     let s = match &o.pic {
-                        Pic::Text { .. } => "Text".to_string(),
+                        Pic::Text { .. } => t("Text").to_string(),
                         Pic::Png(p) => name(p).to_string(),
-                        Pic::Disc(_) => "Nadir disc".to_string(),
+                        Pic::Disc(_) => t("Nadir disc").to_string(),
                     };
                     caps(ui, &s);
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -4629,7 +4688,7 @@ impl Editor {
                     Pic::Text { s, px, rgba } => {
                         ui.add(egui::TextEdit::singleline(s).desired_width(f32::INFINITY));
                         ui.horizontal(|ui| {
-                            ui.add(egui::DragValue::new(px).range(8.0..=400.0).suffix(" px"));
+                            ui.add(egui::DragValue::new(px).range(8.0..=400.0).suffix(t(" px")));
                             ui.color_edit_button_srgba_unmultiplied(rgba);
                         });
                     }

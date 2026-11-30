@@ -18,7 +18,9 @@
 //! frame size and format.
 
 use crate::{
-    clip, gyro, photo,
+    clip, gyro,
+    l10n::t,
+    photo,
     player::{Eye, Look},
 };
 use eframe::egui;
@@ -87,9 +89,9 @@ impl Spec {
         } else {
             let w = crate::library::pair(p);
             if w.main.is_empty() {
-                return Err(format!(
-                    "{}: no full-resolution file to export",
-                    p.display()
+                return Err(tr!(
+                    "{file}: no full-resolution file to export",
+                    file = p.display()
                 ));
             }
             let d = probe(&w.main[0])?.1;
@@ -166,7 +168,7 @@ pub(crate) fn probe(p: &Path) -> Result<(edit::Rate, f64), String> {
     let m = Mp4::open(p).map_err(|e| format!("{}: {e}", p.display()))?;
     let t = (m.tracks.iter())
         .find(|t| matches!(t.codec, mp4::Codec::Hevc { .. } | mp4::Codec::Avc { .. }))
-        .ok_or_else(|| format!("{}: no video track", p.display()))?;
+        .ok_or_else(|| tr!("{file}: no video track", file = p.display()))?;
     match (t.samples.first(), t.samples.last()) {
         (Some(a), Some(b)) if a.dur > 0 => Ok((
             edit::Rate {
@@ -175,7 +177,7 @@ pub(crate) fn probe(p: &Path) -> Result<(edit::Rate, f64), String> {
             },
             (b.pts + b.dur as i64 + t.shift(m.timescale)) as f64 / t.timescale as f64,
         )),
-        _ => Err(format!("{}: empty video track", p.display())),
+        _ => Err(tr!("{file}: empty video track", file = p.display())),
     }
 }
 
@@ -287,15 +289,18 @@ impl Set {
         let [w, h] = self.size();
         let video = !grab && !s.photo;
         if video && self.codec == Codec::H264 && w.max(h) > H264_MAX {
-            return Some(format!(
-                "H.264 encodes up to {H264_MAX} px: H.265 for {w} × {h}"
+            return Some(tr!(
+                "H.264 encodes up to {max} px: H.265 for {w} × {h}",
+                max = H264_MAX,
+                w,
+                h
             ));
         }
         if video && w.max(h) > H265_MAX {
-            return Some(format!("Video encodes up to {H265_MAX} px wide"));
+            return Some(tr!("Video encodes up to {max} px wide", max = H265_MAX));
         }
         if video && range[1] - range[0] < 0.01 {
-            return Some("The range is empty.".into());
+            return Some(t("The range is empty.").into());
         }
         None
     }
@@ -369,12 +374,12 @@ fn named(s: &Spec, x: &Set, grab: bool, lab: Option<&str>) -> String {
 
 /// ` · faces and plates blurred`, what of them `x` blurs.
 fn blurred(x: &Set) -> &'static str {
-    match (x.faces, x.plates) {
+    t(match (x.faces, x.plates) {
         (true, true) => " · faces and plates blurred",
         (true, false) => " · faces blurred",
         (false, true) => " · license plates blurred",
         _ => "",
-    }
+    })
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -618,7 +623,7 @@ impl Exp {
         let s = self
             .src
             .clone()
-            .ok_or("Open a file in the library first.")?;
+            .ok_or(t("Open a file in the library first."))?;
         self.push(s, x, self.range, grab, None, None)
     }
 
@@ -638,7 +643,7 @@ impl Exp {
         name: Option<String>,
     ) -> Result<(), String> {
         if lab.is_some() && (s.photo || s.files.len() > 1) {
-            return Err("The effects work on X5 videos with both lenses in one file".into());
+            return Err(t("The effects work on X5 videos with both lenses in one file").into());
         }
         if let Some(e) = x.check(&s, grab, range) {
             return Err(e);
@@ -647,23 +652,23 @@ impl Exp {
         let n = (name.clone()).unwrap_or_else(|| named(&s, &x, grab, lab.as_ref().map(|l| l.key)));
         let path = self.path(&n, if grab || s.photo { "jpg" } else { "mp4" });
         let what = match (grab, s.photo, x.preset) {
-            (true, false, _) => format!(
-                "frame at {:.2} s, {}",
-                s.t,
-                if x.pano { "360" } else { "view" }
+            (true, false, _) => tr!(
+                "frame at {t} s, {kind}",
+                t = format_args!("{:.2}", s.t),
+                kind = t(if x.pano { "360" } else { "view" })
             ),
-            (_, false, Some(i)) => PRESETS[i].1.into(),
-            _ => format!(
-                "{} {} × {}",
-                if x.pano { "360" } else { "flat" },
-                x.size()[0],
-                x.size()[1]
+            (_, false, Some(i)) => t(PRESETS[i].1).into(),
+            _ => tr!(
+                "{kind} {w} × {h}",
+                kind = t(if x.pano { "360" } else { "flat" }),
+                w = x.size()[0],
+                h = x.size()[1]
             ),
         };
         let what = match (&lab, &s.follow) {
-            (Some(l), _) => format!("{} · {what}", l.name),
-            (_, Some(f)) if !x.pano && f.auto => format!("{what}, framed automatically"),
-            (_, Some(_)) if !x.pano => format!("{what}, following the tracked subject"),
+            (Some(l), _) => format!("{} · {what}", t(&l.name)),
+            (_, Some(f)) if !x.pano && f.auto => tr!("{what}, framed automatically", what),
+            (_, Some(_)) if !x.pano => tr!("{what}, following the tracked subject", what),
             _ => what,
         };
         let again = lab.is_none().then(|| Again {
@@ -697,7 +702,7 @@ impl Exp {
                 lab,
                 dest: Mutex::new(None),
             })
-            .map_err(|_| "the export thread is gone".to_string())
+            .map_err(|_| t("the export thread is gone").to_string())
     }
 
     /// Queues the editor timeline `e` with the settings `x` (output, codec, seam, colour matching; the timeline brings
@@ -705,10 +710,10 @@ impl Exp {
     pub fn timeline(&mut self, e: Tl, x: Set, name: Option<String>) -> Result<(), String> {
         let (dur, f) = (
             e.tl.dur(),
-            e.tl.files.first().ok_or("The timeline is empty.")?,
+            e.tl.files.first().ok_or(t("The timeline is empty."))?,
         );
         if e.tl.is_empty() {
-            return Err("The timeline is empty.".into());
+            return Err(t("The timeline is empty.").into());
         }
         let s = Spec {
             files: vec![PathBuf::from(&f.path)],
@@ -733,16 +738,30 @@ impl Exp {
             "mp4",
         );
         let what = match x.preset {
-            Some(i) => PRESETS[i].1.to_string(),
-            None => format!("{} {w} × {h}", if x.pano { "360" } else { "flat" }),
+            Some(i) => t(PRESETS[i].1).to_string(),
+            None => tr!(
+                "{kind} {w} × {h}",
+                kind = t(if x.pano { "360" } else { "flat" }),
+                w,
+                h
+            ),
         };
         let n = e.tl.clips.len();
         let it = Arc::new(Item {
-            name: format!("{} (timeline, {n} clips, {dur:.2} s): {what}", e.name),
-            sub: format!(
-                "Edit · {n} clip{} · {what}{}",
-                if n == 1 { "" } else { "s" },
-                blurred(&x)
+            name: tr!(
+                "{name} (timeline, {n} clips, {dur} s): {what}",
+                name = e.name,
+                n,
+                dur = format_args!("{dur:.2}"),
+                what
+            ),
+            sub: trn!(
+                n,
+                "Edit · {n} clip · {what}{blur}",
+                "Edit · {n} clips · {what}{blur}",
+                n,
+                what,
+                blur = blurred(&x)
             ),
             path,
             st: Mutex::new(St::Queued),
@@ -771,7 +790,7 @@ impl Exp {
                 lab: None,
                 dest: Mutex::new(None),
             })
-            .map_err(|_| "the export thread is gone".to_string())
+            .map_err(|_| t("the export thread is gone").to_string())
     }
 
     /// A grab of the frame shown: 360 (`pano`) or the view, at the settings' size when they are of that kind (else
@@ -794,7 +813,7 @@ impl Exp {
             None => (tok, None),
         };
         let x = parse(self.set, tok)?;
-        let s = (self.src.clone()).ok_or("Open a file in the library first.")?;
+        let s = (self.src.clone()).ok_or(t("Open a file in the library first."))?;
         self.push(s, x, self.range, false, None, name)
     }
 
@@ -802,7 +821,7 @@ impl Exp {
     /// that is free; the item goes.
     fn retry(&mut self, i: usize) -> Result<(), String> {
         let a = (self.items[i].again.clone())
-            .ok_or("An effect's job runs once: export the effect again")?;
+            .ok_or(t("An effect's job runs once: export the effect again"))?;
         let dir =
             (self.items[i].path.parent()).map_or_else(|| self.dest.clone(), Path::to_path_buf);
         let printed = self.log.is_some_and(|n| n > i);
@@ -1072,7 +1091,9 @@ impl Keep {
         if let Some(l) = &t.lab {
             // the hook is made here, on the export thread, from the maker the job carries
             let mk = l.hook.lock().unwrap_or_else(|e| e.into_inner()).take();
-            fxs.push((mk.ok_or("the effect ran already")?)(g, w, h, fmt)?);
+            fxs.push((mk.ok_or(crate::l10n::t("the effect ran already"))?)(
+                g, w, h, fmt,
+            )?);
         }
         let fx: Option<export::Hook> = match fxs.len() {
             0 => None,
@@ -1256,16 +1277,22 @@ impl Keep {
             *s += x;
         }
         let [ff, fp, n, tf, tp, on, all] = *sum;
-        let (d, tr) = match (fa, pl) {
-            (true, false) => (format!("{ff} face"), tf.to_string()),
-            (false, true) => (format!("{fp} plate"), tp.to_string()),
+        let (d, tk) = match (fa, pl) {
+            (true, false) => (tr!("{ff} face", ff), tf.to_string()),
+            (false, true) => (tr!("{fp} plate", fp), tp.to_string()),
             _ => (
-                format!("{ff} face and {fp} plate"),
-                format!("{tf} and {tp}"),
+                tr!("{ff} face and {fp} plate", ff, fp),
+                tr!("{tf} and {tp}", tf, tp),
             ),
         };
-        *it.note.lock().unwrap_or_else(|e| e.into_inner()) =
-            format!("{d} detections on {n} frames, {tr} tracks, blurred on {on} of {all} frames");
+        *it.note.lock().unwrap_or_else(|e| e.into_inner()) = tr!(
+            "{d} detections on {n} frames, {tk} tracks, blurred on {on} of {all} frames",
+            d,
+            n,
+            tk,
+            on,
+            all
+        );
         Ok((times, r))
     }
 
@@ -1379,9 +1406,9 @@ impl Keep {
         };
         let np = regs.len() - nf;
         *t.it.note.lock().unwrap_or_else(|e| e.into_inner()) = match (x.faces, x.plates) {
-            (true, false) => format!("{nf} faces blurred"),
-            (false, true) => format!("{np} plates blurred"),
-            (true, true) => format!("{nf} faces and {np} plates blurred"),
+            (true, false) => tr!("{nf} faces blurred", nf),
+            (false, true) => tr!("{np} plates blurred", np),
+            (true, true) => tr!("{nf} faces and {np} plates blurred", nf, np),
             _ => String::new(),
         };
         let b = export::jpeg::encode(
@@ -1470,11 +1497,11 @@ pub(crate) fn privacy_pass(
     say: &mut dyn FnMut(usize, usize),
 ) -> Result<(Vec<f64>, Regs, [usize; 7]), String> {
     if f.len() > 1 {
-        return Err("privacy blur: recordings in a file per lens are not supported yet".into());
+        return Err(t("privacy blur: recordings in a file per lens are not supported yet").into());
     }
     let c = effects::Clip::open(&f[0])?;
     let (poses, turn) = crate::ai::level(&c, stab.map_or((None, 0.0), |(l, s)| (Some(l), s)))
-        .map_err(|e| format!("privacy blur: {e}"))?;
+        .map_err(|e| tr!("privacy blur: {e}", e))?;
     let (k0, k1, ks) = keys(&c.times, ab);
     let (n, tiles) = (ks.len(), track::face_tiles());
     // a frame grab searches one frame: `Hide::plates` wants a plate seen twice, so its plates are judged as a photo's

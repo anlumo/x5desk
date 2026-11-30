@@ -20,6 +20,7 @@ use crate::{
     Test, ai,
     clip::{self, Pic, Video},
     gyro::{self, Stab},
+    l10n::t,
     library::Work,
     theme::{AMBER, OFF, QUIET, SECOND, TEXT, btn, caps},
     viewer,
@@ -1121,15 +1122,15 @@ impl Player {
             .main
             .first()
             .or(work.lrv.as_ref())
-            .ok_or("nothing to play")?
+            .ok_or(t("nothing to play"))?
             .clone();
-        let tr = Trailer::open(&first).map_err(|e| format!("no Insta360 trailer ({e})"))?;
+        let tr = Trailer::open(&first).map_err(|e| tr!("no Insta360 trailer ({e})", e))?;
         let marks = tr
             .marks()
             .map_err(|e| format!("{}: {e}", first.display()))?;
         let meta = tr.meta;
         if meta.calib.is_empty() {
-            return Err("no lens calibration in the trailer".into());
+            return Err(t("no lens calibration in the trailer").into());
         }
         let cur = work.main.is_empty() as usize;
         let files = if cur == 0 {
@@ -1328,7 +1329,7 @@ impl Player {
         let s = match Src::open(&self.g, &self.cx, &files, &self.meta, self.iw, &self.ctx) {
             Ok(s) => s,
             Err(e) => {
-                self.note = Some(format!("proxy: {e}"));
+                self.note = Some(tr!("proxy: {e}", e));
                 return;
             }
         };
@@ -1408,8 +1409,8 @@ impl Player {
     /// the clip's end; the view follows it once the run is over.
     pub fn track(&mut self, s: track::Subject) -> Result<(), String> {
         let f = (self.work.main.first().cloned())
-            .ok_or("Tracking needs the main file, not the proxy alone")?;
-        let p = self.held.ok_or("no frame shown yet")?;
+            .ok_or(t("Tracking needs the main file, not the proxy alone"))?;
+        let p = self.held.ok_or(t("no frame shown yet"))?;
         if let Some(t) = &self.trk {
             t.stop.store(true, Relaxed);
         }
@@ -1463,7 +1464,7 @@ impl Player {
                     self.dirty = true;
                 }
                 Err(e) => {
-                    self.note = Some(format!("RAFT stitch: {e}"));
+                    self.note = Some(tr!("RAFT stitch: {e}", e));
                     self.raft_off = true;
                 }
             }
@@ -1471,13 +1472,13 @@ impl Player {
         // RAFT on played frames: a seam for the source playing, its worker's replies
         if self.flow && self.playing && self.seam.as_ref().is_none_or(|f| f.id != self.s().id) {
             self.seam = Seam::new(&self.g, &self.cx, self.s())
-                .map_err(|e| (self.note, self.flow) = (Some(format!("RAFT seam: {e}")), false))
+                .map_err(|e| (self.note, self.flow) = (Some(tr!("RAFT seam: {e}", e)), false))
                 .ok();
         }
         if let Some(f) = &mut self.seam
             && let Err(e) = f.poll()
         {
-            (self.note, self.flow, self.seam) = (Some(format!("RAFT seam: {e}")), false, None);
+            (self.note, self.flow, self.seam) = (Some(tr!("RAFT seam: {e}", e)), false, None);
         }
         let gap = ui
             .then(|| self.stats.last.replace(now_i))
@@ -1531,7 +1532,7 @@ impl Player {
                 if let Some(f) = self.seam.as_mut().filter(|f| f.id == id)
                     && f.pace(late || skip > 0, fps)
                 {
-                    self.note = Some("RAFT seam: the GPU can't keep up while playing".into());
+                    self.note = Some(t("RAFT seam: the GPU can't keep up while playing").into());
                 }
             }
             (self.held, self.held_at, self.fresh, self.tinted) = (Some(p), now_i, true, false);
@@ -1584,9 +1585,9 @@ impl Player {
                 && self.stats.nh >= 64
                 && self.stats.hist.count_ones() > 16
             {
-                self.note = Some(format!(
-                    "Full resolution fell behind ({} of the last 64 frames late or dropped): playing the proxy",
-                    self.stats.hist.count_ones()
+                self.note = Some(tr!(
+                    "Full resolution fell behind ({n} of the last 64 frames late or dropped): playing the proxy",
+                    n = self.stats.hist.count_ones()
                 ));
                 self.use_src(1);
             }
@@ -1616,7 +1617,7 @@ impl Player {
                 Ok((v, n)) => self.regs = Some((*k, v, n)),
                 Err(e) => {
                     (self.note, self.blur, self.plates) =
-                        (Some(format!("Blur preview: {e}")), false, false)
+                        (Some(tr!("Blur preview: {e}", e)), false, false)
                 }
             }
             (self.fq, self.dirty) = (None, true);
@@ -1657,14 +1658,14 @@ impl Player {
                 (Ok(v), Some(_)) if self.arm && Some(k) == self.pkey() => {
                     let r = match v.first() {
                         Some(d) => self.track((*d).into()),
-                        None => Err("Tracking: no person or animal there".into()),
+                        None => Err(t("Tracking: no person or animal there").into()),
                     };
                     if let Err(e) = r {
                         self.note = Some(e);
                     }
                 }
                 (Ok(_), _) => {}
-                (Err(e), _) => (self.note, self.arm) = (Some(format!("Tracking: {e}")), false),
+                (Err(e), _) => (self.note, self.arm) = (Some(tr!("Tracking: {e}", e)), false),
             }
         }
         if self.arm
@@ -1688,7 +1689,7 @@ impl Player {
             );
             let r = match self.eye.straight() {
                 true => self.track(s),
-                false => Err("Tracking: draw the box in Narrow, or Linear with Dewarp".into()),
+                false => Err(t("Tracking: draw the box in Narrow, or Linear with Dewarp").into()),
             };
             if let Err(e) = r {
                 eprintln!("x5desk: box: {e}");
@@ -1940,24 +1941,24 @@ impl Player {
                 let mut proxy = self.cur == 1;
                 let can = self.work.lrv.is_some() && !self.work.main.is_empty();
                 if ui
-                    .add_enabled(can, egui::Checkbox::new(&mut proxy, "Play the proxy (.lrv)"))
-                    .on_hover_text("Play the .lrv proxy; it plays by itself when the full resolution falls behind")
+                    .add_enabled(can, egui::Checkbox::new(&mut proxy, t("Play the proxy (.lrv)")))
+                    .on_hover_text(t("Play the .lrv proxy; it plays by itself when the full resolution falls behind"))
                     .changed()
                 {
                     self.use_src(proxy as usize);
                 }
                 if ui
-                    .checkbox(&mut self.flow, "Flow seams while playing")
+                    .checkbox(&mut self.flow, t("Flow seams while playing"))
                     .on_hover_text(
-                        "Optical flow (RAFT) at the seam while playing too, every few frames as the GPU allows \
-                         (paused frames always have it); off: the template seam while playing",
+                        t("Optical flow (RAFT) at the seam while playing too, every few frames as the GPU allows \
+                         (paused frames always have it); off: the template seam while playing"),
                     )
                     .changed()
                 {
                     (self.seam, self.dirty) = (None, true);
                 }
-                ui.checkbox(&mut self.show_stats, "Statistics")
-                    .on_hover_text("Playback pacing over the picture");
+                ui.checkbox(&mut self.show_stats, t("Statistics"))
+                    .on_hover_text(t("Playback pacing over the picture"));
             });
             viewer::full(ui);
         });
@@ -1978,10 +1979,10 @@ impl Player {
             let main = !self.work.main.is_empty();
             if btn(ui, Some(viewer::WAND), "Auto edit…", false, false, Some(ui.available_width()), main)
                 .on_hover_text(
-                    "Highlights of this clip, framed automatically, as an editor timeline (cut to the beats of the \
-                     editor's auto edit music, if one is chosen)",
+                    t("Highlights of this clip, framed automatically, as an editor timeline (cut to the beats of the \
+                     editor's auto edit music, if one is chosen)"),
                 )
-                .on_disabled_hover_text("Auto edit needs the main file")
+                .on_disabled_hover_text(t("Auto edit needs the main file"))
                 .clicked()
             {
                 self.auto = true;
@@ -2004,7 +2005,7 @@ impl Player {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let ok = st.err.is_none();
                 if viewer::switch(ui, st.mode.is_some(), ok, "Stabilize")
-                    .on_hover_text("Stabilization from the camera's gyro")
+                    .on_hover_text(t("Stabilization from the camera's gyro"))
                     .clicked()
                 {
                     st.mode = st.mode.xor(Some(self.lock));
@@ -2012,7 +2013,7 @@ impl Player {
             });
         });
         if let Some(e) = &st.err {
-            viewer::text(ui, &format!("No stabilization: {e}"), 12.0, QUIET);
+            viewer::text(ui, &tr!("No stabilization: {e}", e), 12.0, QUIET);
             return;
         }
         let cur = st.mode.and_then(|m| LOCKS.iter().position(|&l| l == m));
@@ -2027,7 +2028,7 @@ impl Player {
             (st.mode, self.lock) = (Some(LOCKS[i]), LOCKS[i]);
         }
         let mut sm = st.smooth as f32;
-        let shown = format!("{:.2} s", st.smooth);
+        let shown = tr!("{n} s", n = format_args!("{:.2}", st.smooth));
         if viewer::slider(
             ui,
             "Smoothing",
@@ -2037,13 +2038,15 @@ impl Player {
             gyro::SMOOTH_MAX as f32,
             st.mode.is_some(),
         )
-        .on_hover_text("σ of the smoothed camera path (0: follow the camera; a lock still levels)")
+        .on_hover_text(t(
+            "σ of the smoothed camera path (0: follow the camera; a lock still levels)",
+        ))
         .changed()
         {
             st.smooth = (sm as f64 / 0.05).round() * 0.05;
         }
         if let Some(s) = &st.stage {
-            viewer::text(ui, &format!("Stabilizing: {s}…"), 12.0, QUIET);
+            viewer::text(ui, &tr!("Stabilizing: {stage}…", stage = s), 12.0, QUIET);
         }
         if (st.mode, st.smooth) != was {
             st.ask();
@@ -2076,8 +2079,8 @@ impl Player {
                     let tip = "Paused, click a person or animal (those found are boxed), or drag a box around a \
                                subject in Narrow, or Linear with Dewarp: it is tracked from this frame on";
                     if btn(ui, Some(viewer::PICK), "Pick a subject", self.arm, false, Some(bw), main)
-                        .on_hover_text(tip)
-                        .on_disabled_hover_text("Tracking needs the main file")
+                        .on_hover_text(t(tip))
+                        .on_disabled_hover_text(t("Tracking needs the main file"))
                         .clicked()
                     {
                         self.arm = !self.arm;
@@ -2095,16 +2098,16 @@ impl Player {
             ui.horizontal(|ui| {
                 let tip = "The view follows the tracked subject (and so does a flat export)";
                 if viewer::switch(ui, self.follow, true, "Follow")
-                    .on_hover_text(tip)
+                    .on_hover_text(t(tip))
                     .clicked()
                 {
                     self.follow = !self.follow;
                     (self.framing, self.dirty) = (self.framing && !self.follow, true);
                 }
-                ui.label(egui::RichText::new("Follow").color(SECOND));
+                ui.label(egui::RichText::new(t("Follow")).color(SECOND));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if viewer::quiet(ui, None, "Clear", false)
-                        .on_hover_text("Forget the tracked subject")
+                        .on_hover_text(t("Forget the tracked subject"))
                         .clicked()
                     {
                         (self.trk, self.follow) = (None, false);
@@ -2113,14 +2116,14 @@ impl Player {
             });
         }
         let mut lines = vec![];
-        if let Some(t) = &self.trk {
-            lines.push(match t.st() {
-                ai::St::Done if self.follow => "Tracking: following the subject".into(),
+        if let Some(k) = &self.trk {
+            lines.push(match k.st() {
+                ai::St::Done if self.follow => t("Tracking: following the subject").into(),
                 st => st.line("Tracking"),
             });
         }
         match self.frm.as_ref().map(|t| t.st()) {
-            Some(ai::St::Done) if self.framing => lines.push("Auto framing: following".into()),
+            Some(ai::St::Done) if self.framing => lines.push(t("Auto framing: following").into()),
             Some(ai::St::Done) | None => {}
             Some(st) => lines.push(st.line("Auto framing")),
         }
@@ -2134,12 +2137,12 @@ impl Player {
         let tip = "The view follows the clip's main subject, else the direction of travel (and so does a flat export); \
                    the whole clip is analyzed first, once";
         let c = if main { SECOND } else { OFF };
-        ui.label(egui::RichText::new("Auto framing").color(c))
-            .on_hover_text(tip);
+        ui.label(egui::RichText::new(t("Auto framing")).color(c))
+            .on_hover_text(t(tip));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if !viewer::switch(ui, self.framing, main, "Auto framing")
-                .on_hover_text(tip)
-                .on_disabled_hover_text("Auto framing needs the main file")
+                .on_hover_text(t(tip))
+                .on_disabled_hover_text(t("Auto framing needs the main file"))
                 .clicked()
             {
                 return;
@@ -2185,20 +2188,25 @@ impl Player {
         let n = (self.regs.as_ref())
             .filter(|r| Some(r.0) == self.fkey())
             .map(|r| (r.2, r.1.len() - r.2));
-        let c = |n: usize, s| format!("{n} {s}{}", if n == 1 { "" } else { "s" });
+        let faces = |n: usize| trn!(n, "{n} face", "{n} faces", n);
+        let plates = |n: usize| trn!(n, "{n} plate", "{n} plates", n);
         let f = match (self.blur, self.plates) {
             (true, false) => "faces",
             (false, true) => "plates",
             _ => "faces and plates",
         };
         let l = match (self.playing, n) {
-            (true, _) => "Pause on a frame to see it blurred".into(),
+            (true, _) => t("Pause on a frame to see it blurred").into(),
             (_, Some((n, p))) => match (self.blur, self.plates) {
-                (true, false) => format!("Blurred: {}", c(n, "face")),
-                (false, true) => format!("Blurred: {}", c(p, "plate")),
-                _ => format!("Blurred: {}, {}", c(n, "face"), c(p, "plate")),
+                (true, false) => tr!("Blurred: {what}", what = faces(n)),
+                (false, true) => tr!("Blurred: {what}", what = plates(p)),
+                _ => tr!(
+                    "Blurred: {faces}, {plates}",
+                    faces = faces(n),
+                    plates = plates(p)
+                ),
             },
-            _ => format!("Finding {f}…"),
+            _ => tr!("Finding {what}…", what = t(f)),
         };
         viewer::text(ui, &l, 12.0, TEXT);
     }
@@ -2298,7 +2306,7 @@ impl Player {
         }
         let mut lines = vec![];
         if self.held.is_none() || self.want.is_some() {
-            lines.push("Decoding…".to_string());
+            lines.push(t("Decoding…").to_string());
         }
         lines.extend(self.note.clone());
         if self.show_stats {
@@ -2306,22 +2314,26 @@ impl Player {
         }
         viewer::chips(&p, rect, &chips, &lines);
         let hint = match self.arm {
-            false => "Drag to look around · scroll to zoom".into(),
+            false => t("Drag to look around · scroll to zoom").into(),
             true => {
-                let drag = match self.eye.straight() {
+                let drag = t(match self.eye.straight() {
                     true => ", or drag a box around one",
                     false => "; to draw a box, pick Narrow, or Linear with Dewarp",
-                };
+                });
                 let n = (self.dets.as_ref())
                     .filter(|x| Some(x.0) == self.pkey())
                     .map(|x| x.1.len());
                 match (self.playing, &self.dq, n) {
-                    (true, ..) => format!("Pause to pick a subject{drag}"),
-                    (_, Some((_, Some(_), _)), _) => "Picking…".into(),
+                    (true, ..) => tr!("Pause to pick a subject{drag}", drag),
+                    (_, Some((_, Some(_), _)), _) => t("Picking…").into(),
                     (_, _, Some(n)) => {
-                        format!("Click a subject ({n} people and animals found){drag}")
+                        tr!(
+                            "Click a subject ({n} people and animals found){drag}",
+                            n,
+                            drag
+                        )
                     }
-                    _ => format!("Finding people and animals…{drag}"),
+                    _ => tr!("Finding people and animals…{drag}", drag),
                 }
             }
         };

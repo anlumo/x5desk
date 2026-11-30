@@ -7,6 +7,7 @@
 //! never got: frames decoded only to reach a seek target and the queue a seek discards. A ring's release frees every
 //! earlier decoder frame, so a release stops below the lowest decoder frame still to show (`Pic::r`).
 
+use crate::l10n::t;
 use media::mp4::{Codec, Mp4, Sample, Track};
 use std::{
     collections::VecDeque,
@@ -191,7 +192,7 @@ impl Video {
             mp4s.push(m);
         }
         if st.is_empty() {
-            return Err("no H.264 / H.265 video track".into());
+            return Err(t("no H.264 / H.265 video track").into());
         }
         let (m, tr) = (&mp4s[st[0].0], &mp4s[st[0].0].tracks[st[0].1]);
         let n = st
@@ -200,7 +201,7 @@ impl Video {
             .min()
             .unwrap();
         if n == 0 {
-            return Err("empty video track".into());
+            return Err(t("empty video track").into());
         }
         let (d, ts) = (tr.shift(m.timescale), tr.timescale as f64);
         let (mut ord, w) = order(&tr.samples[..n]);
@@ -432,7 +433,7 @@ fn run(
         for (i, &(fi, ti)) in st.iter().enumerate() {
             let s = mp4s[fi].tracks[ti].samples[pos];
             if let Err(x) = mp4s[fi].read(&s, &mut buf) {
-                fail(format!("sample {pos}: {x}"));
+                fail(tr!("sample {pos}: {x}", pos, x));
                 ok = false;
                 continue;
             }
@@ -458,7 +459,7 @@ fn run(
                         break;
                     }
                     Err(x) => {
-                        fail(format!("frame {pos}, stream {i}: {x}"));
+                        fail(tr!("frame {pos}, stream {i}: {x}", pos, i, x));
                         ok = false;
                         break;
                     }

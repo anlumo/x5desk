@@ -16,6 +16,7 @@ use crate::{
         sheet::{bar as inline, row},
     },
     gyro,
+    l10n::t,
     theme::*,
     viewer,
 };
@@ -466,17 +467,17 @@ impl Lab {
     /// The tracked subject per frame from the track's first frame, in the frame of `s` stitched with `st`, with the
     /// track's first frame; why not.
     fn boxes(&self, st: (gyro::Mode, f64)) -> Result<(usize, ai::Boxes), String> {
-        let s = self.src.as_ref().ok_or("no clip")?;
-        let t = (self.trk.as_ref())
-            .filter(|t| t.file == s.files[0])
-            .ok_or("Track a subject in the player first")?;
-        Ok((t.k0, t.boxes(st)?))
+        let s = self.src.as_ref().ok_or(t("no clip"))?;
+        let k = (self.trk.as_ref())
+            .filter(|k| k.file == s.files[0])
+            .ok_or(t("Track a subject in the player first"))?;
+        Ok((k.k0, k.boxes(st)?))
     }
 
     /// The effect's hook maker for a job whose output frame k shows source frame `k0` + k of a clip at `fps`.
     fn maker(&self, fps: f64, k0: usize) -> Result<Maker, String> {
         let (fx, p, cx, pic) = (self.fx, self.p, self.cx.clone(), self.sky.clone());
-        let s = self.src.as_ref().ok_or("no clip")?;
+        let s = self.src.as_ref().ok_or(t("no clip"))?;
         let (view, file, st) = (s.view, s.files[0].clone(), self.stab(s));
         let sub = match fx.subject() {
             true => Some(self.boxes(self.stab(s))?),
@@ -606,7 +607,7 @@ impl Lab {
                         h(x)
                     })
                 }
-                _ => return Err(format!("{} is an editing preset", fx.name())),
+                _ => return Err(tr!("{name} is an editing preset", name = t(fx.name()))),
             })
         }))
     }
@@ -616,7 +617,7 @@ impl Lab {
         let s = self
             .src
             .as_ref()
-            .ok_or("Select a clip on the timeline first.")?;
+            .ok_or(t("Select a clip on the timeline first."))?;
         let (fps, dur) = crate::export::probe(&s.files[0])?;
         let [a, b] = self.range;
         let p = self.p;
@@ -628,9 +629,9 @@ impl Lab {
         let subj = || -> Result<(Vec<effects::cut::Subj>, (gyro::Mode, f64)), String> {
             let t = (self.trk.as_ref())
                 .filter(|t| t.file == s.files[0])
-                .ok_or("Track a subject in the player first")?;
+                .ok_or(crate::l10n::t("Track a subject in the player first"))?;
             let (ts, smp) = (
-                t.times.get().ok_or("no track")?,
+                t.times.get().ok_or(crate::l10n::t("no track"))?,
                 t.smp.lock().unwrap_or_else(|e| e.into_inner()),
             );
             let v = (smp.iter().enumerate())
@@ -677,11 +678,11 @@ impl Lab {
                 (vec![c.map_err(e)?], st)
             }
             Fx::Passing => {
-                let (t, ps) = self.passes().ok_or(NO_PASSES)?;
-                let x = ps
-                    .get(p.pass)
-                    .ok_or("Auto framing found no vehicle overtaking close by")?;
-                let ts = t.times.get().ok_or("no auto framing")?;
+                let (t, ps) = self.passes().ok_or(crate::l10n::t(NO_PASSES))?;
+                let x = ps.get(p.pass).ok_or(crate::l10n::t(
+                    "Auto framing found no vehicle overtaking close by",
+                ))?;
+                let ts = t.times.get().ok_or(crate::l10n::t("no auto framing"))?;
                 let v: Vec<effects::cut::Subj> = (x.path.iter())
                     .map(|&(k, dir, size)| effects::cut::Subj {
                         t: ts[k],
@@ -693,7 +694,12 @@ impl Lab {
                 let c = effects::cut::passing(0, a, b, &v, p.fov, 0.1);
                 (vec![c.map_err(e)?], t.stab)
             }
-            _ => return Err(format!("{} is a pass on the frames", self.fx.name())),
+            _ => {
+                return Err(tr!(
+                    "{name} is a pass on the frames",
+                    name = t(self.fx.name())
+                ));
+            }
         };
         let tl =
             effects::cut::timeline(&s.files[0].to_string_lossy(), dur, fps, clips).map_err(e)?;
@@ -706,7 +712,7 @@ impl Lab {
         let s = self
             .src
             .clone()
-            .ok_or("Select a clip on the timeline first.")?;
+            .ok_or(t("Select a clip on the timeline first."))?;
         let mut x = x.unwrap_or_default();
         if self.fx.cut() {
             let (tl, st) = self.timeline()?;
@@ -948,7 +954,7 @@ impl Lab {
                         }
                         _ => {}
                     }
-                    out.ok_or_else(|| "nothing to preview".to_string())
+                    out.ok_or_else(|| crate::l10n::t("nothing to preview").to_string())
                 });
                 *p.st.lock().unwrap_or_else(|e| e.into_inner()) = match r {
                     Ok(x) => {
@@ -988,7 +994,7 @@ impl Lab {
         egui::ComboBox::from_id_salt("lab fx")
             .width(ui.available_width())
             .height(520.0)
-            .selected_text(fx.name())
+            .selected_text(t(fx.name()))
             .show_ui(ui, |ui| {
                 for (i, (f, n, _, d)) in FXS.iter().enumerate() {
                     match i {
@@ -1001,12 +1007,12 @@ impl Lab {
                     }
                     // offered once auto framing found a vehicle overtaking close by
                     if ui
-                        .add_enabled(*f != Fx::Passing || found > 0, egui::Button::selectable(fx == *f, *n))
-                        .on_hover_text(*d)
-                        .on_disabled_hover_text(match self.passes() {
+                        .add_enabled(*f != Fx::Passing || found > 0, egui::Button::selectable(fx == *f, t(n)))
+                        .on_hover_text(t(d))
+                        .on_disabled_hover_text(t(match self.passes() {
                             Some(_) => "Auto framing found no vehicle overtaking close by in this recording",
                             None => NO_PASSES,
-                        })
+                        }))
                         .clicked()
                         && fx != *f
                     {
@@ -1021,7 +1027,7 @@ impl Lab {
         viewer::text(ui, FXS.iter().find(|f| f.0 == fx).unwrap().3, 12.0, QUIET);
         // the range: the clip's span, or another stretch of its recording
         ui.horizontal(|ui| {
-            ui.label(egui::RichText::new("Range").size(12.0).color(SECOND));
+            ui.label(egui::RichText::new(t("Range")).size(12.0).color(SECOND));
             let [a, b] = &mut self.range;
             let tc = |v| {
                 egui::DragValue::new(v)
@@ -1029,13 +1035,13 @@ impl Lab {
                     .speed(0.05)
                     .custom_formatter(|t, _| viewer::mmss(t))
             };
-            ui.add(tc(a)).on_hover_text("From, in the recording");
+            ui.add(tc(a)).on_hover_text(t("From, in the recording"));
             ui.label(egui::RichText::new("–").color(QUIET));
-            ui.add(tc(b)).on_hover_text("To, in the recording");
+            ui.add(tc(b)).on_hover_text(t("To, in the recording"));
             *a = a.min(*b);
             if let Some(c) = self.span
                 && viewer::quiet(ui, None, "The clip's", self.range == c)
-                    .on_hover_text("The clip's span of its recording")
+                    .on_hover_text(t("The clip's span of its recording"))
                     .clicked()
             {
                 self.range = c;
@@ -1047,11 +1053,11 @@ impl Lab {
             |(ts, p)| {
                 (p.iter())
                     .map(|x| {
-                        format!(
-                            "{:.1} s on the {}",
-                            ts[x.at],
-                            ["left", "right"][x.right as usize]
-                        )
+                        let t = format_args!("{:.1}", ts[x.at]);
+                        match x.right {
+                            false => tr!("{t} s on the left", t),
+                            true => tr!("{t} s on the right", t),
+                        }
                     })
                     .collect()
             },
@@ -1061,7 +1067,7 @@ impl Lab {
         // a parameter's slider: `v` as shown with `d` decimals and `unit`; the value when it changed
         let num =
             |ui: &mut Ui, id: &str, n: &str, v: f64, lo: f64, hi: f64, d: usize, unit: &str| {
-                let (mut x, s) = (v as f32, format!("{v:.d$}{unit}"));
+                let (mut x, s) = (v as f32, format!("{v:.d$}{}", t(unit)));
                 let r = inline(ui, id, n, 112.0, &mut x, lo as f32, hi as f32, true, &s);
                 r.changed().then_some(x as f64)
             };
@@ -1116,7 +1122,7 @@ impl Lab {
                 if let Some(x) = num(ui, "lab span", "Largest delay", p.span, 0.05, 2.0, 2, " s") {
                     p.span = x;
                 }
-                ui.label(egui::RichText::new("Lag by").size(12.0).color(SECOND));
+                ui.label(egui::RichText::new(t("Lag by")).size(12.0).color(SECOND));
                 let names = ["Longitude", "Angle from the view", "Columns", "Rows"];
                 if let Some(i) =
                     viewer::seg(ui, "lab map", &names, Some(p.map as usize), 2, 12.0, &[])
@@ -1193,7 +1199,7 @@ impl Lab {
                         // the portal dialog blocks: off the UI thread
                         thread::spawn(move || {
                             let f = rfd::FileDialog::new()
-                                .add_filter("360 picture", &["jpg", "jpeg", "insp", "png"]);
+                                .add_filter(t("360 picture"), &["jpg", "jpeg", "insp", "png"]);
                             let _ = tx.send(f.pick_file());
                             ctx.request_repaint();
                         });
@@ -1290,7 +1296,7 @@ impl Lab {
                         }
                     })
                     .response
-                    .on_hover_text("The vehicle to follow");
+                    .on_hover_text(t("The vehicle to follow"));
                 if let Some(x) = num(
                     ui,
                     "lab fov",
@@ -1306,7 +1312,7 @@ impl Lab {
             }
         }
         ui.horizontal(|ui| {
-            ui.label(egui::RichText::new("Output").size(12.0).color(SECOND));
+            ui.label(egui::RichText::new(t("Output")).size(12.0).color(SECOND));
             let pick = if fx.cut() {
                 &mut self.flat
             } else {
@@ -1314,10 +1320,10 @@ impl Lab {
             };
             egui::ComboBox::from_id_salt("lab preset")
                 .width(ui.available_width())
-                .selected_text(PRESETS[*pick].1)
+                .selected_text(t(PRESETS[*pick].1))
                 .show_ui(ui, |ui| {
                     for (i, x) in PRESETS.iter().enumerate().filter(|x| x.1.2 != fx.cut()) {
-                        ui.selectable_value(pick, i, x.1);
+                        ui.selectable_value(pick, i, t(x.1));
                     }
                 });
         });
@@ -1330,35 +1336,43 @@ impl Lab {
         if fx.still() {
             match &self.turn {
                 Some((_, _, Some(d))) if *d > TURN => need(
-                    format!(
-                        "The camera turned {d:.1}° over the range (gyro): {} needs a still camera. The direction lock \
-                         takes the turning out, not a camera that moves.",
-                        fx.name()
+                    tr!(
+                        "The camera turned {d}° over the range (gyro): {name} needs a still camera. The direction \
+                         lock takes the turning out, not a camera that moves.",
+                        d = format_args!("{d:.1}"),
+                        name = t(fx.name())
                     ),
                     true,
                 ),
                 Some((_, _, Some(d))) => need(
-                    format!("The camera held still: it turned {d:.1}° over the range (gyro)."),
+                    tr!(
+                        "The camera held still: it turned {d}° over the range (gyro).",
+                        d = format_args!("{d:.1}")
+                    ),
                     false,
                 ),
                 Some((_, _, None)) => need(
-                    "No gyro record: whether the camera held still is unknown.".into(),
+                    t("No gyro record: whether the camera held still is unknown.").into(),
                     true,
                 ),
-                None => need("Checking the gyro…".into(), false),
+                None => need(t("Checking the gyro…").into(), false),
             }
         }
         if fx.subject() {
             match self.trk.as_ref().filter(|t| t.file == s.files[0]) {
-                Some(t) => {
-                    let n = t.smp.lock().unwrap_or_else(|e| e.into_inner()).len();
+                Some(k) => {
+                    let n = k.smp.lock().unwrap_or_else(|e| e.into_inner()).len();
                     need(
-                        format!("Subject: the tracking run, {n} frames from frame {}.", t.k0),
+                        tr!(
+                            "Subject: the tracking run, {n} frames from frame {k}.",
+                            n,
+                            k = k.k0
+                        ),
                         false,
                     )
                 }
                 None => need(
-                    "Follow a subject first (Reframe), or track one in the Viewer".into(),
+                    t("Follow a subject first (Reframe), or track one in the Viewer").into(),
                     true,
                 ),
             }
@@ -1366,17 +1380,17 @@ impl Lab {
         if fx == Fx::Passing {
             match self.passes() {
                 Some((_, p)) if !p.is_empty() => need(
-                    format!(
-                        "{} vehicles overtaking close by (auto framing): the range is the chosen one's pass.",
-                        p.len()
+                    tr!(
+                        "{n} vehicles overtaking close by (auto framing): the range is the chosen one's pass.",
+                        n = p.len()
                     ),
                     false,
                 ),
                 Some(_) => need(
-                    "Auto framing found no vehicle overtaking close by in this recording".into(),
+                    t("Auto framing found no vehicle overtaking close by in this recording").into(),
                     true,
                 ),
-                None => need(NO_PASSES.into(), true),
+                None => need(t(NO_PASSES).into(), true),
             }
         }
         let mut swap = false;
@@ -1384,10 +1398,10 @@ impl Lab {
             ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
             let busy = self.pre.is_some();
             if btn(ui, None, "Preview", false, false, None, !busy)
-                .on_hover_text(match fx.cut() {
+                .on_hover_text(t(match fx.cut() {
                     true => "The start, a third, two thirds and the end through its views",
                     false => "The range's out point as the effect leaves it (360)",
-                })
+                }))
                 .clicked()
             {
                 self.err = None;
@@ -1402,7 +1416,7 @@ impl Lab {
                 None,
                 true,
             )
-            .on_hover_text("The Export sheet for the effect alone")
+            .on_hover_text(t("The Export sheet for the effect alone"))
             .clicked()
                 && let Err(e) = self.export(Some(exp))
             {
@@ -1410,7 +1424,7 @@ impl Lab {
             }
             if fx.cut() {
                 if btn(ui, None, "Add to timeline", false, false, None, true)
-                    .on_hover_text("Its clips onto the end of the timeline")
+                    .on_hover_text(t("Its clips onto the end of the timeline"))
                     .clicked()
                 {
                     match self.timeline() {
@@ -1419,7 +1433,7 @@ impl Lab {
                     }
                 }
                 swap = btn(ui, None, "Replace the clip", false, false, None, true)
-                    .on_hover_text("Its clips in place of the selected clip")
+                    .on_hover_text(t("Its clips in place of the selected clip"))
                     .clicked();
             }
         });
@@ -1443,10 +1457,10 @@ impl Lab {
             let i = egui::Image::new((t.id(), vec2(w, w * sz.y / sz.x))).corner_radius(6);
             let r = ui
                 .add(i.sense(egui::Sense::click()))
-                .on_hover_text(match self.big {
+                .on_hover_text(crate::l10n::t(match self.big {
                     true => "Shown large in the viewer: click to put the frame back",
                     false => "Click to see it large in the viewer",
-                });
+                }));
             // a new preview scrolls into view
             if !std::mem::replace(&mut self.seen, true) {
                 r.scroll_to_me(Some(egui::Align::Max));

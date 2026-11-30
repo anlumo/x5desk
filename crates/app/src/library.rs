@@ -12,7 +12,9 @@ use crate::{
     album::Cache,
     camera::Cam,
     export::{Item, Spec, St},
-    gyro, movie, photo,
+    gyro,
+    l10n::t,
+    movie, photo,
     player::{self, Player},
     theme::btn,
     viewer,
@@ -472,8 +474,8 @@ impl Library {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if self.player.is_some() || self.photo.is_some() {
                             let x = btn(ui, Some(viewer::EXPORT), "Export…", true, false, None, spec.is_some())
-                                .on_hover_text("Export settings for this file and view")
-                                .on_disabled_hover_text("The proxy alone does not export: open the main file");
+                                .on_hover_text(t("Export settings for this file and view"))
+                                .on_disabled_hover_text(t("The proxy alone does not export: open the main file"));
                             if x.clicked() {
                                 self.ask = spec.clone().map(|s| (s, None));
                             }
@@ -481,8 +483,8 @@ impl Library {
                         if let Some(p) = &self.player {
                             let f = p.lock().unwrap().work.main.first().cloned();
                             if btn(ui, Some(viewer::ADD), "Add to edit", false, false, None, f.is_some())
-                                .on_hover_text("Append it to the editor's timeline")
-                                .on_disabled_hover_text("The editor takes the main file, not the proxy alone")
+                                .on_hover_text(t("Append it to the editor's timeline"))
+                                .on_disabled_hover_text(t("The editor takes the main file, not the proxy alone"))
                                 .clicked()
                             {
                                 self.add = f;
@@ -493,8 +495,8 @@ impl Library {
                             let pano = s.view.mode == stitch::Mode::Equirect;
                             if btn(ui, Some(viewer::GRAB), "Grab still", false, false, None, true)
                                 .on_hover_text(
-                                    "A JPEG of this frame as shown: the view, or with the whole sphere showing the \
-                                     360 frame; night frames get noise reduction",
+                                    t("A JPEG of this frame as shown: the view, or with the whole sphere showing the \
+                                     360 frame; night frames get noise reduction"),
                                 )
                                 .clicked()
                             {
@@ -533,14 +535,14 @@ impl Library {
         let (s, path) = match job {
             Ok(i) => match i.st() {
                 St::Done(..) => (
-                    format!("Still saved: {}", name(&i.path)),
+                    tr!("Still saved: {name}", name = name(&i.path)),
                     Some(i.path.clone()),
                 ),
-                St::Failed(e) => (format!("The still failed: {e}"), None),
+                St::Failed(e) => (tr!("The still failed: {e}", e), None),
                 St::Cancelled => return self.shot = None,
                 _ => return,
             },
-            Err(e) => (format!("The still failed: {e}"), None),
+            Err(e) => (tr!("The still failed: {e}", e), None),
         };
         let now = Instant::now();
         let end = *until.get_or_insert(now + SHOT[path.is_none() as usize]);

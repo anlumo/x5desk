@@ -3,6 +3,7 @@
 //! master and the media thread (`clip`) decodes ahead; each UI frame takes the newest frame due, converts it from NV12
 //! or P010 (H.265 Main 10) to RGBA (`movie.wgsl`) and draws it.
 
+use crate::l10n::t;
 use crate::{
     clip::{self, Pic, Video},
     player::{self, Aud, Cmd, Eye, FMT, Tgt},
@@ -299,7 +300,11 @@ impl Movie {
                 false => {
                     caps(ui, "View");
                     let [w, h] = [self.rgba.width(), self.rgba.height()];
-                    let s = format!("A flat video ({w} × {h}, not 2:1): it shows as it is.");
+                    let s = tr!(
+                        "A flat video ({w} × {h}, not 2:1): it shows as it is.",
+                        w,
+                        h
+                    );
                     viewer::text(ui, &s, 12.0, QUIET);
                 }
             })
@@ -398,7 +403,7 @@ impl Movie {
             }
             let mut lines = vec![];
             if self.held.is_none() || self.want.is_some() {
-                lines.push("Decoding…".to_string());
+                lines.push(t("Decoding…").to_string());
             }
             lines.extend(self.err.clone());
             if !sphere {

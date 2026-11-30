@@ -26,6 +26,7 @@ use crate::{
     capture::{Capture, Src, pills, pills_w},
     conf, disk,
     dl::{self, St},
+    l10n::{t, tx},
     theme::*,
     viewer,
 };
@@ -207,8 +208,8 @@ enum Ask {
 
 pub fn mb(b: u64) -> String {
     match b {
-        0..1_000_000_000 => format!("{:.1} MB", b as f64 / 1e6),
-        _ => format!("{:.2} GB", b as f64 / 1e9),
+        0..1_000_000_000 => tr!("{n} MB", n = format_args!("{:.1}", b as f64 / 1e6)),
+        _ => tr!("{n} GB", n = format_args!("{:.2}", b as f64 / 1e9)),
     }
 }
 
@@ -223,19 +224,23 @@ pub fn dur(ms: u64) -> String {
 /// The Clock row: the camera clock minus this computer's, s.
 fn skew(s: i64) -> String {
     match s {
-        -2..=2 => "in sync with this computer".into(),
-        s => format!("{s:+} s from this computer"),
+        -2..=2 => t("in sync with this computer").into(),
+        s => tr!("{s} s from this computer", s = format_args!("{s:+}")),
     }
 }
 
 pub fn storage(s: &pb::Storage) -> String {
     use pb::Card::*;
     match s.card() {
-        Ok => format!("{} free of {}", mb(s.free), mb(s.total)),
-        Missing => "no SD card".into(),
-        Full => "SD card full".into(),
-        Unformatted => "SD card needs formatting".into(),
-        Formatting => "formatting".into(),
+        Ok => tr!(
+            "{free} free of {total}",
+            free = mb(s.free),
+            total = mb(s.total)
+        ),
+        Missing => t("no SD card").into(),
+        Full => t("SD card full").into(),
+        Unformatted => t("SD card needs formatting").into(),
+        Formatting => t("formatting").into(),
         x => format!("{x:?}"),
     }
 }
@@ -281,29 +286,42 @@ pub struct Cam {
 /// mode (Webcam Mode has no disk), whatever the bus scan says; the scan's [`Plug::Disk`] (`070a:4027`) is the X5 as a
 /// disk not mounted (yet), or the first seconds of app mode.
 pub fn status(i: &Info) -> String {
-    let app = "choose Android App on its USB menu for the full features (settings, capture, live preview)";
+    let app = t(
+        "choose Android App on its USB menu for the full features (settings, capture, live preview)",
+    );
     match (i.conn, i.plug, &i.id) {
-        (Conn::On, _, Some(id)) => format!("{} · firmware {}", id.model, id.firmware),
+        (Conn::On, _, Some(id)) => tr!(
+            "{model} · firmware {firmware}",
+            model = id.model,
+            firmware = id.firmware
+        ),
         (Conn::Connecting, ..) => match i.since.map_or(0, |t| t.elapsed().as_secs()) {
-            s @ 3.. => format!("Connecting… no answer for {s} s (gives up at 30 s)"),
-            _ => "Connecting…".into(),
+            s @ 3.. => tr!("Connecting… no answer for {s} s (gives up at 30 s)", s),
+            _ => t("Connecting…").into(),
         },
-        (_, Some(Plug::App), _) => "X5 found".into(),
+        (_, Some(Plug::App), _) => t("X5 found").into(),
         (_, p, _) => match (i.disk.iter().find(|v| v.cam.is_some()), &i.src) {
             (Some(v), Some(r)) if *r == v.root => {
-                format!("Camera in U-disk mode: the Library shows its card; {app}")
+                tr!(
+                    "Camera in U-disk mode: the Library shows its card; {app}",
+                    app
+                )
             }
-            (Some(_), _) => format!("Camera in U-disk mode: pick its card in the Library; {app}"),
-            _ if p == Some(Plug::Disk) => format!(
-                "Camera in U-disk mode (or starting): its card shows in the Library once mounted; {app}"
+            (Some(_), _) => tr!(
+                "Camera in U-disk mode: pick its card in the Library; {app}",
+                app
+            ),
+            _ if p == Some(Plug::Disk) => tr!(
+                "Camera in U-disk mode (or starting): its card shows in the Library once mounted; {app}",
+                app
             ),
             _ if p == Some(Plug::Other) => {
-                "Insta360 camera in another USB mode: choose Android App on its USB menu".into()
+                t("Insta360 camera in another USB mode: choose Android App on its USB menu").into()
             }
             (_, Some(_)) => {
-                "No camera: the Library shows a card; connect the X5 by USB in app mode".into()
+                t("No camera: the Library shows a card; connect the X5 by USB in app mode").into()
             }
-            _ => "No camera: connect the X5 by USB in app mode".into(),
+            _ => t("No camera: connect the X5 by USB in app mode").into(),
         },
     }
 }
@@ -743,29 +761,39 @@ impl Cam {
     /// The header's second line: link, firmware and clock, or what the bus shows; its tooltip.
     fn line(&self) -> (String, String) {
         let i = &self.info;
-        let auto = match self.set.auto {
+        let auto = t(match self.set.auto {
             true => "auto-connect on",
             false => "auto-connect off",
-        };
+        });
         let s = match (i.conn, &i.id, i.plug) {
             (Conn::On, Some(id), p) => {
-                let via = if p == Some(Plug::App) { "USB" } else { "Wi-Fi" };
-                let c = i.skew.map_or("clock set to this computer's".into(), |s| {
-                    format!("clock {}", skew(s))
-                });
-                let s = format!("{via} · firmware {} · {c}", id.firmware);
-                let t = "x5desk sets the camera's clock and time zone to this computer's on every connect (Sync time, \
-                         in the camera's details, sets it again); the X5 doesn't report its clock back (fw v1.13.21)";
-                return (s, t.into());
+                let via = t(if p == Some(Plug::App) { "USB" } else { "Wi-Fi" });
+                let c = i
+                    .skew
+                    .map_or(t("clock set to this computer's").into(), |s| {
+                        tr!("clock {skew}", skew = skew(s))
+                    });
+                let s = tr!(
+                    "{via} · firmware {firmware} · {c}",
+                    via,
+                    firmware = id.firmware,
+                    c
+                );
+                let tip = t(
+                    "x5desk sets the camera's clock and time zone to this computer's on every connect (Sync \
+                             time, in the camera's details, sets it again); the X5 doesn't report its clock back (fw \
+                             v1.13.21)",
+                );
+                return (s, tip.into());
             }
             (Conn::Connecting, ..) => match i.since.map_or(0, |t| t.elapsed().as_secs()) {
-                s @ 3.. => format!("no answer for {s} s (gives up at 30 s)"),
-                _ => "asking the camera…".into(),
+                s @ 3.. => tr!("no answer for {s} s (gives up at 30 s)", s),
+                _ => t("asking the camera…").into(),
             },
-            (_, _, Some(Plug::App)) => format!("on USB in app mode · {auto}"),
-            (_, _, Some(Plug::Disk)) => "on USB in U-disk mode".into(),
-            (_, _, Some(Plug::Other)) => "on USB in another mode".into(),
-            _ => format!("not on USB · {auto}"),
+            (_, _, Some(Plug::App)) => tr!("on USB in app mode · {auto}", auto),
+            (_, _, Some(Plug::Disk)) => t("on USB in U-disk mode").into(),
+            (_, _, Some(Plug::Other)) => t("on USB in another mode").into(),
+            _ => tr!("not on USB · {auto}", auto),
         };
         (s, status(i))
     }
@@ -779,15 +807,15 @@ impl Cam {
         let since = st.since.filter(|_| on && crate::capture::running(st.cap));
         let (state, c) = match i.conn {
             Conn::On => match since {
-                Some(t) => (
-                    format!("Recording {}", dur(t.elapsed().as_millis() as u64)),
+                Some(s) => (
+                    tr!("Recording {t}", t = dur(s.elapsed().as_millis() as u64)),
                     RECORD,
                 ),
-                None => ("Connected".into(), GREEN),
+                None => (t("Connected").into(), GREEN),
             },
-            Conn::Connecting => ("Connecting…".into(), SECOND),
-            Conn::Off if i.plug == Some(Plug::App) => ("Found on USB".into(), SECOND),
-            Conn::Off => ("Not connected".into(), QUIET),
+            Conn::Connecting => (t("Connecting…").into(), SECOND),
+            Conn::Off if i.plug == Some(Plug::App) => (t("Found on USB").into(), SECOND),
+            Conn::Off => (t("Not connected").into(), QUIET),
         };
         if i.conn == Conn::Connecting || since.is_some() {
             ui.ctx().request_repaint_after(Duration::from_secs(1));
@@ -814,7 +842,10 @@ impl Cam {
             if on {
                 if let Some(b) = st.o.battery.as_ref().or(i.battery.as_ref()) {
                     let ((l, chg), lo) = (level(b), low(b));
-                    let s = format!("{l} %{}", if chg { " · charging" } else { "" });
+                    let s = match chg {
+                        true => tr!("{l} % · charging", l),
+                        false => tr!("{l} %", l),
+                    };
                     let tip = match lo {
                         true => "Charge the camera: it shuts down when the battery is empty",
                         false => "The camera's battery",
@@ -832,13 +863,13 @@ impl Cam {
                         pb::Card::Ok => {
                             let used = 1.0 - s.free as f32 / s.total.max(1) as f32;
                             let c = if s.free < 2_000_000_000 { DANGER } else { TEXT };
-                            let f = format!("{} free", mb(s.free));
+                            let f = tr!("{size} free", size = mb(s.free));
                             chip(
                                 ui,
                                 Lead::Bar(used),
                                 &f,
                                 c,
-                                &format!("SD card: {}", storage(s)),
+                                &tr!("SD card: {state}", state = storage(s)),
                             )
                         }
                         _ => chip(ui, Lead::No, &storage(s), DANGER, ""),
@@ -851,10 +882,13 @@ impl Cam {
                     st.o.video_left.max(st.po.time_left),
                 ) {
                     (true, n, _) if n > 0 => {
-                        chip(ui, Lead::No, &format!("{n} photos left"), TEXT, "")
+                        chip(ui, Lead::No, &tr!("{n} photos left", n), TEXT, "")
                     }
                     (false, _, x) if x > 0 => {
-                        let s = format!("{}:{:02} h of video left", x / 3600, x / 60 % 60);
+                        let s = tr!(
+                            "{t} h of video left",
+                            t = format_args!("{}:{:02}", x / 3600, x / 60 % 60)
+                        );
                         chip(ui, Lead::No, &s, TEXT, "At the current resolution")
                     }
                     _ => {}
@@ -864,7 +898,7 @@ impl Cam {
                     .as_ref()
                     .filter(|t| t.level >= pb::Temp::High as i32)
                 {
-                    let s = format!("Hot · {} °C", t.celsius);
+                    let s = tr!("Hot · {c} °C", c = t.celsius);
                     chip(
                         ui,
                         Lead::No,
@@ -874,8 +908,9 @@ impl Cam {
                     )
                 }
                 if let Some((n, true)) = &self.note {
+                    let n = tx(n);
                     let s: String = n.chars().take(40).collect();
-                    chip(ui, Lead::No, &s, DANGER, n)
+                    chip(ui, Lead::No, &s, DANGER, &n)
                 }
             }
             // at the right: on this row, or right-aligned on the next one when it doesn't fit
@@ -893,7 +928,7 @@ impl Cam {
             let pw = pills_w(ui, &items, 13.0);
             let bw = b.map_or(0.0, |s| {
                 ui.painter()
-                    .layout_no_wrap(s.into(), medium(13.0), TEXT)
+                    .layout_no_wrap(t(s).into(), medium(13.0), TEXT)
                     .size()
                     .x
                     + 36.0
@@ -952,21 +987,25 @@ impl Cam {
         let r = ui.available_rect_before_wrap();
         ui.painter().rect_filled(r, 0.0, VIDEO);
         let i = &self.info;
-        let title = match (i.conn, i.plug) {
+        let title = t(match (i.conn, i.plug) {
             (Conn::Connecting, _) => "Connecting to the X5…",
             (_, Some(Plug::App)) => "X5 found on USB",
             (_, Some(Plug::Disk)) => "Camera in U-disk mode",
             (_, Some(Plug::Other)) => "Camera in another USB mode",
             _ => "No camera connected",
-        };
+        });
         let s = match (i.conn, i.plug) {
             (Conn::Off, Some(Plug::App)) => {
-                "The X5 is on USB in app mode: connect for its live preview, modes and settings."
+                t("The X5 is on USB in app mode: connect for its live preview, modes and settings.")
                     .into()
             }
             _ => status(i),
         };
-        let err = self.note.clone().filter(|n| n.1);
+        let err = self
+            .note
+            .clone()
+            .filter(|n| n.1)
+            .map(|n| (tx(&n.0).into_owned(), n.1));
         let act = match (i.conn, i.plug) {
             (Conn::Off, Some(Plug::App)) => Some(("Connect", true)),
             (Conn::Connecting, _) => Some(("Cancel", false)),
@@ -1017,7 +1056,7 @@ impl Cam {
                             ),
                         ] {
                             ui.add_space(-4.0);
-                            ui.label(egui::RichText::new(k).font(semibold(13.0)).color(TEXT));
+                            ui.label(egui::RichText::new(t(k)).font(semibold(13.0)).color(TEXT));
                             ui.add_space(-6.0);
                             viewer::text(ui, v, 12.0, SECOND);
                         }
@@ -1068,7 +1107,7 @@ impl Cam {
         viewer::section(ui, false, |ui| {
             caps(ui, "This camera");
             ui.spacing_mut().item_spacing.y = 6.0;
-            let unknown = || "unknown".to_string();
+            let unknown = || t("unknown").to_string();
             kv(ui, "Model", &id.model, TEXT);
             kv(ui, "Firmware", &id.firmware, TEXT);
             kv(ui, "Serial number", &id.serial, TEXT);
@@ -1085,11 +1124,11 @@ impl Cam {
                 TEXT,
             );
             // the X5 leaves the clock out of its answer (fw v1.13.21)
-            let c = i.skew.map_or("not reported by the camera".into(), skew);
+            let c = i.skew.map_or(t("not reported by the camera").into(), skew);
             kv(ui, "Clock", &c, TEXT);
             ui.add_space(4.0);
             if btn(ui, None, "Sync time…", false, false, None, true)
-                .on_hover_text("Set the camera clock and time zone to this computer's")
+                .on_hover_text(t("Set the camera clock and time zone to this computer's"))
                 .clicked()
             {
                 self.ask = Some(Ask::Time);
@@ -1137,7 +1176,7 @@ impl Cam {
                 self.face = Face::Link;
             }
             if let Some((n, e)) = &self.note {
-                viewer::text(ui, n, 12.0, if *e { DANGER } else { QUIET });
+                viewer::text(ui, &tx(n), 12.0, if *e { DANGER } else { QUIET });
             }
         });
     }
@@ -1153,13 +1192,13 @@ impl Cam {
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 2.0;
                 ui.label(
-                    egui::RichText::new("Downloads")
+                    egui::RichText::new(t("Downloads"))
                         .font(semibold(20.0))
                         .color(TEXT),
                 );
                 let s = match n {
-                    0 => "Nothing waiting · from the camera and cards".into(),
-                    n => format!("{n} waiting or running · from the camera and cards"),
+                    0 => t("Nothing waiting · from the camera and cards").into(),
+                    n => tr!("{n} waiting or running · from the camera and cards", n),
                 };
                 ui.label(egui::RichText::new(s).size(12.0).color(QUIET));
                 ui.add_space(10.0);
@@ -1173,12 +1212,12 @@ impl Cam {
         let mut open = None;
         // wrapped: a row wider than the panel widens it for everything below, the bars ran off the window
         ui.horizontal_wrapped(|ui| {
-            ui.label("Destination");
+            ui.label(t("Destination"));
             ui.monospace(self.set.dest.display().to_string());
-            if ui.button("Change…").clicked() {
+            if ui.button(t("Change…")).clicked() {
                 self.pick_dest();
             }
-            if ui.button("Clear finished").clicked() {
+            if ui.button(t("Clear finished")).clicked() {
                 let mut q = self.q.lock().unwrap();
                 q.clear_done();
                 q.save();
@@ -1187,9 +1226,9 @@ impl Cam {
         ui.separator();
         let mut q = self.q.lock().unwrap();
         if q.v.is_empty() {
-            ui.label(
+            ui.label(t(
                 "Nothing queued. Select files of the camera or a card in the Library and press Download (Import for a card).",
-            );
+            ));
             return None;
         }
         let (mut act, on, vols) = (None, self.info.conn == Conn::On, &self.info.disk);
@@ -1207,35 +1246,42 @@ impl Cam {
                             let (n, t) = (d.prog.done.load(Relaxed), d.prog.total.load(Relaxed));
                             let f = if t > 0 { n as f32 / t as f32 } else { 0.0 };
                             let mut s = match d.st {
-                                St::Running if t > 0 => {
-                                    format!("{} of {} · {:.1} MB/s", mb(n), mb(t), d.rate / 1e6)
-                                }
-                                St::Running => "starting…".into(),
+                                St::Running if t > 0 => tr!(
+                                    "{done} of {total} · {rate} MB/s",
+                                    done = mb(n),
+                                    total = mb(t),
+                                    rate = format_args!("{:.1}", d.rate / 1e6)
+                                ),
+                                St::Running => crate::l10n::t("starting…").into(),
                                 // the worker's mount table, not a stat of every queued file each frame
                                 St::Queued => match dl::local(&d.uri) {
                                     Some(p) if !vols.iter().any(|v| p.starts_with(&v.root)) => {
-                                        "queued: waiting for the card".into()
+                                        crate::l10n::t("queued: waiting for the card").into()
                                     }
-                                    None if !on => "queued: waiting for the camera".into(),
-                                    _ => "queued".into(),
+                                    None if !on => {
+                                        crate::l10n::t("queued: waiting for the camera").into()
+                                    }
+                                    _ => crate::l10n::t("queued").into(),
                                 },
-                                St::Paused if t > 0 => format!("stopped at {} of {}", mb(n), mb(t)),
-                                St::Paused => "stopped".into(),
-                                St::Done => "done".into(),
-                                St::Failed => format!("failed: {}", d.err),
+                                St::Paused if t > 0 => {
+                                    tr!("stopped at {done} of {total}", done = mb(n), total = mb(t))
+                                }
+                                St::Paused => crate::l10n::t("stopped").into(),
+                                St::Done => crate::l10n::t("done").into(),
+                                St::Failed => tr!("failed: {e}", e = tx(&d.err)),
                             };
                             if !d.err.is_empty() && d.st != St::Failed {
-                                s = format!("{s} · {}", d.err)
+                                s = format!("{s} · {}", tx(&d.err))
                             }
                             ui.horizontal(|ui| {
                                 match d.st {
                                     St::Running | St::Queued => {
-                                        if ui.button("Cancel").clicked() {
+                                        if ui.button(crate::l10n::t("Cancel")).clicked() {
                                             act = Some((i, 0))
                                         }
                                     }
                                     St::Paused | St::Failed => {
-                                        if ui.button("Resume").clicked() {
+                                        if ui.button(crate::l10n::t("Resume")).clicked() {
                                             act = Some((i, 1))
                                         }
                                     }
@@ -1244,12 +1290,20 @@ impl Cam {
                                             album::name(&d.uri).rsplit('.').next(),
                                             Some("insv" | "lrv" | "mp4" | "jpg" | "insp")
                                         );
-                                        if ui.add_enabled(v, egui::Button::new("Open")).clicked() {
+                                        if ui
+                                            .add_enabled(
+                                                v,
+                                                egui::Button::new(crate::l10n::t("Open")),
+                                            )
+                                            .clicked()
+                                        {
                                             open = Some(d.dst.clone())
                                         }
                                     }
                                 }
-                                if d.st != St::Running && ui.button("Remove").clicked() {
+                                if d.st != St::Running
+                                    && ui.button(crate::l10n::t("Remove")).clicked()
+                                {
                                     act = Some((i, 2))
                                 }
                             });
@@ -1276,56 +1330,57 @@ impl Cam {
         let mut go = None;
         let r = egui::Modal::new(egui::Id::unique("cam ask")).show(ctx, |ui| {
             ui.set_max_width(420.0);
-            ui.heading(match a {
+            ui.heading(t(match a {
                 Ask::Delete(..) => "Delete",
                 Ask::Fav(..) => "Favorites",
                 Ask::Format => "Format SD card",
                 Ask::Time => "Sync time",
-            });
+            }));
             let (ok, ready) = match a {
                 Ask::Delete(u, n, not) => {
-                    ui.label(format!(
-                        "Delete {n} item{} ({} files) from the camera? This cannot be undone.",
-                        if *n == 1 { "" } else { "s" },
-                        u.len()
+                    ui.label(trn!(
+                        *n,
+                        "Delete {n} item ({files} files) from the camera? This cannot be undone.",
+                        "Delete {n} items ({files} files) from the camera? This cannot be undone.",
+                        n,
+                        files = u.len()
                     ));
                     if *not > 0 {
-                        ui.colored_label(ui.visuals().warn_fg_color, format!("{not} of them are not downloaded."));
+                        ui.colored_label(ui.visuals().warn_fg_color, tr!("{not} of them are not downloaded.", not));
                     }
                     ("Delete", true)
                 }
                 Ask::Fav(v) => {
-                    let on = v.first().is_some_and(|f| f.1);
-                    ui.label(format!(
-                        "{} {} item{} as favorite on the camera?",
-                        if on { "Mark" } else { "Unmark" },
-                        v.len(),
-                        if v.len() == 1 { "" } else { "s" }
-                    ));
+                    let (on, n) = (v.first().is_some_and(|f| f.1), v.len());
+                    ui.label(match on {
+                        true => trn!(n, "Mark {n} item as favorite on the camera?", "Mark {n} items as favorite on the camera?", n),
+                        false => trn!(n, "Unmark {n} item as favorite on the camera?", "Unmark {n} items as favorite on the camera?", n),
+                    });
                     (if on { "Mark" } else { "Unmark" }, true)
                 }
                 Ask::Format => {
-                    ui.label("Format the camera's SD card? Everything on it is erased, including files not downloaded.");
-                    ui.label("Type FORMAT to confirm.");
+                    ui.label(t("Format the camera's SD card? Everything on it is erased, including files not downloaded."));
+                    ui.label(t("Type FORMAT to confirm."));
                     ui.add(egui::TextEdit::singleline(&mut self.typed).desired_width(120.0));
                     ("Format", self.typed == "FORMAT")
                 }
                 Ask::Time => {
                     let (_, _, off, tz, s) = clock();
-                    ui.label(format!(
-                        "Set the camera clock to this computer's: {s}, {tz} (UTC{:+03}:{:02})?",
-                        off / 3600,
-                        off.abs() / 60 % 60
+                    ui.label(tr!(
+                        "Set the camera clock to this computer's: {s}, {tz} (UTC{off})?",
+                        s,
+                        tz,
+                        off = format_args!("{:+03}:{:02}", off / 3600, off.abs() / 60 % 60)
                     ));
                     ("Set", true)
                 }
             };
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                if ui.add_enabled(ready, egui::Button::new(ok)).clicked() {
+                if ui.add_enabled(ready, egui::Button::new(t(ok))).clicked() {
                     go = Some(true);
                 }
-                if ui.button("Cancel").clicked() {
+                if ui.button(t("Cancel")).clicked() {
                     go = Some(false);
                 }
             });
@@ -1373,6 +1428,7 @@ enum Lead {
 
 /// A chip of the header, 30 tall: its lead and `s` in `c`.
 fn chip(ui: &mut egui::Ui, lead: Lead, s: &str, c: egui::Color32, tip: &str) {
+    let (s, tip) = (t(s), t(tip));
     let g = (ui.painter()).layout_no_wrap(s.into(), egui::FontId::proportional(12.0), c);
     let lw = match lead {
         Lead::No => 0.0,
@@ -1420,7 +1476,7 @@ fn kv(ui: &mut egui::Ui, k: &str, v: &str, c: egui::Color32) {
         let (r, _) = ui.allocate_exact_size(egui::vec2(104.0, 16.0), egui::Sense::hover());
         let f = egui::FontId::proportional(12.0);
         ui.painter()
-            .text(r.left_top(), egui::Align2::LEFT_TOP, k, f, QUIET);
+            .text(r.left_top(), egui::Align2::LEFT_TOP, t(k), f, QUIET);
         ui.add(egui::Label::new(egui::RichText::new(v).size(12.0).color(c)).wrap());
     });
 }
