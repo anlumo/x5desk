@@ -349,19 +349,21 @@ code uses them.
   `job_cancel`; All, Downloads, Exports, Agents; Running, Waiting, Finished today, Earlier; the side panel: the folders,
   the disk's bar, the camera's downloads, agents; running and waiting jobs of all kinds counted on the rail), Settings
   (language, download folder, default export preset, audio output of the player and the editor's preview, thumbnail
-  cache, GPU info, client id; `settings::Prefs` keeps them in `<config>/x5desk/settings`, with the Export sheet's
-  settings as last left, `export.<key>` lines, absent until the user exports with one changed there (`Exp::kept`;
-  Cancel, the close button and Escape put it back with the settings, range and folder as the sheet opened with them,
-  `Sheet::was`; a timeline's or an effect's sheet keeps only what the user changed in it, `sheet::merge`; one table,
-  `settings::vals`, turns a `Set` into lines and back; a missing or unreadable key keeps its default, a preset whose
-  format the lines changed reads as custom, `Set::settle`), and the editor's wind filter and denoise for new projects,
-  `editor.<key>` (`Editor::last`), and the export folder picked last, `export_dest` (`Exp::picked`; taken at start while
-  it is a directory), and the text's locale, `lang` (a tag of `l10n::LOCALES`; none: the system's), written at the end
-  of the frame in which one changes, once a slider is released and no sheet is open; the range, view, subject and
-  stabilisation come with each clip, and a blur the player previews adds to the user's) and Help (keys, a guide per
-  screen, About with the licences of the models and the fonts). Under 530 points of window height the rail shows icons
-  only, the names as tooltips. The camera chip at its foot shows the link and battery on every screen, the battery in
-  the danger colour at 20 % or less and not charging (`camera::low`).
+  cache, Graphics with GPU to use (`Prefs::gpu`), client id, AI agents (the tiers read with mcp's `config::Watch` and
+  written with `config::enable_at`, as `x5desk mcp enable` does; the Claude Code line from `mcp::cli::claude_code`);
+  `settings::Prefs` keeps them in `<config>/x5desk/settings`, with the Export sheet's settings as last left,
+  `export.<key>` lines, absent until the user exports with one changed there (`Exp::kept`; Cancel, the close button and
+  Escape put it back with the settings, range and folder as the sheet opened with them, `Sheet::was`; a timeline's or an
+  effect's sheet keeps only what the user changed in it, `sheet::merge`; one table, `settings::vals`, turns a `Set` into
+  lines and back; a missing or unreadable key keeps its default, a preset whose format the lines changed reads as
+  custom, `Set::settle`), and the editor's wind filter and denoise for new projects, `editor.<key>` (`Editor::last`),
+  and the export folder picked last, `export_dest` (`Exp::picked`; taken at start while it is a directory), and the
+  text's locale, `lang` (a tag of `l10n::LOCALES`; none: the system's), written at the end of the frame in which one
+  changes, once a slider is released and no sheet is open; the range, view, subject and stabilisation come with each
+  clip, and a blur the player previews adds to the user's) and Help (keys, a guide per screen, About with the licences
+  of the models and the fonts). Under 530 points of window height the rail shows icons only, the names as tooltips. The
+  camera chip at its foot shows the link and battery on every screen, the battery in the danger colour at 20 % or less
+  and not charging (`camera::low`).
 - One module per screen: `library.rs` (`browse.rs`: the browser's sources, tiles and details; the album through
   `camera::Cam`: `items`, `have`, `thumb` / `drawn` on a `camera::Shelf`, `download`, `delete`, `fav`, `file`, `source`,
   no copy of its logic; the local folders looked at every 2 s on a thread with the recent list's files, each file's
@@ -427,13 +429,17 @@ code uses them.
   process then opens: an index in the list, else a case-insensitive part of one adapter's name (none or several: the
   error, with the list; in the window's process before any window). Everything on the GPU follows the one device:
   decode, encode, stitching, burn (`stitch::attach` on its adapter; its cache dir keys on the adapter), egui's surface
-  (`WgpuSetup::Existing` with it). An MCP host hands it to its `gpu-check` child as `--gpu=<which>`. `--gpu list`
-  prints `video::gpus` (index, name, driver, H.265 / H.264 decode and encode from the queue families, wgpu's
-  high-performance adapter marked the default) and exits. Without the flag: wgpu's high-performance adapter (as
-  `request_adapter` picks it) while it comes up; when its device doesn't open (an MCP host: or it fails a self-test step
-  with an error), the next adapter in wgpu's rank, said on the window's stderr and in Settings' "Passed over" row, and
-  in an MCP host's GPU-up log line and `status`' `gpu.passed_over`. A `--gpu` choice is never replaced; a crashed or
-  hung self-test child is retried on the same adapter.
+  (`WgpuSetup::Existing` with it). An MCP host hands it to its `gpu-check` child as `--gpu=<which>`. `--gpu list` prints
+  `video::gpus` (index, name, driver, H.265 / H.264 decode and encode from the queue families, wgpu's high-performance
+  adapter marked the default) and exits. Without the flag: wgpu's high-performance adapter (as `request_adapter` picks
+  it) while it comes up; when its device doesn't open (an MCP host: or it fails a self-test step with an error), the
+  next adapter in wgpu's rank, said on the window's stderr and in Settings' "Passed over" row, and in an MCP host's
+  GPU-up log line and `status`' `gpu.passed_over`. A `--gpu` choice is never replaced; a crashed or hung self-test child
+  is retried on the same adapter. Without the flag the window takes the GPU picked in Settings (`settings::pick`: the
+  settings file's `gpu` line, a hook's `prefs=` file, matched by exact name against `video::names` and set as its
+  `--gpu` index; not present: said on stderr, Automatic; a picked adapter whose device fails stops the start as `--gpu`
+  does), after the MCP dispatch: an MCP host's GPU is its `--gpu` alone, since listing the adapters loads the drivers.
+  `video::list` gives Settings each adapter's info and codecs without a device; `--gpu list` prints it.
 - GPU setup (`gpu::open`, once per process): the device (`video::Gpu::first` over the adapters `take` accepts: the
   window's all, an MCP host's only the one its child passed, by vendor, device and driver), burn's cache dir
   (`stitch::cache`, before burn attaches: else cubecl keeps it under its Target root, an MCP client's project's
@@ -649,7 +655,9 @@ code uses them.
     hook prints its subject, `x5desk: box: subject at yaw …, pitch …, <w>° × <h>°`, so runs can be compared; `ebox=`
     is 0..1 of the `epreset=` export preset's flat frame, whatever the window: a flat preset's own, as the viewer
     letterboxes it, 16:9 for a 360 one as for `box=`; it prints its subject as `x5desk editor: box: …`);
-  - other screens: `settings`, `help[=keys|about|<screen>]`;
+  - other screens: `settings[=general|audio|cache|camera|graphics|gpu|agents|add]` (scrolled to that section),
+    `passed=<adapter name>` (Graphics shows it passed over, display only), `help[=keys|about|<screen>]`; `agents=<dir>`
+    also points Settings' AI agents at `<dir>/mcp`;
   - window: `zoom=<factor>` (the interface's size, as Ctrl+Plus and Ctrl+Minus set it; a window lower than the rail's
     full height, as on a host without a monitor, shows the rail's names at 0.75).
 
@@ -676,10 +684,10 @@ code uses them.
   - `x5desk mcp enable --tiers read,local[,camera][,delete][,untested]` writes `<config>/x5desk/mcp` (the set replaced;
     the dir owner-only, the file 0600; under an `flock` on `mcp.lock`, so a host storing its Wi-Fi id meanwhile loses
     neither) and prints what is enabled; `disable` turns every tier off. Hosts follow within 2 s.
-  - `x5desk mcp --print-config` prints `claude mcp add --transport stdio x5desk -- <exe> mcp` and Claude Desktop's
-    `mcpServers` entry for `current_exe()`, to be added while Claude Desktop is quit (on Linux it writes the file
-    over while it runs); exit 1 from a disk image (`/Volumes/…`) or a translocated copy (`/AppTranslocation/`), paths
-    that are gone later.
+  - `x5desk mcp --print-config` (through `cli::exe_path` and `cli::claude_code`, which Settings shows too) prints
+    `claude mcp add --transport stdio x5desk -- <exe> mcp` and Claude Desktop's `mcpServers` entry for `current_exe()`,
+    to be added while Claude Desktop is quit (on Linux it writes the file over while it runs); exit 1 from a disk image
+    (`/Volumes/…`) or a translocated copy (`/AppTranslocation/`), paths that are gone later.
   - `x5desk mcp gpu-check` (not in the usage): the GPU self-test child (The GPU, below). Its stdout guarded as a
     server's, one JSON line on it, `{"v":1,"ok":true,"info":…}` or `{"v":1,"ok":false,"step":…,"why":…}`
     (`cli::gpu_check`, read back by `gpu_checked`; a panic in the test a failure without a step); it `_exit`s once

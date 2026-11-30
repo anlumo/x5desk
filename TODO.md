@@ -398,7 +398,7 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
   over it, Edit (inspector tabs; the Effects screen in one), Camera with Capture, Stream (a card per output); the
   "Darkroom" look (graphite, one amber accent, Inter and JetBrains Mono); the X5's lens presets (Tiny Planet, MegaView,
   Linear, Narrow) with Dewarp; following a person on Stream. Built so far: the look and the rail, the Library, the
-  Viewer, the Export sheet with Activity's exports, Edit, Camera with Capture, Stream, Activity. Order:
+  Viewer, the Export sheet with Activity's exports, Edit, Camera with Capture, Stream, Activity, Settings. Order:
   1. the mockup brought up to date (2026-11-29): Activity, Settings, Help (About and a Viewer how-to page), Library's
      picture search and Edit's Audio tab drawn; highlight-mark ticks, AEB groups, the wind filter and the GPU fallback
      added. The user's decisions on it (2026-11-29): MegaView gets a name of our own (Linear, Narrow, Tiny Planet and
@@ -549,6 +549,20 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
      the panel says to use `x5desk mcp enable`; agents' finished jobs from before today hidden, Clear finished on them
      only for the window's session; the folders shown in full (the design abbreviates `~`); nothing clicked by hand in a
      real window; a card import row, Earlier, several hosts not seen.
+     Settings: done 2026-11-30 (`settings.rs`): the header with the config and cache folders; cards in up to three
+     columns: General (Language, Download folder with Change…, Default export preset), Audio, Thumbnail cache (In use
+     with Clear, Limit, Folder), Camera link, Graphics (Passed over, the device's rows, Decode checks, GPU to use:
+     Automatic or one adapter by name with its kind, driver and codecs, the one running marked; `gpu=<name>` in the
+     settings file, read where `--gpu` is, applied at the next start, `--gpu` over it; a pick not present: Automatic,
+     said on stderr and on its card), AI agents (the tiers as switches through mcp's `config` as `x5desk mcp enable`
+     writes them, the agent folder, what agents read, the Claude Code command with Copy). Activity's panel points at
+     Settings › AI agents. Open for the user: a picked GPU whose device fails stops the start as `--gpu` does (exit 1,
+     nothing seen from the desktop; falling back to Automatic would change `video::adapters`); `x5desk mcp` keeps its
+     own `--gpu` (the pick would load the drivers in the host). Left: the menus, Copy, the cards and switches not
+     clicked in a real window; a running host picking up a tier change not seen live; macOS not built; finding:
+     `export::sheet::row` puts its switch in a `scope_builder` over a centred rect, so a row whose sub-line is taller
+     than the switch overlaps the next (the sheet's one-line rows lose about 6 px); `capture::tests::replay_path`
+     (real-time, runs only with `X5_LIVE`) failed once in the full suite with 67 packets lost and passed alone.
   3. README screenshots (the user, 2026-11-30: "When you're done with the UI updates, add some (simulated) action
      screenshots to the readme file, so a user discovering this project on github knows what it looks like before
      downloading it"), once the redesign's stages are built: the places in use, the camera's on the simulated X5

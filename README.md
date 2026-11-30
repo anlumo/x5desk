@@ -39,7 +39,8 @@ x5desk is a personal project. It is not affiliated with, endorsed by or supporte
   The job runs in Activity, with the camera's downloads and the jobs agents start through `x5desk mcp`; there you
   follow, cancel or retry it.
 - **For AI agents.** `x5desk mcp` is an MCP server that lets an agent list and download the album, render stills and
-  run exports, in tiers you enable (`x5desk mcp --help`, `x5desk mcp --print-config`).
+  run exports, in tiers you enable in Settings › AI agents (or `x5desk mcp enable`); the command that adds x5desk to
+  Claude Code is there too (`x5desk mcp --print-config` also prints Claude Desktop's entry).
 
 The app's Help page describes each screen. Settings x5desk has not been run with on a real X5 are marked ⚠ in the
 app. `ARCHITECTURE.md` describes the code, `TODO.md` what is open.
@@ -53,9 +54,9 @@ app. `ARCHITECTURE.md` describes the code, `TODO.md` what is open.
   attached: playback, stills and exports work there. That driver now and then leaves a picture half decoded; x5desk
   notices and decodes it again (Settings → Graphics counts them). Intel graphics are untested. Settings → Graphics shows
   what the app found; on a machine with two GPUs the app takes the faster one, or the other when the faster one doesn't
-  come up (Settings → Graphics then says why). `x5desk --gpu list` lists the GPUs with what they decode and encode, and
-  `x5desk --gpu <number or part of the name>` (e.g. `--gpu radeon`) runs the app on another; `x5desk mcp` takes `--gpu`
-  too.
+  come up (Settings → Graphics then says why). Settings → Graphics › GPU to use picks one from the next start,
+  `x5desk --gpu <number or part of the name>` (e.g. `--gpu radeon`) overrides it for one start, and `x5desk --gpu list`
+  lists the GPUs with what they decode and encode; `x5desk mcp` takes `--gpu` too.
 - An Insta360 X5. Other Insta360 cameras have not been tried.
 - macOS 15 or later also works (Metal, VideoToolbox); see "macOS" in `ARCHITECTURE.md`. There is no Windows version.
 

@@ -299,9 +299,12 @@ fn guide(p: Page) -> &'static [&'static str] {
              capabilities, and where the driver reports how each decode ended (NVIDIA), the pictures decoded again \
              and recovered. The client id is what the camera remembers when you allow this computer on it.",
             "With two GPUs x5desk runs on the faster one, or on the other when the faster one doesn't come up \
-             (Graphics then says why). To choose, start it as x5desk --gpu <name or number>, e.g. x5desk --gpu \
-             radeon; x5desk --gpu list lists the GPUs with their numbers and what they decode and encode. x5desk \
-             mcp takes --gpu too.",
+             (Graphics then says why). GPU to use picks one instead, from the next start; started as x5desk --gpu \
+             <name or number> it runs on that one for that start (x5desk --gpu list lists them with what they \
+             decode and encode). x5desk mcp takes --gpu too.",
+            "AI agents: what an agent may do through x5desk mcp, tier by tier (read, local, camera, delete, \
+             untested), as x5desk mcp enable sets it; a server running picks a change up within 2 s. Copy gives the \
+             command that adds x5desk to Claude Code.",
             #[cfg(not(target_os = "macos"))]
             "Settings are kept in ~/.config/x5desk; thumbnails and what the library search saw in ~/.cache/x5desk.",
             #[cfg(target_os = "macos")]
