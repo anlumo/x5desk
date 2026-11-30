@@ -44,7 +44,7 @@ use video::{Codec, Gpu, Rate};
 // the agents' render engine (`x5desk mcp`): the sheet's tables and jobs on lanes of its own
 mod activity;
 pub mod agent;
-mod sheet;
+pub(crate) mod sheet;
 
 const CANCELLED: &str = "cancelled";
 /// Face detection: YuNet score (privacy takes the faces it is less sure of too), every few frames (`Hide` bridges
@@ -453,7 +453,7 @@ struct Task {
     grab: bool,
     /// an editor timeline instead of the source's range
     ed: Option<Box<Tl>>,
-    /// an effect (the Effects screen's) on the frames
+    /// an effect (the Effects tab's) on the frames
     lab: Option<Lab>,
     /// where a video job writes and how strictly (`run_into`; an agent's reserved `.part`, M4); None: a `.part` of its
     /// own, as the screen's jobs
@@ -464,7 +464,7 @@ struct Task {
 pub type Maker =
     Box<dyn FnOnce(&Gpu, u32, u32, wgpu::TextureFormat) -> Result<export::Hook, String> + Send>;
 
-/// An effect of the Effects screen for a job: its hook's maker (taken by the job); `flat`: what it makes is no sphere
+/// An effect of the Effects tab for a job: its hook's maker (taken by the job); `flat`: what it makes is no sphere
 /// (`export::Job::flat`); `key` names the output file.
 pub struct Lab {
     pub key: &'static str,

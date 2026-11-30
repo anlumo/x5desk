@@ -159,8 +159,9 @@ pub fn seg(
     hit
 }
 
-/// The design's slider in `r`: a 4-point rail, amber up to `v` (within `lo..=hi`) and an amber knob; pressed or
-/// dragged, `v` follows the pointer (`changed`).
+/// The design's slider in `r`: a 4-point rail, amber up to `v` (within `lo..=hi`) and an amber knob; pressed, dragged
+/// or released, `v` follows the pointer (`changed`). As egui's slider it senses drags only, so a drag starts with the
+/// press that moves the knob (the editor's undo steps begin there).
 pub fn slide(
     ui: &mut Ui,
     r: Rect,
@@ -170,17 +171,11 @@ pub fn slide(
     hi: f32,
     ok: bool,
 ) -> Response {
-    let s = if ok {
-        Sense::click_and_drag()
-    } else {
-        Sense::hover()
-    };
+    let s = if ok { Sense::drag() } else { Sense::hover() };
     let mut res = ui.interact(r, id, s);
     let (x0, x1, y) = (r.left() + 7.0, r.right() - 7.0, r.center().y);
-    if ok
-        && (res.is_pointer_button_down_on() || res.dragged())
-        && let Some(q) = res.interact_pointer_pos()
-    {
+    // pressed, dragged or released there (as egui's slider: a release that moves it counts)
+    if ok && let Some(q) = res.interact_pointer_pos() {
         let n = lo + (hi - lo) * ((q.x - x0) / (x1 - x0)).clamp(0.0, 1.0);
         if n != *v {
             *v = n;
@@ -220,14 +215,17 @@ pub fn slider(
     hi: f32,
     ok: bool,
 ) -> Response {
-    ui.horizontal(|ui| {
-        ui.label(egui::RichText::new(s).color(if ok { SECOND } else { OFF }));
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.label(egui::RichText::new(shown).font(mono(12.0)).color(TEXT));
-        });
-    });
+    let l = ui
+        .horizontal(|ui| {
+            let l = ui.label(egui::RichText::new(s).color(if ok { SECOND } else { OFF }));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(egui::RichText::new(shown).font(mono(12.0)).color(TEXT));
+            });
+            l
+        })
+        .inner;
     let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 18.0), Sense::hover());
-    slide(ui, r, ui.make_persistent_id(s), v, lo, hi, ok)
+    slide(ui, r, ui.make_persistent_id(s), v, lo, hi, ok).labelled_by(l.id)
 }
 
 /// A quiet icon button, 34 square: raised while `on`.

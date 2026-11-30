@@ -1,6 +1,7 @@
 //! Timeline thumbnails: a worker thread decodes and stitches a source file's sync frames (effects's `Clip`, template
 //! seam; one frame decoded each, so the preview's decoders keep the hardware) and draws each as a small perspective
-//! view (the default framing), read back into egui textures. One file at a time, in the order asked.
+//! view (the default framing), read back into egui textures. One file at a time, in the order asked. The Media list's
+//! rows take the camera's own thumbnail instead ([`Rows`]).
 
 use eframe::egui;
 use std::{
@@ -99,6 +100,64 @@ impl Thumbs {
         self.map
             .values()
             .any(|v| v.as_ref().is_ok_and(|v| v.is_empty()))
+    }
+}
+
+/// A Media row's picture (the camera's trailer thumbnail, as the Library shows it) and length (s).
+type Row = (Option<egui::TextureHandle>, f64);
+/// A row as read: recording, thumbnail (RGBA, w, h), length.
+type Read = (PathBuf, Option<(u32, u32, Vec<u8>)>, f64);
+
+/// The Media list's rows, each read once on a thread of its own: no GPU, unlike a timeline clip's thumbnails.
+pub struct Rows {
+    /// per recording: its row, none while being read
+    map: HashMap<PathBuf, Option<Row>>,
+    tx: mpsc::Sender<Read>,
+    rx: mpsc::Receiver<Read>,
+    ctx: egui::Context,
+}
+
+impl Rows {
+    pub fn new(ctx: &egui::Context) -> Rows {
+        let (tx, rx) = mpsc::channel();
+        Rows {
+            map: HashMap::new(),
+            tx,
+            rx,
+            ctx: ctx.clone(),
+        }
+    }
+
+    /// `p`'s row, asked for on first sight.
+    pub fn get(&mut self, p: &std::path::Path) -> Option<&Row> {
+        if !self.map.contains_key(p) {
+            self.map.insert(p.into(), None);
+            let (tx, ctx, p) = (self.tx.clone(), self.ctx.clone(), p.to_path_buf());
+            thread::spawn(move || {
+                let w = crate::library::pair(&p);
+                let f = w.main.first().unwrap_or(&p);
+                let d = crate::export::probe(f).map_or(0.0, |x| x.1);
+                let _ = tx.send((p.clone(), crate::disk::thumb(f), d));
+                ctx.request_repaint();
+            });
+        }
+        self.map.get(p)?.as_ref()
+    }
+
+    /// Takes the rows read.
+    pub fn tick(&mut self) {
+        while let Ok((p, t, d)) = self.rx.try_recv() {
+            let t = t.map(|(w, h, px)| {
+                let img = egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &px);
+                (self.ctx).load_texture(format!("row {}", p.display()), img, Default::default())
+            });
+            self.map.insert(p, Some((t, d)));
+        }
+    }
+
+    /// Rows still being read.
+    pub fn busy(&self) -> bool {
+        self.map.values().any(Option::is_none)
     }
 }
 

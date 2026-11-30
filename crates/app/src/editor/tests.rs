@@ -437,14 +437,9 @@ fn colour() {
         o.platform_output.accesskit_update
     };
     let u = step(&mut e, vec![]).expect("AccessKit is on");
-    // the slider its text labels
-    let l = (u.nodes.iter())
-        .find(|(_, n)| n.role() == egui::Role::Label && n.value() == Some("Exposure (EV)"))
-        .map(|x| x.0);
+    // the slider its painted label names
     let r = (u.nodes.iter())
-        .find(|(_, n)| {
-            n.role() == egui::Role::Slider && l.is_some_and(|l| n.labelled_by().contains(&l))
-        })
+        .find(|(_, n)| n.role() == egui::Role::Slider && n.label() == Some("Exposure (EV)"))
         .and_then(|(_, n)| n.bounds())
         .expect("the Exposure slider");
     let (v0, h0) = (e.ver, e.history());
@@ -573,10 +568,10 @@ fn drags() {
     let rect = frame(&mut e, &ctx, vec![]);
     let (z, x0) = (e.zoom, rect.left() + 8.0);
     let xt = |t: f64| x0 + t as f32 * z;
-    // rows: ruler, view keys, video, audio (heights and 3 px apart)
-    let top = |i: usize| rect.top() + ROWS[..i].iter().map(|h| h + 3.0).sum::<f32>();
-    let (vt, vb) = (top(2), top(2) + ROWS[2]);
-    let (at, ab) = (top(3), top(3) + ROWS[3]);
+    // rows: ruler, video, audio (heights and RG apart)
+    let top = |i: usize| rect.top() + ROWS[..i].iter().map(|h| h + RG).sum::<f32>();
+    let (vt, vb) = (top(1), top(1) + ROWS[1]);
+    let (at, ab) = (top(2), top(2) + ROWS[2]);
     let (lo, hi) = (edit::MIN_SPEED.ln(), edit::MAX_SPEED.ln());
     let ys = |v: f64| vb - 4.0 - ((v.ln() - lo) / (hi - lo)) as f32 * (vb - vt - 8.0);
     let c0 = e.pj.tl().clips[0].clone();
@@ -642,7 +637,7 @@ fn move_lost() {
         let rect = frame(&mut e, &ctx, vec![]);
         let tl = e.pj.tl();
         let x = |t: f64| rect.left() + 8.0 + t as f32 * e.zoom;
-        let y = rect.top() + ROWS[0] + ROWS[1] + 6.0 + ROWS[2] / 2.0;
+        let y = rect.top() + ROWS[0] + RG + ROWS[1] / 2.0;
         let a = egui::pos2(x(tl.out.fps.t(tl.frames(k).start)) + 20.0, y);
         let end = egui::pos2(x(tl.dur()) + 100.0, y);
         let step = |e: &mut Editor, ev: Vec<egui::Event>| {
@@ -688,7 +683,7 @@ fn move_escape() {
     let files = |e: &Editor| e.pj.tl().clips.iter().map(|c| c.file).collect::<Vec<_>>();
     let rect = frame(&mut e, &ctx, vec![]);
     let x = |t: f64| rect.left() + 8.0 + t as f32 * e.zoom;
-    let y = rect.top() + ROWS[0] + ROWS[1] + 6.0 + ROWS[2] / 2.0;
+    let y = rect.top() + ROWS[0] + RG + ROWS[1] / 2.0;
     let (a, end) = (
         egui::pos2(x(0.0) + 20.0, y),
         egui::pos2(x(e.pj.tl().dur()) + 100.0, y),
@@ -735,6 +730,7 @@ fn delete_key() {
     let cx = stitch::Ctx::new(&g.device, &g.queue);
     let (ctx, rs) = (egui::Context::default(), rs(&g));
     let mut e = Editor::new(&g, &cx, &ctx, player::still(&g, &cx), None);
+    let mut lab = crate::lab::Lab::new(&g, &cx, &ctx, None);
     for i in 0..3 {
         let f = e.pj.file(&format!("/nowhere/{i}.insv"), 20.0).unwrap();
         e.ed(|p| p.insert(i, Clip::new(f, 0.0, 4.0)));
@@ -758,7 +754,9 @@ fn delete_key() {
                 }],
                 ..Default::default()
             };
-            (ctx.run_ui(raw, |ui| e.ui(ui, &rs, &[])).textures_delta).clear();
+            (ctx.run_ui(raw, |ui| e.ui(ui, &rs, &[], &mut lab, Default::default()))
+                .textures_delta)
+                .clear();
         }
     };
     let files = |e: &Editor| e.pj.tl().clips.iter().map(|c| c.file).collect::<Vec<_>>();
@@ -807,8 +805,8 @@ fn drag_lost() {
             let rect = frame(&mut e, &ctx, vec![]);
             let (z, x0) = (e.zoom, rect.left() + 8.0);
             let xt = |t: f64| x0 + t as f32 * z;
-            let top = |i: usize| rect.top() + ROWS[..i].iter().map(|h| h + 3.0).sum::<f32>();
-            let (vt, vb, at, ab) = (top(2), top(2) + ROWS[2], top(3), top(3) + ROWS[3]);
+            let top = |i: usize| rect.top() + ROWS[..i].iter().map(|h| h + RG).sum::<f32>();
+            let (vt, vb, at, ab) = (top(1), top(1) + ROWS[1], top(2), top(2) + ROWS[2]);
             let (lo, hi) = (edit::MIN_SPEED.ln(), edit::MAX_SPEED.ln());
             let ys = |v: f64| vb - 4.0 - ((v.ln() - lo) / (hi - lo)) as f32 * (vb - vt - 8.0);
             let gy = |g: f32| ab - 2.0 - (g / 2.0).clamp(0.0, 1.0) * (ab - at - 4.0);
@@ -823,7 +821,8 @@ fn drag_lost() {
                 "speed" => (egui::pos2(x(6.0), ys(2.0)), egui::vec2(60.0, -10.0)),
                 "volume" => (egui::pos2(x(8.0), gy(0.5)), egui::vec2(-40.0, -8.0)),
                 _ => (
-                    egui::pos2(x(4.0), top(1) + ROWS[1] / 2.0),
+                    // keys along V1's bottom
+                    egui::pos2(x(4.0), vb - 10.5),
                     egui::vec2(40.0, 0.0),
                 ),
             };
@@ -883,9 +882,10 @@ fn drag_lost() {
     }
 }
 
-/// Inspector sliders are drags of the editor's (egui input, each slider found through AccessKit, no samples needed):
-/// Delete or S halfway through a drag of Hold, In, Out, Speed, a speed key, Intensity, an adjustment, Volume, a volume
-/// point or the music's Gain ends it with its undo step, and it edits no more, also not the clip that took its index.
+/// Inspector sliders and fields are drags of the editor's (egui input, each found through AccessKit, no samples
+/// needed): Delete or S halfway through a drag of Hold, In, Out (fields), Speed, a speed key, Intensity, an adjustment,
+/// Volume, a volume point or the music's Gain ends it with its undo step, and it edits no more, also not the clip that
+/// took its index.
 /// The edit runs in a frame before the inspector draws (Editor::ui handles the keys there; egui then reports the
 /// drag's end to the slider with the pointer on it), or between two frames.
 #[test]
@@ -895,12 +895,12 @@ fn slider_lost() {
     let ctx = egui::Context::default();
     ctx.enable_accesskit();
     let mut e = Editor::new(&g, &cx, &ctx, player::still(&g, &cx), None);
-    // the tab, the slider's label or (unlabelled, in a list) its value
+    // the tab, the slider's label (a label of its own, or its name) or (unlabelled, in a list) its value
     for (kind, tab, label, value) in [
-        ("hold", Tab::Clip, "Hold (s)", 0.0),
-        ("in", Tab::Clip, "In (s)", 0.0),
-        ("out", Tab::Clip, "Out (s)", 0.0),
-        ("speed", Tab::Clip, "×", 0.0),
+        ("hold", Tab::Clip, "Hold", 0.0),
+        ("in", Tab::Clip, "In", 0.0),
+        ("out", Tab::Clip, "Out", 0.0),
+        ("speed", Tab::Clip, "Speed", 0.0),
         ("speed key", Tab::Clip, "", 2.0),
         ("intensity", Tab::Colour, "Intensity", 0.0),
         ("exposure", Tab::Colour, "Exposure (EV)", 0.0),
@@ -979,10 +979,11 @@ fn slider_lost() {
                 .map(|x| x.0);
             let r = (u.nodes.iter())
                 .find(|(_, n)| {
-                    n.role() == egui::Role::Slider
+                    matches!(n.role(), egui::Role::Slider | egui::Role::SpinButton)
                         && match l {
                             Some(l) => n.labelled_by().contains(&l),
-                            None => label.is_empty() && n.numeric_value() == Some(value),
+                            None if label.is_empty() => n.numeric_value() == Some(value),
+                            None => n.label() == Some(label),
                         }
                 })
                 .and_then(|(_, n)| n.bounds())
@@ -1269,7 +1270,8 @@ fn sync() {
     let u = e.history().0;
     let rect = frame(&mut e, &ctx, vec![]);
     let (z, x0) = (e.zoom, rect.left() + 8.0);
-    let y = rect.top() + ROWS[0] + 3.0 + ROWS[1] / 2.0;
+    // keys along V1's bottom
+    let y = rect.top() + ROWS[0] + RG + ROWS[1] - 10.5;
     // halfway the pointer is on the key at 2 s, which the dragged one replaces until it moves on: the track is one
     // key short there
     drag(&mut e, &ctx, egui::pos2(x0 + 4.0 * z, y), egui::pos2(x0, y));
@@ -1369,6 +1371,7 @@ fn paused_edit() {
     let cx = stitch::Ctx::new(&g.device, &g.queue);
     let (ctx, rs) = (egui::Context::default(), rs(&g));
     let mut e = Editor::new(&g, &cx, &ctx, player::still(&g, &cx), None);
+    let mut lab = crate::lab::Lab::new(&g, &cx, &ctx, None);
     e.add(&d.join("v635.insv"), None).unwrap();
     e.ed(|p| p.edit(0, |c| c.look = "Teal & Orange".into()));
     e.seek(2.0);
@@ -1386,7 +1389,9 @@ fn paused_edit() {
             ..Default::default()
         };
         // egui's own textures: no renderer takes them (epaint's debug check panics on dropped deltas)
-        (ctx.run_ui(raw, |ui| e.ui(ui, &rs, &[])).textures_delta).clear();
+        (ctx.run_ui(raw, |ui| e.ui(ui, &rs, &[], &mut lab, Default::default()))
+            .textures_delta)
+            .clear();
         thread::sleep(Duration::from_millis(5));
     };
     let pic = |e: &Editor| {
@@ -1685,6 +1690,7 @@ fn ebox() {
     let cx = stitch::Ctx::new(&g.device, &g.queue);
     let (ctx, rs) = (egui::Context::default(), rs(&g));
     let mut e = Editor::new(&g, &cx, &ctx, player::still(&g, &cx), None);
+    let mut lab = crate::lab::Lab::new(&g, &cx, &ctx, None);
     e.add(&d.join("v606.insv"), None).unwrap();
     e.free = Some(View {
         yaw: -71.0,
@@ -1705,7 +1711,9 @@ fn ebox() {
             time: Some(n),
             ..Default::default()
         };
-        (ctx.run_ui(raw, |ui| e.ui(ui, &rs, &[])).textures_delta).clear();
+        (ctx.run_ui(raw, |ui| e.ui(ui, &rs, &[], &mut lab, Default::default()))
+            .textures_delta)
+            .clear();
         thread::sleep(Duration::from_millis(5));
     };
     for (k, a, wh) in [
@@ -1964,7 +1972,7 @@ fn last_sound() {
     ctx.enable_accesskit();
     let mut e = Editor::new(&g, &cx, &ctx, player::still(&g, &cx), None);
     let mut t = 0.0;
-    // one frame of the sound settings with `ev`: the middle of the Wind filter checkbox
+    // one frame of the sound settings with `ev`: the middle of the Wind filter switch
     let mut step = |e: &mut Editor, ev: Vec<egui::Event>| {
         t += 1.0 / 60.0;
         let raw = egui::RawInput {
@@ -1981,9 +1989,9 @@ fn last_sound() {
         e.sync();
         let u = o.platform_output.accesskit_update.expect("AccessKit is on");
         let b = (u.nodes.iter())
-            .find(|(_, x)| x.role() == egui::Role::CheckBox && x.label() == Some("Wind filter"))
+            .find(|(_, x)| x.role() == egui::Role::Switch && x.label() == Some("Wind filter"))
             .and_then(|(_, x)| x.bounds())
-            .expect("the Wind filter checkbox");
+            .expect("the Wind filter switch");
         egui::pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32)
     };
     let m = step(&mut e, vec![]);
@@ -2007,4 +2015,175 @@ fn last_sound() {
     e.load(&p).unwrap();
     assert_eq!((e.x.wind, e.last), (None, (Some(1.0), None)));
     std::fs::remove_file(&p).unwrap();
+}
+
+/// `etab=`'s names onto the inspector's five tabs: each tab by its name or its variant's, any case; the old Overlays
+/// tab (and `view`, Reframe's variant) as before, the overlays now the Effects tab's.
+#[test]
+fn tab_names() {
+    for (s, t) in [
+        ("clip", Some((Tab::Clip, false))),
+        ("Reframe", Some((Tab::View, false))),
+        ("view", Some((Tab::View, false))),
+        ("colour", Some((Tab::Colour, false))),
+        ("audio", Some((Tab::Audio, false))),
+        ("effects", Some((Tab::Fx, false))),
+        ("fx", Some((Tab::Fx, false))),
+        ("overlays", Some((Tab::Fx, true))),
+        ("Over", Some((Tab::Fx, true))),
+        ("lab", None),
+    ] {
+        assert_eq!(Tab::parse(s), t, "{s}");
+    }
+}
+
+/// The Viewer's lens presets told from a key's view: each preset's own view gives it back (Narrow from Linear by the
+/// one picked last, while its zoom range holds the field of view, else by the nearer preset); the whole sphere; a
+/// planet distance between presets goes to the nearest.
+#[test]
+fn lens_of_views() {
+    let lin = Eye::default();
+    let narrow = Eye {
+        lens: Lens::Narrow,
+        ..lin
+    };
+    let planet = Eye {
+        lens: Lens::Planet,
+        ..lin
+    };
+    for l in Lens::ALL {
+        for d in [false, true] {
+            let e = Eye {
+                lens: l,
+                dewarp: d,
+                sphere: false,
+            };
+            // Dewarp changes nothing on Tiny Planet and Narrow: it stays as picked last
+            let last = Eye {
+                dewarp: d,
+                ..planet
+            };
+            let got = eye_of(&e.view(), last);
+            let want = match (l, d) {
+                (Lens::Wide | Lens::Linear, _) | (_, true) => e,
+                _ => Eye { dewarp: false, ..e },
+            };
+            assert_eq!(got, want, "{l:?}, dewarp {d}");
+        }
+    }
+    let v = |fov| View {
+        fov,
+        ..View::default()
+    };
+    assert_eq!(eye_of(&v(70.0), narrow), narrow);
+    assert_eq!(eye_of(&v(70.0), lin), lin, "Linear zoomed in");
+    assert_eq!(eye_of(&v(130.0), narrow), lin, "past Narrow's zoom");
+    assert_eq!(eye_of(&v(40.0), lin), narrow, "past Linear's zoom");
+    assert!(eye_of(&Look::Equirect.view(), lin).sphere);
+    let p = |planet| View {
+        mode: Mode::Planet,
+        planet,
+        ..View::default()
+    };
+    assert_eq!(
+        (eye_of(&p(0.3), lin).lens, eye_of(&p(0.3), lin).dewarp),
+        (Lens::Linear, false)
+    );
+    assert_eq!(eye_of(&p(0.45), lin).lens, Lens::Wide);
+    assert_eq!(eye_of(&p(0.9), lin).lens, Lens::Planet);
+}
+
+/// Names on V1 and in Media: a camera's file by its number, a row by the time it started recording too; other names as
+/// they are.
+#[test]
+fn names() {
+    let p = "/x/VID_20260116_154751_00_605.insv";
+    assert_eq!(short(p), "…605");
+    assert_eq!(row_name(Path::new(p)), "15:47 · …605");
+    assert_eq!(short("/x/v627.insv"), "v627");
+    assert_eq!(row_name(Path::new("/x/v627.insv")), "v627");
+    assert_eq!(tick_label(70.0, 10.0), "1:10");
+    assert_eq!(tick_label(1.5, 0.5), "0:01.5");
+}
+
+/// What the Effects tab works on (no samples needed; with `X5_SAMPLES` the recording's main file too): the selected
+/// clip's recording, its span the range, the timeline's stabilisation; none for no selection or a freeze frame. The
+/// tab's range starts as the clip's span and follows another clip's; set by hand it stays while the clip does. Replace
+/// the clip puts an editing preset's clips of the recording in its place as one step, unless their views are for
+/// another stabilisation.
+#[test]
+fn fx_source() {
+    let g = Arc::new(Gpu::new().unwrap());
+    let cx = stitch::Ctx::new(&g.device, &g.queue);
+    let ctx = egui::Context::default();
+    let mut e = Editor::new(&g, &cx, &ctx, player::still(&g, &cx), None);
+    let d = std::env::var_os("X5_SAMPLES").map(PathBuf::from);
+    let path = d.as_ref().map_or("/nowhere/a.insv".into(), |d| {
+        d.join("v635.insv").to_string_lossy().into_owned()
+    });
+    let f = e.pj.file(&path, 5.8).unwrap();
+    e.ed(|p| p.insert(0, Clip::new(f, 1.0, 3.0)));
+    e.ed(|p| p.insert(1, Clip::still(f, 2.0, 1.0)));
+    e.ed(|p| p.insert(2, Clip::new(f, 3.5, 5.0)));
+    assert!(e.spec().is_none(), "nothing selected");
+    e.sel = Some(1);
+    assert!(e.spec().is_none(), "a freeze frame");
+    e.sel = Some(0);
+    let (s, span) = e.spec().unwrap();
+    assert_eq!((span, s.dur, s.photo), ([1.0, 3.0], 5.8, false));
+    assert_eq!((s.stab, s.smooth), (e.x.stab, e.x.smooth));
+    if d.is_some() {
+        assert_eq!(s.files, [PathBuf::from(&path)]);
+        let mut l = crate::lab::Lab::new(&g, &cx, &ctx, None);
+        l.tick(e.spec(), None, None);
+        assert_eq!(l.range, [1.0, 3.0]);
+        l.range = [1.5, 2.5];
+        l.tick(e.spec(), None, None);
+        assert_eq!(l.range, [1.5, 2.5], "kept while the clip is");
+        e.sel = Some(2);
+        l.tick(e.spec(), None, None);
+        assert_eq!(l.range, [3.5, 5.0], "the next clip's span");
+    }
+    // an editing preset's timeline: its clips on its file 0, which is the selected clip's recording
+    let mut tl = edit::Timeline::new(FPS);
+    tl.files.push(edit::File {
+        path: path.clone(),
+        dur: 5.8,
+    });
+    tl.clips = vec![Clip::still(0, 3.6, 0.5), Clip::still(0, 4.2, 0.5)];
+    e.sel = Some(2);
+    e.sync();
+    let h = e.history().0;
+    e.replace(tl.clone(), (Some(stab::Lock::Free), 0.0));
+    assert!(
+        e.err.is_some() && e.pj.tl().clips.len() == 3,
+        "another stabilisation"
+    );
+    e.replace(tl, (e.x.stab, e.x.smooth));
+    e.sync();
+    let c = &e.pj.tl().clips;
+    assert_eq!(c.len(), 4);
+    assert!(c[2..].iter().all(|c| c.file == f && c.hold == 0.5));
+    assert_eq!(e.history().0, h + 1, "one step");
+}
+
+/// The waveform the audio lane draws (`X5_SAMPLES`, v635): peaks every 1/50 s over the whole recording's sound, within
+/// 0..1, not all silent; a file without one fails.
+#[test]
+fn waveform() {
+    let Some(d) = std::env::var_os("X5_SAMPLES").map(PathBuf::from) else {
+        eprintln!("X5_SAMPLES unset: skipped");
+        return;
+    };
+    let v = sound::peaks(&d.join("v635.insv")).unwrap();
+    let hi = v.iter().fold(0f32, |a, x| a.max(*x));
+    eprintln!("v635: {} peaks, loudest {hi:.3}", v.len());
+    // the sound ends a little before the picture
+    assert!(
+        (v.len() as f64 - 5.839 * sound::WAVE).abs() < 0.2 * sound::WAVE,
+        "{}",
+        v.len()
+    );
+    assert!(hi > 0.01 && hi <= 1.0);
+    assert!(sound::peaks(Path::new("/nowhere/a.insv")).is_err());
 }

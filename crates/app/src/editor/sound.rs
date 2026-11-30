@@ -6,9 +6,11 @@
 //! reports why and plays silence on, so the clock (and the picture) keep going. The device is looked up, opened and
 //! closed on the sound's own thread, one stream at a time: on the UI thread that took 7–8 ms at every Play, seek during
 //! playback and denoise change (and listed every ALSA device for a picked one). The stream runs in the format
-//! `audio::Conv::on` picks for the mix (macOS: the device's own rate), the mix converted to it.
+//! `audio::Conv::on` picks for the mix (macOS: the device's own rate), the mix converted to it. And the waveforms the
+//! timeline's audio lane draws ([`Waves`]).
 
 use cpal::traits::{DeviceTrait, StreamTrait};
+use eframe::egui;
 use media::{
     audio::{Aac, Conv},
     denoise::{self, Stereo},
@@ -19,10 +21,12 @@ use media::{
     wind::{self, Wind},
 };
 use std::{
-    path::PathBuf,
+    collections::HashMap,
+    path::{Path, PathBuf},
     sync::{
         Arc, Mutex, OnceLock,
         atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering::*},
+        mpsc,
     },
     thread,
     time::{Duration, Instant},
@@ -543,6 +547,101 @@ fn run(sh: &Sh, rg: &[AtomicU32], m: &Mix, t0: f64, cv: &mut Conv) -> Result<(),
         at = q;
     }
     Ok(())
+}
+
+/// Peaks a second of the timeline's waveforms.
+pub const WAVE: f64 = 50.0;
+
+/// The waveform of `p`'s first AAC track: the loudest sample (0..1) of each 1/[`WAVE`] s of its presentation time.
+pub fn peaks(p: &Path) -> Result<Vec<f32>, String> {
+    let e = |x: std::io::Error| format!("{}: {x}", p.display());
+    let m = Mp4::open(p).map_err(e)?;
+    let t = (m.tracks.iter())
+        .find(|t| matches!(t.codec, mp4::Codec::Aac { .. }))
+        .ok_or("no AAC track")?;
+    let mp4::Codec::Aac { asc, .. } = &t.codec else {
+        unreachable!("an AAC track")
+    };
+    let mut dec = Aac::new(asc).map_err(e)?;
+    let (sh, ts, rate, ch) = (
+        t.shift(m.timescale),
+        t.timescale as f64,
+        dec.rate as f64,
+        dec.ch.max(1) as usize,
+    );
+    let (mut v, mut pkt) = (vec![], vec![]);
+    for s in &t.samples {
+        m.read(s, &mut pkt).map_err(e)?;
+        // a packet that does not decode leaves a gap
+        let Ok(x) = dec.decode(&pkt) else { continue };
+        let s0 = (s.pts + sh) as f64 / ts * rate;
+        for (i, f) in x.chunks(ch).enumerate() {
+            let j = (s0 + i as f64) * WAVE / rate;
+            if j < 0.0 {
+                continue;
+            }
+            let j = j as usize;
+            if v.len() <= j {
+                v.resize(j + 1, 0f32);
+            }
+            v[j] = f.iter().fold(v[j], |a, x| a.max(x.abs().min(1.0)));
+        }
+    }
+    Ok(v)
+}
+
+/// The timeline's waveforms: each file's [`peaks`], read once on a thread of its own.
+pub struct Waves {
+    /// per file path its peaks (none while being read; empty when it failed)
+    map: HashMap<String, Option<Vec<f32>>>,
+    tx: mpsc::Sender<(String, Vec<f32>)>,
+    rx: mpsc::Receiver<(String, Vec<f32>)>,
+    ctx: egui::Context,
+}
+
+impl Waves {
+    pub fn new(ctx: &egui::Context) -> Waves {
+        let (tx, rx) = mpsc::channel();
+        Waves {
+            map: HashMap::new(),
+            tx,
+            rx,
+            ctx: ctx.clone(),
+        }
+    }
+
+    /// Asks for `p`'s peaks once.
+    pub fn ask(&mut self, p: &str) {
+        if self.map.contains_key(p) {
+            return;
+        }
+        self.map.insert(p.into(), None);
+        let (tx, ctx, p) = (self.tx.clone(), self.ctx.clone(), p.to_string());
+        thread::spawn(move || {
+            let v = peaks(Path::new(&p)).unwrap_or_else(|e| {
+                eprintln!("waveform {p}: {e}");
+                vec![]
+            });
+            let _ = tx.send((p, v));
+            ctx.request_repaint();
+        });
+    }
+
+    /// Takes the files read.
+    pub fn tick(&mut self) {
+        while let Ok((p, v)) = self.rx.try_recv() {
+            self.map.insert(p, Some(v));
+        }
+    }
+
+    pub fn get(&self, p: &str) -> &[f32] {
+        self.map.get(p).and_then(|v| v.as_deref()).unwrap_or(&[])
+    }
+
+    /// Files still being read.
+    pub fn busy(&self) -> bool {
+        self.map.values().any(Option::is_none)
+    }
 }
 
 #[cfg(test)]

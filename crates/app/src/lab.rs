@@ -1,20 +1,26 @@
-//! Effects screen (PLAN.md milestone 9, group 14) on crate effects, for the library's clip: each effect with its
-//! parameters; a preview (the effect over the range up to its out point at preview size, on a thread, shown as the
-//! frame it makes); "Export" (the Export sheet for a job with the effect as its hook, 360) and, for the editing
-//! presets, "Add to timeline" (their clips onto the editor's timeline) or "Export" (flat). The effects that need a
-//! still camera check the gyro over the range and warn; they stitch with the direction lock (every frame into the
-//! same world directions). The subject effects take the player's tracking run, re-expressed in the frame the effect
-//! stitches with; Passing Vehicle takes the vehicles overtaking close by that the player's auto framing run found. New
-//! Sky takes a picture the user picks (or a gradient of its own) and turns it with the gyro so it stays put in the
-//! world.
+//! The effects (PLAN.md milestone 9, group 14) on crate effects, in the editor's Effects tab: the selected clip's
+//! recording, the clip's span the range it starts with (`Editor::spec`). Each effect with its parameters; a preview
+//! (the effect over the range up to its out point at preview size, on a thread, shown as the frame it makes); "Export"
+//! (the Export sheet for a job with the effect as its hook, 360) and, for the editing presets, "Add to timeline" (their
+//! clips onto the timeline's end), "Replace the clip" or "Export" (flat). The effects that need a still camera check
+//! the gyro over the range and warn; they stitch with the direction lock (every frame into the same world directions).
+//! The subject effects take a tracking run of the recording (the editor's, else the Viewer's), re-expressed in the
+//! frame the effect stitches with; Passing Vehicle takes the vehicles overtaking close by that an auto framing run of
+//! it found. New Sky takes a picture the user picks (or a gradient of its own) and turns it with the gyro so it stays
+//! put in the world.
 
 use crate::{
     BURN, GATE, ai,
-    export::{Exp, Lab as Job, Maker, PRESETS, Spec, Tl},
+    export::{
+        Exp, Lab as Job, Maker, PRESETS, Spec, Tl,
+        sheet::{bar as inline, row},
+    },
     gyro,
+    theme::*,
+    viewer,
 };
 use effects::{Clones, Light, Map};
-use eframe::egui;
+use eframe::egui::{self, Ui, vec2};
 use glam::Quat;
 use std::{
     path::PathBuf,
@@ -35,8 +41,8 @@ const PW: u32 = 2048;
 const SPAN: usize = 300;
 const TURN: f64 = 10.0;
 /// Why Passing Vehicle has no pass to follow.
-const NO_PASSES: &str =
-    "Tick Auto framing in the player first: its analysis finds the vehicles overtaking close by";
+const NO_PASSES: &str = "Key the clip by auto framing (Reframe) first, or tick Auto framing in the Viewer: its analysis \
+                         finds the vehicles overtaking close by";
 /// New Sky's gradients (`effects::gradient`): name, zenith, horizon.
 const GRADS: [(&str, [u8; 3], [u8; 3]); 2] = [
     ("Clear", [40, 95, 190], [190, 215, 240]),
@@ -220,7 +226,8 @@ struct Pre {
 /// The gyro's turn (degrees) over a range (s) of a file.
 type Turn = (PathBuf, [f64; 2], Option<f64>);
 
-/// Test hook: the effect, the range, make the preview, export with these tokens (a preset key).
+/// Test hook: the effect, the range, make the preview, export with these tokens (a preset key), open the Export sheet
+/// for it as Export… does.
 #[derive(Clone, Debug, Default)]
 pub struct Hook {
     pub on: bool,
@@ -228,6 +235,7 @@ pub struct Hook {
     pub range: Option<[f64; 2]>,
     pub pre: bool,
     pub exp: Option<String>,
+    pub sheet: bool,
 }
 
 pub struct Lab {
@@ -236,8 +244,9 @@ pub struct Lab {
     ctx: egui::Context,
     pub fx: Fx,
     pub p: P,
-    /// the library's clip, the player's tracking run and auto framing run (over), the source span (s)
+    /// the selected clip's recording, its span (s), the tracking run and auto framing run of it (over), the range (s)
     src: Option<Spec>,
+    span: Option<[f64; 2]>,
     trk: Option<Arc<ai::Track>>,
     frm: Option<Arc<ai::Track>>,
     pub range: [f64; 2],
@@ -245,7 +254,10 @@ pub struct Lab {
     turn: Option<Turn>,
     tq: Option<mpsc::Receiver<Turn>>,
     pre: Option<(Fx, Arc<Pre>)>,
+    /// the preview made, whether the tab has scrolled to it since, whether the viewer shows it large
     tex: Option<(Fx, egui::TextureHandle)>,
+    seen: bool,
+    pub big: bool,
     /// export preset: 360 for the passes, flat for the editing presets
     pano: usize,
     flat: usize,
@@ -268,6 +280,7 @@ impl Lab {
             fx: hook.as_ref().and_then(|h| h.fx).unwrap_or(Fx::Trails),
             p: P::default(),
             src: None,
+            span: None,
             trk: None,
             frm: None,
             range: [0.0; 2],
@@ -275,6 +288,8 @@ impl Lab {
             tq: None,
             pre: None,
             tex: None,
+            seen: true,
+            big: false,
             pano: 1,
             flat: 4,
             ask: None,
@@ -300,23 +315,29 @@ impl Lab {
         }
     }
 
-    /// Every frame: the library's clip, the player's finished tracking and auto framing runs; replies; the test
-    /// hook's steps.
+    /// Every frame: the recording and its span (the editor's selected clip: the range it starts with, else the whole
+    /// recording), finished tracking and auto framing runs; replies; the test hook's steps.
     pub fn tick(
         &mut self,
-        src: Option<Spec>,
+        src: Option<(Spec, [f64; 2])>,
         trk: Option<Arc<ai::Track>>,
         frm: Option<Arc<ai::Track>>,
     ) {
-        let src = src.filter(|s| !s.photo && s.files.len() == 1);
-        if src.as_ref().map(|s| &s.files) != self.src.as_ref().map(|s| &s.files) {
-            self.range = src.as_ref().map_or([0.0; 2], |s| [0.0, s.dur]);
+        let (src, span) = src
+            .filter(|s| !s.0.photo && s.0.files.len() == 1)
+            .map_or((None, None), |(s, c)| (Some(s), Some(c)));
+        if src.as_ref().map(|s| &s.files) != self.src.as_ref().map(|s| &s.files)
+            || span != self.span
+        {
+            self.range = span
+                .or(src.as_ref().map(|s| [0.0, s.dur]))
+                .unwrap_or([0.0; 2]);
             (self.tex, self.turn, self.err) = (None, None, None);
             if let Some(r) = self.hook.as_ref().and_then(|h| h.range) {
                 self.range = r;
             }
         }
-        self.src = src;
+        (self.src, self.span) = (src, span);
         self.trk = trk.filter(|t| t.st() == ai::St::Done);
         self.frm = frm.filter(|t| t.st() == ai::St::Done);
         if let Some(r) = &self.tq
@@ -366,6 +387,7 @@ impl Lab {
                             *fx,
                             self.ctx.load_texture("effects", img, Default::default()),
                         ));
+                        self.seen = false;
                     }
                 }
                 ai::St::Cancelled => {}
@@ -397,7 +419,13 @@ impl Lab {
                     self.err = Some(e);
                 }
             } else {
+                // the sheet's request goes as Export…'s, not queued at once: with the hook done
+                let sheet = h.sheet;
                 self.hook = None;
+                if let Err(e) = if sheet { self.export(None) } else { Ok(()) } {
+                    eprintln!("x5desk lab: {e}");
+                    self.err = Some(e);
+                }
             }
         }
         if self.pre.is_some() {
@@ -416,7 +444,7 @@ impl Lab {
         self.hook.is_some()
     }
 
-    /// The player's auto framing run of the clip and its passes (none while it is not there).
+    /// The auto framing run of the recording and its passes (none while it is not there).
     fn passes(&self) -> Option<(&ai::Track, &[track::Pass])> {
         let s = self.src.as_ref()?;
         let t = self.frm.as_deref().filter(|t| t.file == s.files[0])?;
@@ -584,11 +612,11 @@ impl Lab {
     }
 
     /// An editing preset's timeline (one clip of the source) and the stabilisation its views are in.
-    fn timeline(&self) -> Result<(edit::Timeline, (gyro::Mode, f64)), String> {
+    pub(crate) fn timeline(&self) -> Result<(edit::Timeline, (gyro::Mode, f64)), String> {
         let s = self
             .src
             .as_ref()
-            .ok_or("Open an X5 video in the library first.")?;
+            .ok_or("Select a clip on the timeline first.")?;
         let (fps, dur) = crate::export::probe(&s.files[0])?;
         let [a, b] = self.range;
         let p = self.p;
@@ -678,7 +706,7 @@ impl Lab {
         let s = self
             .src
             .clone()
-            .ok_or("Open an X5 video in the library first.")?;
+            .ok_or("Select a clip on the timeline first.")?;
         let mut x = x.unwrap_or_default();
         if self.fx.cut() {
             let (tl, st) = self.timeline()?;
@@ -936,32 +964,51 @@ impl Lab {
         self.pre = Some((self.fx, pre));
     }
 
-    pub fn ui(&mut self, ui: &mut egui::Ui, exp: crate::export::Set) {
-        egui::Panel::left("lab list")
-            .default_size(190.0)
-            .show(ui, |ui| {
-                ui.heading("Effects");
+    /// The preview for the viewer to show large (and its size), while it is asked to.
+    pub fn large(&self) -> Option<(egui::TextureId, egui::Vec2)> {
+        let t = self.tex.as_ref().filter(|t| self.big && t.0 == self.fx)?;
+        Some((t.1.id(), t.1.size_vec2()))
+    }
+
+    /// The editor's Effects tab on the selected clip's recording: the effect, what it does, its range (the clip's span
+    /// at first), its parameters and output, what it needs, Preview with the preview under it, Export (the Export
+    /// sheet), and for the editing presets Add to timeline and Replace the clip. True when Replace the clip was
+    /// clicked: the editor puts [`Lab::timeline`] in the clip's place.
+    pub fn tab(&mut self, ui: &mut Ui, exp: crate::export::Set) -> bool {
+        let Some(s) = self.src.clone() else {
+            viewer::text(
+                ui,
+                "The clip's recording has no full-resolution file.",
+                13.0,
+                SECOND,
+            );
+            return false;
+        };
+        let (fx, found) = (self.fx, self.passes().map_or(0, |p| p.1.len()));
+        egui::ComboBox::from_id_salt("lab fx")
+            .width(ui.available_width())
+            .height(520.0)
+            .selected_text(fx.name())
+            .show_ui(ui, |ui| {
                 for (i, (f, n, _, d)) in FXS.iter().enumerate() {
-                    if i == 8 {
-                        ui.separator();
-                        ui.label("Editing presets");
+                    match i {
+                        0 => caps(ui, "On the frames"),
+                        8 => {
+                            ui.separator();
+                            caps(ui, "Editing presets");
+                        }
+                        _ => {}
                     }
-                    // offered once the player's auto framing found a vehicle overtaking close by
-                    let found = self.passes().map_or(0, |p| p.1.len());
+                    // offered once auto framing found a vehicle overtaking close by
                     if ui
-                        .add_enabled(
-                            *f != Fx::Passing || found > 0,
-                            egui::Button::selectable(self.fx == *f, *n),
-                        )
+                        .add_enabled(*f != Fx::Passing || found > 0, egui::Button::selectable(fx == *f, *n))
                         .on_hover_text(*d)
                         .on_disabled_hover_text(match self.passes() {
-                            Some(_) => {
-                                "Auto framing found no vehicle overtaking close by in this clip"
-                            }
+                            Some(_) => "Auto framing found no vehicle overtaking close by in this recording",
                             None => NO_PASSES,
                         })
                         .clicked()
-                        && self.fx != *f
+                        && fx != *f
                     {
                         (self.fx, self.err) = (*f, None);
                         if *f == Fx::Passing {
@@ -970,31 +1017,29 @@ impl Lab {
                     }
                 }
             });
-        egui::CentralPanel::default_margins().show(ui, |ui| {
-            egui::ScrollArea::vertical()
-                .auto_shrink(false)
-                .show(ui, |ui| self.panel(ui, exp));
-        });
-    }
-
-    fn panel(&mut self, ui: &mut egui::Ui, exp: crate::export::Set) {
-        let Some(s) = self.src.clone() else {
-            ui.label(
-                "Open an X5 video (.insv with both lenses) in the library: the effects work on it.",
-            );
-            return;
-        };
         let fx = self.fx;
-        ui.heading(fx.name());
-        ui.label(FXS.iter().find(|f| f.0 == fx).unwrap().3);
-        ui.horizontal_wrapped(|ui| {
-            ui.label("Clip");
-            ui.monospace(
-                s.files[0]
-                    .file_name()
-                    .map_or(String::new(), |n| n.to_string_lossy().into()),
-            );
-            ui.label(format!("{:.2} s", s.dur));
+        viewer::text(ui, FXS.iter().find(|f| f.0 == fx).unwrap().3, 12.0, QUIET);
+        // the range: the clip's span, or another stretch of its recording
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new("Range").size(12.0).color(SECOND));
+            let [a, b] = &mut self.range;
+            let tc = |v| {
+                egui::DragValue::new(v)
+                    .range(0.0..=s.dur)
+                    .speed(0.05)
+                    .custom_formatter(|t, _| viewer::mmss(t))
+            };
+            ui.add(tc(a)).on_hover_text("From, in the recording");
+            ui.label(egui::RichText::new("–").color(QUIET));
+            ui.add(tc(b)).on_hover_text("To, in the recording");
+            *a = a.min(*b);
+            if let Some(c) = self.span
+                && viewer::quiet(ui, None, "The clip's", self.range == c)
+                    .on_hover_text("The clip's span of its recording")
+                    .clicked()
+            {
+                self.range = c;
+            }
         });
         // Passing Vehicle's passes: when, which side
         let pl: Vec<String> = (self.passes().and_then(|(t, p)| Some((t.times.get()?, p)))).map_or(
@@ -1013,343 +1058,404 @@ impl Lab {
         );
         let mut chosen = None;
         let p = &mut self.p;
-        egui::Grid::new("lab set")
-            .num_columns(2)
-            .spacing([16.0, 6.0])
-            .show(ui, |ui| {
-                ui.label("Range");
-                ui.horizontal(|ui| {
-                    let [a, b] = &mut self.range;
-                    let dv = |v| {
-                        egui::DragValue::new(v)
-                            .range(0.0..=s.dur)
-                            .speed(0.05)
-                            .max_decimals(2)
-                            .suffix(" s")
-                    };
-                    ui.add(dv(a));
-                    ui.label("to");
-                    ui.add(dv(b));
-                    *a = a.min(*b);
-                    if ui.button("Whole clip").clicked() {
-                        self.range = [0.0, s.dur];
+        // a parameter's slider: `v` as shown with `d` decimals and `unit`; the value when it changed
+        let num =
+            |ui: &mut Ui, id: &str, n: &str, v: f64, lo: f64, hi: f64, d: usize, unit: &str| {
+                let (mut x, s) = (v as f32, format!("{v:.d$}{unit}"));
+                let r = inline(ui, id, n, 112.0, &mut x, lo as f32, hi as f32, true, &s);
+                r.changed().then_some(x as f64)
+            };
+        match fx {
+            Fx::Empty => {
+                if let Some(x) = num(ui, "lab n", "Frames", p.n as f64, 2.0, 64.0, 0, "") {
+                    p.n = x.round() as u32;
+                }
+            }
+            Fx::Trails => {
+                let l = &mut p.light;
+                if let Some(x) = num(ui, "lab thr", "Threshold", l.thr as f64, 0.0, 1.0, 2, "") {
+                    l.thr = x as f32;
+                }
+                if let Some(x) = num(ui, "lab soft", "Softness", l.soft as f64, 0.01, 1.0, 2, "") {
+                    l.soft = x as f32;
+                }
+                if let Some(x) = num(
+                    ui,
+                    "lab half",
+                    "Half-life (0: keep)",
+                    p.half as f64,
+                    0.0,
+                    20.0,
+                    1,
+                    " s",
+                ) {
+                    p.half = x as f32;
+                }
+                if let Some(x) = num(ui, "lab gain", "Gain", l.gain as f64, 0.1, 4.0, 2, "") {
+                    l.gain = x as f32;
+                }
+                if row(
+                    ui,
+                    "Add light",
+                    Some("Else the lighter of the two"),
+                    l.add,
+                    "How a trail blends in",
+                ) {
+                    l.add = !l.add;
+                }
+            }
+            Fx::Stack => {
+                let names = ["Mean (less noise)", "Maximum (star trails)"];
+                if let Some(i) =
+                    viewer::seg(ui, "lab stack", &names, Some(p.max as usize), 1, 13.0, &[])
+                {
+                    p.max = i == 1;
+                }
+            }
+            Fx::Delay => {
+                if let Some(x) = num(ui, "lab span", "Largest delay", p.span, 0.05, 2.0, 2, " s") {
+                    p.span = x;
+                }
+                ui.label(egui::RichText::new("Lag by").size(12.0).color(SECOND));
+                let names = ["Longitude", "Angle from the view", "Columns", "Rows"];
+                if let Some(i) =
+                    viewer::seg(ui, "lab map", &names, Some(p.map as usize), 2, 12.0, &[])
+                {
+                    p.map = i as u8;
+                }
+                if row(ui, "Reverse", None, p.rev, "The other way round") {
+                    p.rev = !p.rev;
+                }
+            }
+            Fx::Freeze => {
+                if let Some(x) = num(
+                    ui,
+                    "lab gap",
+                    "Spacing (widths)",
+                    p.gap as f64,
+                    0.3,
+                    4.0,
+                    2,
+                    "",
+                ) {
+                    p.gap = x as f32;
+                }
+                if let Some(x) = num(
+                    ui,
+                    "lab copies",
+                    "Copies",
+                    p.copies as f64,
+                    1.0,
+                    16.0,
+                    0,
+                    "",
+                ) {
+                    p.copies = x.round() as u32;
+                }
+            }
+            Fx::Echo => {
+                if let Some(x) = num(ui, "lab copies", "Selves", p.copies as f64, 1.0, 8.0, 0, "") {
+                    p.copies = x.round() as u32;
+                }
+                if let Some(x) = num(ui, "lab lag", "Apart", p.lag, 0.1, 2.0, 2, " s") {
+                    p.lag = x;
+                }
+            }
+            Fx::Planets => {
+                if row(
+                    ui,
+                    "Stacked",
+                    Some("Else side by side"),
+                    p.tall,
+                    "The two worlds' layout",
+                ) {
+                    p.tall = !p.tall;
+                }
+            }
+            Fx::Sky => {
+                let mut names: Vec<&str> = GRADS.iter().map(|g| g.0).collect();
+                names.push("Picture…");
+                let cur = if self.sky.is_some() {
+                    GRADS.len()
+                } else {
+                    p.grad
+                };
+                let tips = [
+                    "",
+                    "",
+                    "A 360 picture (equirect, 2:1; JPEG or PNG) to put in the sky",
+                ];
+                match viewer::seg(ui, "lab sky", &names, Some(cur), 3, 12.0, &tips) {
+                    Some(i) if i < GRADS.len() => (p.grad, self.sky) = (i, None),
+                    Some(_) if self.dlg.is_none() => {
+                        let (tx, rx) = mpsc::channel();
+                        let ctx = self.ctx.clone();
+                        // the portal dialog blocks: off the UI thread
+                        thread::spawn(move || {
+                            let f = rfd::FileDialog::new()
+                                .add_filter("360 picture", &["jpg", "jpeg", "insp", "png"]);
+                            let _ = tx.send(f.pick_file());
+                            ctx.request_repaint();
+                        });
+                        self.dlg = Some(rx);
+                    }
+                    _ => {}
+                }
+                if let Some(f) = &self.sky {
+                    let n = f
+                        .file_name()
+                        .map_or(String::new(), |n| n.to_string_lossy().into());
+                    ui.label(
+                        egui::RichText::new(n)
+                            .font(egui::FontId::monospace(12.0))
+                            .color(SECOND),
+                    );
+                }
+                if let Some(x) = num(
+                    ui,
+                    "lab tone",
+                    "Match the scene",
+                    p.tone as f64,
+                    0.0,
+                    1.0,
+                    2,
+                    "",
+                ) {
+                    p.tone = x as f32;
+                }
+            }
+            Fx::StopMotion => {
+                if let Some(x) = num(ui, "lab step", "Step", p.step, 0.05, 5.0, 2, " s") {
+                    p.step = x;
+                }
+                if let Some(x) = num(ui, "lab speed", "Speed", p.speed, 1.0, 16.0, 1, "×") {
+                    p.speed = x;
+                }
+            }
+            Fx::Orbit | Fx::Roll => {
+                if let Some(x) = num(ui, "lab speed", "Speed", p.speed, 1.0, 16.0, 1, "×") {
+                    p.speed = x;
+                }
+                if let Some(x) = num(ui, "lab turns", "Turns", p.turns as f64, -4.0, 4.0, 2, "") {
+                    p.turns = x as f32;
+                }
+            }
+            Fx::Framing | Fx::Spin | Fx::PullOut => {
+                if let Some(x) = num(
+                    ui,
+                    "lab fill",
+                    "Subject height",
+                    p.fill as f64,
+                    0.1,
+                    1.0,
+                    2,
+                    "",
+                ) {
+                    p.fill = x as f32;
+                }
+                if fx == Fx::Spin
+                    && let Some(x) = num(ui, "lab turns", "Turns", p.turns as f64, -4.0, 4.0, 2, "")
+                {
+                    p.turns = x as f32;
+                }
+                if fx == Fx::PullOut
+                    && let Some(x) = num(ui, "lab out", "Pull out over", p.out, 0.5, 10.0, 1, " s")
+                {
+                    p.out = x;
+                }
+            }
+            Fx::Dolly => {
+                if let Some(x) = num(
+                    ui,
+                    "lab fov",
+                    "First field of view",
+                    p.fov as f64,
+                    20.0,
+                    150.0,
+                    0,
+                    "°",
+                ) {
+                    p.fov = x as f32;
+                }
+            }
+            Fx::Passing => {
+                egui::ComboBox::from_id_salt("lab pass")
+                    .width(ui.available_width())
+                    .selected_text(pl.get(p.pass).map_or("", |x| x.as_str()))
+                    .show_ui(ui, |ui| {
+                        for (i, x) in pl.iter().enumerate() {
+                            if ui.selectable_label(p.pass == i, x).clicked() {
+                                chosen = Some(i);
+                            }
+                        }
+                    })
+                    .response
+                    .on_hover_text("The vehicle to follow");
+                if let Some(x) = num(
+                    ui,
+                    "lab fov",
+                    "Field of view",
+                    p.fov as f64,
+                    20.0,
+                    150.0,
+                    0,
+                    "°",
+                ) {
+                    p.fov = x as f32;
+                }
+            }
+        }
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new("Output").size(12.0).color(SECOND));
+            let pick = if fx.cut() {
+                &mut self.flat
+            } else {
+                &mut self.pano
+            };
+            egui::ComboBox::from_id_salt("lab preset")
+                .width(ui.available_width())
+                .selected_text(PRESETS[*pick].1)
+                .show_ui(ui, |ui| {
+                    for (i, x) in PRESETS.iter().enumerate().filter(|x| x.1.2 != fx.cut()) {
+                        ui.selectable_value(pick, i, x.1);
                     }
                 });
-                ui.end_row();
-                let sl = |ui: &mut egui::Ui, n: &str, w: egui::Slider| {
-                    ui.label(n);
-                    ui.add(w);
-                    ui.end_row();
-                };
-                match fx {
-                    Fx::Empty => sl(ui, "Frames", egui::Slider::new(&mut p.n, 2..=64)),
-                    Fx::Trails => {
-                        sl(
-                            ui,
-                            "Threshold",
-                            egui::Slider::new(&mut p.light.thr, 0.0..=1.0),
-                        );
-                        sl(
-                            ui,
-                            "Softness",
-                            egui::Slider::new(&mut p.light.soft, 0.01..=1.0),
-                        );
-                        sl(
-                            ui,
-                            "Half-life (0: keep)",
-                            egui::Slider::new(&mut p.half, 0.0..=20.0).suffix(" s"),
-                        );
-                        sl(ui, "Gain", egui::Slider::new(&mut p.light.gain, 0.1..=4.0));
-                        ui.label("Blend");
-                        ui.checkbox(&mut p.light.add, "Add light (else lighten)");
-                        ui.end_row();
-                    }
-                    Fx::Stack => {
-                        ui.label("Stack");
-                        ui.horizontal(|ui| {
-                            ui.selectable_value(&mut p.max, false, "Mean (less noise)");
-                            ui.selectable_value(&mut p.max, true, "Maximum (star trails)");
-                        });
-                        ui.end_row();
-                    }
-                    Fx::Delay => {
-                        sl(
-                            ui,
-                            "Largest delay",
-                            egui::Slider::new(&mut p.span, 0.05..=2.0).suffix(" s"),
-                        );
-                        ui.label("Lag by");
-                        ui.horizontal_wrapped(|ui| {
-                            for (i, n) in ["Longitude", "Angle from the view", "Columns", "Rows"]
-                                .into_iter()
-                                .enumerate()
-                            {
-                                ui.selectable_value(&mut p.map, i as u8, n);
-                            }
-                            ui.checkbox(&mut p.rev, "Reverse");
-                        });
-                        ui.end_row();
-                    }
-                    Fx::Freeze => {
-                        sl(
-                            ui,
-                            "Spacing (subject widths)",
-                            egui::Slider::new(&mut p.gap, 0.3..=4.0),
-                        );
-                        sl(ui, "Copies", egui::Slider::new(&mut p.copies, 1..=16));
-                    }
-                    Fx::Echo => {
-                        sl(ui, "Selves", egui::Slider::new(&mut p.copies, 1..=8));
-                        sl(
-                            ui,
-                            "Apart",
-                            egui::Slider::new(&mut p.lag, 0.1..=2.0).suffix(" s"),
-                        );
-                    }
-                    Fx::Planets => {
-                        ui.label("Layout");
-                        ui.checkbox(&mut p.tall, "Stacked");
-                        ui.end_row();
-                    }
-                    Fx::Sky => {
-                        ui.label("Sky");
-                        ui.horizontal_wrapped(|ui| {
-                            for (i, g) in GRADS.iter().enumerate() {
-                                if ui
-                                    .selectable_label(self.sky.is_none() && p.grad == i, g.0)
-                                    .clicked()
-                                {
-                                    (p.grad, self.sky) = (i, None);
-                                }
-                            }
-                            if ui
-                                .add_enabled(self.dlg.is_none(), egui::Button::new("Picture…"))
-                                .on_hover_text(
-                                    "A 360 picture (equirect, 2:1; JPEG or PNG) to put in the sky",
-                                )
-                                .clicked()
-                            {
-                                let (tx, rx) = mpsc::channel();
-                                let ctx = self.ctx.clone();
-                                // the portal dialog blocks: off the UI thread
-                                thread::spawn(move || {
-                                    let f = rfd::FileDialog::new()
-                                        .add_filter("360 picture", &["jpg", "jpeg", "insp", "png"]);
-                                    let _ = tx.send(f.pick_file());
-                                    ctx.request_repaint();
-                                });
-                                self.dlg = Some(rx);
-                            }
-                            if let Some(f) = &self.sky {
-                                ui.monospace(
-                                    f.file_name()
-                                        .map_or(String::new(), |n| n.to_string_lossy().into()),
-                                );
-                            }
-                        });
-                        ui.end_row();
-                        sl(
-                            ui,
-                            "Match the scene",
-                            egui::Slider::new(&mut p.tone, 0.0..=1.0),
-                        );
-                    }
-                    Fx::StopMotion => {
-                        sl(
-                            ui,
-                            "Step",
-                            egui::Slider::new(&mut p.step, 0.05..=5.0).suffix(" s"),
-                        );
-                        sl(
-                            ui,
-                            "Speed",
-                            egui::Slider::new(&mut p.speed, 1.0..=16.0).suffix("×"),
-                        );
-                    }
-                    Fx::Orbit | Fx::Roll => {
-                        sl(
-                            ui,
-                            "Speed",
-                            egui::Slider::new(&mut p.speed, 1.0..=16.0).suffix("×"),
-                        );
-                        sl(ui, "Turns", egui::Slider::new(&mut p.turns, -4.0..=4.0));
-                    }
-                    Fx::Framing | Fx::Spin | Fx::PullOut => {
-                        sl(
-                            ui,
-                            "Subject height",
-                            egui::Slider::new(&mut p.fill, 0.1..=1.0),
-                        );
-                        if fx == Fx::Spin {
-                            sl(ui, "Turns", egui::Slider::new(&mut p.turns, -4.0..=4.0));
-                        }
-                        if fx == Fx::PullOut {
-                            sl(
-                                ui,
-                                "Pull out over",
-                                egui::Slider::new(&mut p.out, 0.5..=10.0).suffix(" s"),
-                            );
-                        }
-                    }
-                    Fx::Dolly => sl(
-                        ui,
-                        "First field of view",
-                        egui::Slider::new(&mut p.fov, 20.0..=150.0).suffix("°"),
-                    ),
-                    Fx::Passing => {
-                        ui.label("Vehicle");
-                        egui::ComboBox::from_id_salt("lab pass")
-                            .selected_text(pl.get(p.pass).map_or("", |x| x.as_str()))
-                            .show_ui(ui, |ui| {
-                                for (i, x) in pl.iter().enumerate() {
-                                    if ui.selectable_label(p.pass == i, x).clicked() {
-                                        chosen = Some(i);
-                                    }
-                                }
-                            });
-                        ui.end_row();
-                        sl(
-                            ui,
-                            "Field of view",
-                            egui::Slider::new(&mut p.fov, 20.0..=150.0).suffix("°"),
-                        );
-                    }
-                }
-                ui.label("Output");
-                let pick = if fx.cut() {
-                    &mut self.flat
-                } else {
-                    &mut self.pano
-                };
-                egui::ComboBox::from_id_salt("lab preset")
-                    .selected_text(PRESETS[*pick].1)
-                    .show_ui(ui, |ui| {
-                        for (i, x) in PRESETS.iter().enumerate().filter(|x| x.1.2 != fx.cut()) {
-                            ui.selectable_value(pick, i, x.1);
-                        }
-                    });
-                ui.end_row();
-            });
+        });
         if let Some(i) = chosen {
             self.around(i);
         }
-        let warn = ui.visuals().warn_fg_color;
+        // what the effect needs: a still camera, the tracked subject, a vehicle found
+        let mut need =
+            |s: String, bad: bool| viewer::text(ui, &s, 12.0, if bad { DANGER } else { QUIET });
         if fx.still() {
             match &self.turn {
-                Some((_, _, Some(d))) if *d > TURN => {
-                    ui.colored_label(
-                        warn,
-                        format!(
-                            "⚠ The camera turned {d:.1}° over the range (gyro): {} needs a still camera. The direction \
-                             lock takes the turning out, not a camera that moves.",
-                            fx.name()
-                        ),
-                    );
-                }
-                Some((_, _, Some(d))) => {
-                    ui.label(format!(
-                        "The camera held still: it turned {d:.1}° over the range (gyro)."
-                    ));
-                }
-                Some((_, _, None)) => {
-                    ui.colored_label(
-                        warn,
-                        "⚠ No gyro record: whether the camera held still is unknown.",
-                    );
-                }
-                None => {
-                    ui.label("Checking the gyro…");
-                }
+                Some((_, _, Some(d))) if *d > TURN => need(
+                    format!(
+                        "The camera turned {d:.1}° over the range (gyro): {} needs a still camera. The direction lock \
+                         takes the turning out, not a camera that moves.",
+                        fx.name()
+                    ),
+                    true,
+                ),
+                Some((_, _, Some(d))) => need(
+                    format!("The camera held still: it turned {d:.1}° over the range (gyro)."),
+                    false,
+                ),
+                Some((_, _, None)) => need(
+                    "No gyro record: whether the camera held still is unknown.".into(),
+                    true,
+                ),
+                None => need("Checking the gyro…".into(), false),
             }
         }
         if fx.subject() {
             match self.trk.as_ref().filter(|t| t.file == s.files[0]) {
                 Some(t) => {
                     let n = t.smp.lock().unwrap_or_else(|e| e.into_inner()).len();
-                    ui.label(format!(
-                        "Subject: the player's tracking run, {n} frames from frame {}.",
-                        t.k0
-                    ));
+                    need(
+                        format!("Subject: the tracking run, {n} frames from frame {}.", t.k0),
+                        false,
+                    )
                 }
-                None => {
-                    ui.colored_label(warn, "Track a subject in the player first");
-                }
+                None => need(
+                    "Follow a subject first (Reframe), or track one in the Viewer".into(),
+                    true,
+                ),
             }
         }
         if fx == Fx::Passing {
             match self.passes() {
-                Some((_, p)) if !p.is_empty() => {
-                    ui.label(format!(
-                        "{} vehicles overtaking close by (the player's Auto framing): the range is the chosen \
-                         one's pass.",
+                Some((_, p)) if !p.is_empty() => need(
+                    format!(
+                        "{} vehicles overtaking close by (auto framing): the range is the chosen one's pass.",
                         p.len()
-                    ));
-                }
-                Some(_) => {
-                    ui.colored_label(
-                        warn,
-                        "Auto framing found no vehicle overtaking close by in this clip",
-                    );
-                }
-                None => {
-                    ui.colored_label(warn, NO_PASSES);
-                }
+                    ),
+                    false,
+                ),
+                Some(_) => need(
+                    "Auto framing found no vehicle overtaking close by in this recording".into(),
+                    true,
+                ),
+                None => need(NO_PASSES.into(), true),
             }
         }
-        ui.add_space(4.0);
+        let mut swap = false;
         ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
             let busy = self.pre.is_some();
-            if ui
-                .add_enabled(!busy, egui::Button::new("Preview"))
+            if btn(ui, None, "Preview", false, false, None, !busy)
+                .on_hover_text(match fx.cut() {
+                    true => "The start, a third, two thirds and the end through its views",
+                    false => "The range's out point as the effect leaves it (360)",
+                })
                 .clicked()
             {
                 self.err = None;
                 self.preview();
             }
-            if let Some((_, p)) = &self.pre {
-                ui.label(
-                    p.st.lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .line("Preview"),
-                );
-                if ui.button("Cancel").clicked() {
-                    p.stop.store(true, Relaxed);
-                }
-            }
-            if ui
-                .button("Export")
-                .on_hover_text("The Export sheet for it")
-                .clicked()
+            if btn(
+                ui,
+                Some(viewer::EXPORT),
+                "Export…",
+                false,
+                false,
+                None,
+                true,
+            )
+            .on_hover_text("The Export sheet for the effect alone")
+            .clicked()
                 && let Err(e) = self.export(Some(exp))
             {
                 self.err = Some(e);
             }
-            if fx.cut()
-                && ui
-                    .button("Add to timeline")
-                    .on_hover_text("Its clips onto the end of the editor's timeline")
+            if fx.cut() {
+                if btn(ui, None, "Add to timeline", false, false, None, true)
+                    .on_hover_text("Its clips onto the end of the timeline")
                     .clicked()
-            {
-                match self.timeline() {
-                    Ok((tl, st)) => self.ask = Some(Ask::Editor(tl, st)),
-                    Err(e) => self.err = Some(e),
+                {
+                    match self.timeline() {
+                        Ok((tl, st)) => self.ask = Some(Ask::Editor(tl, st)),
+                        Err(e) => self.err = Some(e),
+                    }
                 }
+                swap = btn(ui, None, "Replace the clip", false, false, None, true)
+                    .on_hover_text("Its clips in place of the selected clip")
+                    .clicked();
             }
         });
-        if let Some(e) = &self.err {
-            ui.colored_label(ui.visuals().error_fg_color, e);
-        }
-        if let Some((f, t)) = self.tex.as_ref().filter(|t| t.0 == fx) {
-            let w = ui.available_width().min(1400.0);
-            let sz = t.size_vec2();
-            ui.label(match f.cut() {
-                true => {
-                    "Preview: the start, a third, two thirds and the end through the preset's views"
+        if let Some((_, p)) = &self.pre {
+            ui.horizontal_wrapped(|ui| {
+                let s =
+                    p.st.lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .line("Preview");
+                viewer::text(ui, &s, 12.0, SECOND);
+                if viewer::quiet(ui, None, "Cancel", false).clicked() {
+                    p.stop.store(true, Relaxed);
                 }
-                false => "Preview: the out point of the range (360)",
             });
-            ui.image((t.id(), egui::vec2(w, w * sz.y / sz.x)));
         }
+        if let Some(e) = &self.err {
+            viewer::text(ui, e, 12.0, DANGER);
+        }
+        if let Some((_, t)) = self.tex.as_ref().filter(|t| t.0 == fx) {
+            let (w, sz) = (ui.available_width(), t.size_vec2());
+            let i = egui::Image::new((t.id(), vec2(w, w * sz.y / sz.x))).corner_radius(6);
+            let r = ui
+                .add(i.sense(egui::Sense::click()))
+                .on_hover_text(match self.big {
+                    true => "Shown large in the viewer: click to put the frame back",
+                    false => "Click to see it large in the viewer",
+                });
+            // a new preview scrolls into view
+            if !std::mem::replace(&mut self.seen, true) {
+                r.scroll_to_me(Some(egui::Align::Max));
+            }
+            if r.clicked() {
+                self.big = !self.big;
+            }
+        }
+        swap
     }
 }
 

@@ -509,7 +509,7 @@ pub struct Later {
     pub id: String,
     pub name: Option<String>,
     pub aliases: Vec<String>,
-    /// the effect ids (the app's Effects screen)
+    /// the effect ids (the app's Effects tab)
     pub effects: Vec<String>,
 }
 

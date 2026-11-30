@@ -147,7 +147,7 @@ fn note(ui: &mut Ui, s: &str) {
 }
 
 /// A row: `s`, `sub` under it if any, and the switch at the right; true when switched.
-fn row(ui: &mut Ui, s: &str, sub: Option<&str>, on: bool, tip: &str) -> bool {
+pub(crate) fn row(ui: &mut Ui, s: &str, sub: Option<&str>, on: bool, tip: &str) -> bool {
     let w = ui.available_width();
     let a = galley(ui, s, FontId::proportional(13.0), TEXT, w - 48.0);
     let b = sub.map(|s| galley(ui, s, FontId::proportional(12.0), QUIET, w - 48.0));
@@ -168,7 +168,7 @@ fn row(ui: &mut Ui, s: &str, sub: Option<&str>, on: bool, tip: &str) -> bool {
 
 /// A labelled slider row: `s` (`lw` wide), the rail, `shown` at the right; `ok`: usable.
 #[allow(clippy::too_many_arguments)]
-fn bar(
+pub(crate) fn bar(
     ui: &mut Ui,
     id: &str,
     s: &str,
@@ -199,7 +199,10 @@ fn bar(
         vc,
     );
     let rail = Rect::from_x_y_ranges((r.left() + lw)..=(r.right() - 52.0), r.y_range());
-    viewer::slide(ui, rail, ui.make_persistent_id(id), v, lo, hi, ok)
+    let r = viewer::slide(ui, rail, ui.make_persistent_id(id), v, lo, hi, ok);
+    // named by its label, which is painted
+    r.widget_info(|| WidgetInfo::slider(ok, *v as f64, s));
+    r
 }
 
 /// A bordered button of `s`, 30 tall (Change…, Activity's actions).
@@ -233,7 +236,7 @@ pub(crate) fn small(ui: &mut Ui, s: &str, on: bool) -> Response {
 }
 
 /// The rounded rectangle `r` (corner radius `c`) dashed.
-fn dashed(p: &egui::Painter, r: Rect, c: f32, s: egui::Stroke) {
+pub(crate) fn dashed(p: &egui::Painter, r: Rect, c: f32, s: egui::Stroke) {
     let mut v = vec![];
     for (k, m) in [
         (3.0, pos2(r.right() - c, r.top() + c)),

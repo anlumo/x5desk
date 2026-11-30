@@ -18,10 +18,17 @@ fn table() {
     assert!(Fx::Passing.cut() && !Fx::Passing.subject() && !Fx::Passing.still());
 }
 
-/// A Lab on clip `f` (its whole range), the library's spec of it.
+/// The whole of recording `f` as the Effects tab takes a clip of it.
+fn of(f: &std::path::Path) -> Option<(Spec, [f64; 2])> {
+    let s = Spec::of(f).unwrap();
+    let d = s.dur;
+    Some((s, [0.0, d]))
+}
+
+/// A Lab on recording `f` (its whole range).
 fn lab(g: &Arc<Gpu>, cx: &stitch::Ctx, f: &std::path::Path) -> Lab {
     let mut l = Lab::new(g, cx, &egui::Context::default(), None);
-    l.tick(Some(Spec::of(f).unwrap()), None, None);
+    l.tick(of(f), None, None);
     l
 }
 
@@ -54,7 +61,7 @@ fn presets_v635() {
     assert!(l.timeline().unwrap_err().contains("Track a subject"));
     let mut t = made();
     t.file = f.clone();
-    l.tick(Some(Spec::of(&f).unwrap()), Some(Arc::new(t)), None);
+    l.tick(of(&f), Some(Arc::new(t)), None);
     l.range = [0.5, 2.0];
     let (cs, _) = l.timeline().unwrap();
     let c = &cs.clips[0];
@@ -92,7 +99,7 @@ fn presets_v635() {
             .map(|k| (k, track::dir(yaw(k), -5.0), Vec2::new(30.0, 15.0)))
             .collect(),
     }]);
-    l.tick(Some(Spec::of(&f).unwrap()), None, Some(Arc::new(a)));
+    l.tick(of(&f), None, Some(Arc::new(a)));
     l.around(0);
     l.p.fov = 70.0;
     let (ot, st) = l.timeline().unwrap();
@@ -198,7 +205,7 @@ fn clones_burn() {
     let mut l = lab(&g, &cx, &f);
     let mut t = made();
     t.file = f.clone();
-    l.tick(Some(Spec::of(&f).unwrap()), Some(Arc::new(t)), None);
+    l.tick(of(&f), Some(Arc::new(t)), None);
     l.fx = Fx::Freeze;
     let (w, h) = (512, 256);
     let fmt = wgpu::TextureFormat::Rgba8Unorm;

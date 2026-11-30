@@ -45,9 +45,10 @@
 //! ends (or takes its screenshot) once the queue is done, or with `xover=<n>` once n jobs are over (done, failed or
 //! cancelled). `xsheet[=custom|end]`: the Export sheet over the first file once it shows, or with the editor's tokens
 //! over its timeline once it is set up (Custom… open, or scrolled to the sheet's end); the screenshot waits for it.
-//! Editor: `editor` (start on the Editor screen), `project=<file>`
+//! Editor: `editor` (start on the Edit place), `project=<file>`
 //! (load a project), `clip=<file>` (append a recording, repeatable), `undo=<n>`, `redo=<n>`, `at=<s>` (the playhead),
-//! `sel=<clip>`, `etab=clip|reframe|colour|audio|overlays`, `e360` (preview the 360 frame), `epreset=<preset>` (the
+//! `sel=<clip>`, `etab=clip|reframe|colour|audio|effects|overlays` (the inspector's tab; `overlays`: the Effects tab
+//! showing the overlays), `e360` (preview the 360 frame), `epreset=<preset>` (the
 //! export preset the viewer frames for), `esave=<file>` (save the project), `tlexport=<preset>[:noraft][:qp=<n>]` (queue
 //! the timeline's export at once; the run ends with the queue), `eplay` (play once the editor is idle, at `vol=`;
 //! prints the frames shown when it stops). Settings and help: `settings` (start on the Settings screen),
@@ -74,9 +75,11 @@
 //! queue), `ebox=<x0>/<y0>/<x1>/<y1>` (subject
 //! tracking in the editor's viewer at the playhead once it is set up: that box, 0..1 of the export preset's flat frame
 //! (`epreset=`; 16:9 for a 360 one, as `box=`) whatever the window, its subject printed), `lab=<effect>` (start on
-//! Effects with that effect, e.g. `trails`, `freeze`, `framing`), `lrange=<a>/<b>` (its range, s), `lpre` (make its
-//! preview), `lexp=<preset>[:faces][:plates]` (export it with that preset, and the face or plate blur, once the clip,
-//! and for the subject effects the `box=` run, is there; the run ends with the queue). GPU: `gpu-open-fail` (the
+//! the Edit place's Effects tab with that effect, e.g. `trails`, `freeze`, `framing`, the first file the timeline's
+//! clip, selected, unless `clip=` or `project=` set the timeline up), `lrange=<a>/<b>` (its range, s, instead of the
+//! clip's span), `lpre` (make its preview), `lexp=<preset>[:faces][:plates]` (export it with that preset, and the face
+//! or plate blur, once the clip, and for the subject effects the `box=` run, is there; the run ends with the queue),
+//! `lsheet` (then open the Export sheet for it, as its Export… does). GPU: `gpu-open-fail` (the
 //! first adapter tried doesn't open, `video::FAIL`: in the window's process and `x5desk mcp`'s and its child's).
 //! Window: `zoom=<factor>` (the interface's size, as Ctrl+Minus and Ctrl+Plus set it: a window lower than the rail's
 //! full height, e.g. on a host without a monitor, shows the rail's names at 0.75). Library: `lib=folder|exports|recent|
@@ -344,6 +347,7 @@ impl Test {
                 }
                 "lpre" => t.lab.pre = true,
                 "lexp" => t.lab.exp = Some(v.into()),
+                "lsheet" => t.lab.sheet = true,
                 // main's, before the MCP dispatch
                 "zoom" => t.zoom = v.parse().ok(),
                 "gpu-open-fail" => {}
@@ -428,7 +432,6 @@ fn race(e: &wgpu::Error) -> bool {
 enum Tab {
     Library,
     Editor,
-    Lab,
     Camera,
     Capture,
     Live,
@@ -449,7 +452,7 @@ const PLACES: [Place; 7] = [
     (
         "Edit",
         "M3 6h18 M3 12h18 M3 18h18 M8 3.5v5 M15 9.5v5 M11 15.5v5",
-        &[(Tab::Editor, "Editor"), (Tab::Lab, "Effects")],
+        &[(Tab::Editor, "Edit")],
     ),
     (
         "Camera",
@@ -642,10 +645,21 @@ impl App {
             .as_ref()
             .filter(|t| !t.export.is_empty() || !t.frame.is_empty())
             .map(|t| (t.export.clone(), t.frame.clone()));
+        // `lab=`: the Effects tab on the first file, the timeline's clip
         let hook = (test.as_ref())
-            .map(|t| editor::Hook {
-                vol: t.vol,
-                ..t.ed.clone()
+            .map(|t| {
+                let mut h = editor::Hook {
+                    vol: t.vol,
+                    ..t.ed.clone()
+                };
+                if let (true, Some(f)) = (t.lab.on, &file)
+                    && h.add.is_empty()
+                    && h.project.is_none()
+                {
+                    let tab = Some((editor::Tab::Fx, false));
+                    (h.on, h.add, h.sel, h.tab) = (true, vec![f.clone()], Some(0), tab);
+                }
+                h
             })
             .filter(|h| h.on);
         let exit = auto.is_some()
@@ -785,9 +799,9 @@ impl App {
             Some(t) if t.live => Tab::Live,
             Some(t) if t.settings => Tab::Settings,
             Some(t) if t.help.is_some() => Tab::Help,
-            _ if ed.first() => Tab::Editor,
-            // a tracking box is drawn in the player's view: the Library first, Effects once its preview starts
-            _ if lab.first() && test.as_ref().is_none_or(|t| t.tbox.is_none()) => Tab::Lab,
+            // a tracking box is drawn in the player's view: the Library first, the Effects tab once its preview starts
+            _ if lab.first() && test.as_ref().is_some_and(|t| t.tbox.is_some()) => Tab::Library,
+            _ if ed.first() || lab.first() => Tab::Editor,
             _ if ch.as_ref().is_some_and(|h| h.on) => Tab::Capture,
             _ if pane.is_some() => Tab::Camera,
             _ => Tab::Library,
@@ -870,9 +884,7 @@ impl eframe::App for App {
             match self.tab {
                 Tab::Editor => {
                     for p in &dropped {
-                        if let Err(e) = self.ed.add(p, None) {
-                            self.ed.err = Some(e);
-                        }
+                        self.ed.dropped(p);
                     }
                 }
                 _ => {
@@ -892,10 +904,21 @@ impl eframe::App for App {
         self.cap.tick();
         self.exp.tick();
         self.ed.tick(self.tab == Tab::Editor);
-        self.lab
-            .tick(self.lib.spec(), self.lib.track(), self.lib.framing());
+        // the Effects tab: the selected clip's recording, a finished tracking and auto framing run of it (the
+        // editor's, else the Viewer's)
+        let spec = self.ed.spec();
+        let f = spec.as_ref().and_then(|s| s.0.files.first().cloned());
+        let of = |t: Option<Arc<ai::Track>>| {
+            t.filter(|t| Some(&t.file) == f.as_ref() && t.st() == ai::St::Done)
+        };
+        let [et, ef] = self.ed.runs();
+        let (trk, frm) = (
+            of(et).or(of(self.lib.track())),
+            of(ef).or(of(self.lib.framing())),
+        );
+        self.lab.tick(spec, trk, frm);
         if std::mem::take(&mut self.lab.show) {
-            self.tab = Tab::Lab;
+            (self.tab, self.ed.tab) = (Tab::Editor, editor::Tab::Fx);
         }
         if let Some(a) = self.lab.ask.take() {
             // the test hook's job queued at once, its run ending with the queue
@@ -1097,11 +1120,10 @@ impl eframe::App for App {
                         ui.label("No wgpu renderer.");
                     }
                 },
-                Tab::Lab => self.lab.ui(ui, self.exp.set),
                 Tab::Editor => match frame.wgpu_render_state() {
                     Some(rs) => {
                         let media = self.lib.videos();
-                        self.ed.ui(ui, rs, &media);
+                        self.ed.ui(ui, rs, &media, &mut self.lab, self.exp.set);
                     }
                     None => {
                         ui.label("No wgpu renderer.");
