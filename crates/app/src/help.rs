@@ -377,6 +377,15 @@ fn guide(p: Page) -> Guide {
                      folder; a name in use gets a number, nothing is replaced.",
                 ),
                 (
+                    "Background behind the subject",
+                    "A flat export of a clip whose view follows a subject can keep the person and put a color, a \
+                     picture or a blur behind them (Background behind the subject, in the sheet's processing): Color \
+                     with its picker, Image with a PNG or JPEG you choose, scaled to cover the frame, or Blur with \
+                     its radius. Anyone else becomes background, and so do gaps inside the person's outline, such as \
+                     between an arm and the body; where the subject is lost for more than a second, the whole frame \
+                     is background.",
+                ),
+                (
                     "Size and queue",
                     "The footer estimates the size from the bitrate, the audio's (the camera's AAC as it is copied, \
                      or the filtered mix as it is encoded) and the length (none at constant quality; how much of it \
@@ -744,7 +753,7 @@ const MODELS: [Model; 11] = [
     ),
     Model(
         "PP-HumanSeg v1 (mobile)",
-        "person segmentation for Freeze Trail and Echo Trail (effects)",
+        "person segmentation for Freeze Trail, Echo Trail and the background behind a followed person (effects)",
         "Apache-2.0",
         "PaddleSeg via the OpenCV model zoo, human_segmentation_pphumanseg_2023mar; Copyright (c) 2021 PaddlePaddle \
          Authors",

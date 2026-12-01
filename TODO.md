@@ -605,6 +605,19 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
      the time); Activity's Earlier rows show no date; "May" is one key for the short and long name; macOS and Windows
      not built; `cargo test -p video`'s targets after enc not run on this branch (an orphaned ffmpeg of the following
      agent held the Radeon's lock).
+     Background behind a followed person in flat exports (the user, 2026-11-30): done 2026-12-01 (`export-bg`;
+     `effects::Matte`, `matte.wgsl`): the sheet's Background row (Off / Color / Image / Blur, offered only for a flat
+     output of a clip following a subject), the mask from PP-HumanSeg on a crop of 1.25× the subject's box (a 30 px gap
+     in a subject half a 1080p frame high gets 8.5 model pixels), the region joined to the box's middle (no hole
+     filling; other people background), a guided filter on 384² cells, smoothing along the track (a newly opened gap
+     clears at once; a model miss holds the last mask up to 4 frames), track gaps up to 1 s bridged, else the frame
+     background only; the mask 3.5 ms a frame at 1080p, 5.8 ms at 4K, the export's speed unchanged (decode-bound, about
+     83 frames/s). No matting model (the user: not yet). Left: the OBS source's transparency and blur (after live
+     following; `effects::Matte` takes any frame and box, transparency one more mode writing the mask into alpha);
+     editor timelines and Effects (a track per timeline clip and a box hook per output frame); agents (a follow subject
+     and `background` in `export`); a reflection joined at the feet is kept; a person touching the subject stays with
+     them; frame grabs get no background; the real portal dialog, other projections than perspective and macOS not
+     tried.
   3. README screenshots (the user, 2026-11-30: "When you're done with the UI updates, add some (simulated) action
      screenshots to the readme file, so a user discovering this project on github knows what it looks like before
      downloading it"), once the redesign's stages are built: the places in use, the camera's on the simulated X5

@@ -382,51 +382,57 @@ code uses them.
   `open_lab`; its estimate (`size_text`, the audio's part said) the size at a constant bitrate plus the audio as written
   (the source's AAC rate when copied, `ABR` when the wind filter or denoise mix it, a timeline's soundtrack through
   `export::plain`) over the length, the folder's disk's free space through `media::part::avail`, a time only from an
-  export with the same `Key` finished in the session; `activity.rs`: the queue in Activity's rows, `Exp::ui`;
-  `agent.rs`: the agents' engine); `camera.rs` (the Camera place's one screen, `Cam::ui`: the header, the not-connected
-  state and the panel's faces, `Face` Shoot, Info and Link, `Pane::face` for the `camera=` hook, drawing `capture.rs`'s
-  `Capture::picture`, `shoot`, `webcam` and `facts`; `Cam::rows`, `act`, `clear`, the downloads as Activity's rows; its
-  worker, `cam::camera`, connects in this order: identity, settings, capture status, then the clock's two WRITE_SETTINGS
-  on every USB and Wi-Fi connect, not waited for: polled in its tick; once both were answered, a refusal too, the
-  settings are read again, so the Clock row shows the clock as the camera has it (set, even when only the zone was
-  refused); not when an answer never came or came garbled (timeout: READ_SETTINGS would hold the worker; link lost;
-  undecodable reply); then the connect note and a low-battery note come; a refusal or timeout adds an error note and the
-  session stays; then the capture worker's tap and the listing; Sync time takes the same path; at quit only the running
-  download's end is collected (`dl::end`), nothing new starts; `cam`'s `album`, `dl`; `disk`: a mounted card found
-  through the mount table and the sysfs product string, listed with one trailer per item (its first file, an AEB shot's
-  per bracket, whose group joins them; empty files left out), imported as `file://` download entries; the bar takes
-  U-disk mode from a mounted disk of the camera's own, else from the scan's `Plug::Disk` (`070a:4027`, also the first
-  seconds of app mode); `bt.rs`: Bluetooth and station-mode Wi-Fi: join, a read of the camera's existing station
-  connection over BLE, a typed camera address; the scan row says when Bluetooth is off or not allowed, macOS: System
-  Settings > Privacy & Security > Bluetooth); `capture.rs` (worker `cam::capture` on the camera session through
-  `camera::Tap`; its reports carry the session (`Tap::sid`) they belong to, and the screen drops those of an earlier
-  one; the shutter sends a photo, or the start or stop its button shows; `cam::conf`: the `/CONF` model and its wire
-  values, the lists of what ran on an X5, which the screen marks untested when not in them; `cards`: the modes as cards,
-  `pick` and `fits`: which show (two rows at most, one when the shutter and the mode's main settings would not stay in
-  view, the current mode always), `rows`: the mode's settings, `MAIN` first, the rest under More settings, `words`: the
-  shutter's label and what fits; `feed.rs`: live preview decode thread, pictures handed over under one lock and taken as
-  they fall due, paced on the camera clock from the slowest of the last 32 deliveries, IMU levelling; `webcam.rs`:
-  Webcam Mode via `media::uvc` + MJPEG; `replay.rs`: link's simulated camera streaming a recorded preview, every loop
-  from its first IDR (leading packets stamped 0 are sent again a frame apart), remembering a mode switch and a capture's
-  start and stop; `mute`, the `chold` hook's, answers nothing); `live.rs` (the Stream place, `Live::ui`: the header with
-  Go live, `Sh::live`, the source cards, the preview as sent with the source's own `Eye` and the player's Follow a
-  subject through `player.rs`'s `hand`, `boxes` and `hint`, the output cards with `states`; the output thread starts and
-  stops each output as `outs` asks, switched on and live, in `Outs::apply`; sources
-  `live::Pick {Player, Preview, Webcam}`; `live::Source::tick(at)` takes the tick's scheduled `CLOCK_MONOTONIC` time);
-  `export.rs` (an output name is numbered past one on disk, a dangling link too, one whose `.part` a job in any process
-  is writing, and one a queued job will write, `media::part::free`; a clip's job built by `span` and `clip_job` and
-  named by `stem_tag`, which the agents' engine `export/agent.rs` shares, so both build the same job; `Keep::video` runs
-  it through `export::run_into`, `Task.dest` a reserved `.part`'s place, M4) with the `photo.rs` and `movie.rs` viewers
-  (`movie.rs`: plain videos such as our exports or B-frame MP4s, NV12 or P010 to RGBA through BT.709 limited range);
-  `ai.rs`; `settings.rs`; `help.rs`; `l10n.rs` (the text people read, by the active locale: US English source strings
-  are the keys into compiled-in catalogs, `locales/<tag>.txt`, parsed once on the first lookup in another locale; `t`
-  returns the catalog's `&'static str` or the source, nothing allocated; `tr!` fills named placeholders after the
-  lookup, `trn!` picks the count's form, `tx` matches a camera note against the catalog's templates; the Darkroom parts
-  look their own labels up; `LOCALES` lists tag, name, catalog and `Dates` (templates of a day, a time with and without
-  seconds, a short day with its time, with its year, a long day to the second; weekday and month names and AM / PM from
-  the catalog; `library::browse`'s `form` and `clock` fill the active locale's); `pick` takes the Settings choice, else
-  the system's preferred languages, `system` per OS); `gpu.rs` (the process's one GPU setup, the window's and the MCP
-  server's: below). Work runs on the threads in PLAN.md §2; the UI thread only reads the newest state and draws.
+  export with the same `Key` finished in the session; a flat export of a clip following a tracked subject can replace
+  its background (`Set::bg`, the sheet's Background row): `effects::Matte` per frame, the crop around the subject's box
+  (1.25×, 192²) into PP-HumanSeg within the frame (`export::Fx::sub` submits the frame and the crop first), the person
+  region joined to the box's middle kept without filling enclosed gaps, a colour guided filter on 384² cells, smoothing
+  along the track that lets a newly opened gap clear at once, a colour, still or blur (σ as a share of the height)
+  composited in linear light; track gaps up to 1 s bridged, other frames background only; `activity.rs`: the queue in
+  Activity's rows, `Exp::ui`; `agent.rs`: the agents' engine); `camera.rs` (the Camera place's one screen, `Cam::ui`:
+  the header, the not-connected state and the panel's faces, `Face` Shoot, Info and Link, `Pane::face` for the `camera=`
+  hook, drawing `capture.rs`'s `Capture::picture`, `shoot`, `webcam` and `facts`; `Cam::rows`, `act`, `clear`, the
+  downloads as Activity's rows; its worker, `cam::camera`, connects in this order: identity, settings, capture status,
+  then the clock's two WRITE_SETTINGS on every USB and Wi-Fi connect, not waited for: polled in its tick; once both were
+  answered, a refusal too, the settings are read again, so the Clock row shows the clock as the camera has it (set, even
+  when only the zone was refused); not when an answer never came or came garbled (timeout: READ_SETTINGS would hold the
+  worker; link lost; undecodable reply); then the connect note and a low-battery note come; a refusal or timeout adds an
+  error note and the session stays; then the capture worker's tap and the listing; Sync time takes the same path; at
+  quit only the running download's end is collected (`dl::end`), nothing new starts; `cam`'s `album`, `dl`; `disk`: a
+  mounted card found through the mount table and the sysfs product string, listed with one trailer per item (its first
+  file, an AEB shot's per bracket, whose group joins them; empty files left out), imported as `file://` download
+  entries; the bar takes U-disk mode from a mounted disk of the camera's own, else from the scan's `Plug::Disk`
+  (`070a:4027`, also the first seconds of app mode); `bt.rs`: Bluetooth and station-mode Wi-Fi: join, a read of the
+  camera's existing station connection over BLE, a typed camera address; the scan row says when Bluetooth is off or not
+  allowed, macOS: System Settings > Privacy & Security > Bluetooth); `capture.rs` (worker `cam::capture` on the camera
+  session through `camera::Tap`; its reports carry the session (`Tap::sid`) they belong to, and the screen drops those
+  of an earlier one; the shutter sends a photo, or the start or stop its button shows; `cam::conf`: the `/CONF` model
+  and its wire values, the lists of what ran on an X5, which the screen marks untested when not in them; `cards`: the
+  modes as cards, `pick` and `fits`: which show (two rows at most, one when the shutter and the mode's main settings
+  would not stay in view, the current mode always), `rows`: the mode's settings, `MAIN` first, the rest under More
+  settings, `words`: the shutter's label and what fits; `feed.rs`: live preview decode thread, pictures handed over
+  under one lock and taken as they fall due, paced on the camera clock from the slowest of the last 32 deliveries, IMU
+  levelling; `webcam.rs`: Webcam Mode via `media::uvc` + MJPEG; `replay.rs`: link's simulated camera streaming a
+  recorded preview, every loop from its first IDR (leading packets stamped 0 are sent again a frame apart), remembering
+  a mode switch and a capture's start and stop; `mute`, the `chold` hook's, answers nothing); `live.rs` (the Stream
+  place, `Live::ui`: the header with Go live, `Sh::live`, the source cards, the preview as sent with the source's own
+  `Eye` and the player's Follow a subject through `player.rs`'s `hand`, `boxes` and `hint`, the output cards with
+  `states`; the output thread starts and stops each output as `outs` asks, switched on and live, in `Outs::apply`;
+  sources `live::Pick {Player, Preview, Webcam}`; `live::Source::tick(at)` takes the tick's scheduled `CLOCK_MONOTONIC`
+  time); `export.rs` (an output name is numbered past one on disk, a dangling link too, one whose `.part` a job in any
+  process is writing, and one a queued job will write, `media::part::free`; a clip's job built by `span` and `clip_job`
+  and named by `stem_tag`, which the agents' engine `export/agent.rs` shares, so both build the same job; `Keep::video`
+  runs it through `export::run_into`, `Task.dest` a reserved `.part`'s place, M4) with the `photo.rs` and `movie.rs`
+  viewers (`movie.rs`: plain videos such as our exports or B-frame MP4s, NV12 or P010 to RGBA through BT.709 limited
+  range); `ai.rs`; `settings.rs`; `help.rs`; `l10n.rs` (the text people read, by the active locale: US English source
+  strings are the keys into compiled-in catalogs, `locales/<tag>.txt`, parsed once on the first lookup in another
+  locale; `t` returns the catalog's `&'static str` or the source, nothing allocated; `tr!` fills named placeholders
+  after the lookup, `trn!` picks the count's form, `tx` matches a camera note against the catalog's templates; the
+  Darkroom parts look their own labels up; `LOCALES` lists tag, name, catalog and `Dates` (templates of a day, a time
+  with and without seconds, a short day with its time, with its year, a long day to the second; weekday and month names
+  and AM / PM from the catalog; `library::browse`'s `form` and `clock` fill the active locale's); `pick` takes the
+  Settings choice, else the system's preferred languages, `system` per OS); `gpu.rs` (the process's one GPU setup, the
+  window's and the MCP server's: below). Work runs on the threads in PLAN.md §2; the UI thread only reads the newest
+  state and draws.
 - GPU choice: `main` takes `--gpu <which>` / `--gpu=<which>` (mcp's `cli::value`; the last one counts) out of the
   arguments, wherever it is, before the MCP dispatch, and sets `video::PICK`, which every `video::Gpu::new` of the
   process then opens: an index in the list, else a case-insensitive part of one adapter's name (none or several: the

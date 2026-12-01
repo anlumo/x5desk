@@ -35,7 +35,8 @@ x5desk is a personal project. It is not affiliated with, endorsed by or supporte
   other apps as a PipeWire camera, with one Go live; on a recording the view can follow a person.
 - **Export.** H.265 (8 or 10 bit) and H.264, as 360 video with spherical metadata or flat along the view, with the
   options above. Every Export… opens a sheet over what you're looking at: presets or your own size, codec and rate,
-  the range, a look, the seam, stabilization, blur and audio filters, and where the file goes, with its size estimated.
+  the range, a look, the seam, stabilization, blur and audio filters, and where the file goes, with its size estimated;
+  for a flat export that follows a person, a color, a picture or a blur behind them.
   The job runs in Activity, with the camera's downloads and the jobs agents start through `x5desk mcp`; there you
   follow, cancel or retry it.
 - **For AI agents.** `x5desk mcp` is an MCP server that lets an agent list and download the album, render stills and
@@ -152,7 +153,7 @@ that states no license at all:
 | VitTrack (OpenCV zoo) | tracking a subject | Apache-2.0 | includes GOT-10k: CC BY-NC-SA 4.0 |
 | YuNet (OpenCV zoo) | face detection for the blur | MIT | WIDER FACE: non-commercial |
 | YOLOX-nano license plates (this project's fine-tune) | plate detection for the blur | Apache-2.0 (YOLOX) | open datasets, own footage, and one dataset without a stated license |
-| PP-HumanSeg (PaddleSeg) | person segmentation for Freeze Trail and Echo Trail | Apache-2.0 | a Baidu dataset |
+| PP-HumanSeg (PaddleSeg) | person segmentation for Freeze Trail, Echo Trail and the background behind a followed person | Apache-2.0 | a Baidu dataset |
 | EfficientViT-seg B1 (MIT HAN Lab) | sky segmentation for New Sky | Apache-2.0 | ADE20K, ImageNet: non-commercial research and education |
 | TinyCLIP ViT-39M/16 (Microsoft) | library search | MIT | YFCC-15M (partly non-commercial), distilled from a LAION-2B model |
 | RNNoise (Xiph.Org) | voice denoise | BSD-3-Clause | public datasets |

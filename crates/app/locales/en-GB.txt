@@ -329,3 +329,15 @@
 
 < favorite flag set on {n} files
 > favourite flag set on {n} files
+
+# app/help: the Viewer page's background paragraph
+< A flat export of a clip whose view follows a subject can keep the person and put a color, a picture or a blur behind
+< them (Background behind the subject, in the sheet's processing): Color with its picker, Image with a PNG or JPEG you
+< choose, scaled to cover the frame, or Blur with its radius. Anyone else becomes background, and so do gaps inside
+< the person's outline, such as between an arm and the body; where the subject is lost for more than a second, the
+< whole frame is background.
+> A flat export of a clip whose view follows a subject can keep the person and put a colour, a picture or a blur
+> behind them (Background behind the subject, in the sheet's processing): Colour with its picker, Image with a PNG or
+> JPEG you choose, scaled to cover the frame, or Blur with its radius. Anyone else becomes background, and so do gaps
+> inside the person's outline, such as between an arm and the body; where the subject is lost for more than a second,
+> the whole frame is background.
