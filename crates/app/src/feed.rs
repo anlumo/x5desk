@@ -492,6 +492,8 @@ pub struct Feed {
     name: String,
     /// the outputs have taken no picture since they started
     start: bool,
+    /// the subject the live follower follows (`live::Source::followed`)
+    subj: Option<track::Sample>,
 }
 
 impl Feed {
@@ -569,6 +571,7 @@ impl Feed {
             lost: 0,
             name: name.into(),
             start: false,
+            subj: None,
         }
     }
 
@@ -916,6 +919,11 @@ impl crate::live::Source for Feed {
     fn aim(&mut self) -> Option<(&mut View, u64, [u32; 2])> {
         let n = self.h.lock().unwrap().held.map_or(0, |p| p.f + 1);
         Some((&mut self.view, n, [2 * self.fr.w, self.fr.h]))
+    }
+
+    /// None for the whole sphere: drawn letterboxed, a box on the view is not one on the picture.
+    fn followed(&mut self) -> Option<&mut Option<track::Sample>> {
+        (!self.eye.sphere).then_some(&mut self.subj)
     }
 }
 

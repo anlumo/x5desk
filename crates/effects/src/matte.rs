@@ -6,7 +6,9 @@
 //! into this crop, mixed in where the two nearly agree) and fitted to the frame by a guided filter (He et al., colour
 //! guide: coefficients on a 384² grid over the crop, applied to each frame pixel's own colour); then a colour, a still
 //! scaled to cover the frame, or the frame blurred around the subject (the subject's light left out of the blur)
-//! behind it, in linear light. A frame without a box is all background. `matte.wgsl`.
+//! behind it, in linear light, or none: the subject on alpha 0. A frame without a box is all background. `matte.wgsl`.
+//! A live output splits the work ([`Matte::split`]): the mask on a recent frame where the network may be waited for,
+//! each frame's own passes ([`Fit`]) where nothing may wait.
 
 use crate::{Ctx, fi, run, seg, tv};
 
@@ -24,6 +26,8 @@ pub enum Back {
     Image(Vec<u8>, u32, u32),
     /// The frame blurred, a Gaussian whose σ is this share of the frame's height (the same look at every size)
     Blur(f32),
+    /// None: the subject's colour with the mask as the frame's alpha (straight), every other pixel alpha 0
+    Clear,
 }
 
 /// The crop square around box `b` (frame pixels: left, top, right, bottom) on a `w` × `h` frame: left, top, side.
@@ -61,10 +65,13 @@ pub struct Matte {
     src: wgpu::Texture,
     al: wgpu::Texture,
     /// The blur's low-resolution passes; the still covering the frame (both 1 × 1 when unused); the subject's and the
-    /// old background's colours near each grid cell.
+    /// old background's colours near each grid cell; the guided filter's mean coefficients.
     lo: [wgpu::Texture; 2],
     fb: [wgpu::Texture; 2],
     img: wgpu::Texture,
+    gr: wgpu::Texture,
+    /// Split ([`Matte::split`]): where each mask goes for its `Fit` (the uniform, `gr`, `fb`)
+    publ: Option<(wgpu::Buffer, wgpu::Texture, [wgpu::Texture; 2])>,
     /// cut; keep per mask written; gfi per mask; gfa, gfb, alpha, down, bh, bv, fgbg; cover
     bg: Vec<wgpu::BindGroup>,
     ob: crate::Cache,
@@ -126,7 +133,7 @@ impl Matte {
         let n = (seg::SIDE * seg::SIDE) as u64;
         let (cu, ub) = (
             cx.buf(16, B::UNIFORM | B::COPY_DST),
-            cx.buf(96, B::UNIFORM | B::COPY_DST),
+            cx.buf(96, B::UNIFORM | B::COPY_DST | B::COPY_SRC),
         );
         let nb = cx.buf(12 * n, B::STORAGE | B::COPY_SRC);
         // the person's slice of the output may be a view into both classes
@@ -137,8 +144,8 @@ impl Matte {
         let sv = U::STORAGE_BINDING | U::TEXTURE_BINDING;
         let srct = cx.tex(w, h, 1, format, U::TEXTURE_BINDING | U::COPY_DST);
         let al = cx.tex(w, h, 1, F::R32Float, sv);
-        let grid = [0, 1, 2].map(|_| cx.tex(G, G, 1, F::Rgba32Float, sv));
-        let fb = [0, 1].map(|_| cx.tex(G, G, 1, F::Rgba16Float, sv));
+        let grid = [0, 1, 2].map(|_| cx.tex(G, G, 1, F::Rgba32Float, sv | U::COPY_SRC));
+        let fb = [0, 1].map(|_| cx.tex(G, G, 1, F::Rgba16Float, sv | U::COPY_SRC));
         let (lw, lh) = match back {
             Back::Blur(r) => {
                 let d = Self::blur(r, h).0;
@@ -263,6 +270,8 @@ impl Matte {
             lo,
             fb,
             img,
+            gr: grid[2].clone(),
+            publ: None,
             bg,
             ob: None,
             still,
@@ -399,6 +408,7 @@ impl Matte {
                 let (d, n, s) = Self::blur(*r, f.height());
                 u[20..24].copy_from_slice(&[2, d, n, s.to_bits()]);
             }
+            Back::Clear => u[20] = 3,
         }
         self.cx
             .q
@@ -416,7 +426,22 @@ impl Matte {
             run(enc, &self.pp[10], &self.bg[11], G, G);
             self.n += 1;
         }
-        run(enc, &self.pp[5], &self.bg[7], f.width(), f.height());
+        match &self.publ {
+            // each frame fits it itself (`Fit`): the crop and the grids change together, in one submit
+            Some((u, g, fb)) => {
+                enc.copy_buffer_to_buffer(&self.ub, 0, u, 0, 96);
+                if c.is_some() {
+                    for (a, b) in [(&self.gr, g)].into_iter().chain(self.fb.iter().zip(fb)) {
+                        enc.copy_texture_to_texture(
+                            a.as_image_copy(),
+                            b.as_image_copy(),
+                            crate::whole(a),
+                        );
+                    }
+                }
+            }
+            None => run(enc, &self.pp[5], &self.bg[7], f.width(), f.height()),
+        }
         self.prev = c.map(|c| c.1);
     }
 
@@ -473,6 +498,202 @@ impl Matte {
             (self.mask(x.enc, x.tex, b, x.sub)).unwrap_or_else(|e| panic!("background: {e}"));
             self.over(x.enc, x.tex)
         })
+    }
+
+    /// For a live output: from now on `mask` publishes each mask (and records no alpha of its own), and the [`Fit`]
+    /// returned applies the newest one to each frame of this size and format, on a thread that never waits for the
+    /// network.
+    pub fn split(&mut self) -> Fit {
+        use wgpu::{
+            BindingResource as R, BufferUsages as B, TextureFormat as F, TextureUsages as U,
+        };
+        let (cx, w, h) = (&self.cx, self.src.width(), self.src.height());
+        let pu = cx.buf(96, B::UNIFORM | B::COPY_SRC | B::COPY_DST);
+        let pg = cx.tex(G, G, 1, F::Rgba32Float, U::TEXTURE_BINDING | U::COPY_DST);
+        let pf = [0, 1].map(|_| cx.tex(G, G, 1, F::Rgba16Float, U::TEXTURE_BINDING | U::COPY_DST));
+        let ub = cx.buf(96, B::UNIFORM | B::COPY_DST);
+        let src = cx.tex(w, h, 1, self.src.format(), U::TEXTURE_BINDING | U::COPY_DST);
+        let al = cx.tex(
+            w,
+            h,
+            1,
+            F::R32Float,
+            U::STORAGE_BINDING | U::TEXTURE_BINDING,
+        );
+        let pp = [5, 6, 7, 8].map(|i| self.pp[i].clone());
+        let ba = cx.bind(
+            &pp[0],
+            &[
+                (19, ub.as_entire_binding()),
+                (20, R::TextureView(&tv(&src))),
+                (21, R::TextureView(&tv(&pg))),
+                (22, R::TextureView(&tv(&al))),
+            ],
+        );
+        let (lo, bl) = low(cx, &pp, &ub, &src, &al, 0);
+        self.publ = Some((pu.clone(), pg, pf.clone()));
+        Fit {
+            img: cx.tex(1, 1, 1, F::Rgba8Unorm, U::TEXTURE_BINDING),
+            cx: cx.clone(),
+            op: self.op.clone(),
+            smp: self.smp.clone(),
+            pp,
+            pu,
+            pf,
+            ub,
+            src,
+            al,
+            lo,
+            d: 0,
+            ba,
+            bl,
+            ob: None,
+        }
+    }
+}
+
+/// The frame's half of a split matte ([`Matte::split`]): each frame takes the newest mask published (the guided
+/// filter's coefficients on a recent frame, in that frame's crop) on its own colours, so an edge that moved a little
+/// since follows the picture; then a background behind the subject, or none ([`Back::Clear`]). Cheap passes only:
+/// nothing here waits for the network. Record `over` once a `mask` was submitted: until then the published crop is
+/// empty, the whole frame background.
+pub struct Fit {
+    cx: Ctx,
+    /// alpha, down, bh, bv; over
+    pp: [wgpu::ComputePipeline; 4],
+    op: wgpu::ComputePipeline,
+    /// What `mask` publishes (its uniform; the subject's and the old background's colours) and the frame's uniform:
+    /// the published crop, this frame's background.
+    pu: wgpu::Buffer,
+    pf: [wgpu::Texture; 2],
+    ub: wgpu::Buffer,
+    src: wgpu::Texture,
+    al: wgpu::Texture,
+    /// The blur's low-resolution passes for `d` frame pixels a pixel (0: no blur, 1 × 1); a still is not offered.
+    lo: [wgpu::Texture; 2],
+    d: u32,
+    img: wgpu::Texture,
+    smp: wgpu::Sampler,
+    /// alpha; down, bh, bv (made with `lo`)
+    ba: wgpu::BindGroup,
+    bl: [wgpu::BindGroup; 3],
+    ob: crate::Cache,
+}
+
+/// [`Fit`]'s low-resolution pictures for a blur of `d` frame pixels a pixel (0: none, 1 × 1) and their passes' bind
+/// groups (down, bh, bv).
+fn low(
+    cx: &Ctx,
+    pp: &[wgpu::ComputePipeline; 4],
+    ub: &wgpu::Buffer,
+    src: &wgpu::Texture,
+    al: &wgpu::Texture,
+    d: u32,
+) -> ([wgpu::Texture; 2], [wgpu::BindGroup; 3]) {
+    use wgpu::BindingResource as R;
+    let (lw, lh) = match d {
+        0 => (1, 1),
+        d => (src.width().div_ceil(d), src.height().div_ceil(d)),
+    };
+    let u = wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING;
+    let lo = [0, 1].map(|_| cx.tex(lw, lh, 1, wgpu::TextureFormat::Rgba16Float, u));
+    let lv = lo.each_ref().map(tv);
+    let bl = [
+        cx.bind(
+            &pp[1],
+            &[
+                (23, ub.as_entire_binding()),
+                (24, R::TextureView(&tv(src))),
+                (25, R::TextureView(&tv(al))),
+                (26, R::TextureView(&lv[0])),
+            ],
+        ),
+        cx.bind(
+            &pp[2],
+            &[
+                (27, ub.as_entire_binding()),
+                (28, R::TextureView(&lv[0])),
+                (29, R::TextureView(&lv[1])),
+            ],
+        ),
+        cx.bind(
+            &pp[3],
+            &[
+                (27, ub.as_entire_binding()),
+                (28, R::TextureView(&lv[1])),
+                (29, R::TextureView(&lv[0])),
+            ],
+        ),
+    ];
+    (lo, bl)
+}
+
+impl Fit {
+    /// Records the newest published mask fitted to frame `f` (the split matte's size and format; `COPY_SRC`,
+    /// `STORAGE_BINDING`) with background `b` behind the subject, into `f` (a still shows none here).
+    pub fn over(&mut self, enc: &mut wgpu::CommandEncoder, f: &wgpu::Texture, b: &Back) {
+        use wgpu::BindingResource as R;
+        let (w, h) = (f.width(), f.height());
+        let mut u = [0u32; 8];
+        let d = match b {
+            Back::Color(c) => {
+                let l = c.map(|v| srgb(v as f32 / 255.0));
+                u[..4].copy_from_slice(&[l[0], l[1], l[2], 1.0].map(f32::to_bits));
+                0
+            }
+            Back::Blur(r) => {
+                let (d, n, s) = Matte::blur(*r, h);
+                u[4..].copy_from_slice(&[2, d, n, s.to_bits()]);
+                d
+            }
+            Back::Clear | Back::Image(..) => {
+                u[4] = 3;
+                0
+            }
+        };
+        if d != self.d {
+            (self.lo, self.bl) = low(&self.cx, &self.pp, &self.ub, &self.src, &self.al, d);
+            (self.d, self.ob) = (d, None);
+        }
+        // this frame's background, then the crop as published (a write lands at the submit, before the copy)
+        let cx = &self.cx;
+        cx.q.write_buffer(&self.ub, 64, bytemuck::cast_slice(&u));
+        enc.copy_buffer_to_buffer(&self.pu, 0, &self.ub, 0, 64);
+        enc.copy_texture_to_texture(f.as_image_copy(), self.src.as_image_copy(), crate::whole(f));
+        run(enc, &self.pp[0], &self.ba, w, h);
+        if d > 0 {
+            let (lw, lh) = (self.lo[0].width(), self.lo[0].height());
+            for (p, g) in self.pp[1..].iter().zip(&self.bl) {
+                run(enc, p, g, lw, lh);
+            }
+        }
+        let (p, ub, src, al, lo, img, smp, pf) = (
+            &self.op,
+            &self.ub,
+            &self.src,
+            &self.al,
+            &self.lo[0],
+            &self.img,
+            &self.smp,
+            &self.pf,
+        );
+        let bg = crate::cached(&mut self.ob, f, || {
+            cx.bind(
+                p,
+                &[
+                    (33, ub.as_entire_binding()),
+                    (34, R::TextureView(&tv(src))),
+                    (35, R::TextureView(&tv(al))),
+                    (36, R::TextureView(&tv(lo))),
+                    (37, R::TextureView(&tv(img))),
+                    (38, R::Sampler(smp)),
+                    (39, R::TextureView(&tv(f))),
+                    (44, R::TextureView(&tv(&pf[0]))),
+                    (45, R::TextureView(&tv(&pf[1]))),
+                ],
+            )
+        });
+        run(enc, p, bg, w, h);
     }
 }
 
@@ -803,6 +1024,87 @@ mod tests {
         ] {
             let v = at(&px, x, y);
             assert!(near(v, [mean; 3], 10), "blur at ({x}, {y}): {v:?}");
+        }
+    }
+
+    fn alpha(px: &[u8], x: u32, y: u32) -> u8 {
+        px[4 * (y * W + x) as usize + 3]
+    }
+
+    /// No background (`Clear`, OBS's transparency): the subject opaque in its own colour, its outline within a pixel or
+    /// two of the picture's (alpha 255 four pixels in, under 2 % four pixels out); the gaps inside it, the other people
+    /// and the rest alpha 0 with the frame's own colour (straight alpha), the narrow gap under 5 %.
+    #[test]
+    fn clear() {
+        let (_l, g, cx) = gpu();
+        let mut m = Matte::new(g, &cx, W, H, FORMATS[0], Back::Clear).unwrap();
+        let f = frame(&cx, true, |_, _| BLUE);
+        let px = step(&cx, &mut m, &f, Some(BOX), &prob(true, false));
+        let (c, r) = SUBJ;
+        for (x, y) in [(320, 250), ((c[0] + r[0] - 4.0) as u32, c[1] as u32)] {
+            let (v, a) = (at(&px, x, y), alpha(&px, x, y));
+            assert!(
+                near(v, SKIN, 2) && a == 255,
+                "the subject at ({x}, {y}): {v:?} {a}"
+            );
+        }
+        let a = alpha(&px, (c[0] + r[0] + 4.0) as u32, c[1] as u32);
+        assert!(a <= 5, "beyond the outline: {a}");
+        for (p, c) in [
+            (GAP.0, BLUE),
+            (OTHERS[0].0, SKIN),
+            (OTHERS[1].0, SKIN),
+            ([40.0, 40.0], BLUE),
+        ] {
+            let (x, y) = (p[0] as u32, p[1] as u32);
+            let (v, a) = (at(&px, x, y), alpha(&px, x, y));
+            assert!(near(v, c, 2) && a == 0, "{p:?}: {v:?} {a}");
+        }
+        let a = alpha(&px, SLIT.0[0] as u32, SLIT.0[1] as u32);
+        assert!(a <= 13, "the narrow gap: {a}");
+    }
+
+    /// `p` in place of the network's output for frame `f` and box `b`, the mask's passes submitted (a split matte
+    /// publishes the mask).
+    fn publish(cx: &Ctx, m: &mut Matte, f: &wgpu::Texture, b: Option<[f32; 4]>, p: &[f32]) {
+        let mut e = cx.dev.create_command_encoder(&Default::default());
+        let c = m.cut(&mut e, f, b);
+        cx.q.write_buffer(&m.prob, 0, bytemuck::cast_slice(p));
+        m.st = [0, seg::SIDE, 1];
+        m.fit(&mut e, f, c);
+        cx.q.submit([e.finish()]);
+    }
+
+    /// The live split: what `Fit` makes of a frame with the mask published on it is what the whole pass makes of it,
+    /// to the bit, without a background and with the blur (another radius on the next frame: its own low-resolution
+    /// pictures); after a mask without a box the frame is all background.
+    #[test]
+    fn split() {
+        let (_l, g, cx) = gpu();
+        let stripes = |x: u32, _| [if (x / 4).is_multiple_of(2) { 0 } else { 255 }; 3];
+        let p = prob(true, false);
+        for b in [Back::Clear, Back::Blur(0.03), Back::Blur(0.01)] {
+            let mut whole = Matte::new(g, &cx, W, H, FORMATS[0], b.clone()).unwrap();
+            let want = step(&cx, &mut whole, &frame(&cx, true, stripes), Some(BOX), &p);
+            let mut m = Matte::new(g, &cx, W, H, FORMATS[0], Back::Clear).unwrap();
+            let mut fit = m.split();
+            publish(&cx, &mut m, &frame(&cx, true, stripes), Some(BOX), &p);
+            let f = frame(&cx, true, stripes);
+            let mut e = cx.dev.create_command_encoder(&Default::default());
+            fit.over(&mut e, &f, &b);
+            cx.q.submit([e.finish()]);
+            let got = stitch::read_texture(&cx.dev, &cx.q, &f);
+            let off = (want.iter().zip(&got)).filter(|(a, b)| a != b).count();
+            assert_eq!(off, 0, "{b:?}: {off} bytes differ");
+            if b == Back::Clear {
+                publish(&cx, &mut m, &frame(&cx, true, stripes), None, &p);
+                let f = frame(&cx, true, stripes);
+                let mut e = cx.dev.create_command_encoder(&Default::default());
+                fit.over(&mut e, &f, &b);
+                cx.q.submit([e.finish()]);
+                let px = stitch::read_texture(&cx.dev, &cx.q, &f);
+                assert_eq!(alpha(&px, 320, 250), 0, "no box: all background");
+            }
         }
     }
 }

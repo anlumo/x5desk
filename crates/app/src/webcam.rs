@@ -284,6 +284,8 @@ pub struct Webcam {
     od: Option<u64>,
     /// the microphone's AudioSpecificConfig as handed out
     asc: Option<[u8; 2]>,
+    /// the subject the live follower follows (`live::Source::followed`)
+    subj: Option<track::Sample>,
 }
 
 impl Webcam {
@@ -351,6 +353,7 @@ impl Webcam {
             olat: Samples::default(),
             od: None,
             asc: None,
+            subj: None,
         }
     }
 
@@ -706,6 +709,10 @@ impl crate::live::Source for Webcam {
             self.pic.as_ref().map_or(0, |_| self.cur.0 + 1),
             s,
         ))
+    }
+
+    fn followed(&mut self) -> Option<&mut Option<track::Sample>> {
+        Some(&mut self.subj)
     }
 }
 

@@ -1119,6 +1119,34 @@ fn matte_speed() {
     }
 }
 
+/// The live split's halves at 1920 × 1080 (OBS's view source; the GPU waited for): a mask (the copy, cut, network,
+/// region, grid and its publishing), and each frame's own passes (the newest mask fitted to it, then no background,
+/// or the blur). Run with `--release`.
+#[test]
+fn split_speed() {
+    let (_l, g, _, cx) = gpu();
+    let (w, h, fmt) = (1920, 1080, FORMATS[0]);
+    let mut m = effects::Matte::new(&g, &cx, w, h, fmt, effects::Back::Clear).unwrap();
+    let mut fit = m.split();
+    let f = frame(&cx, w, h, fmt);
+    let b = [
+        0.45 * w as f32,
+        0.2 * h as f32,
+        0.55 * w as f32,
+        0.8 * h as f32,
+    ];
+    let mut sub = |e: &mut wgpu::CommandEncoder| {
+        let d = std::mem::replace(e, cx.dev.create_command_encoder(&Default::default()));
+        cx.q.submit([d.finish()]);
+    };
+    let ms = time(&cx, 30, |e| m.mask(e, &f, Some(b), &mut sub).unwrap());
+    let clear = time(&cx, 30, |e| fit.over(e, &f, &effects::Back::Clear));
+    let blur = time(&cx, 30, |e| fit.over(e, &f, &effects::Back::Blur(0.015)));
+    eprintln!(
+        "1080: a mask {ms:.2} ms; a frame's own passes {clear:.2} ms without a background, {blur:.2} ms with the blur"
+    );
+}
+
 /// The man in the green jacket walking along the left of v627 from frame `k0` to `k1` (pixel (115, 1843) of frame
 /// 300 as the camera framed it), picked by the detector and followed by `track::Tracker` on frames stitched at `w`
 /// with `pose`; `f(frame, k, sample)` after each frame's step.

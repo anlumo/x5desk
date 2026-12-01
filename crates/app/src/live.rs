@@ -20,6 +20,8 @@
 
 use crate::{
     capture::{Capture, pills, pills_w},
+    export::BGR,
+    feed::Samples,
     l10n::t,
     player::{Eye, Lens, Player},
     theme::*,
@@ -81,6 +83,19 @@ pub trait Source {
     /// a flat or failed picture.
     fn aim(&mut self) -> Option<(&mut stitch::View, u64, [u32; 2])> {
         None
+    }
+    /// Where a live 360° source keeps the sample of the subject its follower follows (while the view follows them), for
+    /// the background behind them ([`Source::subject`]); None where nothing follows.
+    fn followed(&mut self) -> Option<&mut Option<track::Sample>> {
+        None
+    }
+    /// The followed subject's box (frame pixels: left, top, right, bottom) in the flat view as drawn at `size` now:
+    /// None on a picture without one (off the view); None outright while the view follows nobody. A live source's is
+    /// its follower's smoothed box; missing or lost, the tracker's last one, where they were.
+    fn subject(&mut self, size: [u32; 2]) -> Option<Option<[f32; 4]>> {
+        let s = (*self.followed()?)?;
+        let v = *self.aim()?.0;
+        Some(crate::export::rect(&v, size, s.dir, s.size))
     }
 }
 
@@ -206,6 +221,31 @@ struct Set {
     rtmp: bool,
     obs: bool,
     cam: bool,
+    /// the background behind the followed person on OBS's view source, the blur's radius (the Gaussian's σ, % of the
+    /// frame's height, as the exports')
+    bg: Bg,
+    bgr: f32,
+}
+
+/// What OBS's view source shows behind the followed person: the picture as it is, nothing (alpha 0), the picture
+/// blurred. A colour or a still OBS puts behind the transparent picture itself.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Bg {
+    Off,
+    Clear,
+    Blur,
+}
+
+impl Bg {
+    const ALL: [Bg; 3] = [Bg::Off, Bg::Clear, Bg::Blur];
+    const NAMES: [&str; 3] = ["off", "clear", "blur"];
+
+    pub fn parse(s: &str) -> Option<Bg> {
+        Self::NAMES
+            .iter()
+            .position(|n| *n == s)
+            .map(|i| Self::ALL[i])
+    }
 }
 
 impl Default for Set {
@@ -219,6 +259,8 @@ impl Default for Set {
             rtmp: false,
             obs: true,
             cam: false,
+            bg: Bg::Off,
+            bgr: 1.5,
         }
     }
 }
@@ -241,6 +283,8 @@ impl Set {
                 "rtmp" => rtmp = Some(v == "1"),
                 "obs" => s.obs = v == "1",
                 "cam" => s.cam = v == "1",
+                "bg" => s.bg = Bg::parse(v).unwrap_or(Bg::Off),
+                "bgr" => s.bgr = v.parse().map_or(s.bgr, |r: f32| r.clamp(BGR[0], BGR[1])),
                 _ => {}
             }
         }
@@ -251,7 +295,7 @@ impl Set {
     fn text(&self) -> String {
         let l = |s: &str| s.replace(['\n', '\r'], "");
         format!(
-            "url={}\nkey={}\nres={}\nfps={}\nkbps={}\nrtmp={}\nobs={}\ncam={}\n",
+            "url={}\nkey={}\nres={}\nfps={}\nkbps={}\nrtmp={}\nobs={}\ncam={}\nbg={}\nbgr={}\n",
             l(&self.url),
             l(&self.key),
             self.res,
@@ -259,7 +303,9 @@ impl Set {
             self.kbps,
             self.rtmp as u8,
             self.obs as u8,
-            self.cam as u8
+            self.cam as u8,
+            Bg::NAMES[self.bg as usize],
+            self.bgr
         )
     }
 
@@ -337,6 +383,8 @@ pub struct Hook {
     /// following on a live source: Pick someone once it shows (`arm`), then the most confident person found followed
     /// (`first`), until lost (`lost`), until another AI job holds the models (`wait`)
     pub follow: Option<String>,
+    /// the background behind the followed person on OBS's view source, the blur's radius
+    pub bg: Option<(Bg, Option<f32>)>,
 }
 
 fn tex(g: &Gpu, w: u32, h: u32, format: wgpu::TextureFormat) -> wgpu::Texture {
@@ -556,9 +604,10 @@ struct Out {
     s: Os,
 }
 
-/// RGBA → NV12 planes (BT.709 limited, chroma the 2 × 2 mean) and RGBA → BGRA, for the PipeWire camera.
+/// RGBA → NV12 planes (BT.709 limited, chroma the 2 × 2 mean) and RGBA → BGRA, for the PipeWire camera; RGBA as it is
+/// (alpha too), for OBS's view source with its background.
 struct Conv {
-    pipe: [wgpu::RenderPipeline; 3],
+    pipe: [wgpu::RenderPipeline; 4],
     bgl: wgpu::BindGroupLayout,
 }
 
@@ -637,18 +686,21 @@ impl Conv {
                 pipe("rgb", T::Bgra8Unorm),
                 pipe("y", T::R8Unorm),
                 pipe("uv", T::Rg8Unorm),
+                pipe("rgb", T::Rgba8Unorm),
             ],
             bgl,
         }
     }
 
-    /// Records `src` converted into `dst`: BGRA (one target) or NV12 (the luma and chroma plane views).
+    /// Records `src` converted into `dst` by the pipelines from `k`: BGRA (0, one target), NV12 (1, the luma and
+    /// chroma plane views), RGBA (3).
     fn encode(
         &self,
         g: &Gpu,
         e: &mut wgpu::CommandEncoder,
         src: &wgpu::TextureView,
         dst: &[wgpu::TextureView],
+        k: usize,
     ) {
         let bg = g.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: None,
@@ -658,7 +710,6 @@ impl Conv {
                 resource: wgpu::BindingResource::TextureView(src),
             }],
         });
-        let k = if dst.len() == 2 { 1 } else { 0 };
         for (i, v) in dst.iter().enumerate() {
             let mut p = e.begin_render_pass(&wgpu::RenderPassDescriptor {
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -722,6 +773,202 @@ struct Stat {
     cam: Option<Cs>,
     /// why RTMP, OBS or the camera failed to start (the camera: or a frame)
     err: [Option<String>; 3],
+    /// the view follows someone (asked while a background is set), the background behind them on OBS's view source
+    subj: bool,
+    bg: Option<Bgs>,
+}
+
+/// The background behind the followed person: masks published, frames with the newest one and without one (none
+/// published yet: they went as drawn), per mask ms (p50, p99, max) recorded and submitted under BURN and waited for
+/// BURN, the worker's failure.
+#[derive(Clone, Debug, Default)]
+struct Bgs {
+    masks: u64,
+    n: [u64; 2],
+    ms: [[f32; 3]; 2],
+    err: Option<String>,
+}
+
+/// The background behind the followed person on OBS's view source ([`Bg`]), while live, OBS shows the view and the
+/// view follows someone: a worker finds the person's mask on a recent output frame handed to it (`effects::Matte`, the
+/// network under `BURN`), and each frame fits the newest one to itself (`effects::Fit`): the output thread never
+/// waits for the worker. Dropping it ends the worker, which no one waits for either.
+struct Bgo {
+    sh: Arc<Bsh>,
+    th: thread::Thread,
+    /// the frame as drawn, then with the background: copied out of the ring's image, back by a draw
+    pic: wgpu::Texture,
+    pv: wgpu::TextureView,
+    /// the frame the worker masks
+    win: wgpu::Texture,
+    fit: Option<effects::Fit>,
+    /// frames with the newest mask, without one
+    n: [u64; 2],
+}
+
+/// What the output thread and the background's worker share.
+#[derive(Default)]
+struct Bsh {
+    stop: AtomicBool,
+    /// a frame in `win` for the worker with the subject's box on it (None: none there); busy from the hand-over to the
+    /// worker's submit, which every later copy into `win` follows on the queue
+    job: Mutex<Option<Option<[f32; 4]>>>,
+    busy: AtomicBool,
+    /// the frames' half once the worker built the network; masks published; ms per mask under BURN and waiting for
+    /// it; the worker's failure
+    fit: Mutex<Option<effects::Fit>>,
+    masks: AtomicU64,
+    ms: Mutex<[Samples; 2]>,
+    err: Mutex<Option<String>>,
+}
+
+impl Drop for Bgo {
+    fn drop(&mut self) {
+        self.sh.stop.store(true, Relaxed);
+        self.th.unpark();
+    }
+}
+
+impl Bgo {
+    fn new(g: &Arc<Gpu>) -> Bgo {
+        use wgpu::TextureUsages as U;
+        let (_, _, w, h, _) = OBS[1];
+        let t = |usage| {
+            g.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("live background"),
+                size: wgpu::Extent3d {
+                    width: w,
+                    height: h,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                usage,
+                view_formats: &[],
+            })
+        };
+        let pic = t(U::COPY_DST | U::COPY_SRC | U::TEXTURE_BINDING | U::STORAGE_BINDING);
+        let win = t(U::COPY_DST | U::COPY_SRC | U::TEXTURE_BINDING);
+        let sh = Arc::new(Bsh::default());
+        let (g2, s2, w2) = (g.clone(), sh.clone(), win.clone());
+        let th = thread::Builder::new()
+            .name("live background".into())
+            .spawn(move || {
+                if let Err(e) = crate::export::scoped(&g2.device, || masks(&g2, &s2, &w2)) {
+                    *s2.err.lock().unwrap() = Some(e);
+                }
+            })
+            .expect("live background thread");
+        Bgo {
+            th: th.thread().clone(),
+            pv: pic.create_view(&Default::default()),
+            pic,
+            win,
+            sh,
+            fit: None,
+            n: [0; 2],
+        }
+    }
+
+    /// Frame `img` (drawn; `iv` its view, which this draws into) with the newest mask's background `b`, submitted; the
+    /// frame goes to the idle worker too, with the subject's box `bx` on it. Whether a mask was there to apply.
+    fn frame(
+        &mut self,
+        g: &Gpu,
+        conv: &mut Option<Conv>,
+        img: &wgpu::Texture,
+        iv: &wgpu::TextureView,
+        bx: Option<[f32; 4]>,
+        b: &effects::Back,
+    ) -> bool {
+        if self.fit.is_none() {
+            self.fit = self.sh.fit.lock().unwrap().take();
+        }
+        let mut e = g.device.create_command_encoder(&Default::default());
+        let whole = |t: &wgpu::Texture| wgpu::Extent3d {
+            width: t.width(),
+            height: t.height(),
+            depth_or_array_layers: 1,
+        };
+        let hand = self.fit.is_some() && !self.sh.busy.load(Relaxed);
+        if hand {
+            e.copy_texture_to_texture(img.as_image_copy(), self.win.as_image_copy(), whole(img));
+        }
+        let on = self.sh.masks.load(Relaxed) > 0;
+        if let Some(f) = self.fit.as_mut().filter(|_| on) {
+            e.copy_texture_to_texture(img.as_image_copy(), self.pic.as_image_copy(), whole(img));
+            f.over(&mut e, &self.pic, b);
+            let c = conv.get_or_insert_with(|| Conv::new(g));
+            c.encode(g, &mut e, &self.pv, std::slice::from_ref(iv), 3);
+        }
+        g.queue.submit([e.finish()]);
+        // busy before the job shows: the worker clears it after its submit
+        if hand {
+            self.sh.busy.store(true, Relaxed);
+            *self.sh.job.lock().unwrap() = Some(bx);
+            self.th.unpark();
+        }
+        self.n[!on as usize] += 1;
+        on
+    }
+
+    fn stat(&self) -> Bgs {
+        let ms = self.sh.ms.lock().unwrap();
+        Bgs {
+            masks: self.sh.masks.load(Relaxed),
+            n: self.n,
+            ms: [ms[0].pct(), ms[1].pct()],
+            err: self.sh.err.lock().unwrap().clone(),
+        }
+    }
+}
+
+/// The background's worker: the person network built, then a mask of each frame handed over, until stopped. The
+/// network runs through burn, which submits from this thread: under BURN, as an export's background, never inside
+/// GATE (BURN keeps the UI's surface retry out meanwhile, as GATE would).
+fn masks(g: &Gpu, sh: &Bsh, win: &wgpu::Texture) -> Result<(), String> {
+    let cx = effects::Ctx::new(&g.device, &g.queue);
+    let mut m = {
+        let _b = crate::BURN.lock();
+        effects::Matte::new(
+            g,
+            &cx,
+            win.width(),
+            win.height(),
+            win.format(),
+            effects::Back::Clear,
+        )?
+    };
+    *sh.fit.lock().unwrap() = Some(m.split());
+    let enc = || g.device.create_command_encoder(&Default::default());
+    while !sh.stop.load(Relaxed) {
+        let Some(bx) = sh.job.lock().unwrap().take() else {
+            thread::park_timeout(Duration::from_millis(50));
+            continue;
+        };
+        let t0 = Instant::now();
+        let r = {
+            let _b = crate::BURN.lock();
+            let t1 = Instant::now();
+            let mut e = enc();
+            let mut sub = |e: &mut wgpu::CommandEncoder| {
+                g.queue.submit([std::mem::replace(e, enc()).finish()]);
+            };
+            m.mask(&mut e, win, bx, &mut sub).map(|_| {
+                g.queue.submit([e.finish()]);
+                t1
+            })
+        };
+        sh.busy.store(false, Relaxed);
+        let t1 = r?;
+        sh.masks.fetch_add(1, Relaxed);
+        let mut s = sh.ms.lock().unwrap();
+        s[0].push(t1.elapsed().as_secs_f32() * 1e3);
+        s[1].push((t1 - t0).as_secs_f32() * 1e3);
+    }
+    Ok(())
 }
 
 /// An RTMP stream: the publisher's state, kbit/s, frames handed to the encoder, left out (encoder behind), ticks
@@ -828,6 +1075,8 @@ impl Live {
                 rtmp: h.rtmp.is_some(),
                 obs: h.obs,
                 cam: h.cam,
+                bg: h.bg.map_or(Bg::Off, |b| b.0),
+                bgr: h.bg.and_then(|b| b.1).unwrap_or(1.5).clamp(BGR[0], BGR[1]),
                 ..Set::default()
             },
             None => file
@@ -976,8 +1225,8 @@ impl Live {
         }
     }
 
-    /// Test hook: the following state `follow` asks for is reached (the people boxed, someone followed for 1.5 s,
-    /// lost, waiting for the models); always without it.
+    /// Test hook: the following state `follow` asks for is reached (the people boxed, someone followed for 1.5 s and
+    /// with a background a frame sent with it, lost, waiting for the models); always without it.
     pub fn idle(&self) -> bool {
         let Some(h) = self.hf.as_deref() else {
             return true;
@@ -993,7 +1242,16 @@ impl Live {
             "wait" => f.wait && self.hjob.is_some(),
             _ => {
                 use track::State::*;
-                f.steps >= 45 && matches!(s, Some(Tracked | Checked | Found))
+                // with a background (`lbg`) that applies, once a frame went out with it (or it failed)
+                let sh = self.sh.lock().unwrap();
+                let x = &sh.st;
+                let bg = match bg_line(&self.set, self.live, x) {
+                    Some((true, _)) => {
+                        (x.bg.as_ref()).is_some_and(|b| b.n[0] > 0 || b.err.is_some())
+                    }
+                    _ => true,
+                };
+                f.steps >= 45 && matches!(s, Some(Tracked | Checked | Found)) && bg
             }
         }
     }
@@ -1291,6 +1549,29 @@ impl Live {
                 self.set.obs = !self.set.obs;
             }
             state(ui, &ons[1]);
+            // the background behind the followed person, on the view source
+            label(ui, "Background behind the person");
+            let tips = [
+                "The view source as it is",
+                "The person alone: OBS shows what is below the source through the rest",
+                "The rest of the picture blurred behind the person",
+            ];
+            let cur = Bg::ALL.iter().position(|&b| b == self.set.bg);
+            let items = ["Off", "Transparent", "Blur"];
+            if let Some(i) = viewer::seg(ui, "obs bg", &items, cur, 3, 13.0, &tips) {
+                self.set.bg = Bg::ALL[i];
+            }
+            if self.set.bg == Bg::Blur {
+                let s = tr!("{r} %", r = format_args!("{:.2}", self.set.bgr));
+                let (lo, hi) = (BGR[0], BGR[1]);
+                crate::export::sheet::bar(ui, "obs bgr", "Radius", 64.0, &mut self.set.bgr, lo, hi, true, &s)
+                    .on_hover_text(t(
+                        "The blur's spread, as a share of the frame's height: the same look at every size",
+                    ));
+            }
+            if let Some((ok, l)) = bg_line(&self.set, self.live, st) {
+                note(ui, &l, if ok { SECOND } else { QUIET });
+            }
             if let Some(os) = &st.obs {
                 for ((_, name, w, h, _), o) in OBS.iter().zip(os) {
                     if let Some(e) = &o.err {
@@ -2178,6 +2459,33 @@ fn live_line(f: Option<&follow::Fs>, ok: bool, flat: bool) -> String {
     }
 }
 
+/// The OBS card's line under its background (`s.bg`): whether it applies now and what the view source then shows, else
+/// why not (the OBS source off, not live, nobody followed, OBS showing the 360° picture alone or nothing yet, the
+/// worker's failure); nothing while it is off.
+fn bg_line(s: &Set, live: bool, st: &Stat) -> Option<(bool, String)> {
+    let what = match s.bg {
+        Bg::Off => return None,
+        Bg::Clear => "Live: the view source shows the person, transparent around them",
+        Bg::Blur => "Live: the view source shows the person, the rest blurred",
+    };
+    let no = |w: &str| Some((false, t(w).into()));
+    match (st.obs.as_ref().map(|o| [o[0].on, o[1].on]), &st.bg) {
+        _ if !s.obs => no("Switch the OBS source on: the background goes with its view source."),
+        _ if !live => no("Applies once live, to the view source, while the view follows someone."),
+        (None, _) => no("Waiting for the OBS source to start."),
+        _ if !st.subj => no(
+            "Nobody followed: the view source goes as it is. Follow a person on the preview first.",
+        ),
+        (Some([true, false]), _) => {
+            no("OBS shows the 360° picture: the background is for the view source only.")
+        }
+        (Some([_, false]), _) => no("Waiting for OBS to show the view source."),
+        (_, Some(Bgs { err: Some(e), .. })) => Some((false, tr!("Background failed: {e}", e))),
+        (_, Some(b)) if b.masks > 0 => Some((true, t(what).into())),
+        _ => Some((true, t("Starting: the person network loads…").into())),
+    }
+}
+
 /// The audio line: what the source brings (`rate`: its audio's, Hz), or silent and why (`mic`: why the microphone
 /// is silent); a stream at another rate (`stream`, Hz) says so.
 fn audio(
@@ -2395,6 +2703,8 @@ struct Outs {
     frames: u64,
     /// held while an output runs: App Nap (macOS) would stretch the frame clock while the window is hidden
     awake: Option<crate::awake::Hold>,
+    /// the background behind the followed person on OBS's view source
+    bgo: Option<Bgo>,
 }
 
 impl Outs {
@@ -2438,6 +2748,7 @@ impl Outs {
             told: Instant::now() + Duration::from_secs(5),
             frames: 0,
             awake: None,
+            bgo: None,
         };
         l.apply();
         l
@@ -2685,6 +2996,11 @@ impl Outs {
                 }
             }
         }
+        // the background: while OBS shows the view (live) and the view follows someone (as of the last pass)
+        let shown = (self.obs.as_ref()).is_some_and(|(_, o)| o[1].s.on);
+        if (self.set.bg != Bg::Off && shown && self.st.subj) != self.bgo.is_some() {
+            self.bgo = self.bgo.is_none().then(|| Bgo::new(&self.g));
+        }
         if let Some(t) = &mut self.tx {
             t.st = t.rtmp.stats();
             // a new session starts at a key frame: make one now instead of waiting for the GOP's. The first one has
@@ -2740,6 +3056,8 @@ impl Outs {
             ai,
             ab,
             st,
+            set,
+            bgo,
             ..
         } = self;
         // the targets (view, size, 360): RTMP, OBS 360 and view, the camera, the preview, the test hook's grabs
@@ -2828,7 +3146,8 @@ impl Outs {
             let v = t.create_view(&Default::default());
             tg[5 + k] = Some((v, [t.width(), t.height()], OBS[k].4));
         }
-        let (mut ready, mut ac) = (false, false);
+        // the followed subject's box on the view drawn (asked only for the background)
+        let (mut ready, mut ac, mut sb) = (false, false, None);
         match &src {
             None => st.name = None,
             Some(m) => {
@@ -2849,6 +3168,9 @@ impl Outs {
                 for (v, size, pano) in tg.iter().flatten().filter(|_| ready) {
                     s.draw(v, *size, *pano);
                 }
+                if set.bg != Bg::Off {
+                    sb = s.subject([OBS[1].2, OBS[1].3]);
+                }
                 if aud {
                     s.audio(&mut |ns, p| {
                         ab.extend_from_slice(p);
@@ -2859,6 +3181,12 @@ impl Outs {
         }
         // the last reference to a player the UI closed may be this one
         drop(src);
+        st.subj = sb.is_some();
+        let back = match set.bg {
+            Bg::Blur => effects::Back::Blur(set.bgr / 100.0),
+            _ => effects::Back::Clear,
+        };
+        let mut bga = false;
         if let Some(d) = due {
             match ready {
                 true => {
@@ -2894,10 +3222,14 @@ impl Outs {
             }
             if let Some((s, outs)) = obs.as_mut().filter(|_| ready) {
                 for (k, ((id, _, w, h, _), o)) in OBS.iter().zip(outs.iter_mut()).enumerate() {
-                    let (Some(i), Some((r, ..))) = (ob[k], &o.ring) else {
+                    let (Some(i), Some((r, vs, _))) = (ob[k], &o.ring) else {
                         continue;
                     };
                     let img = &r.imgs[i];
+                    // the view with the background behind the person the view follows
+                    if let Some(b) = bgo.as_mut().filter(|_| k == 1 && sb.is_some()) {
+                        bga = b.frame(g, conv, &img.tex, &vs[i], sb.flatten(), &back);
+                    }
                     let sf = match img.release() {
                         Ok(f) => f,
                         Err(e) => {
@@ -2930,7 +3262,8 @@ impl Outs {
             if let Some(p) = pic.as_ref().filter(|_| fr.mode.fmt != Fmt::Rgba) {
                 let cv = conv.get_or_insert_with(|| Conv::new(g));
                 let mut e = g.device.create_command_encoder(&Default::default());
-                cv.encode(g, &mut e, p, &views[k].1);
+                let v = &views[k].1;
+                cv.encode(g, &mut e, p, v, (v.len() == 2) as usize);
                 g.queue.submit([e.finish()]);
             }
             match fr.queue(d) {
@@ -2941,6 +3274,14 @@ impl Outs {
         if let Some(ts) = gt.filter(|_| ready)
             && let Some(f) = grab.take()
         {
+            // the view as OBS gets it, its background on (alpha kept)
+            if let Some(b) = bgo.as_ref().filter(|_| bga) {
+                let mut e = g.device.create_command_encoder(&Default::default());
+                let v = ts[1].create_view(&Default::default());
+                let c = conv.get_or_insert_with(|| Conv::new(g));
+                c.encode(g, &mut e, &b.pv, &[v], 3);
+                g.queue.submit([e.finish()]);
+            }
             let stem = f.file_stem().unwrap_or_default().to_string_lossy();
             for (t, (_, name, w, h, _)) in ts.iter().zip(OBS) {
                 let px = stitch::read_texture(&g.device, &g.queue, t);
@@ -3048,6 +3389,7 @@ impl Outs {
             .obs
             .as_ref()
             .map(|(_, o)| [o[0].s.clone(), o[1].s.clone()]);
+        st.bg = self.bgo.as_ref().map(Bgo::stat);
         st.cam = self.cam.as_ref().map(|c| Cs {
             node: c.cam.node(),
             mode: c.cam.mode(),
@@ -3094,6 +3436,22 @@ impl Outs {
         if let Some(c) = &self.cam {
             let _ = write!(s, "; camera sent {}", c.sent);
         }
+        if let Some(b) = &self.st.bg {
+            let _ = write!(
+                s,
+                "; background {:?}: {} masks, {} frames with one, {} without (none yet), mask ms under BURN \
+                 (p50, p99, max) {:?}, waiting for BURN {:?}{}",
+                self.set.bg,
+                b.masks,
+                b.n[0],
+                b.n[1],
+                b.ms[0],
+                b.ms[1],
+                b.err
+                    .as_ref()
+                    .map_or(String::new(), |e| format!(", failed: {e}"))
+            );
+        }
         eprintln!("{s}");
     }
 }
@@ -3115,6 +3473,8 @@ mod tests {
             rtmp: false,
             obs: false,
             cam: true,
+            bg: Bg::Blur,
+            bgr: 2.25,
         };
         let t = Set::parse(&s.text());
         assert_eq!(
@@ -3124,12 +3484,15 @@ mod tests {
                 ..s.clone()
             }
         );
-        // out of range values fall back
-        let t = Set::parse("res=9\nfps=31\nkbps=1\nobs=0\n");
+        // out of range values fall back; a file from before the background has it off
+        let t = Set::parse("res=9\nfps=31\nkbps=1\nobs=0\nbg=green\nbgr=9\n");
         assert_eq!(
-            (t.res, t.fps, t.kbps, t.rtmp, t.obs, t.cam),
-            (2, 30, 500, false, false, false)
+            (t.res, t.fps, t.kbps, t.rtmp, t.obs, t.cam, t.bg, t.bgr),
+            (2, 30, 500, false, false, false, Bg::Off, BGR[1])
         );
+        let t = Set::parse("obs=1\nbg=clear\n");
+        assert_eq!((t.bg, t.bgr), (Bg::Clear, 1.5));
+        assert_eq!(Set::parse("obs=1\n").bg, Bg::Off);
         // a file from before RTMP's switch: on when it holds a URL
         assert!(Set::parse("url=rtmp://a.example/live/k\nobs=1\n").rtmp);
         assert!(!Set::parse("url= \n").rtmp);
@@ -3421,13 +3784,15 @@ mod tests {
     }
 
     /// Frame n is the flat colour `col(n)`; audio is a file's AAC on a wall clock from `back` ns before the first
-    /// call (`t0`, and its CLOCK_MONOTONIC ns): what it heard before comes at once with that call.
+    /// call (`t0`, and its CLOCK_MONOTONIC ns): what it heard before comes at once with that call. `subj`: the
+    /// followed subject's box it reports.
     struct Pat {
         g: Arc<Gpu>,
         n: u32,
         tap: Option<Tap>,
         t0: Option<(Instant, u64)>,
         back: u64,
+        subj: Option<Option<[f32; 4]>>,
     }
 
     fn pat(g: &Arc<Gpu>, d: &Path) -> Arc<Mutex<Pat>> {
@@ -3437,6 +3802,7 @@ mod tests {
             tap: Tap::open(&d.join("v635.insv")),
             t0: None,
             back: 0,
+            subj: None,
         }))
     }
 
@@ -3490,6 +3856,10 @@ mod tests {
                 }
                 t.take(t0.elapsed().as_secs_f64(), mono(), f);
             }
+        }
+
+        fn subject(&mut self, _: [u32; 2]) -> Option<Option<[f32; 4]>> {
+            self.subj
         }
     }
 
@@ -4113,6 +4483,140 @@ mod tests {
         a.iter().zip(b).map(|(x, y)| x.abs_diff(y)).max().unwrap()
     }
 
+    /// OBS's view source with a background behind the followed person, read as `obs` reads it (its top left pixel):
+    /// transparent, frames go as drawn (alpha 255) until the worker published its first mask, then with alpha 0 there,
+    /// far from the subject's box, in the frame's own colour (straight alpha); blurred, alpha 255 in the frame's
+    /// colour (a flat picture blurred); nobody followed, as drawn again, the worker gone.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn obs_bg() {
+        let Some(d) = samples() else { return };
+        let g = Arc::new(Gpu::new().unwrap());
+        let cx = stitch::Ctx::new(&g.device, &g.queue);
+        let run_dir =
+            std::env::var_os("XDG_RUNTIME_DIR").map_or_else(std::env::temp_dir, PathBuf::from);
+        let dir = Rm(run_dir.join(format!("x5desk-live-obsbg-{}", std::process::id())));
+        let sock = dir.0.join("obs.sock");
+        let hook = Hook {
+            obs: true,
+            sock: Some(sock.clone()),
+            bg: Some((Bg::Clear, None)),
+            ..Default::default()
+        };
+        let mut l = Live::new(&g, &cx, &egui::Context::default(), Some(hook));
+        let p = pat(&g, &d);
+        p.lock().unwrap().subj = Some(Some([800.0, 200.0, 1100.0, 1000.0]));
+        l.tick(Some(p.clone() as Src));
+        let mut c = obs::Client::connect(&sock, 0, &[]).unwrap();
+        // the top left pixels of the frames since the last call, the background's state
+        let mut sel = false;
+        let mut frames = |c: &mut obs::Client, l: &Live| {
+            let mut v = vec![];
+            while let Ok(m) = c.recv(Some(Duration::ZERO)) {
+                match m {
+                    obs::Msg::Hello(_) if !sel => {
+                        c.select(2).unwrap();
+                        sel = true;
+                    }
+                    obs::Msg::Frame {
+                        src: 2,
+                        f,
+                        planes,
+                        sync,
+                    } => {
+                        let fd = planes[0].as_ref().unwrap().as_fd();
+                        let mut pf = libc::pollfd {
+                            fd: sync.as_ref().unwrap().as_fd().as_raw_fd(),
+                            events: libc::POLLIN,
+                            revents: 0,
+                        };
+                        assert_eq!(unsafe { libc::poll(&mut pf, 1, 1000) }, 1, "sync_file");
+                        let n = (f.off[0] + 4) as usize;
+                        v.push(unsafe {
+                            let m = libc::mmap(
+                                std::ptr::null_mut(),
+                                n,
+                                libc::PROT_READ,
+                                libc::MAP_SHARED,
+                                fd.as_raw_fd(),
+                                0,
+                            );
+                            assert_ne!(m, libc::MAP_FAILED);
+                            let b = std::slice::from_raw_parts(m.cast::<u8>(), n);
+                            let o = f.off[0] as usize;
+                            let px = [b[o], b[o + 1], b[o + 2], b[o + 3]];
+                            libc::munmap(m, n);
+                            px
+                        });
+                        c.done(2, f.buf).unwrap();
+                    }
+                    _ => {}
+                }
+            }
+            (v, l.sh.lock().unwrap().st.bg.clone())
+        };
+        // until `f` holds for a frame (the first mask: the network built and its kernels compiled, a debug build)
+        let mut until =
+            |what: &str, secs: u64, f: &mut dyn FnMut([u8; 4], Option<&Bgs>) -> bool| {
+                let t = Instant::now();
+                let (mut n, mut last) = (0, None);
+                loop {
+                    let (v, b) = frames(&mut c, &l);
+                    n += v.len();
+                    if let Some(px) = v.iter().find(|px| f(**px, b.as_ref())) {
+                        println!(
+                            "{what}: after {:.1} s, {n} frames: {px:?}, {b:?}",
+                            t.elapsed().as_secs_f64()
+                        );
+                        return *px;
+                    }
+                    last = v.last().copied().or(last);
+                    assert!(
+                        t.elapsed() < Duration::from_secs(secs),
+                        "{what}: {n} frames, the last {last:?}, {b:?}"
+                    );
+                    thread::sleep(Duration::from_millis(5));
+                }
+            };
+        let flat = |px: [u8; 4]| (0..200).any(|n| err(px[..3].try_into().unwrap(), col(n)) <= 2);
+        let px = until("as drawn first", 30, &mut |px, b| {
+            px[3] == 255 && b.is_none_or(|b| b.n[0] == 0)
+        });
+        assert!(flat(px));
+        let px = until("transparent", 300, &mut |px, _| px[3] == 0);
+        assert!(flat(px), "straight alpha: the frame's own colour {px:?}");
+        let s = l.sh.lock().unwrap().st.clone();
+        assert!(
+            s.subj
+                && s.bg
+                    .as_ref()
+                    .is_some_and(|b| b.masks > 0 && b.err.is_none())
+        );
+        let th = l.th.as_ref().unwrap().thread().clone();
+        l.sh.lock().unwrap().set.bg = Bg::Blur;
+        th.unpark();
+        let px = until("blurred", 10, &mut |px, _| px[3] == 255);
+        assert!(flat(px), "{px:?}");
+        l.sh.lock().unwrap().set.bg = Bg::Clear;
+        th.unpark();
+        until("transparent again", 10, &mut |px, _| px[3] == 0);
+        p.lock().unwrap().subj = None;
+        until("nobody followed", 10, &mut |px, b| {
+            px[3] == 255 && b.is_none()
+        });
+        let s = l.sh.lock().unwrap().st.clone();
+        println!(
+            "clock: {} made, {} late (max {:.1} ms), {} missed; view: sent {}, skipped {}, missed {}",
+            s.made.0,
+            s.made.1,
+            s.made.2 as f64 / 1e6,
+            s.missed,
+            s.obs.as_ref().unwrap()[1].sent,
+            s.obs.as_ref().unwrap()[1].skip,
+            s.obs.as_ref().unwrap()[1].held
+        );
+    }
+
     /// An OBS client on our socket: the source list, the `view` source's frames (DMA-BUF, LINEAR, read through a
     /// mapping after their sync_file) in order and paced at 30 fps, its audio as f32; nothing is rendered once it
     /// selects no source.
@@ -4346,6 +4850,98 @@ mod tests {
         assert_eq!(o[0], On::Failed("no RTMP URL".into()));
         assert_eq!(o[1], On::Failed("OBS socket: in use".into()));
         assert!(!o[0].runs() && !o[1].runs());
+    }
+
+    /// The OBS card's background line in each state: off (none), the OBS source off, not live, starting, nobody
+    /// followed, OBS showing the 360° picture alone or nothing, the network loading, applied (transparent, blurred;
+    /// the 360° picture shown beside the view changes nothing), the worker failed.
+    #[test]
+    fn background() {
+        let set = Set {
+            bg: Bg::Clear,
+            ..Set::default()
+        };
+        let os = |a, b| {
+            Some([a, b].map(|on| Os {
+                on,
+                ..Default::default()
+            }))
+        };
+        let st = |subj, obs, bg| Stat {
+            subj,
+            obs,
+            bg,
+            ..Default::default()
+        };
+        // up to its first colon or full stop
+        let l = |s: &Set, live, x: &Stat| {
+            bg_line(s, live, x).map(|(ok, l)| (ok, l.split([':', '.']).next().unwrap().to_owned()))
+        };
+        let no = |w: &str| Some((false, w.to_owned()));
+        let off = Set {
+            bg: Bg::Off,
+            ..set.clone()
+        };
+        let on = st(true, os(false, true), None);
+        assert_eq!(l(&off, true, &on), None);
+        let nobs = Set {
+            obs: false,
+            ..set.clone()
+        };
+        assert_eq!(l(&nobs, true, &on), no("Switch the OBS source on"));
+        assert_eq!(
+            l(&set, false, &on),
+            no("Applies once live, to the view source, while the view follows someone")
+        );
+        assert_eq!(
+            l(&set, true, &st(true, None, None)),
+            no("Waiting for the OBS source to start")
+        );
+        assert_eq!(
+            l(&set, true, &st(false, os(false, true), None)),
+            no("Nobody followed")
+        );
+        assert_eq!(
+            l(&set, true, &st(true, os(true, false), None)),
+            no("OBS shows the 360° picture")
+        );
+        assert_eq!(
+            l(&set, true, &st(true, os(false, false), None)),
+            no("Waiting for OBS to show the view source")
+        );
+        let b = |masks, err: Option<&str>| {
+            Some(Bgs {
+                masks,
+                err: err.map(Into::into),
+                ..Default::default()
+            })
+        };
+        let starting = Some((true, "Starting".to_owned()));
+        assert_eq!(l(&set, true, &st(true, os(false, true), None)), starting);
+        assert_eq!(
+            l(&set, true, &st(true, os(false, true), b(0, None))),
+            starting
+        );
+        let live = Some((true, "Live".to_owned()));
+        assert_eq!(l(&set, true, &st(true, os(true, true), b(3, None))), live);
+        let x = bg_line(&set, true, &st(true, os(false, true), b(3, None)))
+            .unwrap()
+            .1;
+        assert!(x.ends_with("transparent around them"), "{x}");
+        let blur = Set {
+            bg: Bg::Blur,
+            ..set.clone()
+        };
+        let x = bg_line(&blur, true, &st(true, os(false, true), b(3, None)))
+            .unwrap()
+            .1;
+        assert!(x.ends_with("the rest blurred"), "{x}");
+        let x = bg_line(&set, true, &st(true, os(false, true), b(3, Some("x"))));
+        assert_eq!(x, Some((false, "Background failed: x".into())));
+        assert_eq!(
+            (Bg::parse("blur"), Bg::parse("green")),
+            (Some(Bg::Blur), None)
+        );
     }
 
     /// The source cards: usable or not, and what each says (where to start it when it can't be used); the audio line

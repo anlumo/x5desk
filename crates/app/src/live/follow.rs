@@ -2,12 +2,13 @@
 //! ([`Source::aim`]). A thread of its own ([`run`]) draws each new picture the source holds (while the outputs run, the
 //! one they took last) as an equirect at the source's size and steps crate track's subject tracker on it; the subject's
 //! direction, smoothed causally ([`Smooth`]), becomes the source's view, so the outputs' flat picture turns with them
-//! and the preview as sent shows it. The models are taken per step (`ai::MODELS.try_with`): while another AI job holds
-//! them (an export's privacy pass, the Viewer's tracking or pick) the thread skips pictures and says it waits. Armed, it
-//! finds the people and animals on the newest picture for the preview's boxes; a click's direction picks the one there
-//! on the picture of the moment (`Ai::pick`) and starts the tracker on it. It ends with its source (stopped, gone with
-//! the camera, failed) and when the Stream place drops it (another source, Stop); neither the UI nor the output thread
-//! ever waits for it.
+//! and the preview as sent shows it; while the view follows them, their sample goes to the source too
+//! (`Source::followed`), for the background behind them on OBS's view source. The models are taken per step
+//! (`ai::MODELS.try_with`): while another AI job holds them (an export's privacy pass, the Viewer's tracking or pick)
+//! the thread skips pictures and says it waits. Armed, it finds the people and animals on the newest picture for the
+//! preview's boxes; a click's direction picks the one there on the picture of the moment (`Ai::pick`) and starts the
+//! tracker on it. It ends with its source (stopped, gone with the camera, failed) and when the Stream place drops it
+//! (another source, Stop); neither the UI nor the output thread ever waits for it.
 
 use super::{Source, Src, mono};
 use crate::{
@@ -86,6 +87,12 @@ pub struct Follow {
 impl Drop for Follow {
     fn drop(&mut self) {
         self.sh.stop.store(true, Relaxed);
+        // the outputs' background stops with following, not at the thread's next step (which sees `stop`)
+        if let Some(s) = self.src.upgrade()
+            && let Some(m) = s.lock().unwrap().followed()
+        {
+            *m = None;
+        }
     }
 }
 
@@ -107,6 +114,11 @@ impl Follow {
             .spawn(move || {
                 let _a = crate::awake::hold();
                 let r = crate::export::scoped(&g.device, || run(&g, &c, &s, &w, hook));
+                if let Some(x) = w.upgrade()
+                    && let Some(m) = x.lock().unwrap().followed()
+                {
+                    *m = None;
+                }
                 let mut f = lock(&s.fs);
                 (f.over, f.smp, f.wait) = (true, None, false);
                 if let Err(e) = r {
@@ -341,13 +353,19 @@ fn run(
             }
             f.follow
         };
-        // the view, unless stopped meanwhile
-        if let Some(d) = dir.filter(|_| follow) {
+        // the view, and the subject kept by the source for the outputs' background, unless stopped meanwhile (under
+        // the source's lock, as Follow's drop clears it)
+        {
             let mut x = s.lock().unwrap();
-            if !sh.stop.load(Relaxed)
-                && let Some((v, ..)) = x.aim()
-            {
-                [v.yaw, v.pitch] = track::yaw_pitch(d);
+            if !sh.stop.load(Relaxed) {
+                if let Some(d) = dir.filter(|_| follow)
+                    && let Some((v, ..)) = x.aim()
+                {
+                    [v.yaw, v.pitch] = track::yaw_pitch(d);
+                }
+                if let Some(m) = x.followed() {
+                    *m = smp.filter(|_| follow);
+                }
             }
         }
         // a source's last reference may be this one: dropped outside GATE (it joins the source's threads)

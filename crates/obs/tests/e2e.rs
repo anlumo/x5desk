@@ -63,6 +63,10 @@ struct P { f: u32, a: u32, b: u32, c: u32 }
     let x = u32(q.x) / 8u; let y = u32(q.y) / 8u;
     return vec4f(f32(64u + (x * 8u + p.f) % 128u), f32(64u + (y * 8u + 2u * p.f) % 128u), 0.0, 255.0) / 255.0;
 }
+// straight alpha rising along x
+@fragment fn alpha(@builtin(position) q: vec4f) -> @location(0) vec4f {
+    return vec4f(200.0, 100.0, 50.0, f32(u32(q.x) & 255u)) / 255.0;
+}
 "#;
 
 /// Pixel (x, y) of frame `f` as OBS should show it.
@@ -89,7 +93,7 @@ fn nv12(x: u32, y: u32, f: u32) -> [u8; 3] {
 }
 
 struct Pat {
-    pipe: [wgpu::RenderPipeline; 4],
+    pipe: [wgpu::RenderPipeline; 5],
     bg: wgpu::BindGroup,
     u: wgpu::Buffer,
 }
@@ -163,6 +167,7 @@ impl Pat {
                 pipe("rgba", T::Bgra8Unorm),
                 pipe("luma", T::R8Unorm),
                 pipe("chroma", T::Rg8Unorm),
+                pipe("alpha", T::Rgba8Unorm),
             ],
             bg,
             u,
@@ -171,15 +176,20 @@ impl Pat {
 
     /// Renders frame `f` into `t` and submits.
     fn draw(&self, g: &Gpu, t: &wgpu::Texture, f: u32) {
-        g.queue
-            .write_buffer(&self.u, 0, &[f, 0, 0, 0].map(u32::to_ne_bytes).concat());
-        let mut e = g.device.create_command_encoder(&Default::default());
         use wgpu::TextureAspect as A;
         let passes: &[(usize, A)] = match t.format() {
             wgpu::TextureFormat::NV12 => &[(2, A::Plane0), (3, A::Plane1)],
             wgpu::TextureFormat::Bgra8Unorm => &[(1, A::All)],
             _ => &[(0, A::All)],
         };
+        self.passes(g, t, f, passes)
+    }
+
+    /// Renders frame `f` into `t` by `passes` (pipeline, plane) and submits.
+    fn passes(&self, g: &Gpu, t: &wgpu::Texture, f: u32, passes: &[(usize, wgpu::TextureAspect)]) {
+        g.queue
+            .write_buffer(&self.u, 0, &[f, 0, 0, 0].map(u32::to_ne_bytes).concat());
+        let mut e = g.device.create_command_encoder(&Default::default());
         for &(k, aspect) in passes {
             let v = t.create_view(&wgpu::TextureViewDescriptor {
                 aspect,
@@ -942,6 +952,136 @@ fn obs() {
     drop(ws);
     drop(obs);
     let _ = std::fs::remove_dir(sock.parent().unwrap());
+}
+
+/// Straight alpha in OBS (`X5_OBS`, its `alpha` folder): a 256 × 64 RGBA source whose alpha rises along x (colour 200,
+/// 100, 50) over a blue colour source in a scene. OBS's screenshot of the scene shows c·a + blue·(1 − a) in each pixel
+/// (the blend OBS draws a source with: straight alpha, as the app's view source sends a transparent background; a
+/// premultiplied source would show c + blue·(1 − a)), blue beside it.
+#[test]
+fn alpha() {
+    let Some(cfg) = std::env::var_os("X5_OBS").map(|d| PathBuf::from(d).join("alpha")) else {
+        println!("X5_OBS (a scratch config dir for an isolated OBS) is unset; skipped");
+        return;
+    };
+    let (obs, mut ws, log) = launch(&cfg, PORT + 2);
+    let g = Arc::new(Gpu::new().expect("GPU"));
+    let run = std::env::var_os("XDG_RUNTIME_DIR").expect("XDG_RUNTIME_DIR");
+    let sock = Path::new(&run).join(format!("x5desk-obs-alpha-{}/obs.sock", std::process::id()));
+    let (w, h) = (256, 64);
+    let stop = Arc::new(AtomicBool::new(false));
+    let (g2, p2, s2) = (g.clone(), sock.clone(), stop.clone());
+    let tx = thread::spawn(move || {
+        let pat = Pat::new(&g2);
+        let mut s = Server::bind(&p2).unwrap();
+        s.add(1, "alpha");
+        let mut ring: Option<(Ring, Vec<u64>)> = None;
+        while !s2.load(Relaxed) {
+            let changed = s.poll();
+            if s.watched(1) {
+                let m = s.modifiers(1, Fmt::Rgba.drm());
+                if ring.as_ref().is_none_or(|r| changed && r.1 != m) {
+                    let r = Ring::new(&g2, Fmt::Rgba, w, h, U, &m, 4).unwrap();
+                    let f = Format {
+                        modifier: r.imgs[0].modifier,
+                        w,
+                        h,
+                        fourcc: Fmt::Rgba.drm(),
+                        fps: [30, 1],
+                        color: BT709,
+                        rate: 0,
+                        ch: 0,
+                    };
+                    s.format(1, f);
+                    ring = Some((r, m));
+                }
+                let r = &mut ring.as_mut().unwrap().0;
+                if let Some(i) = r.next(|i| s.busy(1, i as u32)) {
+                    let img = &r.imgs[i];
+                    img.acquire().unwrap();
+                    pat.passes(&g2, &img.tex, 0, &[(4, wgpu::TextureAspect::All)]);
+                    let sf = img.release().unwrap();
+                    let mut fr = Frame {
+                        ts: now(),
+                        modifier: img.modifier,
+                        w,
+                        h,
+                        fourcc: Fmt::Rgba.drm(),
+                        buf: i as u32,
+                        ..Default::default()
+                    };
+                    for (k, pl) in img.planes.iter().enumerate() {
+                        (fr.off[k], fr.stride[k]) = (pl.off, pl.stride);
+                    }
+                    let fds = [img.fd.as_fd(); 4];
+                    s.frame(1, &fr, &fds[..img.planes.len()], Some(sf.as_fd()));
+                }
+            }
+            thread::sleep(Duration::from_millis(33));
+        }
+    });
+    ws.req("CreateScene", json!({"sceneName": "alpha"}));
+    ws.req("SetCurrentProgramScene", json!({"sceneName": "alpha"}));
+    ws.req(
+        "CreateInput",
+        json!({"sceneName": "alpha", "inputName": "blue", "inputKind": "color_source_v3",
+               "inputSettings": {"color": 0xffff0000u32, "width": 1920, "height": 1080}}),
+    );
+    ws.req(
+        "CreateInput",
+        json!({"sceneName": "alpha", "inputName": "x5alpha", "inputKind": "x5desk_source",
+               "inputSettings": {"socket": sock.to_str().unwrap(), "source": "alpha"}}),
+    );
+    let t = Instant::now();
+    while ws
+        .shot("x5alpha")
+        .map_or(true, |s| (s.0, s.1) != (w as usize, h as usize))
+    {
+        assert!(
+            t.elapsed() < Duration::from_secs(10),
+            "never showed\n{}",
+            obs_log(&log)
+        );
+        thread::sleep(Duration::from_millis(100));
+    }
+    thread::sleep(Duration::from_millis(500));
+    let sc = ws.shot("alpha").unwrap();
+    save(&cfg.join("scene.png"), &sc);
+    let (c, b) = ([200.0, 100.0, 50.0], [0.0, 0.0, 255.0]);
+    let (mut m, mut bad, mut worst) = (0u8, 0, ([0u8; 3], [0u8; 3], 0, 0));
+    for y in 0..h as usize + 16 {
+        for x in 0..w as usize + 16 {
+            let a = if x < w as usize && y < h as usize {
+                x as f64 / 255.0
+            } else {
+                0.0
+            };
+            let want: [u8; 3] =
+                std::array::from_fn(|i| (c[i] * a + b[i] * (1.0 - a)).round() as u8);
+            let got = sc.2[y * sc.0 + x];
+            let e = want
+                .iter()
+                .zip(got)
+                .map(|(p, q)| p.abs_diff(q))
+                .max()
+                .unwrap();
+            if e > m {
+                (m, worst) = (e, (want, got, x, y));
+            }
+            bad += (e > 2) as usize;
+        }
+    }
+    println!(
+        "alpha over blue in OBS: max error {m} (at ({}, {}): {:?} wanted, {:?} shown), {bad} pixels off by > 2; \
+         alpha 0: {:?}, ½: {:?}, 1: {:?}",
+        worst.2, worst.3, worst.0, worst.1, sc.2[0], sc.2[128], sc.2[255]
+    );
+    stop.store(true, Relaxed);
+    tx.join().unwrap();
+    drop(ws);
+    drop(obs);
+    let _ = std::fs::remove_dir(sock.parent().unwrap());
+    assert!(m <= 2, "not straight alpha");
 }
 
 /// PNG → width, height, RGB rows, through ffmpeg (test tool).

@@ -2506,6 +2506,16 @@ impl crate::live::Source for Player {
             t.take(c, crate::live::mono(), f);
         }
     }
+
+    /// The tracked subject's box as the Viewer boxes it (missing or lost, their last one), while the view follows them
+    /// (the run over); none for the whole sphere, which is drawn letterboxed.
+    fn subject(&mut self, size: [u32; 2]) -> Option<Option<[f32; 4]>> {
+        let t = (self.trk.as_ref()).filter(|t| self.follow && t.st() == ai::St::Done)?;
+        let h = self.held.filter(|_| !self.eye.sphere)?;
+        let k = self.main_k(&h);
+        let s = t.at(k).zip(t.turn(k, self.pose(&h).0.q));
+        Some(s.and_then(|(s, q)| crate::export::rect(&self.view, size, q * s.raw, s.size)))
+    }
 }
 
 impl Drop for Player {

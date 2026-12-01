@@ -28,8 +28,8 @@ struct U {
     st: vec4u,
     // the background colour, linear
     col: vec4f,
-    // background: 0 colour, 1 still, 2 blur; blur: frame pixels per low-resolution pixel, Gaussian taps each side, σ
-    // in low-resolution pixels
+    // background: 0 colour, 1 still, 2 blur, 3 none (the subject on alpha 0); blur: frame pixels per low-resolution
+    // pixel, Gaussian taps each side, σ in low-resolution pixels
     mode: u32,
     d: u32,
     r: u32,
@@ -456,7 +456,8 @@ fn cover(@builtin(global_invocation_id) id: vec3u) {
     textureStore(vout, id.xy, c / f32(k * k));
 }
 
-// ---- the composite: the background under the subject by alpha, in linear light; the frame's alpha kept
+// ---- the composite: the background under the subject by alpha, in linear light; the frame's alpha kept. Without a
+// background, the subject's colour with alpha as the frame's alpha (straight, not premultiplied)
 
 @group(0) @binding(33) var<uniform> ou: U;
 @group(0) @binding(34) var osrc: texture_2d<f32>;
@@ -494,6 +495,10 @@ fn over(@builtin(global_invocation_id) id: vec3u) {
         let o = textureSampleLevel(obg, osmp, uv, 0.0);
         let d = clamp((s - (1.0 - a) * select(s, o.rgb, o.a > 0.5)) / a, vec3f(0.0), vec3f(1.0));
         s = mix(select(d, f.rgb, f.a > 0.5), d, smoothstep(0.25, 0.75, a));
+    }
+    if ou.mode == 3u {
+        textureStore(odst, id.xy, vec4f(enc(s), a));
+        return;
     }
     textureStore(odst, id.xy, vec4f(enc(mix(b, s, a)), c.a));
 }

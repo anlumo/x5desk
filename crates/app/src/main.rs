@@ -29,9 +29,12 @@
 //! `lfollow=arm|first|lost|wait` (following on the live preview or Webcam Mode: Pick someone once it shows; then the
 //! most confident person found followed; `lost`: until they are lost; `wait`: then a subject tracking run on
 //! `$X5_SAMPLES/v627.insv` holding the models; the shot waits for the people boxed, 1.5 s followed, lost, waiting),
+//! `lbg=clear|blur[/<%>]` (the background behind the followed person on OBS's view source: none, or the picture
+//! blurred, that radius in % of the frame's height; `lfollow=first` then waits for a frame sent with it),
 //! `grab=<file.png>` (once the player is idle, e.g. a
-//! paused frame's RAFT stitch done: save the live outputs' `view` and `360` pictures as `<file>-view.png`,
-//! `<file>-360.png`), `min=<s>` (minimise the window after s seconds: the compositor stops drawing it, the live outputs
+//! paused frame's RAFT stitch done, and `lfollow`'s state reached: save the live outputs' `view` and `360` pictures
+//! as `<file>-view.png`, `<file>-360.png`, the view as OBS's view source gets it, its background and alpha included),
+//! `min=<s>` (minimise the window after s seconds: the compositor stops drawing it, the live outputs
 //! run on), `max` (maximise the window: a tiling compositor gives it some size of its own otherwise, and may tile it
 //! again later; asked again whenever it is not, 3 s in all, and the screenshot is taken while it is maximised, or at
 //! the size it got once the asks are spent). Under the hook the Stream place neither reads nor writes the user's live
@@ -344,6 +347,10 @@ impl Test {
                 "notlive" => t.out.wait = true,
                 "lstats" => t.out.stats = true,
                 "lfollow" => t.out.follow = Some(v.into()),
+                "lbg" => {
+                    let (b, r) = v.split_once('/').unwrap_or((v, ""));
+                    t.out.bg = live::Bg::parse(b).map(|b| (b, r.parse().ok()));
+                }
                 "grab" => t.grab = Some(v.into()),
                 "min" => t.min = v.parse().ok(),
                 "max" => t.max = true,
@@ -1294,7 +1301,7 @@ impl eframe::App for App {
                 ctx.request_repaint_after(Duration::from_millis(50))
             }
         }
-        if self.lib.idle() && self.grab.is_some() {
+        if self.lib.idle() && self.live.idle() && self.grab.is_some() {
             self.live.grab = self.grab.take();
         }
         if let Some(s) = self.min {
