@@ -393,7 +393,7 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
 
 ## UI redesign
 
-- [ ] **Build the redesign** (mockup of 2026-11-07, the "x5desk Redesign" design canvas). Nine tabs become places
+- [x] **Build the redesign** (mockup of 2026-11-07, the "x5desk Redesign" design canvas). Nine tabs become places
   in a slim icon rail: Library (files and the camera's album in one browser), Viewer (one side panel), Export as a sheet
   over it, Edit (inspector tabs; the Effects screen in one), Camera with Capture, Stream (a card per output); the
   "Darkroom" look (graphite, one amber accent, Inter and JetBrains Mono); the X5's lens presets (Tiny Planet, MegaView,
