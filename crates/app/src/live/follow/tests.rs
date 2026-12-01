@@ -158,6 +158,64 @@ fn card() {
     );
 }
 
+/// The subject's box on the preview: in its state's look at full strength while the follower steps; dimmed (`DIM`)
+/// while it waits for the models, where it was last seen, until it steps again (the wait cleared).
+#[test]
+fn dim() {
+    use crate::theme::{SCRIM, SECOND};
+    let ctx = egui::Context::default();
+    let r = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1600.0, 900.0));
+    let f = Follow {
+        sh: Arc::new(Sh {
+            stop: AtomicBool::new(false),
+            fs: Mutex::new(Fs {
+                smp: Some(smp(track::dir(0.0, 0.0), 0.9)),
+                ..Default::default()
+            }),
+            n: Mutex::default(),
+        }),
+        src: Weak::<Mutex<Fake>>::new(),
+    };
+    // the strokes' alphas drawn, each once, lowest first
+    let alphas = |wait| {
+        f.fs().wait = wait;
+        let mut b = None;
+        let mut o = ctx.run_ui(Default::default(), |ui| {
+            b = f.boxes(ui.painter(), r, &stitch::View::default())
+        });
+        o.textures_delta.clear();
+        assert!(
+            b.is_some_and(|(x, s)| x.is_positive() && s == Tracked),
+            "{b:?}"
+        );
+        let mut a: Vec<u8> = (o.shapes.iter())
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Path(p) => match p.stroke.color {
+                    egui::epaint::ColorMode::Solid(c) => Some(c.a()),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect();
+        a.sort();
+        a.dedup();
+        a
+    };
+    // the halo and the line
+    let full = alphas(false);
+    assert_eq!(full, [SCRIM.a(), SECOND.a()]);
+    let dim = alphas(true);
+    assert!(
+        dim.len() == 2
+            && dim
+                .iter()
+                .zip(&full)
+                .all(|(d, f)| (*d as f32 - *f as f32 * DIM).abs() <= 1.0),
+        "{dim:?}"
+    );
+    assert_eq!(alphas(false), full);
+}
+
 /// A live source of one grey picture: its number rises with each tick once it is `on`; `gone` leaves nothing to
 /// follow (a failed stream, the camera gone).
 struct Fake {

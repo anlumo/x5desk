@@ -605,17 +605,20 @@ struct Out {
 }
 
 /// RGBA → NV12 planes (BT.709 limited, chroma the 2 × 2 mean) and RGBA → BGRA, for the PipeWire camera; RGBA as it is
-/// (alpha too), for OBS's view source with its background.
+/// (alpha too), for OBS's view source with its background; RGBA (straight alpha) over a checkerboard at the target's
+/// size, for the preview of that view source.
 struct Conv {
-    pipe: [wgpu::RenderPipeline; 4],
+    pipe: [wgpu::RenderPipeline; 5],
     bgl: wgpu::BindGroupLayout,
 }
 
 const CONV: &str = r#"
 @group(0) @binding(0) var src: texture_2d<f32>;
 const K = vec3f(0.2126, 0.7152, 0.0722);
-@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
-    return vec4f(f32(i & 1u) * 4.0 - 1.0, f32(i & 2u) * 2.0 - 1.0, 0.0, 1.0);
+struct V { @builtin(position) p: vec4f, @location(0) uv: vec2f }
+@vertex fn vs(@builtin(vertex_index) i: u32) -> V {
+    let u = vec2f(f32(i & 1u) * 2.0, f32(i & 2u));
+    return V(vec4f(u.x * 2.0 - 1.0, 1.0 - u.y * 2.0, 0.0, 1.0), u);
 }
 @fragment fn rgb(@builtin(position) p: vec4f) -> @location(0) vec4f {
     return textureLoad(src, vec2i(p.xy), 0);
@@ -629,6 +632,19 @@ const K = vec3f(0.2126, 0.7152, 0.0722);
         + textureLoad(src, q + vec2i(1, 1), 0)).rgb;
     let y = dot(c, K);
     return vec4f((128.0 + 224.0 * vec2f((c.b - y) / 1.8556, (c.r - y) / 1.5748)) / 255.0, 0.0, 1.0);
+}
+fn pm(q: vec2i) -> vec4f {
+    let c = textureLoad(src, clamp(q, vec2i(0), vec2i(textureDimensions(src)) - 1), 0);
+    return vec4f(c.rgb * c.a, c.a);
+}
+// bilinear, premultiplied; over a checkerboard of 0.6 and 0.4, 48 × 27 squares (square on a 16:9 target)
+@fragment fn chk(v: V) -> @location(0) vec4f {
+    let q = v.uv * vec2f(textureDimensions(src)) - 0.5;
+    let i = vec2i(floor(q));
+    let f = fract(q);
+    let c = mix(mix(pm(i), pm(i + vec2i(1, 0)), f.x), mix(pm(i + vec2i(0, 1)), pm(i + vec2i(1, 1)), f.x), f.y);
+    let s = vec2u(v.uv * vec2f(48.0, 27.0));
+    return vec4f(c.rgb + select(0.6, 0.4, ((s.x + s.y) & 1u) == 1u) * (1.0 - c.a), 1.0);
 }
 "#;
 
@@ -687,13 +703,14 @@ impl Conv {
                 pipe("y", T::R8Unorm),
                 pipe("uv", T::Rg8Unorm),
                 pipe("rgb", T::Rgba8Unorm),
+                pipe("chk", T::Rgba8Unorm),
             ],
             bgl,
         }
     }
 
     /// Records `src` converted into `dst` by the pipelines from `k`: BGRA (0, one target), NV12 (1, the luma and
-    /// chroma plane views), RGBA (3).
+    /// chroma plane views), RGBA (3), RGBA over a checkerboard (4, any size).
     fn encode(
         &self,
         g: &Gpu,
@@ -896,7 +913,7 @@ impl Bgo {
         if hand {
             e.copy_texture_to_texture(img.as_image_copy(), self.win.as_image_copy(), whole(img));
         }
-        let on = self.sh.masks.load(Relaxed) > 0;
+        let on = self.on();
         if let Some(f) = self.fit.as_mut().filter(|_| on) {
             e.copy_texture_to_texture(img.as_image_copy(), self.pic.as_image_copy(), whole(img));
             f.over(&mut e, &self.pic, b);
@@ -912,6 +929,11 @@ impl Bgo {
         }
         self.n[!on as usize] += 1;
         on
+    }
+
+    /// A mask is there to apply (it stays once there).
+    fn on(&self) -> bool {
+        self.sh.masks.load(Relaxed) > 0
     }
 
     fn stat(&self) -> Bgs {
@@ -1823,7 +1845,7 @@ impl Live {
                 Some(x) => {
                     let mut x = x.lock().unwrap();
                     let live = x.hand(ui, &resp, fr);
-                    tag = x.boxes(&pt, fr, live).map(|b| (b, x.follow));
+                    tag = x.boxes(&pt, fr, live).map(|b| (b, x.follow, 1.0));
                 }
                 None => {
                     // a live source: armed, a click picks the person there; a drag steers, taking over from following
@@ -1841,9 +1863,9 @@ impl Live {
                             let w = crate::export::ray(glam::Vec2::new(u.x, u.y), mode, f, d, s);
                             (x.at, x.note) = (Some(m * w), None);
                         }
-                        let on = x.follow;
+                        let (on, op) = (x.follow, if x.wait { follow::DIM } else { 1.0 });
                         drop(x);
-                        tag = f.boxes(&pt, fr, &v).map(|b| (b, on));
+                        tag = f.boxes(&pt, fr, &v).map(|b| (b, on, op));
                     }
                 }
             }
@@ -1852,8 +1874,10 @@ impl Live {
                 ui.input_mut(|i| i.smooth_scroll_delta = egui::Vec2::ZERO);
             }
         }
-        // the followed subject's tag over its box
-        if let Some(((b, s), follow)) = tag {
+        // the followed subject's tag over its box, dimmed with it
+        if let Some(((b, s), follow, op)) = tag {
+            let mut pt = pt.clone();
+            pt.multiply_opacity(op);
             let (c, _) = crate::ai::look(s);
             let n = t(match s {
                 track::State::Lost => "Lost",
@@ -1870,12 +1894,7 @@ impl Live {
             pt.galley(tr.min + egui::vec2(6.0, 2.0), g, c);
         }
         // its name and its size and rate over the top
-        let lead = t(if self.live {
-            "Live · as sent"
-        } else {
-            "Preview · as sent"
-        });
-        let g = pt.layout_no_wrap(lead.into(), medium(12.0), TEXT);
+        let g = pt.layout_no_wrap(t(lead(&self.set, self.live, st)).into(), medium(12.0), TEXT);
         let c = egui::Rect::from_min_size(
             rect.min + egui::vec2(12.0, 12.0),
             g.size() + egui::vec2(18.0, 8.0),
@@ -2456,6 +2475,20 @@ fn live_line(f: Option<&follow::Fs>, ok: bool, flat: bool) -> String {
         _ => t("Pick someone, then click them on the preview. The view turns with them, so they stay in frame while \
                 they walk around.")
         .into(),
+    }
+}
+
+/// The preview's chip: whose picture it shows. RTMP's while RTMP is on; else the view at 1920 × 1080 that OBS's view
+/// source and the PipeWire camera get, as OBS's view source gets it while its background applies (the output thread's
+/// state: the view follows someone and a mask is there; not on the PipeWire camera).
+fn lead(s: &Set, live: bool, st: &Stat) -> &'static str {
+    let bg = s.bg != Bg::Off && st.subj && st.bg.as_ref().is_some_and(|b| b.masks > 0);
+    match (s.rtmp, live) {
+        (true, true) => "Live · as sent to RTMP",
+        (true, false) => "Preview · as sent to RTMP",
+        _ if bg => "Live · as sent to OBS",
+        (_, true) => "Live · as sent",
+        _ => "Preview · as sent",
     }
 }
 
@@ -3136,7 +3169,9 @@ impl Outs {
                     Err(e) => st.err[2] = Some(tr!("PipeWire frame: {e}", e)),
                 }
             }
-            if *vis {
+            // the preview shows the view (RTMP off) as OBS's view source gets it once a mask applies: drawn below from
+            // that frame, not by the source; a frame OBS skipped leaves the last one
+            if *vis && (set.rtmp || ob[1].is_none() || !bgo.as_ref().is_some_and(Bgo::on)) {
                 tg[4] = pv.clone();
             }
         }
@@ -3255,6 +3290,15 @@ impl Outs {
                     o.s.sent += (n > 0) as u64;
                     o.s.held += c.saturating_sub(n) as u64;
                 }
+            }
+            if let (Some(b), Some((v, ..))) = (
+                bgo.as_ref().filter(|_| bga && !set.rtmp),
+                pv.as_ref().filter(|_| *vis),
+            ) {
+                let mut e = g.device.create_command_encoder(&Default::default());
+                let c = conv.get_or_insert_with(|| Conv::new(g));
+                c.encode(g, &mut e, &b.pv, std::slice::from_ref(v), 4);
+                g.queue.submit([e.finish()]);
             }
         }
         // unless drawn, the frame goes back to PipeWire unused
@@ -4486,7 +4530,9 @@ mod tests {
     /// OBS's view source with a background behind the followed person, read as `obs` reads it (its top left pixel):
     /// transparent, frames go as drawn (alpha 255) until the worker published its first mask, then with alpha 0 there,
     /// far from the subject's box, in the frame's own colour (straight alpha); blurred, alpha 255 in the frame's
-    /// colour (a flat picture blurred); nobody followed, as drawn again, the worker gone.
+    /// colour (a flat picture blurred); nobody followed, as drawn again, the worker gone. The Stream place's preview
+    /// with it: over the checkerboard where transparent, blurred as blurred; with RTMP on, RTMP's picture (the view
+    /// as drawn) while OBS keeps the background.
     #[cfg(target_os = "linux")]
     #[test]
     fn obs_bg() {
@@ -4507,6 +4553,21 @@ mod tests {
         let p = pat(&g, &d);
         p.lock().unwrap().subj = Some(Some([800.0, 200.0, 1100.0, 1000.0]));
         l.tick(Some(p.clone() as Src));
+        // the Stream place's preview at 1024 × 576 (RTMP off: the view), shown; two pixels of its top left, a square
+        // of the checkerboard (1024 / 48 px) apart
+        let pvt = tex(&g, 1024, 576, wgpu::TextureFormat::Rgba8Unorm);
+        l.sh.lock().unwrap().pv = Some((pvt.create_view(&Default::default()), [1024, 576], false));
+        let pvpx = || {
+            let px = stitch::read_texture(&g.device, &g.queue, &pvt);
+            [10, 32].map(|x| {
+                let o = (10 * 1024 + x) * 4;
+                [px[o], px[o + 1], px[o + 2], px[o + 3]]
+            })
+        };
+        let checker = |p: [[u8; 4]; 2]| {
+            let grey = |q: [u8; 4], v: u8| q[..3].iter().all(|c| c.abs_diff(v) <= 2) && q[3] == 255;
+            (grey(p[0], 153) && grey(p[1], 102)) || (grey(p[0], 102) && grey(p[1], 153))
+        };
         let mut c = obs::Client::connect(&sock, 0, &[]).unwrap();
         // the top left pixels of the frames since the last call, the background's state
         let mut sel = false;
@@ -4553,7 +4614,9 @@ mod tests {
                     _ => {}
                 }
             }
-            (v, l.sh.lock().unwrap().st.bg.clone())
+            let mut s = l.sh.lock().unwrap();
+            s.seen = Some(Instant::now());
+            (v, s.st.bg.clone())
         };
         // until `f` holds for a frame (the first mask: the network built and its kernels compiled, a debug build)
         let mut until =
@@ -4585,6 +4648,10 @@ mod tests {
         assert!(flat(px));
         let px = until("transparent", 300, &mut |px, _| px[3] == 0);
         assert!(flat(px), "straight alpha: the frame's own colour {px:?}");
+        // the preview as OBS gets it: the checkerboard where the view source is transparent
+        until("the preview over the checkerboard", 10, &mut |_, _| {
+            checker(pvpx())
+        });
         let s = l.sh.lock().unwrap().st.clone();
         assert!(
             s.subj
@@ -4597,9 +4664,30 @@ mod tests {
         th.unpark();
         let px = until("blurred", 10, &mut |px, _| px[3] == 255);
         assert!(flat(px), "{px:?}");
+        until("the preview blurred", 10, &mut |_, _| {
+            pvpx().iter().all(|q| q[3] == 255 && flat(*q))
+        });
         l.sh.lock().unwrap().set.bg = Bg::Clear;
         th.unpark();
         until("transparent again", 10, &mut |px, _| px[3] == 0);
+        until(
+            "the preview over the checkerboard again",
+            10,
+            &mut |_, _| checker(pvpx()),
+        );
+        // RTMP on (it fails: no URL): the preview shows its picture, the view without the background, which OBS keeps
+        l.sh.lock().unwrap().set.rtmp = true;
+        th.unpark();
+        until("RTMP's picture in the preview", 10, &mut |px, _| {
+            px[3] == 0 && pvpx().iter().all(|q| q[3] == 255 && flat(*q))
+        });
+        l.sh.lock().unwrap().set.rtmp = false;
+        th.unpark();
+        until(
+            "the preview over the checkerboard, RTMP off",
+            10,
+            &mut |_, _| checker(pvpx()),
+        );
         p.lock().unwrap().subj = None;
         until("nobody followed", 10, &mut |px, b| {
             px[3] == 255 && b.is_none()
@@ -4942,6 +5030,50 @@ mod tests {
             (Bg::parse("blur"), Bg::parse("green")),
             (Some(Bg::Blur), None)
         );
+    }
+
+    /// The preview's chip, whose picture it shows: RTMP's while RTMP is on (the OBS background applying or not); else
+    /// the view as sent, as OBS's view source gets it once the background applies (the view follows someone, a mask
+    /// there); not yet while the network loads, nobody followed, the background off.
+    #[test]
+    fn chip() {
+        let bg = Set {
+            bg: Bg::Clear,
+            ..Set::default()
+        };
+        let st = |subj, masks: Option<u64>| Stat {
+            subj,
+            bg: masks.map(|masks| Bgs {
+                masks,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let on = st(true, Some(3));
+        assert_eq!(lead(&bg, true, &on), "Live · as sent to OBS");
+        let blur = Set {
+            bg: Bg::Blur,
+            ..bg.clone()
+        };
+        assert_eq!(lead(&blur, true, &on), "Live · as sent to OBS");
+        let rtmp = Set {
+            rtmp: true,
+            ..bg.clone()
+        };
+        assert_eq!(lead(&rtmp, true, &on), "Live · as sent to RTMP");
+        assert_eq!(
+            lead(&rtmp, false, &st(false, None)),
+            "Preview · as sent to RTMP"
+        );
+        for x in [st(true, Some(0)), st(true, None), st(false, Some(3))] {
+            assert_eq!(lead(&bg, true, &x), "Live · as sent");
+        }
+        let off = Set {
+            bg: Bg::Off,
+            ..bg.clone()
+        };
+        assert_eq!(lead(&off, true, &on), "Live · as sent");
+        assert_eq!(lead(&bg, false, &st(false, None)), "Preview · as sent");
     }
 
     /// The source cards: usable or not, and what each says (where to start it when it can't be used); the audio line

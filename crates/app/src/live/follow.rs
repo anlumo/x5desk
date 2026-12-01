@@ -37,6 +37,8 @@ const FIND: u64 = 300_000_000;
 /// The wait for a new picture, and for the models while another job holds them.
 const POLL: Duration = Duration::from_millis(2);
 const HELD: Duration = Duration::from_millis(20);
+/// The subject's box and tag while the thread waits for the models: drawn at this opacity, where it was last seen.
+pub const DIM: f32 = 0.4;
 
 /// What the Stream place asks of the follower and what it found.
 #[derive(Clone, Debug, Default)]
@@ -144,7 +146,8 @@ impl Follow {
     }
 
     /// The preview's boxes over the picture of view `v` in rect `r`: the people found (armed) in amber, the subject in
-    /// its state's look (`ai::edge`). The subject's box on the picture and its state, if it shows.
+    /// its state's look (`ai::edge`), dimmed (`DIM`) while the thread waits for the models. The subject's box on the
+    /// picture and its state, if it shows.
     pub fn boxes(
         &self,
         p: &egui::Painter,
@@ -153,7 +156,7 @@ impl Follow {
     ) -> Option<(egui::Rect, State)> {
         let f = self.fs();
         // clipped to the picture: a box across the equirect's edge shows on both sides
-        let pr = p.with_clip_rect(r);
+        let mut pr = p.with_clip_rect(r);
         if f.arm
             && let Some(ds) = &f.dets
         {
@@ -164,6 +167,9 @@ impl Follow {
             }
         }
         let s = f.smp?;
+        if f.wait {
+            pr.multiply_opacity(DIM);
+        }
         let mut b = egui::Rect::NOTHING;
         for l in ai::outline(v, r, s.raw, s.size) {
             b = l.iter().fold(b, |b, q| b.union(egui::Rect::from_pos(*q)));

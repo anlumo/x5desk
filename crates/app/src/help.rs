@@ -554,7 +554,9 @@ fn guide(p: Page) -> Guide {
                      copies) and the PipeWire camera (other apps see it as a camera). Stop ends them all. OBS and \
                      the PipeWire camera are Linux only. On the OBS card, Background behind the person makes the view \
                      source transparent around the person the view follows, or blurs the rest; put your own \
-                     background under it in OBS. It works while live and following someone.",
+                     background under it in OBS. It works while live and following someone; the preview then shows \
+                     the view source as OBS gets it (Transparent over a checkerboard), unless RTMP is on: then it \
+                     shows RTMP's picture. Its label says which.",
                 ),
                 (
                     "Preview and following",
@@ -562,7 +564,8 @@ fn guide(p: Page) -> Guide {
                      drag to look around. Pick someone: the people found are boxed; click one (with the Player \
                      source, on the paused preview) and the view turns with them. The box shows them followed, \
                      missing or lost; Pick someone else, or switch following off. On the live camera another AI job \
-                     (an export's blur, the Viewer's tracking) pauses following until it is done, and Stop ends it. \
+                     (an export's blur, the Viewer's tracking) pauses following until it is done (the box dims \
+                     meanwhile), and Stop ends it. \
                      Statistics, in the three-dot menu, shows the output clock and each output's counts.",
                 ),
                 (
