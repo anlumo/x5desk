@@ -51,8 +51,9 @@ pub struct Sheet {
     free: Option<(PathBuf, Option<u64>)>,
     /// a still queued from here
     grabbed: Option<String>,
-    /// test hook: scrolled to the end
+    /// test hook: scrolled to the end; to the Background row, its colour picker open
     end: bool,
+    row: bool,
 }
 
 impl Sheet {
@@ -209,7 +210,8 @@ pub(crate) fn merge(mut k: Set, a: &Set, b: &Set) -> Set {
         ($($f:ident),*) => { $(if a.$f != b.$f { k.$f = b.$f })* };
     }
     m!(
-        fps, raft, colour, stab, smooth, look, amt, adj, faces, plates, denoise, wind, jq, nr
+        fps, raft, colour, stab, smooth, look, amt, adj, faces, plates, denoise, wind, jq, nr, bg,
+        bgc, bgr, bgi
     );
     k
 }
@@ -408,11 +410,12 @@ impl Exp {
         self.sheet.is_some()
     }
 
-    /// Test hook: `custom` opens Custom…, `end` shows the sheet's end; over a file, `cancel:<tokens>` and
-    /// `export:<tokens>` set [`parse`]'s tokens in it as the user would, then Cancel or Export, and open it again.
+    /// Test hook: `custom` opens Custom…, `end` shows the sheet's end, `bg` its Background row (the colour picker
+    /// open); over a file, `cancel:<tokens>` and `export:<tokens>` set [`parse`]'s tokens in it as the user would, then
+    /// Cancel or Export, and open it again.
     pub fn hook(&mut self, v: &str) {
         let Some(s) = &mut self.sheet else { return };
-        (s.custom, s.end) = (s.custom || v == "custom", v == "end");
+        (s.custom, s.end, s.row) = (s.custom || v == "custom", v == "end", v == "bg");
         let Some((k @ ("cancel" | "export"), t)) = v.split_once(':') else {
             return;
         };
@@ -439,11 +442,12 @@ impl Exp {
     /// a folder dialog's answer still to come is dropped.
     fn close(&mut self, keep: bool) {
         let Some(sh) = self.sheet.take() else { return };
+        self.idlg = None;
         match (keep, sh.back) {
             (false, _) => {
                 let (x, r, d, p) = sh.was;
                 (self.set, self.kept, self.range) = (x, sh.kept, r);
-                (self.dest, self.picked, self.dlg) = (d, p, None);
+                (self.dest, self.picked, self.dlg, self.idlg) = (d, p, None, None);
             }
             (true, Some(b)) => {
                 self.set = match self.kept {
@@ -489,6 +493,25 @@ impl Exp {
             ctx.request_repaint();
         });
         self.dlg = Some(rx);
+    }
+
+    /// The background still's file dialog (PNG, JPEG), off the UI thread; the sheet takes its answer.
+    fn choose(&mut self) {
+        if self.idlg.is_some() {
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        let ctx = self.ctx.clone();
+        let d = (self.set.bgi.and_then(Path::parent)).map(Path::to_path_buf);
+        thread::spawn(move || {
+            let mut f = rfd::FileDialog::new().add_filter(t("Pictures"), &["png", "jpg", "jpeg"]);
+            if let Some(d) = d {
+                f = f.set_directory(d)
+            }
+            let _ = tx.send(f.pick_file());
+            ctx.request_repaint();
+        });
+        self.idlg = Some(rx);
     }
 
     /// What the sheet's Export queues is named before its number (the settings' own name).
@@ -695,6 +718,15 @@ impl Exp {
     fn body(&mut self, ui: &mut Ui, sh: &mut Sheet, bw: f32) {
         ui.spacing_mut().item_spacing.y = 18.0;
         let x0 = self.set;
+        // a still picked: the background shows it (kept below as the user's)
+        if let Some(r) = &self.idlg
+            && let Ok(p) = r.try_recv()
+        {
+            self.idlg = None;
+            if let Some(p) = p {
+                (self.set.bg, self.set.bgi) = (Bg::Image, Some(still(&p)));
+            }
+        }
         let photo = matches!(sh.of, Of::Clip) && self.src.as_ref().is_some_and(|s| s.photo);
         let cw = (bw - 28.0) / 2.0;
         // a photo: its output and look, then the blur
@@ -1093,6 +1125,7 @@ impl Exp {
     /// plate blur.
     fn processing(&mut self, ui: &mut Ui, sh: &Sheet, photo: bool) {
         let x = &mut self.set;
+        let mut choose = false;
         group(ui, "Processing", 10.0, |ui| {
             if !photo {
                 if row(
@@ -1165,7 +1198,15 @@ impl Exp {
                 "Plates are found on vehicles. A face that stays close all shot long, the camera holder's, \
                  stays sharp.",
             );
+            if let (Of::Clip, Some(s)) = (&sh.of, &self.src)
+                && let Some(ok) = offer(x, s)
+            {
+                choose = background(ui, x, ok, self.idlg.is_some(), sh.row);
+            }
         });
+        if choose {
+            self.choose()
+        }
     }
 
     /// The wind filter and voice denoise with their strengths (a timeline brings the editor's).
@@ -1335,8 +1376,16 @@ impl Exp {
         let x = self.set;
         let (photo, len, key) = match (&sh.of, &self.src) {
             (Of::Clip, Some(s)) if s.photo => (true, 0.0, None),
-            (Of::Clip, _) => (false, self.range[1] - self.range[0], Some(key(&x, false))),
-            (Of::Tl(e), _) => (false, e.tl.dur(), Some(key(&x, true))),
+            (Of::Clip, Some(s)) => {
+                let bg = back(&x, s).is_some();
+                (
+                    false,
+                    self.range[1] - self.range[0],
+                    Some(key(&x, false, bg)),
+                )
+            }
+            (Of::Clip, _) => (false, self.range[1] - self.range[0], None),
+            (Of::Tl(e), _) => (false, e.tl.dur(), Some(key(&x, true, false))),
             (Of::Lab(_, [a, b], _), _) => (false, b - a, None),
         };
         if sh.free.as_ref().is_none_or(|f| f.0 != self.dest) {
@@ -1364,6 +1413,9 @@ impl Exp {
         };
         if let Some(time) = &time {
             l1 += &tr!(" · {time} on this GPU", time);
+        }
+        if let (Of::Clip, Some(s)) = (&sh.of, &self.src) {
+            l1 += backed(back(&x, s));
         }
         let full = size.zip(free).is_some_and(|(b, f)| b > f);
         if full {
@@ -1465,6 +1517,85 @@ impl Exp {
         ui.painter().hline(r.x_range(), r.top(), (1.0, DIVIDER));
         out
     }
+}
+
+/// The Background row of a clip that follows a subject (`ok`: why not, when it can't be set): Off, Color, Image, Blur,
+/// and the colour, the still or the radius; true when Choose… was clicked (`open`: its dialog is open). `hook`: the
+/// test hook's, scrolled to, the colour picker open.
+fn background(ui: &mut Ui, x: &mut Set, ok: Result<(), &str>, open: bool, hook: bool) -> bool {
+    let c = if ok.is_ok() { TEXT } else { OFF };
+    ui.label(egui::RichText::new(t("Background behind the subject")).color(c));
+    if let Err(why) = ok {
+        note(ui, why);
+        if hook {
+            ui.scroll_to_cursor_animation(Some(Align::Center), egui::style::ScrollAnimation::none())
+        }
+        return false;
+    }
+    let b = [Bg::Off, Bg::Color, Bg::Image, Bg::Blur];
+    let w = ui.available_width();
+    let cur = b.iter().position(|&v| v == x.bg);
+    if let Some(i) = seg(ui, "xbg", &["Off", "Color", "Image", "Blur"], cur, w) {
+        x.bg = b[i]
+    }
+    let mut choose = false;
+    match x.bg {
+        Bg::Off => {}
+        Bg::Color => {
+            _ = ui.horizontal(|ui| {
+                if hook {
+                    // the button's own popup id (`color_edit_button_hsva`)
+                    egui::Popup::open_id(ui.ctx(), ui.auto_id_with("popup"));
+                }
+                egui::color_picker::color_edit_button_srgb(ui, &mut x.bgc)
+                    .on_hover_text(t("The background's color"));
+                let [r, g, b] = x.bgc;
+                ui.label(
+                    egui::RichText::new(format!("#{r:02X}{g:02X}{b:02X}"))
+                        .font(FontId::monospace(12.0))
+                        .color(SECOND),
+                );
+            })
+        }
+        Bg::Image => {
+            _ = ui.horizontal(|ui| {
+                choose = small(ui, "Choose…", !open)
+                    .on_hover_text(t("A PNG or JPEG, scaled to cover the frame"))
+                    .clicked();
+                let (n, c) = match x.bgi {
+                    Some(p) => (
+                        p.file_name()
+                            .map_or(String::new(), |n| n.to_string_lossy().into()),
+                        if p.is_file() { SECOND } else { DANGER },
+                    ),
+                    None => (t("No still chosen").into(), QUIET),
+                };
+                let r =
+                    ui.add(egui::Label::new(egui::RichText::new(n).size(12.0).color(c)).truncate());
+                if let Some(p) = x.bgi {
+                    r.on_hover_text(p.display().to_string());
+                }
+            })
+        }
+        Bg::Blur => {
+            let s = tr!("{r} %", r = format_args!("{:.2}", x.bgr));
+            bar(
+                ui, "xbgr", "Radius", 64.0, &mut x.bgr, BGR[0], BGR[1], true, &s,
+            )
+            .on_hover_text(t(
+                "The blur's spread, as a share of the frame's height: the same look at every size",
+            ));
+        }
+    }
+    note(
+        ui,
+        "Keeps the person the view follows; everything else, other people too, becomes the background.",
+    );
+    // at once: the screenshot may come in the frame after the sheet opened
+    if hook {
+        ui.scroll_to_cursor_animation(Some(Align::Center), egui::style::ScrollAnimation::none())
+    }
+    choose
 }
 
 /// Two columns `cw` wide, 28 apart, tops aligned: `add` with 0, then 1.

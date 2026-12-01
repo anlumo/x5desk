@@ -7,7 +7,8 @@
 //!   cut out with a person segmentation network), [`Planets`] (Planet Pair), [`Sky`] (New Sky: the sky found by a
 //!   segmentation network, a panorama in its place). Each turns into an `export::Hook` (`hook`), which the
 //!   exporter calls on every frame before it encodes it. They are meant for 360 output (`export::Out::Pano`);
-//!   `Median`, `Trails` and `Delay` with `Map::Cols` / `Map::Rows` work on flat frames too.
+//!   `Median`, `Trails` and `Delay` with `Map::Cols` / `Map::Rows` work on flat frames too. [`Matte`] (background
+//!   removal) is for flat frames: the followed person kept, a colour, a still or the frame blurred behind them.
 //! - Editor timelines the exporter renders (`export::Cut::Edit`): [`cut`] (Stop Motion, Orbit Lapse, Roll Lapse,
 //!   Subject Spin, Pull Out, Subject Framing, Dolly Zoom, Passing Vehicle).
 //!
@@ -21,12 +22,14 @@
 mod clip;
 mod clone;
 pub mod cut;
+mod matte;
 mod seg;
 mod sky;
 mod stars;
 
 pub use clip::Clip;
 pub use clone::{Clones, Cuts};
+pub use matte::{Back, MARGIN, Matte, crop};
 pub use sky::{MW, Sky, gradient};
 pub use stars::{Planets, Stack, align, image, series};
 

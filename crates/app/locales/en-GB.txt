@@ -102,6 +102,9 @@
 < faces and license plates
 > faces and number plates
 
+<  · background in a color
+>  · background in a colour
+
 # app/export/activity
 < Canceled
 > Cancelled
@@ -121,6 +124,9 @@
 
 < Find license plates first (a plate detector on the vehicles YOLOX finds), then blur them in every frame
 > Find number plates first (a plate detector on the vehicles YOLOX finds), then blur them in every frame
+
+< The background's color
+> The background's colour
 
 # app/help
 < The inspector's tabs work on the selected clip. Clip: in and out, speed and its ramps, a freeze frame, reverse.

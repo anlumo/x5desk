@@ -69,10 +69,11 @@ fn gb() {
         "cancell",
         "authoris",
     ];
-    // the font licence's own name; a settings key; the jobs' cancel sentinels; a log line
-    const NOT: [&str; 4] = [
+    // the font licence's own name; a settings key; a test hook's token; the jobs' cancel sentinels; a log line
+    const NOT: [&str; 5] = [
         "· {} · SIL Open Font License 1.1",
         "colour",
+        "color",
         "cancelled",
         "x5desk: not maximised in 3 s; going on at {:.0} × {:.0}",
     ];

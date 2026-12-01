@@ -46,15 +46,19 @@
 //! default Linear with Dewarp), `level=off`, `pace=off` (the viewer shows the newest
 //! picture instead of going at the camera's pace; the live outputs keep it), `src=preview|webcam`
 //! (the Stream place's source). Export:
-//! `export=<preset>[:<look>][:faces][:plates][:noraft][:qp=<n>][:mbps=<n>][:name=<text>]`
+//! `export=<preset>[:<look>][:faces][:plates][:noraft][:qp=<n>][:mbps=<n>][:bg=off|color|image|blur][:bgc=<rrggbb>]
+//! [:bgr=<%>][:bgi=<file>][:name=<text>]`
 //! (repeatable; queue an export of the first file once it shows, from the player's view and stabilisation; presets by
 //! key, e.g. `pano57`,
-//! `flat1080`; looks by their first word: vivid, warm, cool, film, black, teal; `name=`, last, its Save as name),
+//! `flat1080`; looks by their first word: vivid, warm, cool, film, black, teal; `bg=` the background behind the
+//! subject a flat export follows (`box=`), `bgc=` its colour, `bgr=` the blur radius in % of the frame's height, `bgi=`
+//! its still, a path without a colon; `name=`, last, its Save as name),
 //! `frame=360|flat` (a frame grab of the frame shown, repeatable), `dest=<dir>` (where they go),
 //! `aim=<yaw>/<pitch>[/<fov>]` (the first file's view, degrees); Activity shows, each job's end is printed, and the run
 //! ends (or takes its screenshot) once the queue is done, or with `xover=<n>` once n jobs are over (done, failed or
-//! cancelled). `xsheet[=custom|end]`: the Export sheet over the first file once it shows, or with the editor's tokens
-//! over its timeline once it is set up (Custom… open, or scrolled to the sheet's end); the screenshot waits for it.
+//! cancelled). `xsheet[=custom|end|bg]`: the Export sheet over the first file once it shows, or with the editor's
+//! tokens over its timeline once it is set up (Custom… open, or scrolled to the sheet's end, or to its Background row
+//! with the colour picker open); the screenshot waits for it.
 //! Over a file, `xsheet=cancel:<export= tokens>` and `xsheet=export:<export= tokens>` set those in the sheet as the
 //! user would, then Cancel or Export, and open the sheet again. `xgrab`: the Viewer's Grab still, as shown, once the
 //! screenshot is otherwise ready; the screenshot then waits for the still, its confirmation over the Viewer.

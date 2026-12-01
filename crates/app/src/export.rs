@@ -121,9 +121,10 @@ impl Spec {
     }
 }
 
-/// `x` with `<preset key>[:<look>][:faces][:plates][:noraft][:qp=<n>][:mbps=<n>][:wind=<s>][:denoise=<s>]` (a look by
-/// its name's first word, any case: vivid, warm, cool, film, black, teal; wind filter and denoise strengths 0 to 1, 0
-/// off).
+/// `x` with `<preset key>[:<look>][:faces][:plates][:noraft][:qp=<n>][:mbps=<n>][:wind=<s>][:denoise=<s>]
+/// [:bg=off|color|image|blur][:bgc=<rrggbb>][:bgr=<%>][:bgi=<file>]` (a look by its name's first word, any case: vivid,
+/// warm, cool, film, black, teal; wind filter and denoise strengths 0 to 1, 0 off; the background behind a followed
+/// subject, its colour, blur radius in % of the frame's height and still, a path without a colon).
 pub(crate) fn parse(mut x: Set, tok: &str) -> Result<Set, String> {
     let mut w = tok.split(':');
     let k = w.next().unwrap_or("");
@@ -139,6 +140,22 @@ pub(crate) fn parse(mut x: Set, tok: &str) -> Result<Set, String> {
             _ if o.starts_with("mbps=") => {
                 x.mbps = o[5..].parse().map_err(|_| format!("bad {o}"))?
             }
+            _ if o.starts_with("bg=") => {
+                x.bg = match &o[3..] {
+                    "off" => Bg::Off,
+                    "color" => Bg::Color,
+                    "image" => Bg::Image,
+                    "blur" => Bg::Blur,
+                    _ => return Err(format!("bad {o}")),
+                }
+            }
+            _ if o.starts_with("bgc=") => x.bgc = rgb(&o[4..]).ok_or_else(|| format!("bad {o}"))?,
+            _ if o.starts_with("bgr=") => {
+                x.bgr = (o[4..].parse().ok())
+                    .filter(|r| (BGR[0]..=BGR[1]).contains(r))
+                    .ok_or_else(|| format!("bad {o}"))?
+            }
+            _ if o.starts_with("bgi=") => x.bgi = Some(still(Path::new(&o[4..]))),
             _ if o.starts_with("denoise=") || o.starts_with("wind=") => {
                 let (k, v) = o.split_once('=').unwrap();
                 let s: f32 = v.parse().map_err(|_| format!("bad {o}"))?;
@@ -162,6 +179,15 @@ pub(crate) fn parse(mut x: Set, tok: &str) -> Result<Set, String> {
     }
     Ok(x)
 }
+
+/// `rrggbb` (hex) as sRGB.
+pub(crate) fn rgb(s: &str) -> Option<[u8; 3]> {
+    let v = (s.len() == 6).then(|| u32::from_str_radix(s, 16).ok())??;
+    Some([(v >> 16) as u8, (v >> 8) as u8, v as u8])
+}
+
+/// The blur radius's range, % of the frame's height (σ: 0.25 % softens, 5 % leaves shapes only).
+pub const BGR: [f32; 2] = [0.25, 5.0];
 
 /// The source's frame rate (first video track: timescale over the first frame's duration) and length (s).
 pub(crate) fn probe(p: &Path) -> Result<(edit::Rate, f64), String> {
@@ -254,6 +280,55 @@ pub struct Set {
     pub jq: u8,
     /// noise reduction of grabs (`fx::Nlm` strength, 0: off): scaled to the frame's noise, daylight stays untouched
     pub nr: f32,
+    /// what replaces the background behind the followed subject in a flat export ([`back`]: where it is offered)
+    pub bg: Bg,
+    /// its colour (sRGB), blur radius (the Gaussian's σ, % of the frame's height: the same look at every size), still
+    /// (interned by [`still`], so that the settings stay `Copy`)
+    pub bgc: [u8; 3],
+    pub bgr: f32,
+    pub bgi: Option<&'static Path>,
+}
+
+/// What replaces the background behind the followed subject (`effects::Matte`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Bg {
+    Off,
+    Color,
+    Image,
+    Blur,
+}
+
+/// The default background colour: chroma-key green, keyed out again in any editor.
+pub const BGC: [u8; 3] = [0, 177, 64];
+
+/// `p` for [`Set::bgi`]: each path leaked once (a handful a session at most), so that the settings stay `Copy`.
+pub(crate) fn still(p: &Path) -> &'static Path {
+    static ALL: Mutex<Vec<&'static Path>> = Mutex::new(vec![]);
+    let mut v = ALL.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(q) = v.iter().find(|q| **q == p) {
+        return q;
+    }
+    let q: &'static Path = Box::leak(p.to_path_buf().into_boxed_path());
+    v.push(q);
+    q
+}
+
+/// The background a job of `s` with `x` replaces: a flat video of a clip whose view follows a tracked subject; else
+/// why not (None: it doesn't follow one, nothing to say).
+pub(crate) fn offer(x: &Set, s: &Spec) -> Option<Result<(), &'static str>> {
+    let f = s.follow.as_ref().filter(|_| !s.photo)?;
+    Some(match () {
+        _ if f.auto => {
+            Err("Auto framing follows no one person: track a subject in the Viewer to keep them")
+        }
+        _ if x.pano => Err("Flat exports only: a 360 export keeps the whole sphere"),
+        _ => Ok(()),
+    })
+}
+
+/// The background a job of `s` with `x` puts behind the subject, if it does ([`offer`]).
+pub(crate) fn back(x: &Set, s: &Spec) -> Option<Bg> {
+    (x.bg != Bg::Off && offer(x, s) == Some(Ok(()))).then_some(x.bg)
 }
 
 impl Set {
@@ -302,6 +377,16 @@ impl Set {
         if video && range[1] - range[0] < 0.01 {
             return Some(t("The range is empty.").into());
         }
+        if !grab && back(self, s) == Some(Bg::Image) {
+            return match self.bgi {
+                None => Some(t("Choose a still for the background.").into()),
+                Some(p) if !p.is_file() => Some(tr!(
+                    "{file}: the background still is not there",
+                    file = p.display()
+                )),
+                _ => None,
+            };
+        }
         None
     }
 }
@@ -331,6 +416,10 @@ impl Default for Set {
             wind: None,
             jq: 92,
             nr: NR,
+            bg: Bg::Off,
+            bgc: BGC,
+            bgr: 1.5,
+            bgi: None,
         };
         s.apply(0);
         s
@@ -382,6 +471,16 @@ pub(crate) fn blurred(faces: bool, plates: bool) -> &'static str {
     })
 }
 
+/// ` · background blurred`, what a job puts behind the subject.
+pub(crate) fn backed(b: Option<Bg>) -> &'static str {
+    t(match b {
+        Some(Bg::Color) => " · background in a color",
+        Some(Bg::Image) => " · a still as background",
+        Some(Bg::Blur) => " · background blurred",
+        _ => "",
+    })
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum St {
     Queued,
@@ -420,10 +519,11 @@ struct Again {
     name: Option<String>,
 }
 
-/// What a video export's speed depends on: 360, size, codec, 10-bit, RAFT seam, face and plate blur, a timeline.
-type Key = (bool, [u32; 2], Codec, bool, bool, [bool; 2], bool);
+/// What a video export's speed depends on: 360, size, codec, 10-bit, RAFT seam, face and plate blur, a timeline, a
+/// background behind the subject.
+type Key = (bool, [u32; 2], Codec, bool, bool, [bool; 2], bool, bool);
 
-fn key(x: &Set, tl: bool) -> Key {
+fn key(x: &Set, tl: bool, bg: bool) -> Key {
     let deep = x.deep && x.codec == Codec::H265;
     (
         x.pano,
@@ -433,6 +533,7 @@ fn key(x: &Set, tl: bool) -> Key {
         x.raft,
         [x.faces, x.plates],
         tl,
+        bg,
     )
 }
 
@@ -523,6 +624,8 @@ pub struct Exp {
     tx: mpsc::Sender<Task>,
     th: Option<thread::JoinHandle<()>>,
     dlg: Option<mpsc::Receiver<Option<PathBuf>>>,
+    /// the background still's file dialog, while open (the sheet takes its answer)
+    idlg: Option<mpsc::Receiver<Option<PathBuf>>>,
     /// why the sheet's Export did not queue
     pub err: Option<String>,
     /// test hook: print each job's end (how many printed)
@@ -559,6 +662,7 @@ impl Exp {
             tx,
             th: Some(th),
             dlg: None,
+            idlg: None,
             err: None,
             log: log.then_some(0),
         }
@@ -676,15 +780,16 @@ impl Exp {
             ed: None,
             name,
         });
+        let bg = back(&x, &s).filter(|_| !grab);
         let it = Arc::new(Item {
             name: format!("{}: {what}", s.name()),
-            sub: format!("{what}{}", blurred(x.faces, x.plates)),
+            sub: format!("{what}{}{}", blurred(x.faces, x.plates), backed(bg)),
             path,
             st: Mutex::new(St::Queued),
             note: Mutex::new(String::new()),
             stop: AtomicBool::new(false),
             again,
-            key: (!grab && !s.photo && lab.is_none()).then(|| key(&x, false)),
+            key: (!grab && !s.photo && lab.is_none()).then(|| key(&x, false, bg.is_some())),
             seen: AtomicBool::new(false),
         });
         self.items.push(it.clone());
@@ -772,7 +877,7 @@ impl Exp {
                 ed: Some(Box::new(e.clone())),
                 name,
             }),
-            key: Some(key(&x, true)),
+            key: Some(key(&x, true, false)),
             seen: AtomicBool::new(false),
         });
         self.items.push(it.clone());
@@ -904,6 +1009,14 @@ impl Drop for Exp {
             let _ = t.join();
         }
     }
+}
+
+/// `export::Fx::sub` for a hook run outside crate export's job (the Effects tab's preview): submits what `e` holds
+/// under GATE and leaves it empty.
+pub(crate) fn sub(g: &Gpu, e: &mut wgpu::CommandEncoder) {
+    let d = std::mem::replace(e, g.device.create_command_encoder(&Default::default()));
+    let _g = crate::GATE.read();
+    g.queue.submit([d.finish()]);
 }
 
 /// Runs `f` with this thread's wgpu errors and panics captured (they fail the job instead of reaching the device's
@@ -1084,6 +1197,47 @@ impl Keep {
                 Some((0, a + t, at(t)))
             }));
         }
+        // the background behind the followed subject: its box per output frame in the frame's pixels, gaps of up to
+        // GAP between tracked frames bridged; a frame without one is all background
+        let miss = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        if let (Some(bg), Some(f)) = (back(x, s).filter(|_| !t.grab), &s.follow) {
+            let bx = fill(
+                &f.boxes((x.stab, x.smooth))?,
+                (GAP * src.num as f64 / src.den as f64) as usize,
+            );
+            let (f, at, m) = (f.clone(), at.clone(), miss.clone());
+            let back = match bg {
+                Bg::Color | Bg::Off => effects::Back::Color(x.bgc),
+                Bg::Image => {
+                    let (px, w, h) = picture(
+                        x.bgi
+                            .ok_or(crate::l10n::t("Choose a still for the background."))?,
+                    )?;
+                    effects::Back::Image(px, w, h)
+                }
+                Bg::Blur => effects::Back::Blur(x.bgr / 100.0),
+            };
+            let ex = effects::Ctx::new(&g.device, &g.queue);
+            // the person network runs through burn, which submits from this thread: under BURN (a job calls its hook
+            // outside GATE)
+            let mut h = {
+                let _b = crate::BURN.lock();
+                effects::Matte::new(g, &ex, w, h, fmt, back)?
+            }
+            .hook(move |_, t| {
+                let k = f.frame(a + t).checked_sub(f.k0);
+                let r = (k.and_then(|k| bx.get(k).copied().flatten()))
+                    .and_then(|(d, sz)| rect(&at(t), [w, h], d, sz));
+                if r.is_none() {
+                    m.fetch_add(1, Relaxed);
+                }
+                r
+            });
+            fxs.push(Box::new(move |x: export::Fx| {
+                let _b = crate::BURN.lock();
+                h(x)
+            }));
+        }
         let flat = t.lab.as_ref().is_some_and(|l| l.flat);
         if let Some(l) = &t.lab {
             // the hook is made here, on the export thread, from the maker the job carries
@@ -1096,13 +1250,20 @@ impl Keep {
             0 => None,
             1 => fxs.pop(),
             _ => Some(Box::new(move |f: export::Fx| {
-                let export::Fx { enc, tex, k, t } = f;
+                let export::Fx {
+                    enc,
+                    tex,
+                    k,
+                    t,
+                    sub,
+                } = f;
                 for h in &mut fxs {
                     h(export::Fx {
                         enc: &mut *enc,
                         tex,
                         k,
                         t,
+                        sub: &mut *sub,
                     });
                 }
             })),
@@ -1111,7 +1272,7 @@ impl Keep {
         let (job, _) = clip_job(&s.files, s.dur, src, x, [a, b], t.grab, at, path, fx, flat);
         let d = t.dest.lock().unwrap_or_else(|e| e.into_inner()).take();
         let (it, mut last) = (&t.it, Instant::now());
-        export::run_into(
+        let r = export::run_into(
             g,
             cx,
             &mut self.raft,
@@ -1125,7 +1286,20 @@ impl Keep {
                     ctx.request_repaint();
                 }
             },
-        )
+        );
+        if let (Ok(p), n @ 1..) = (&r, miss.load(Relaxed)) {
+            let mut o = it.note.lock().unwrap_or_else(|e| e.into_inner());
+            let m = tr!(
+                "the subject missing on {n} of {all} frames: background only there",
+                n,
+                all = p.total
+            );
+            *o = match o.is_empty() {
+                true => m,
+                false => format!("{o}; {m}"),
+            };
+        }
+        r
     }
 
     /// An editor timeline: its cuts, speeds, freeze frames, views (flat output), looks and soundtrack through
@@ -1425,6 +1599,72 @@ impl Keep {
             total: 1,
             ..Default::default()
         })
+    }
+}
+
+/// The background behind a followed subject: a gap of up to this long (s) between frames the tracker had the subject
+/// in (a missed or lost box, someone passing in front) takes its box between the two, the network still finding the
+/// person on each frame; a longer one, and the frames before or after the track, show the background alone (what
+/// replaces it stays replaced, a still hiding the place included).
+const GAP: f64 = 1.0;
+
+/// `b` (a box per frame where the subject was tracked) with each gap of up to `n` frames between two boxes filled in:
+/// the direction turned and the size changed evenly from one to the other.
+pub(crate) fn fill(b: &[Option<(Vec3, Vec2)>], n: usize) -> Vec<Option<(Vec3, Vec2)>> {
+    let mut o = b.to_vec();
+    let mut last = None::<usize>;
+    for (k, x) in b.iter().enumerate() {
+        let Some((d1, s1)) = *x else { continue };
+        if let Some(j) = last.filter(|&j| k - j - 1 <= n)
+            && let Some((d0, s0)) = b[j]
+        {
+            for (i, y) in o.iter_mut().enumerate().take(k).skip(j + 1) {
+                let f = (i - j) as f32 / (k - j) as f32;
+                let q = Quat::IDENTITY.slerp(Quat::from_rotation_arc(d0, d1), f);
+                *y = Some((q * d0, s0.lerp(s1, f)));
+            }
+        }
+        last = Some(k);
+    }
+    o
+}
+
+/// The bounds (frame pixels: left, top, right, bottom) of the box at `dir` of angular `size` (its sides great circles,
+/// as `ai::outline` draws it) in view `v` on an `s` frame; None where some of it leaves the projection.
+pub(crate) fn rect(v: &View, s: [u32; 2], dir: Vec3, size: Vec2) -> Option<[f32; 4]> {
+    const N: usize = 8;
+    let (m, mode, f, d) = proj(v);
+    let s = Vec2::new(s[0] as f32, s[1] as f32);
+    let b = track::Cam::new(dir, Vec3::Z, (size / 2.0).map(|a| a.to_radians().tan()));
+    let o = px(m.transpose() * dir, mode, f, d, s)?;
+    let c = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(Vec2::from);
+    let (mut lo, mut hi) = (o, o);
+    for i in 0..4 * N {
+        let w = b.ray(c[i / N].lerp(c[(i / N + 1) % 4], (i % N) as f32 / N as f32));
+        let mut q = px(m.transpose() * w, mode, f, d, s)?;
+        // the equirect's columns wrap: the side goes on past the edge
+        if mode == 1 {
+            q.x += ((o.x - q.x) / s.x).round() * s.x;
+        }
+        (lo, hi) = (lo.min(q), hi.max(q));
+    }
+    Some([lo.x, lo.y, hi.x, hi.y])
+}
+
+/// A still for the background: PNG or JPEG, RGBA8.
+fn picture(p: &Path) -> Result<(Vec<u8>, u32, u32), String> {
+    let b = std::fs::read(p).map_err(|e| {
+        tr!(
+            "{file}: the background still is not there ({e})",
+            file = p.display(),
+            e
+        )
+    })?;
+    match p.extension().is_some_and(|e| e.eq_ignore_ascii_case("png")) {
+        true => fx::Image::png(&b)
+            .map(|i| (i.px, i.w, i.h))
+            .map_err(|e| format!("{}: {e}", p.display())),
+        false => photo::load(p),
     }
 }
 

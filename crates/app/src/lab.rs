@@ -849,6 +849,7 @@ impl Lab {
                                     tex,
                                     k: if fx == Fx::Empty { 0 } else { (k - k0) as u64 },
                                     t: c.times[k] - c.times[k0],
+                                    sub: &mut |e| crate::export::sub(&g, e),
                                 });
                                 gate = Some(GATE.read());
                                 g.queue.submit([e.finish()]);

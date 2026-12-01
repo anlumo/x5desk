@@ -856,6 +856,269 @@ fn clones_v627() {
     }
 }
 
+/// A flat export (`w` × `h`, H.265 8-bit at 30 Mbit/s) of `t` of a clip with the gyro's direction lock, `view` per
+/// output time, effect hook `fx`; frames at `at` (output s) extracted by ffmpeg; its steady frames/s.
+#[allow(clippy::too_many_arguments)]
+fn flat(
+    g: &Gpu,
+    sx: &stitch::Ctx,
+    src: &Path,
+    t: [f64; 2],
+    [w, h]: [u32; 2],
+    view: impl FnMut(f64) -> stitch::View + Send + 'static,
+    fx: Option<export::Hook>,
+    name: &str,
+    at: &[f64],
+) -> f64 {
+    let path = out(&format!("{name}.mp4"));
+    let job = export::Job {
+        cut: export::Cut::Segs(vec![export::Seg {
+            files: vec![src.to_path_buf()],
+            t,
+        }]),
+        path: path.clone(),
+        out: export::Out::Flat {
+            w,
+            h,
+            view: Some(Box::new(view)),
+        },
+        enc: export::Enc::Video {
+            codec: video::Codec::H265,
+            deep: false,
+            rate: video::Rate::Cbr(30_000_000),
+            gop: 30,
+        },
+        raft: false,
+        colour: Some(0.1),
+        stab: Some((stab::Lock::Direction, 0.0)),
+        fx,
+        flat: false,
+        pre: None,
+    };
+    let t0 = Instant::now();
+    let p = export::run(g, sx, &mut None, job, &AtomicBool::new(false), &mut |_| {}).unwrap();
+    eprintln!(
+        "{name}.mp4: {} frames in {:.1} s, steady {:.1} fps",
+        p.done,
+        t0.elapsed().as_secs_f64(),
+        p.fps
+    );
+    for &x in at {
+        let o = out(&format!("{name}_{x:.1}s.png"));
+        let ok = Command::new("ffmpeg")
+            .args(["-v", "error", "-y", "-ss", &format!("{x}"), "-i"])
+            .arg(&path)
+            .args(["-frames:v", "1"])
+            .arg(&o)
+            .status()
+            .unwrap();
+        assert!(ok.success());
+    }
+    p.fps
+}
+
+/// A view per output time and the subject's box per output frame and time on a frame of that size (pixels).
+type Follow = (
+    Arc<dyn Fn(f64) -> stitch::View + Send + Sync>,
+    Arc<dyn Fn([u32; 2], u64, f64) -> Option<[f32; 4]> + Send + Sync>,
+);
+
+/// The walker on v627 frames 300..420 (`walker`, his directions smoothed by `track::smooth`) followed by a flat view
+/// 45° wide, his box per output frame from the tracker's samples where it had him (`boxed`) through that view; the
+/// span (s).
+fn followed(g: &Gpu, sx: &stitch::Ctx, c: &effects::Clip) -> ([f64; 2], Follow) {
+    let lock = c.poses(stab::Lock::Direction, 0.0).unwrap();
+    let pose = |k: usize| c.pose(k, Some(&lock));
+    let (k0, k1) = (300usize, 420usize);
+    let smp = walker(g, sx, c, &pose, k0, k1, 2880, |_, _, _| {});
+    let path = track::smooth(&smp, 7.5);
+    let fps = c.meta.fps;
+    let view = Arc::new(move |t: f64| {
+        let [yaw, pitch] = track::yaw_pitch(path[((t * fps).round() as usize).min(path.len() - 1)]);
+        stitch::View {
+            yaw,
+            pitch,
+            fov: 45.0,
+            ..stitch::View::default()
+        }
+    });
+    let v = view.clone();
+    let boxes = Arc::new(move |s: [u32; 2], n: u64, t: f64| {
+        let x = smp.get(n as usize).filter(|x| boxed(x))?;
+        let v = v(t);
+        let cam = track::Cam::view(v.yaw, v.pitch, v.roll, v.fov, s[0] as f32 / s[1] as f32);
+        let b = track::Cam::new(x.raw, Vec3::Z, (x.size / 2.0).map(|a| a.to_radians().tan()));
+        let (mut lo, mut hi) = (glam::Vec2::MAX, glam::Vec2::MIN);
+        let c = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(glam::Vec2::from);
+        for i in 0..32 {
+            let q = c[i / 8].lerp(c[(i / 8 + 1) % 4], (i % 8) as f32 / 8.0);
+            let p = (cam.px(b.ray(q))? + 1.0) / 2.0 * glam::Vec2::new(s[0] as f32, s[1] as f32);
+            (lo, hi) = (lo.min(p), hi.max(p));
+        }
+        Some([lo.x, lo.y, hi.x, hi.y])
+    });
+    ([c.times[k0], c.times[k1]], (view, boxes))
+}
+
+/// Background removal (`Matte`) on v627 frames 300..420 (4 s at night, the camera on a stick held still, people
+/// walking past), the walker followed (`followed`), exported at 1280 × 720 with each background: a colour, a still (a
+/// gradient made here), the blur at 1 % and 3 % of the height; frames at 1, 2 (his legs apart) and 3 s. The colour's
+/// frame at 1 s keeps the subject (not the colour at his box's middle) and has the colour everywhere beyond his box's
+/// loose gate.
+#[test]
+fn matte_v627() {
+    let Some(p) = sample("v627.insv") else {
+        return;
+    };
+    let (_l, g, sx, cx) = gpu();
+    let c = effects::Clip::open(&p).unwrap();
+    let (t, (view, boxes)) = followed(&g, &sx, &c);
+    let s = [1280u32, 720];
+    let v = |view: &Follow| {
+        let v = view.0.clone();
+        move |t: f64| v(t)
+    };
+    let fl = (view.clone(), boxes.clone());
+    let mk = |b: effects::Back| {
+        let bx = boxes.clone();
+        effects::Matte::new(&g, &cx, s[0], s[1], FORMATS[0], b)
+            .unwrap()
+            .hook(move |n, t| bx(s, n, t))
+    };
+    let at = [1.0, 2.0, 3.0];
+    flat(&g, &sx, &p, t, s, v(&fl), None, "v627_matte_none", &at);
+    let still = effects::gradient(1600, [40, 70, 160], [250, 170, 90]);
+    for (name, b) in [
+        ("color", effects::Back::Color([0, 177, 64])),
+        ("image", effects::Back::Image(still, 1600, 800)),
+        ("blur1", effects::Back::Blur(0.01)),
+        ("blur3", effects::Back::Blur(0.03)),
+    ] {
+        let n = format!("v627_matte_{name}");
+        flat(&g, &sx, &p, t, s, v(&fl), Some(mk(b)), &n, &at);
+    }
+    // the frame at 1 s: his box's middle as without a background, the colour beyond his box's loose gate
+    let rgb = |n: &str| {
+        let d = std::env::var_os("X5_SHOT_OUT")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| Path::new(env!("CARGO_TARGET_TMPDIR")).join("../out"));
+        let o = Command::new("ffmpeg")
+            .args(["-v", "error", "-ss", "1", "-i"])
+            .arg(d.join(format!("{n}.mp4")))
+            .args(["-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"])
+            .output()
+            .unwrap();
+        assert_eq!(o.stdout.len(), (3 * s[0] * s[1]) as usize, "{n}");
+        o.stdout
+    };
+    let (a, b) = (rgb("v627_matte_none"), rgb("v627_matte_color"));
+    let bx = boxes(s, (1.0 * c.meta.fps).round() as u64, 1.0).expect("tracked at 1 s");
+    let (bw, bh) = (bx[2] - bx[0], bx[3] - bx[1]);
+    let (mut core, mut kept, mut near, mut far, mut bg) = (0, 0, 0, 0, 0);
+    for y in (0..s[1]).step_by(2) {
+        for x in (0..s[0]).step_by(2) {
+            let i = 3 * (y * s[0] + x) as usize;
+            let (p, q) = (&a[i..i + 3], &b[i..i + 3]);
+            let (x, y) = (x as f32, y as f32);
+            if (x - (bx[0] + bx[2]) / 2.0).abs() < 0.1 * bw
+                && y > bx[1] + 0.2 * bh
+                && y < bx[1] + 0.45 * bh
+            {
+                core += 1;
+                // not the colour: the subject's own (the encodes differ by their noise on a night's picture)
+                kept += q
+                    .iter()
+                    .zip([0u8, 177, 64])
+                    .any(|(q, c)| q.abs_diff(c) > 60) as u32;
+                near += p.iter().zip(q).all(|(p, q)| p.abs_diff(*q) <= 24) as u32;
+            }
+            let o = [
+                bx[0] - 0.35 * bw - x,
+                x - bx[2] - 0.35 * bw,
+                bx[1] - 0.15 * bh - y,
+                y - bx[3] - 0.15 * bh,
+            ];
+            if o.iter().any(|&v| v > 16.0) {
+                far += 1;
+                bg += q
+                    .iter()
+                    .zip([0u8, 177, 64])
+                    .all(|(q, c)| q.abs_diff(c) <= 6) as u32;
+            }
+        }
+    }
+    eprintln!(
+        "frame at 1 s, his box {bx:?}: {kept} of {core} pixels at his middle kept ({near} within 24 levels of the \
+         export without a background), {bg} of {far} beyond his gate the colour"
+    );
+    assert!(kept as f32 >= 0.98 * core as f32 && bg as f32 >= 0.995 * far as f32);
+}
+
+/// The export's frames/s on v627 frames 300..420 with the walker followed (`followed`) at 1920 × 1080 and 3840 × 2160,
+/// without a background and with the blur, and the pass's own time per frame (cut, network, mask, blur, composite;
+/// the GPU waited for). Run with `--release`.
+#[test]
+fn matte_speed() {
+    let Some(p) = sample("v627.insv") else {
+        return;
+    };
+    let (_l, g, sx, cx) = gpu();
+    let c = effects::Clip::open(&p).unwrap();
+    let (t, (view, boxes)) = followed(&g, &sx, &c);
+    let fmt = FORMATS[0];
+    for (s, name) in [([1920u32, 1080], "1080"), ([3840, 2160], "4k")] {
+        let v = || {
+            let v = view.clone();
+            move |t: f64| v(t)
+        };
+        let f0 = flat(
+            &g,
+            &sx,
+            &p,
+            t,
+            s,
+            v(),
+            None,
+            &format!("v627_speed_{name}"),
+            &[],
+        );
+        let bx = boxes.clone();
+        let m = effects::Matte::new(&g, &cx, s[0], s[1], fmt, effects::Back::Blur(0.015)).unwrap();
+        let h = m.hook(move |n, t| bx(s, n, t));
+        let f1 = flat(
+            &g,
+            &sx,
+            &p,
+            t,
+            s,
+            v(),
+            Some(h),
+            &format!("v627_speed_{name}_blur"),
+            &[],
+        );
+        let mut m =
+            effects::Matte::new(&g, &cx, s[0], s[1], fmt, effects::Back::Blur(0.015)).unwrap();
+        let f = frame(&cx, s[0], s[1], fmt);
+        let b = [
+            0.45 * s[0] as f32,
+            0.2 * s[1] as f32,
+            0.55 * s[0] as f32,
+            0.8 * s[1] as f32,
+        ];
+        let mut sub = |e: &mut wgpu::CommandEncoder| {
+            let d = std::mem::replace(e, cx.dev.create_command_encoder(&Default::default()));
+            cx.q.submit([d.finish()]);
+        };
+        let ms = time(&cx, 20, |e| {
+            m.mask(e, &f, Some(b), &mut sub).unwrap();
+            m.over(e, &f)
+        });
+        eprintln!(
+            "{name}: export {f0:.1} fps, with the blur {f1:.1} fps; the pass {ms:.1} ms a frame"
+        );
+    }
+}
+
 /// The man in the green jacket walking along the left of v627 from frame `k0` to `k1` (pixel (115, 1843) of frame
 /// 300 as the camera framed it), picked by the detector and followed by `track::Tracker` on frames stitched at `w`
 /// with `pose`; `f(frame, k, sample)` after each frame's step.

@@ -236,6 +236,10 @@ pub struct Fx<'a> {
     /// Output frame index and time (s).
     pub k: u64,
     pub t: f64,
+    /// Submits what `enc` holds so far (the frame drawn, with its decode waits; under the host's gate) and leaves it
+    /// empty, for a hook whose network reads the frame within it (burn submits its own work): call it holding the
+    /// host's burn lock, as RAFT's flow runs.
+    pub sub: &'a mut dyn FnMut(&mut wgpu::CommandEncoder),
 }
 
 pub struct Job {
@@ -270,14 +274,27 @@ pub type Pre = Box<dyn FnOnce(&Ctx, &AtomicBool) -> Result<Option<Hook>, String>
 fn chain(a: Option<Hook>, b: Option<Hook>) -> Option<Hook> {
     match (a, b) {
         (Some(mut a), Some(mut b)) => Some(Box::new(move |f: Fx<'_>| {
-            let Fx { enc, tex, k, t } = f;
+            let Fx {
+                enc,
+                tex,
+                k,
+                t,
+                sub,
+            } = f;
             a(Fx {
                 enc: &mut *enc,
                 tex,
                 k,
                 t,
+                sub: &mut *sub,
             });
-            b(Fx { enc, tex, k, t })
+            b(Fx {
+                enc,
+                tex,
+                k,
+                t,
+                sub,
+            })
         })),
         (a, b) => a.or(b),
     }
@@ -2034,6 +2051,15 @@ fn render(
                                     tex: &dr.tex,
                                     k: n,
                                     t,
+                                    sub: &mut |e| {
+                                        let d = std::mem::replace(
+                                            e,
+                                            g.device.create_command_encoder(&Default::default()),
+                                        );
+                                        let _g = gate();
+                                        acquire();
+                                        g.queue.submit([d.finish()]);
+                                    },
                                 });
                             }
                             let (Some(i), Some(y)) = (&input, &dr.yuv) else {

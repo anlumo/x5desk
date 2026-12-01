@@ -236,6 +236,7 @@ fn clones_burn() {
                 tex: &tex,
                 k,
                 t: k as f64 / 30.0,
+                sub: &mut |e| crate::export::sub(&g2, e),
             });
             let _g = GATE.read();
             g2.queue.submit([e.finish()]);

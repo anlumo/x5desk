@@ -160,11 +160,44 @@ impl Val for fx::Look {
     }
 }
 
+impl Val for export::Bg {
+    fn put(&self) -> String {
+        format!("{self:?}")
+    }
+
+    fn get(s: &str) -> Option<export::Bg> {
+        use export::Bg::*;
+        [Off, Color, Image, Blur].into_iter().find(|b| b.put() == s)
+    }
+}
+
+/// An sRGB colour, `rrggbb`.
+impl Val for [u8; 3] {
+    fn put(&self) -> String {
+        format!("{:02x}{:02x}{:02x}", self[0], self[1], self[2])
+    }
+
+    fn get(s: &str) -> Option<[u8; 3]> {
+        export::rgb(s)
+    }
+}
+
+/// A file (the background's still), interned (`export::still`); one that isn't UTF-8 reads back changed.
+impl Val for &'static Path {
+    fn put(&self) -> String {
+        self.to_string_lossy().into()
+    }
+
+    fn get(s: &str) -> Option<&'static Path> {
+        (!s.is_empty()).then(|| export::still(Path::new(s)))
+    }
+}
+
 /// The Export sheet's settings by prefs key (`export.<key>`), the adjustments by the project file's (`doc::ADJ`).
 /// Apart: the preset, by its key (`Prefs::save`); the stabilisation and its smoothing, which each clip brings
 /// (`export::Exp::source`).
 fn vals(x: &mut Set) -> impl Iterator<Item = (&'static str, &mut dyn Field)> {
-    let v: [(&str, &mut dyn Field); 18] = [
+    let v: [(&str, &mut dyn Field); 22] = [
         ("pano", &mut x.pano),
         ("w", &mut x.w),
         ("h", &mut x.h),
@@ -183,6 +216,10 @@ fn vals(x: &mut Set) -> impl Iterator<Item = (&'static str, &mut dyn Field)> {
         ("denoise", &mut x.denoise),
         ("jq", &mut x.jq),
         ("nr", &mut x.nr),
+        ("bg", &mut x.bg),
+        ("bgc", &mut x.bgc),
+        ("bgr", &mut x.bgr),
+        ("bgi", &mut x.bgi),
     ];
     let a = doc::ADJ.map(|a| a.0).into_iter();
     v.into_iter()
@@ -1567,6 +1604,10 @@ mod tests {
             wind: Some(0.35),
             jq: 77,
             nr: 1e-7,
+            bg: export::Bg::Image,
+            bgc: [1, 2, 250],
+            bgr: 2.75,
+            bgi: Some(export::still(Path::new("/media/disk/stills/beach 1.jpg"))),
             ..x
         };
         let mut n = 1.0f32;
@@ -1577,7 +1618,7 @@ mod tests {
         x.adj.exposure = -0.0;
         let mut y = Set::default();
         y.apply(2);
-        (y.look, y.nr) = (Some(fx::Look::Mono), 0.0);
+        (y.look, y.nr, y.bg) = (Some(fx::Look::Mono), 0.0, export::Bg::Blur);
         for (k, ed, dest) in [
             (x, (Some(0.1), None), Some("/media/disk/x5 exports".into())),
             (y, (None, Some(1.0)), None),

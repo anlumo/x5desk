@@ -160,6 +160,218 @@ fn presets() {
     );
 }
 
+/// The background behind a followed subject: its tokens; where it is offered (a flat export of a clip following a
+/// tracked subject: a 360 export and auto framing say why not, a clip following nothing has no row); an Image without
+/// a still, or with one that isn't there, refused; gaps of up to n frames between the subject's boxes bridged
+/// (direction and size evenly), longer ones and the ends not; a box's bounds in a view.
+#[test]
+fn background() {
+    let d = Set::default();
+    let x = parse(d, "flat1080:bg=blur:bgr=3").unwrap();
+    assert_eq!((x.bg, x.bgr), (Bg::Blur, 3.0));
+    let x = parse(d, "flat1080:bg=color:bgc=ff8000").unwrap();
+    assert_eq!((x.bg, x.bgc), (Bg::Color, [255, 128, 0]));
+    let x = parse(d, "flat1080:bg=image:bgi=/a/b c.png").unwrap();
+    assert_eq!((x.bg, x.bgi), (Bg::Image, Some(Path::new("/a/b c.png"))));
+    for t in ["bg=green", "bgc=fff", "bgr=9", "bgr=x"] {
+        assert!(parse(d, &format!("flat1080:{t}")).is_err(), "{t}");
+    }
+    let mk = |auto| Some(crate::ai::Track::new("v.insv".into(), (None, 0.5), 0, auto));
+    let s = Spec {
+        files: vec!["v.insv".into()],
+        photo: false,
+        dur: 5.0,
+        t: 1.0,
+        view: View::default(),
+        eye: Eye::default(),
+        stab: None,
+        smooth: 0.5,
+        follow: mk(false),
+        faces: false,
+        plates: false,
+    };
+    let flat = parse(d, "flat1080:bg=blur").unwrap();
+    assert_eq!(
+        (offer(&flat, &s), back(&flat, &s)),
+        (Some(Ok(())), Some(Bg::Blur))
+    );
+    let pano = Set { bg: Bg::Blur, ..d };
+    assert!(matches!(offer(&pano, &s), Some(Err(_))) && back(&pano, &s).is_none());
+    let auto = Spec {
+        follow: mk(true),
+        ..s.clone()
+    };
+    assert!(matches!(offer(&flat, &auto), Some(Err(_))) && back(&flat, &auto).is_none());
+    let none = Spec {
+        follow: None,
+        ..s.clone()
+    };
+    assert_eq!((offer(&flat, &none), back(&flat, &none)), (None, None));
+    assert_eq!(
+        back(
+            &Set {
+                bg: Bg::Off,
+                ..flat
+            },
+            &s
+        ),
+        None
+    );
+    let img = Set {
+        bg: Bg::Image,
+        bgi: None,
+        ..flat
+    };
+    assert!(img.check(&s, false, [0.0, 5.0]).is_some());
+    let img = Set {
+        bgi: Some(still(Path::new("/nonexistent/still.png"))),
+        ..img
+    };
+    assert!(img.check(&s, false, [0.0, 5.0]).is_some());
+    assert!(
+        img.check(&none, false, [0.0, 5.0]).is_none(),
+        "not offered: no still asked for"
+    );
+    assert!(
+        img.check(&s, true, [0.0, 5.0]).is_none(),
+        "a grab has no background"
+    );
+
+    let b = |y: f32| Some((track::dir(y, 0.0), Vec2::new(10.0, 20.0 + y)));
+    let v = [
+        None,
+        b(0.0),
+        None,
+        None,
+        b(30.0),
+        None,
+        None,
+        None,
+        None,
+        b(0.0),
+        None,
+    ];
+    let f = fill(&v, 3);
+    assert!(f[0].is_none() && f[10].is_none(), "the ends stay");
+    assert!(f[5..9].iter().all(Option::is_none), "a gap of 4 stays");
+    let (d2, s2) = f[2].unwrap();
+    assert!(
+        d2.angle_between(track::dir(10.0, 0.0)).to_degrees() < 0.01 && (s2.y - 30.0).abs() < 1e-4
+    );
+    assert_eq!((f[1], f[4], f[9]), (v[1], v[4], v[9]));
+
+    let v = View {
+        fov: 90.0,
+        ..View::default()
+    };
+    let r = rect(
+        &v,
+        [1920, 1080],
+        track::dir(0.0, 0.0),
+        Vec2::new(20.0, 40.0),
+    )
+    .unwrap();
+    assert!(
+        (r[0] + r[2] - 1920.0).abs() < 0.5 && (r[1] + r[3] - 1080.0).abs() < 0.5,
+        "{r:?}"
+    );
+    assert!(
+        (r[2] - r[0] - 1920.0 * 10f32.to_radians().tan()).abs() < 1.0,
+        "{r:?}"
+    );
+    assert!(
+        rect(&v, [1920, 1080], -track::dir(0.0, 0.0), Vec2::splat(20.0)).is_none(),
+        "behind"
+    );
+}
+
+/// The Export sheet's Background row (egui input): offered for a clip following a tracked subject as a flat export,
+/// Off, Color, Image and Blur kept as the other settings are (Cancel puts them back, Export keeps them); a 360 export
+/// and auto framing show the row without them; a still picked in the dialog (its answer as the sheet takes it) sets
+/// Image; the job's line says what goes behind the subject; an Image without a still doesn't export.
+#[test]
+fn background_row() {
+    let (_l, g, cx) = gpu();
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    let dir = fixture("bgrow");
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut e = Exp::new(&g, &cx, &ctx, Some(dir.clone()), false);
+    e.preset(4);
+    let mk = |auto| Some(crate::ai::Track::new("v.insv".into(), (None, 0.5), 0, auto));
+    let s = Spec {
+        files: vec!["v.insv".into()],
+        photo: false,
+        dur: 5.0,
+        t: 1.0,
+        view: View::default(),
+        eye: Eye::default(),
+        stab: None,
+        smooth: 0.5,
+        follow: mk(false),
+        faces: false,
+        plates: false,
+    };
+    let row = |e: &mut Exp, t: &mut f64| {
+        let c = sheet_shown(e, &ctx, t);
+        let n = ["Off", "Color", "Image", "Blur"].map(|n| c.contains_key(n));
+        assert!(n.iter().all(|&x| x == n[0]), "{n:?}");
+        n[0]
+    };
+    let mut t = 0.0;
+    e.open(s.clone());
+    assert!(row(&mut e, &mut t));
+    sheet_click(&mut e, &ctx, &mut t, "Blur");
+    assert!(e.set.bg == Bg::Blur && e.kept.is_some_and(|k| k.bg == Bg::Blur));
+    sheet_click(&mut e, &ctx, &mut t, "Color");
+    assert_eq!(e.set.bg, Bg::Color);
+    sheet_click(&mut e, &ctx, &mut t, "Cancel");
+    assert_eq!((e.set.bg, e.kept), (Bg::Off, None));
+    // 360, auto framing: no choice; following nothing: no row
+    for (f, preset) in [
+        (mk(false), "360 5.7K HEVC 10-bit"),
+        (mk(true), "Flat 1080p H.264"),
+    ] {
+        e.open(Spec {
+            follow: f,
+            ..s.clone()
+        });
+        sheet_click(&mut e, &ctx, &mut t, preset);
+        assert!(!row(&mut e, &mut t), "{preset}");
+        sheet_click(&mut e, &ctx, &mut t, "Cancel");
+    }
+    e.open(Spec {
+        follow: None,
+        ..s.clone()
+    });
+    assert!(!row(&mut e, &mut t));
+    sheet_click(&mut e, &ctx, &mut t, "Cancel");
+    // a still from the dialog: Image, kept; Export queues the job saying so
+    let p = dir.join("still.png");
+    std::fs::write(&p, b"png").unwrap();
+    e.open(s.clone());
+    let (tx, rx) = mpsc::channel();
+    tx.send(Some(p.clone())).unwrap();
+    e.idlg = Some(rx);
+    sheet_shown(&mut e, &ctx, &mut t);
+    assert_eq!((e.set.bg, e.set.bgi), (Bg::Image, Some(p.as_path())));
+    assert!(e.kept.is_some_and(|k| k.bgi == Some(p.as_path())) && e.idlg.is_none());
+    sheet_click(&mut e, &ctx, &mut t, "Export");
+    assert!(!e.sheet_open());
+    let sub = &e.items.last().unwrap().sub;
+    assert!(sub.ends_with(" · a still as background"), "{sub}");
+    // the still gone: Export refused, the reason in the footer
+    std::fs::remove_file(&p).unwrap();
+    e.open(s.clone());
+    assert_eq!(e.set.bgi, Some(p.as_path()));
+    let n = e.items.len();
+    sheet_click(&mut e, &ctx, &mut t, "Export");
+    assert!(e.sheet_open() && e.items.len() == n);
+    sheet_click(&mut e, &ctx, &mut t, "Cancel");
+    drop(e);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A source brings its face and plate blur: one the player previewed blurred turns it on, the next one turns it off
 /// again.
 #[test]
@@ -1485,6 +1697,7 @@ fn hook_view() {
             tex: &tex,
             k,
             t: k as f64 / 30.0,
+            sub: &mut |e| sub(&g, e),
         });
         g.queue.submit([e.finish()]);
         let o = stitch::read_texture(&g.device, &g.queue, &tex);
