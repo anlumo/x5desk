@@ -421,7 +421,12 @@ code uses them.
   source (`Source::aim`: its view, picture number and size) as an equirect and stepping the tracker with `ai::MODELS`
   taken per step (`Models::try_with`; held by another job, it waits), the direction smoothed causally (half Gaussian, σ
   `ai::SIGMA`) and set as the source's view; ended by its source (`aim` None) or by the Stream place (another source,
-  Stop), never waited for; locks models → GATE (shared, the draw) → source, BURN for the networks; sources
+  Stop), never waited for; locks models → GATE (shared, the draw) → source, BURN for the networks; the background behind
+  the followed person on OBS's view source (`Bg`, `Bgo`): `Source::subject` (the Player's tracking run's box at the
+  frame drawn; a live follower's sample kept by the source, `Source::followed`), a `live background` worker running
+  `effects::Matte::split` on a recent output frame under BURN and publishing the mask, each frame's `effects::Fit` on a
+  copy of the ring image (transparent: straight alpha in the AB24 frame; or blurred) drawn back by `Conv`'s RGBA pass
+  before its release, never waited for, frames before the first mask as drawn; sources
   `live::Pick {Player, Preview, Webcam}`; `live::Source::tick(at)` takes the tick's scheduled `CLOCK_MONOTONIC` time);
   `export.rs` (an output name is numbered past one on disk, a dangling link too, one whose `.part` a job in any process
   is writing, and one a queued job will write, `media::part::free`; a clip's job built by `span` and `clip_job` and
@@ -658,7 +663,9 @@ code uses them.
   - live: `live` (the Stream place), `end` (its columns scrolled to their ends), `rtmp=<url>`, `res=`, `fps=`, `kbps=`,
     `obs`, `pwcam` (switched on and live), `notlive` (they wait for Go live), `lfollow=arm|first|lost|wait` (Pick
     someone on the live source; the most confident person clicked; until lost; a real AI job holding the models),
-    `lstats` (statistics shown), `grab=`, `min=`;
+    `lstats` (statistics shown), `lbg=clear|blur[/<%>]` (OBS's background while following; with `lfollow=first` the shot
+    waits for a frame sent with it), `grab=` (waits for `lfollow`'s state; saves the view as OBS gets it, alpha
+    included), `min=`;
   - export: `export=<preset>[:faces][:plates][:mbps=<n>][:name=<text>]` (`name=`, last: its Save as name), `frame=`,
     `dest=`, `xsheet[=custom|end]` (the Export sheet over the first file, or over the editor's timeline with its tokens;
     Custom… open, or scrolled to its end; `xsheet=cancel|export:<export= tokens>` over a file: those set, then Cancel or

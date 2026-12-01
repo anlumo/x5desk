@@ -552,7 +552,9 @@ fn guide(p: Page) -> Guide {
                     "Switch the outputs on, then Go live: RTMP (server URL, stream key, size, rate, bitrate), the \
                      OBS source (add \"X5 Camera (x5desk)\" in OBS, plugin x5desk-obs.so; frames arrive without \
                      copies) and the PipeWire camera (other apps see it as a camera). Stop ends them all. OBS and \
-                     the PipeWire camera are Linux only.",
+                     the PipeWire camera are Linux only. On the OBS card, Background behind the person makes the view \
+                     source transparent around the person the view follows, or blurs the rest; put your own \
+                     background under it in OBS. It works while live and following someone.",
                 ),
                 (
                     "Preview and following",

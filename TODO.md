@@ -605,12 +605,10 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
      filling; other people background), a guided filter on 384² cells, smoothing along the track (a newly opened gap
      clears at once; a model miss holds the last mask up to 4 frames), track gaps up to 1 s bridged, else the frame
      background only; the mask 3.5 ms a frame at 1080p, 5.8 ms at 4K, the export's speed unchanged (decode-bound, about
-     83 frames/s). No matting model (the user: not yet). Left: the OBS source's transparency and blur (after live
-     following; `effects::Matte` takes any frame and box, transparency one more mode writing the mask into alpha);
-     editor timelines and Effects (a track per timeline clip and a box hook per output frame); agents (a follow subject
-     and `background` in `export`); a reflection joined at the feet is kept; a person touching the subject stays with
-     them; frame grabs get no background; the real portal dialog, other projections than perspective and macOS not
-     tried.
+     83 frames/s). No matting model (the user: not yet). Left: editor timelines and Effects (a track per timeline clip
+     and a box hook per output frame); agents (a follow subject and `background` in `export`); a reflection joined at
+     the feet is kept; a person touching the subject stays with them; frame grabs get no background; the real portal
+     dialog, other projections than perspective and macOS not tried.
      Live following (the user, 2026-11-30): done 2026-12-01 (`live/follow.rs`): Follow a person on the camera's live
      preview and Webcam Mode's 2880 × 1440 picture as on the Player (Pick someone with the people found boxed on the
      preview, found again every 0.3 s; a click picks one, `Ai::pick` on the picture of the moment, else the detection
@@ -626,6 +624,19 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
      while following; macOS; a drag on the Camera place while following doesn't switch it off. An earlier failed run of
      its measurement left an ffmpeg listener holding the Radeon's lock for an hour (fixed: the listener runs under
      `timeout` and is reaped on drop).
+     Background behind a followed person on the OBS source (the user, 2026-11-30): done 2026-12-01 (`obs-bg`). The OBS
+     card's Background behind the person, Off / Transparent / Blur (radius 0.25–5 % of the frame's height, saved in the
+     live settings as `bg=`, `bgr=`), on the view source while live, OBS shows the view and the view follows someone
+     (the Player after its tracking run, the live preview, Webcam Mode); the card says when it can't apply. Frames stay
+     AB24 with straight alpha, as OBS draws a source (OBS 33, e2e `alpha`: max error 1/255; a scene over magenta 99.9 %
+     magenta around the person); plugin and protocol unchanged. `effects::Matte::split`: a worker masks a recent output
+     frame under BURN (3.4 ms at 1080p on the Radeon) and publishes it; each frame fits the newest mask to itself
+     (`Fit`, 0.09 ms, blur 0.4 ms); frames before the first mask go as drawn; while missing or lost, the last box. RTMP
+     1080p30 beside OBS while following, Transparent and Blur: 3747 frames made, none late or dropped, the view 0
+     skipped or missed, about 92 % of frames with a new mask, +18 MiB VRAM. Open for the user: frames before the first
+     mask opaque; the last box held while lost (the export blanks lost stretches over 1 s); the preview doesn't show the
+     background. Left: Webcam Mode not run; the real X5; OBS scaling the transparent source (a possible fringe with
+     straight alpha); the live preview's edges coarser than an export's; macOS (no OBS source there).
   3. README screenshots (the user, 2026-11-30: "When you're done with the UI updates, add some (simulated) action
      screenshots to the readme file, so a user discovering this project on github knows what it looks like before
      downloading it"), once the redesign's stages are built: the places in use, the camera's on the simulated X5
