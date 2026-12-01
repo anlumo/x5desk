@@ -619,11 +619,11 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
      the source, another source or Stop. Measured on the Radeon (`live::follow::tests::cost`, ignored): RTMP 1080p30
      identical with following on and off (900 of 900 frames, none late or dropped), steps 2.5 / 5.5 ms median (p99 53 /
      90 ms), +83 MiB VRAM, +54 MiB GTT. Test sources made in its scratch from v627 (a `replay=` recording, a Webcam Mode
-     MJPEG). Open for the user: Stop also ends following; the pick's nearest-box fallback; the box stays while waiting;
-     the tracker's fixed 30 fps rate. Left: clicks by hand in a real window; the real X5; an OBS or PipeWire consumer
-     while following; macOS; a drag on the Camera place while following doesn't switch it off. An earlier failed run of
-     its measurement left an ffmpeg listener holding the Radeon's lock for an hour (fixed: the listener runs under
-     `timeout` and is reaped on drop).
+     MJPEG). The user kept Stop ending following and the nearest-box fallback, and had the box dimmed while waiting
+     (2026-12-01, `readme-shots`); open: the tracker's fixed 30 fps rate. Left: clicks by hand in a real window; the
+     real X5; an OBS or PipeWire consumer while following; macOS; a drag on the Camera place while following doesn't
+     switch it off. An earlier failed run of its measurement left an ffmpeg listener holding the Radeon's lock for an
+     hour (fixed: the listener runs under `timeout` and is reaped on drop).
      Background behind a followed person on the OBS source (the user, 2026-11-30): done 2026-12-01 (`obs-bg`). The OBS
      card's Background behind the person, Off / Transparent / Blur (radius 0.25–5 % of the frame's height, saved in the
      live settings as `bg=`, `bgr=`), on the view source while live, OBS shows the view and the view follows someone
@@ -633,15 +633,19 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
      frame under BURN (3.4 ms at 1080p on the Radeon) and publishes it; each frame fits the newest mask to itself
      (`Fit`, 0.09 ms, blur 0.4 ms); frames before the first mask go as drawn; while missing or lost, the last box. RTMP
      1080p30 beside OBS while following, Transparent and Blur: 3747 frames made, none late or dropped, the view 0
-     skipped or missed, about 92 % of frames with a new mask, +18 MiB VRAM. Open for the user: frames before the first
-     mask opaque; the last box held while lost (the export blanks lost stretches over 1 s); the preview doesn't show the
-     background. Left: Webcam Mode not run; the real X5; OBS scaling the transparent source (a possible fringe with
-     straight alpha); the live preview's edges coarser than an export's; macOS (no OBS source there).
+     skipped or missed, about 92 % of frames with a new mask, +18 MiB VRAM. The user kept the opaque frames before the
+     first mask and the last box held while lost (the export blanks lost stretches over 1 s), 2026-12-01; Stream's
+     preview shows the view as OBS gets it (a checkerboard behind the person, or blurred) since `readme-shots`. Left:
+     Webcam Mode not run; the real X5; OBS scaling the transparent source (a possible fringe with straight alpha); the
+     live preview's edges coarser than an export's; macOS (no OBS source there).
   3. README screenshots (the user, 2026-11-30: "When you're done with the UI updates, add some (simulated) action
      screenshots to the readme file, so a user discovering this project on github knows what it looks like before
      downloading it"), once the redesign's stages are built: the places in use, the camera's on the simulated X5
      (`replay=`), our own footage with bystanders' faces and plates blurred, sized to read on GitHub, small files in the
-     repo (e.g. `docs/screenshots/`).
+     repo (e.g. `docs/screenshots/`). Done 2026-12-01 (`readme-shots`): seven 1600 × 900 WebP images (906 kB in all) in
+     `docs/screenshots/`, taken on a virtual display (Xvfb with Mesa's software presentation, `MESA_VK_WSI_DEBUG=sw`; no
+     app change), the camera's and Stream's on a replay made from an export with faces and plates blurred; every face
+     and plate checked unreadable at full size; a gallery after the README's first paragraph.
   GPUI was weighed and set aside for now: its Linux renderer is wgpu since Zed's PR #46758 (2026-02), but it makes
   its own device, and ours carries the decode and encode queues, so zero-copy needs GPUI patched to take our device (a
   fork, its wgpu version ours) or each frame handed across as a DMA-BUF with a fence; macOS has no path yet (its

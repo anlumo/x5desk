@@ -426,22 +426,25 @@ code uses them.
   frame drawn; a live follower's sample kept by the source, `Source::followed`), a `live background` worker running
   `effects::Matte::split` on a recent output frame under BURN and publishing the mask, each frame's `effects::Fit` on a
   copy of the ring image (transparent: straight alpha in the AB24 frame; or blurred) drawn back by `Conv`'s RGBA pass
-  before its release, never waited for, frames before the first mask as drawn; sources
-  `live::Pick {Player, Preview, Webcam}`; `live::Source::tick(at)` takes the tick's scheduled `CLOCK_MONOTONIC` time);
-  `export.rs` (an output name is numbered past one on disk, a dangling link too, one whose `.part` a job in any process
-  is writing, and one a queued job will write, `media::part::free`; a clip's job built by `span` and `clip_job` and
-  named by `stem_tag`, which the agents' engine `export/agent.rs` shares, so both build the same job; `Keep::video` runs
-  it through `export::run_into`, `Task.dest` a reserved `.part`'s place, M4) with the `photo.rs` and `movie.rs` viewers
-  (`movie.rs`: plain videos such as our exports or B-frame MP4s, NV12 or P010 to RGBA through BT.709 limited range);
-  `ai.rs`; `settings.rs`; `help.rs`; `l10n.rs` (the text people read, by the active locale: US English source strings
-  are the keys into compiled-in catalogs, `locales/<tag>.txt`, parsed once on the first lookup in another locale; `t`
-  returns the catalog's `&'static str` or the source, nothing allocated; `tr!` fills named placeholders after the
-  lookup, `trn!` picks the count's form, `tx` matches a camera note against the catalog's templates; the Darkroom parts
-  look their own labels up; `LOCALES` lists tag, name, catalog and `Dates` (templates of a day, a time with and without
-  seconds, a short day with its time, with its year, a long day to the second; weekday and month names and AM / PM from
-  the catalog; `library::browse`'s `form` and `clock` fill the active locale's); `pick` takes the Settings choice, else
-  the system's preferred languages, `system` per OS); `gpu.rs` (the process's one GPU setup, the window's and the MCP
-  server's: below). Work runs on the threads in PLAN.md §2; the UI thread only reads the newest state and draws.
+  before its release, never waited for, frames before the first mask as drawn; while it applies, the Stream place's
+  preview shows that frame (`Bgo.pic`: Transparent over a checkerboard through `Conv`'s `chk` pass, or blurred) and its
+  chip says which output it shows (`lead`: as sent to OBS, to RTMP, or as sent); a follower waiting for the models draws
+  its box and tag dimmed (`follow::DIM`); sources `live::Pick {Player, Preview, Webcam}`; `live::Source::tick(at)` takes
+  the tick's scheduled `CLOCK_MONOTONIC` time); `export.rs` (an output name is numbered past one on disk, a dangling
+  link too, one whose `.part` a job in any process is writing, and one a queued job will write, `media::part::free`; a
+  clip's job built by `span` and `clip_job` and named by `stem_tag`, which the agents' engine `export/agent.rs` shares,
+  so both build the same job; `Keep::video` runs it through `export::run_into`, `Task.dest` a reserved `.part`'s place,
+  M4) with the `photo.rs` and `movie.rs` viewers (`movie.rs`: plain videos such as our exports or B-frame MP4s, NV12 or
+  P010 to RGBA through BT.709 limited range); `ai.rs`; `settings.rs`; `help.rs`; `l10n.rs` (the text people read, by the
+  active locale: US English source strings are the keys into compiled-in catalogs, `locales/<tag>.txt`, parsed once on
+  the first lookup in another locale; `t` returns the catalog's `&'static str` or the source, nothing allocated; `tr!`
+  fills named placeholders after the lookup, `trn!` picks the count's form, `tx` matches a camera note against the
+  catalog's templates; the Darkroom parts look their own labels up; `LOCALES` lists tag, name, catalog and `Dates`
+  (templates of a day, a time with and without seconds, a short day with its time, with its year, a long day to the
+  second; weekday and month names and AM / PM from the catalog; `library::browse`'s `form` and `clock` fill the active
+  locale's); `pick` takes the Settings choice, else the system's preferred languages, `system` per OS); `gpu.rs` (the
+  process's one GPU setup, the window's and the MCP server's: below). Work runs on the threads in PLAN.md §2; the UI
+  thread only reads the newest state and draws.
 - GPU choice: `main` takes `--gpu <which>` / `--gpu=<which>` (mcp's `cli::value`; the last one counts) out of the
   arguments, wherever it is, before the MCP dispatch, and sets `video::PICK`, which every `video::Gpu::new` of the
   process then opens: an index in the list, else a case-insensitive part of one adapter's name (none or several: the
