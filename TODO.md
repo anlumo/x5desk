@@ -1105,8 +1105,12 @@ format the SD card.
   watchdog, NVDEC decode, none stalled or lost the device; the replay counter stayed at 18,558 (5,015 rollovers) from
   23:08 to 23:44 over the longest of them.
 - [ ] **GPU fallback gaps.** Since 2026-11-29 the app and the MCP host take the Radeon when the 4090's device doesn't
-  open, the host also when it fails its self-test with an error (`video::Gpu::first`; tested with the `gpu-open-fail`
-  and `gpu-check-fail` hooks, `target/gpu-scratch`). Not covered: a self-test child that crashes or hangs on the 4090
-  (the host retries the 4090 after 60 s and 10 min, three crashes turn GPU tools off; it needs the child to report its
-  adapter and a skip list across retries); the window runs no self-test, so a 4090 that opens but decodes wrongly, or is
-  lost after opening, is still taken. Not compiled for macOS here.
+  open, the host also when it fails its self-test with an error (`video::Gpu::first`; hooks `gpu-open-fail`,
+  `gpu-check-fail`, `target/gpu-scratch`). Since 2026-12-01 the host does the same when its self-test child crashes or
+  hangs on it: the child names each adapter before touching it, and the host skips that one for the process and runs the
+  child again at once (`Agent::kid`; hooks `gpu-check-crash`, `gpu-check-hang`, `target/gpu2-scratch`; checked with both
+  GPUs listed, the 4090 never opened). Changed: an adapter that crashed is not tried again in that process while another
+  is tried, even one failing only with errors. Not covered: a child that exits with a code after naming an adapter still
+  counts as an error, not a crash (about 3 lines); the window runs no self-test, so a 4090 that opens but decodes
+  wrongly, or is lost after opening, is still taken (a device-lost marker the next start passes over once, about 40
+  lines, or the host's child at every start, +0.15–1.2 s a start: the user's call). Not compiled for macOS here.
