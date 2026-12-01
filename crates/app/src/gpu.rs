@@ -68,8 +68,8 @@ pub fn open(
     attach: bool,
     take: impl Fn(&wgpu::AdapterInfo) -> bool,
 ) -> Result<(Arc<video::Gpu>, Result<(), String>), String> {
-    let (g, ()) =
-        video::Gpu::first(take, |_, _| Ok::<_, video::Error>(())).map_err(|e| e.to_string())?;
+    let (g, ()) = video::Gpu::first(|_, a| take(a), |_, _| Ok::<_, video::Error>(()))
+        .map_err(|e| e.to_string())?;
     let g = Arc::new(g);
     stitch::cache(cache, &g.adapter);
     let at = || stitch::attach(&g.instance, &g.adapter, &g.device, &g.queue).map(drop);

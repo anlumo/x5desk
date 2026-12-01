@@ -9,9 +9,9 @@ use mcp::{
     Host, Opts, Tiers,
     config::Source,
     render::{
-        Adjust, Backend, Cap, Catalog, Codec, Found, GpuInfo, GpuSt, Kind, Lane, Later, Named,
-        Output, Phase, Plan, Preset, Projection, Range, Render, Req, Run, RunSt, Start, Still,
-        Track, Want, no_blur,
+        Adapter, Adjust, Backend, Cap, Catalog, Codec, Found, GpuInfo, GpuSt, Kind, Lane, Later,
+        Named, Output, Phase, Plan, Preset, Projection, Range, Render, Req, Run, RunSt, Start,
+        Still, Track, Want, no_blur,
     },
     renders::{ENDED, End, GONE, RJob, Renders},
     sim,
@@ -724,7 +724,7 @@ impl Render for Fake {
         self.st.lock().unwrap().clone()
     }
 
-    fn selftest(&self) -> Result<GpuInfo, (u8, String)> {
+    fn selftest(&self, _: &[Adapter], _: &dyn Fn(&Adapter)) -> Result<GpuInfo, (u8, String)> {
         Ok(self.info())
     }
 

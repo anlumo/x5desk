@@ -55,9 +55,10 @@ pub trait Render: Send + Sync + 'static {
     fn start(&self, s: &Start) -> Result<GpuInfo, String>;
     /// A snapshot cloned under a short lock; never waits for a start.
     fn gpu(&self) -> GpuSt;
-    /// What `x5desk mcp gpu-check` runs in the child (the self-test's steps 1-5); never attaches burn. Err: the
-    /// step that failed and why.
-    fn selftest(&self) -> Result<GpuInfo, (u8, String)>;
+    /// What `x5desk mcp gpu-check` runs in the child (the self-test's steps 1-5); never attaches burn. Passes over the
+    /// adapters in `skip` (matched by vendor, device and driver) and calls `on` with each other one before it touches
+    /// it. Err: the step that failed and why.
+    fn selftest(&self, skip: &[Adapter], on: &dyn Fn(&Adapter)) -> Result<GpuInfo, (u8, String)>;
     /// `poll(Poll)` (errors once lost), then a scoped 4 × 4 clear and readback whose wait is bounded (5 s). Err: the
     /// device is lost, and `gpu` reads `Dead` from then on (mcp's poller stops this host's runs either way).
     fn probe(&self) -> Result<(), String>;
@@ -244,6 +245,16 @@ pub struct GpuInfo {
     /// `--gpu`'s choice (boxed: `GpuSt` stays small)
     #[serde(default)]
     pub passed_over: Option<Box<String>>,
+}
+
+/// An adapter as the self-test child names it before it touches it, and as a host's skip list hands it to the next
+/// child (`x5desk mcp gpu-check --skip=<it as JSON>`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Adapter {
+    pub name: String,
+    pub vendor: u32,
+    pub device: u32,
+    pub driver: String,
 }
 
 /// The decode checks' counts since the device opened, where the driver reports how each decode ended and decodes on a
@@ -562,7 +573,7 @@ pub(crate) mod tests {
         fn gpu(&self) -> GpuSt {
             GpuSt::Off
         }
-        fn selftest(&self) -> Result<GpuInfo, (u8, String)> {
+        fn selftest(&self, _: &[Adapter], _: &dyn Fn(&Adapter)) -> Result<GpuInfo, (u8, String)> {
             match self {
                 Fake::Ok => Ok(info()),
                 Fake::Fails => Err((

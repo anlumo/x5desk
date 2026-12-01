@@ -579,6 +579,195 @@ fn hints() {
     std::fs::remove_dir_all(&d).unwrap();
 }
 
+/// The fake GPUs of the fake self-test children: the default (`A`) and the next.
+fn fakes() -> [r::Adapter; 2] {
+    let a = |name: &str, vendor, device, driver: &str| r::Adapter {
+        name: name.into(),
+        vendor,
+        device,
+        driver: driver.into(),
+    };
+    [
+        a("RTX A", 0x10de, 1, "a 1"),
+        a("Radeon B", 0x1002, 2, "b 2"),
+    ]
+}
+
+/// A fake `x5desk mcp gpu-check`: `sh` running `body` on the host's arguments, `@A`, `@B` (the [`fakes`]' `trying`
+/// lines) and `@OK` (B passing) replaced; with a log of its own, the host's lines.
+#[cfg(unix)]
+fn kid(name: &str, body: &str) -> (Start, Arc<Mutex<Vec<String>>>) {
+    use std::os::unix::fs::PermissionsExt;
+    let [a, b] = fakes();
+    let ok = json!({ "v": 1, "ok": true, "info": GpuInfo {
+        adapter: b.name.clone(),
+        vendor: b.vendor,
+        device: b.device,
+        driver: b.driver.clone(),
+        ..Default::default()
+    }});
+    let body = (body.replace("@A", &mcp::cli::trying(&a)))
+        .replace("@B", &mcp::cli::trying(&b))
+        .replace("@OK", &ok.to_string());
+    let d = std::env::temp_dir().join(format!("x5desk-kid-{}", std::process::id()));
+    std::fs::create_dir_all(&d).unwrap();
+    let f = d.join(name);
+    std::fs::write(&f, format!("#!/bin/sh\n{body}\n")).unwrap();
+    std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let said = Arc::new(Mutex::new(vec![]));
+    let l = said.clone();
+    let s = Start {
+        cubecl: None,
+        child: Some(f),
+        log: Arc::new(move |x| l.lock().unwrap().push(x)),
+        halt: Arc::new(AtomicBool::new(false)),
+    };
+    (s, said)
+}
+
+/// Its failure's step, why, whether it crashed and the adapter named; a pass: its info.
+fn fail(r: Result<GpuInfo, Fail>) -> Result<GpuInfo, (Option<u8>, String, bool, Option<String>)> {
+    r.map_err(|f| match f {
+        Fail::At {
+            step,
+            why,
+            crash,
+            on,
+        } => (step, why, crash, on.map(|a| a.name)),
+        Fail::Halted => panic!("halted"),
+    })
+}
+
+/// A self-test child that crashes on the first adapter (a signal, after naming it) or hangs there (no answer within
+/// `CHILD`): the host passes over that adapter and runs the child again at once without it (`--skip`), which takes the
+/// next; the passing over and the log say which and why, the crash counts, the skip list keeps it. With `--gpu`
+/// (`strict`) the crash is the start's failure, as before: no second child, nothing skipped. Fake children, no GPU.
+#[cfg(unix)]
+#[test]
+fn kid_crash() {
+    let [a, _] = fakes();
+    for (sig, w) in [
+        ("SEGV", "signal: 11 (SIGSEGV)"),
+        ("ABRT", "signal: 6 (SIGABRT)"),
+    ] {
+        let body = format!(
+            "case \"$*\" in\n*'\"name\":\"RTX A\"'*) echo '@B'; echo '@OK' ;;\n*) echo '@A'; kill -{sig} $$ ;;\nesac"
+        );
+        let (s, said) = kid(&format!("crash-{sig}"), &body);
+        let e = Agent::new(true);
+        let i = fail(e.kid(s.child.as_ref().unwrap(), &s, false)).unwrap();
+        assert_eq!(i.adapter, "Radeon B");
+        let p = i.passed_over.unwrap();
+        assert!(
+            p.starts_with(&format!("RTX A: the GPU check crashed ({w}")),
+            "{p}"
+        );
+        assert_eq!(e.crashes.load(Relaxed), 1);
+        assert_eq!(lock(&e.skip).iter().map(|s| &s.0).collect::<Vec<_>>(), [&a]);
+        let l = said.lock().unwrap().join("\n");
+        assert!(l.contains(&format!("the GPU check crashed ({w}")), "{l}");
+        assert!(
+            l.contains("on RTX A: passed over, the check runs again without it"),
+            "{l}"
+        );
+        assert!(l.contains("gpu-check: passed in"), "{l}");
+        // --gpu's adapter: its crash fails the start
+        let e = Agent::new(true);
+        let f = fail(e.kid(s.child.as_ref().unwrap(), &s, true)).unwrap_err();
+        assert_eq!(
+            (f.0, f.2, f.3.as_deref()),
+            (None, true, Some("RTX A")),
+            "{}",
+            f.1
+        );
+        assert!(
+            f.1.starts_with(&format!("the GPU check crashed ({w}")),
+            "{}",
+            f.1
+        );
+        assert!(lock(&e.skip).is_empty());
+        assert_eq!(e.crashes.load(Relaxed), 0, "counted by the start");
+    }
+}
+
+/// A child that hangs on the first adapter is killed after `CHILD` and that adapter passed over as for a crash.
+#[cfg(unix)]
+#[test]
+fn kid_hang() {
+    let body = "case \"$*\" in\n*'\"name\":\"RTX A\"'*) echo '@B'; echo '@OK' ;;\n*) echo '@A'; exec sleep 60 ;;\nesac";
+    let (s, said) = kid("hang", body);
+    let e = Agent::new(true);
+    let t0 = Instant::now();
+    let i = fail(e.kid(s.child.as_ref().unwrap(), &s, false)).unwrap();
+    assert!(t0.elapsed() >= CHILD && t0.elapsed() < CHILD + Duration::from_secs(10));
+    assert_eq!(i.adapter, "Radeon B");
+    let p = i.passed_over.unwrap();
+    assert_eq!(*p, "RTX A: the GPU check hung (no answer in 20 s)");
+    assert_eq!(e.crashes.load(Relaxed), 1);
+    let l = said.lock().unwrap().join("\n");
+    assert!(
+        l.contains("the GPU check hung (no answer in 20 s) on RTX A: passed over"),
+        "{l}"
+    );
+}
+
+/// Children crashing on every adapter: the first start passes over each in turn, the child that finds none left fails
+/// it (its why names them all) and empties the skip list, so the schedule's next start tries them again; the third
+/// crashed child turns GPU tools off for the process, as three crashes did before, and no later call runs one. A
+/// crash, then an error on the next adapter: the start fails with that error and the passing over, the skip list kept,
+/// so the next start's child passes over the crashed one again.
+#[cfg(unix)]
+#[test]
+fn kid_every() {
+    let body = "case \"$*\" in\n*'\"name\":\"RTX A\"'*'\"name\":\"Radeon B\"'*) echo '{\"v\":1,\"ok\":false,\"step\":1,\"why\":\"GPU setup: no GPU to try\"}'; exit 1 ;;\n*'\"name\":\"RTX A\"'*) echo '@B'; kill -ABRT $$ ;;\n*) echo '@A'; kill -SEGV $$ ;;\nesac";
+    let (s, said) = kid("every", body);
+    let e = Agent::new(true);
+    let w = e.start(&s).unwrap_err();
+    assert!(w.starts_with("GPU setup: no GPU to try; passed over RTX A: the GPU check crashed (signal: 11 (SIGSEGV)"), "{w}");
+    assert!(
+        w.contains("; Radeon B: the GPU check crashed (signal: 6 (SIGABRT)"),
+        "{w}"
+    );
+    assert_eq!(e.crashes.load(Relaxed), 2);
+    assert!(lock(&e.skip).is_empty());
+    let retry = |e: &Agent| match e.gpu() {
+        GpuSt::Failed { retry_in, .. } => retry_in,
+        st => panic!("{st:?}"),
+    };
+    assert!(retry(&e).is_some_and(|d| d > Duration::from_secs(55)));
+    // as if its 60 s had passed
+    if let Eng::Failed { at, .. } = &mut *lock(&e.st) {
+        *at = Instant::now().checked_sub(RETRY[0]).unwrap()
+    }
+    let w = e.start(&s).unwrap_err();
+    assert!(w.starts_with("the GPU check crashed 3 times"), "{w}");
+    assert_eq!((e.crashes.load(Relaxed), retry(&e)), (3, None));
+    let n = said.lock().unwrap().len();
+    assert_eq!(e.start(&s).unwrap_err(), w);
+    assert_eq!(
+        said.lock().unwrap().len(),
+        n,
+        "no child after the third crash"
+    );
+    // a crash, then an error on the next adapter
+    let body = "case \"$*\" in\n*'\"name\":\"RTX A\"'*) echo '@B'; echo '{\"v\":1,\"ok\":false,\"step\":3,\"why\":\"this GPU cannot decode\"}'; exit 1 ;;\n*) echo '@A'; kill -SEGV $$ ;;\nesac";
+    let (s, _) = kid("then-error", body);
+    let e = Agent::new(true);
+    for n in 0..2 {
+        let f = fail(e.kid(s.child.as_ref().unwrap(), &s, false)).unwrap_err();
+        assert_eq!(
+            (f.0, f.2, f.3.as_deref()),
+            (Some(3), false, Some("Radeon B"))
+        );
+        assert!(f.1.starts_with("this GPU cannot decode; passed over RTX A: the GPU check crashed (signal: 11 (SIGSEGV)"), "{n}: {}", f.1);
+        assert_eq!(
+            (lock(&e.skip).len(), e.crashes.load(Relaxed)),
+            (1, 1),
+            "{n}"
+        );
+    }
+}
+
 fn req(kind: Kind, files: &[PathBuf], want: Want) -> Req {
     Req {
         kind,

@@ -791,7 +791,22 @@ fn job(v: &Value) -> String {
     v["job"].as_str().unwrap().to_string()
 }
 
-/// `x5desk mcp gpu-check`, the self-test child, on this machine's GPU (its stdin held open: it ends at its EOF): one
+/// The adapters a `gpu-check` child's stdout lines `all` named before its last line (`"v":1,"trying"`), which it
+/// must be: every line but the last one of those.
+fn tried(all: &[String]) -> Vec<String> {
+    let v: Vec<Value> = (all[..all.len() - 1].iter())
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    (v.iter())
+        .map(|v| match (&v["v"], v["trying"]["name"].as_str()) {
+            (Value::Number(n), Some(a)) if n.as_u64() == Some(1) => a.to_string(),
+            _ => panic!("not a trying line: {v}"),
+        })
+        .collect()
+}
+
+/// `x5desk mcp gpu-check`, the self-test child, on this machine's GPU (its stdin held open: it ends at its EOF): a
+/// `"v":1,"trying"` line naming each adapter before it touches it, the last one the device's, then one
 /// `"v":1,"ok":true` line with the device's caps, nothing else on stdout, exit 0.
 #[test]
 fn gpu_selftest() {
@@ -802,18 +817,22 @@ fn gpu_selftest() {
     assert!(s.success(), "{s}; stderr:\n{}", k.stderr());
     std::thread::sleep(Duration::from_millis(200));
     let all = k.all.lock().unwrap().clone();
-    assert_eq!(all.len(), 1, "{all:?}");
-    let v: Value = serde_json::from_str(&all[0]).unwrap();
+    assert!(all.len() >= 2, "{all:?}");
+    let v: Value = serde_json::from_str(all.last().unwrap()).unwrap();
     assert_eq!((&v["v"], &v["ok"]), (&json!(1), &json!(true)), "{v}");
     let i = &v["info"];
     assert!(!i["adapter"].as_str().unwrap().is_empty(), "{v}");
+    assert_eq!(
+        tried(&all).last().map(String::as_str),
+        i["adapter"].as_str()
+    );
     let has = |k: &str, c: &str| (i[k].as_array().unwrap().iter()).any(|x| x["codec"] == c);
     assert!(has("decode", "h265") && has("encode", "h264"), "{v}");
 }
 
 /// `--gpu`: `x5desk --gpu list` lists this machine's adapters, one the default, and exits; `x5desk mcp gpu-check
 /// --gpu=<X5_GPU>` (unset: the default's index) passes on the adapter the list has at that index or with that in its
-/// name, and one in no adapter's name fails at step 1 with the list.
+/// name, the only one it named, and one in no adapter's name fails at step 1 with the list, none named.
 #[test]
 fn gpu_flag() {
     let _g = gpu();
@@ -833,21 +852,26 @@ fn gpu_flag() {
         let s = k.wait();
         std::thread::sleep(Duration::from_millis(200));
         let all = k.all.lock().unwrap().clone();
-        assert_eq!(all.len(), 1, "{all:?}; stderr:\n{}", k.stderr());
+        assert!(!all.is_empty(), "stderr:\n{}", k.stderr());
         (
             s,
-            serde_json::from_str::<Value>(&all[0]).unwrap(),
+            serde_json::from_str::<Value>(all.last().unwrap()).unwrap(),
+            tried(&all),
             k.stderr(),
         )
     };
-    let (s, v, err) = check(&w);
+    let (s, v, on, err) = check(&w);
     assert!(s.success() && v["ok"] == true, "{s}: {v}; stderr:\n{err}");
     let i = &v["info"];
     println!("--gpu={w}: {}; decode checks {}", i["adapter"], i["checks"]);
     assert_eq!(i["adapter"], names[video::pick(&names, &w).unwrap()]);
-    let (s, v, _) = check("no-such-gpu");
+    assert_eq!(json!(on), json!([i["adapter"]]));
+    let (s, v, on, _) = check("no-such-gpu");
     let why = v["why"].as_str().unwrap();
-    assert!(!s.success() && v["step"] == 1, "{s}: {v}");
+    assert!(
+        !s.success() && v["step"] == 1 && on.is_empty(),
+        "{s}: {v}; {on:?}"
+    );
     assert!(why.contains("no GPU") && why.contains(&names[0]), "{why}");
 }
 

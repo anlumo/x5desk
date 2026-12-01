@@ -147,14 +147,16 @@ fn fall<C, T, E: From<Error> + std::fmt::Display>(
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 impl Gpu {
     /// `Gpu::new`'s adapter, else the next one that comes up: the first of [`adapters`] that `take` accepts whose
-    /// device opens and passes `ok` (given the adapter's place there: 0 is `Gpu::new`'s), with `ok`'s answer;
-    /// `passed_over` says why each one before it failed. Err: the only one tried's error as it is, else every one's.
+    /// device opens and passes `ok` (both given the adapter's place there: 0 is `Gpu::new`'s), with `ok`'s answer;
+    /// `passed_over` says why each one before it failed. `take` is asked of each in turn just before it would be
+    /// tried, so what it says of one comes before that one's device opens. Err: the only one tried's error as it is,
+    /// else every one's.
     pub fn first<T, E: From<Error> + std::fmt::Display>(
-        take: impl Fn(&wgpu::AdapterInfo) -> bool,
+        take: impl Fn(usize, &wgpu::AdapterInfo) -> bool,
         mut ok: impl FnMut(usize, &Gpu) -> std::result::Result<T, E>,
     ) -> std::result::Result<(Gpu, T), E> {
         let i = gpu::instance();
-        let c = (adapters(&i)?.into_iter().enumerate()).filter(|a| take(&a.1.get_info()));
+        let c = (adapters(&i)?.into_iter().enumerate()).filter(|(k, a)| take(*k, &a.get_info()));
         let ((mut g, t), w) = fall(
             c,
             |a| a.1.get_info().name,

@@ -2192,7 +2192,9 @@ mod tests {
         Opts,
         config::Source,
         host::Rec,
-        render::{Adjust, Backend, Codec, Found, Later, Phase, Projection, Run, RunSt, Still},
+        render::{
+            Adapter, Adjust, Backend, Codec, Found, Later, Phase, Projection, Run, RunSt, Still,
+        },
         renders::{Renders, Snap, tests::rjob},
     };
     use rmcp::{RoleClient, ServiceExt, service::RunningService};
@@ -2875,7 +2877,7 @@ mod tests {
         fn gpu(&self) -> GpuSt {
             self.gpu.lock().unwrap().clone()
         }
-        fn selftest(&self) -> Result<GpuInfo, (u8, String)> {
+        fn selftest(&self, _: &[Adapter], _: &dyn Fn(&Adapter)) -> Result<GpuInfo, (u8, String)> {
             Err((1, "no self-test here".into()))
         }
         fn probe(&self) -> Result<(), String> {

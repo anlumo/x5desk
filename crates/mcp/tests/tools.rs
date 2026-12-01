@@ -5,7 +5,9 @@
 use mcp::{
     Host, Opts, Tiers,
     config::Source,
-    render::{Backend, Catalog, Found, GpuInfo, GpuSt, Kind, Lane, Plan, Render, Req, Run, Start},
+    render::{
+        Adapter, Backend, Catalog, Found, GpuInfo, GpuSt, Kind, Lane, Plan, Render, Req, Run, Start,
+    },
     renders::{End, GONE, RJob, Renders},
     sim,
 };
@@ -224,7 +226,7 @@ impl Render for NoGpu {
     fn gpu(&self) -> GpuSt {
         GpuSt::Off
     }
-    fn selftest(&self) -> Result<GpuInfo, (u8, String)> {
+    fn selftest(&self, _: &[Adapter], _: &dyn Fn(&Adapter)) -> Result<GpuInfo, (u8, String)> {
         Err((1, "no GPU".into()))
     }
     fn probe(&self) -> Result<(), String> {

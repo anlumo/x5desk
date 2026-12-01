@@ -12,8 +12,10 @@
 //!   replaced) and prints what is enabled; `x5desk mcp disable` turns every tier off.
 //! - `x5desk mcp --print-config` prints the Claude Code command and Claude Desktop's `mcpServers` entry for this
 //!   executable; refused from a disk image (`/Volumes/`) or a translocated copy (`/AppTranslocation/`), gone later.
-//! - `x5desk mcp gpu-check` (not in the usage): the GPU self-test child a host's backend runs before it opens the
-//!   device itself ([`gpu_check`]'s one line on stdout). It ends at stdin's EOF (its parent gone) and after 25 s.
+//! - `x5desk mcp gpu-check [--skip=<adapter>]…` (not in the usage): the GPU self-test child a host's backend runs
+//!   before it opens the device itself, passing over the adapters the host skips (`render::Adapter` as JSON): a
+//!   [`trying`] line on stdout before it touches each adapter, then [`gpu_check`]'s line. It ends at stdin's EOF (its
+//!   parent gone) and after 25 s.
 //! - `--gpu <gpu>` (and `--gpu list`) the app takes out of the arguments before (`video::PICK`; the host hands it to
 //!   its `gpu-check` child), so the usage names it but [`parse`] never sees it.
 //!
@@ -25,7 +27,7 @@ use crate::{
     Opts, Tiers, config,
     front::{Elect, Front, Lines},
     out,
-    render::{Backend, GpuInfo, NO_GPU, panicked},
+    render::{Adapter, Backend, GpuInfo, NO_GPU, panicked},
     sim,
 };
 use serde_json::{Value, json};
@@ -64,7 +66,8 @@ enum Cmd {
     Disable,
     Print,
     Help,
-    GpuCheck,
+    /// the adapters to pass over
+    GpuCheck(Vec<Adapter>),
 }
 
 /// The value of flag `f` at `a[i]` (`f=v`, or `f v`) and how many arguments it took; none: not that flag. The app's
@@ -99,7 +102,17 @@ fn parse(a: &[OsString]) -> Result<Cmd, String> {
         (Some("disable"), 1) => return Ok(Cmd::Disable),
         (Some("--print-config"), 1) => return Ok(Cmd::Print),
         (Some("-h" | "--help" | "help"), 1) => return Ok(Cmd::Help),
-        (Some("gpu-check"), 1) => return Ok(Cmd::GpuCheck),
+        (Some("gpu-check"), n) => {
+            let skip = |i| match value(a, i, "--skip") {
+                Some(Ok((v, 1))) => (v.to_str().and_then(|v| serde_json::from_str(v).ok()))
+                    .ok_or(format!("--skip: not an adapter: {v:?}")),
+                _ => Err(format!("gpu-check takes --skip=<adapter>, not {:?}", a[i])),
+            };
+            return (1..n)
+                .map(skip)
+                .collect::<Result<_, _>>()
+                .map(Cmd::GpuCheck);
+        }
         _ => {}
     }
     let (mut sim, mut t, mut allow, mut i) = (false, None::<Tiers>, vec![], 0);
@@ -161,7 +174,7 @@ pub fn main(args: Vec<OsString>, b: Backend) -> i32 {
             }
         },
         Ok(Cmd::Print) => print_config(),
-        Ok(Cmd::GpuCheck) => gpu_cmd(&b),
+        Ok(Cmd::GpuCheck(skip)) => gpu_cmd(&b, &skip),
         Ok(Cmd::Serve { sim, tiers, allow }) => serve(sim, tiers, allow, b),
         Err(e) => {
             eprint!("x5desk mcp: {e}\n{USAGE}");
@@ -245,10 +258,15 @@ fn print_config() -> i32 {
     }
 }
 
-/// The self-test's outcome: the device's info, or the step that failed (None: before any) and why.
-fn selftest(b: &Backend) -> Result<GpuInfo, (Option<u8>, String)> {
+/// The self-test's outcome, `skip` passed over and `on` told of each other adapter first: the device's info, or the
+/// step that failed (None: before any) and why.
+fn selftest(
+    b: &Backend,
+    skip: &[Adapter],
+    on: &dyn Fn(&Adapter),
+) -> Result<GpuInfo, (Option<u8>, String)> {
     let r = b.render.as_ref().ok_or((None, NO_GPU.to_string()))?;
-    match catch_unwind(AssertUnwindSafe(|| r.selftest())) {
+    match catch_unwind(AssertUnwindSafe(|| r.selftest(skip, on))) {
         Ok(r) => r.map_err(|(s, w)| (Some(s), w)),
         Err(p) => Err((None, format!("the self-test panicked: {}", panicked(&*p)))),
     }
@@ -262,10 +280,23 @@ fn line(r: &Result<GpuInfo, (Option<u8>, String)>) -> String {
     .to_string()
 }
 
-/// What `x5desk mcp gpu-check` prints: `{"v":1,"ok":true,"info":GpuInfo}` or `{"v":1,"ok":false,"step":…,"why":…}`
-/// on one line. A panic in the self-test is a failure without a step.
+/// What `x5desk mcp gpu-check` prints last: `{"v":1,"ok":true,"info":GpuInfo}` or
+/// `{"v":1,"ok":false,"step":…,"why":…}` on one line. A panic in the self-test is a failure without a step.
 pub fn gpu_check(b: &Backend) -> String {
-    line(&selftest(b))
+    line(&selftest(b, &[], &|_| {}))
+}
+
+/// What `x5desk mcp gpu-check` prints before it touches adapter `a`: `{"v":1,"trying":Adapter}` on one line.
+pub fn trying(a: &Adapter) -> String {
+    json!({ "v": 1, "trying": a }).to_string()
+}
+
+/// The adapter the child named last in its stdout `out` ([`trying`]), the one it was testing if it crashed or hung.
+pub fn gpu_trying(out: &str) -> Option<Adapter> {
+    out.lines().rev().find_map(|l| {
+        let v: Value = serde_json::from_str(l).ok()?;
+        serde_json::from_value(v.get("trying")?.clone()).ok()
+    })
 }
 
 /// [`gpu_check`]'s line read back, as the parent gets it from the child's stdout.
@@ -296,9 +327,11 @@ fn quit(code: i32) -> ! {
     std::process::exit(code)
 }
 
-/// `x5desk mcp gpu-check`: stdout guarded (a driver's prints go to stderr), the self-test, its line, gone. It also
-/// ends at stdin's EOF (the parent gone: a SIGKILLed host takes it along) and after 25 s (a driver that hangs).
-fn gpu_cmd(b: &Backend) -> i32 {
+/// `x5desk mcp gpu-check`: stdout guarded (a driver's prints go to stderr), the self-test (`skip` passed over, a
+/// [`trying`] line out before each other adapter is touched, so the parent knows which one a crash or hang was on),
+/// its line, gone. It also ends at stdin's EOF (the parent gone: a SIGKILLed host takes it along) and after 25 s (a
+/// driver that hangs).
+fn gpu_cmd(b: &Backend, skip: &[Adapter]) -> i32 {
     let mut out = match out::guard() {
         Ok(f) => f,
         Err(e) => {
@@ -329,7 +362,14 @@ fn gpu_cmd(b: &Backend) -> i32 {
             std::thread::sleep(Duration::from_secs(25));
             gone("no answer within 25 s")
         });
-    let r = selftest(b);
+    // one write each, unbuffered: in the pipe before the device opens
+    let on = |a: &Adapter| {
+        eprintln!("x5desk mcp gpu-check: testing {}", a.name);
+        if let Err(e) = (&out).write_all(format!("{}\n", trying(a)).as_bytes()) {
+            gone(&format!("stdout: {e}"))
+        }
+    };
+    let r = selftest(b, skip, &on);
     if let Err(e) = writeln!(out, "{}", line(&r)).and_then(|_| out.flush()) {
         gone(&format!("stdout: {e}"))
     }
@@ -613,7 +653,20 @@ mod tests {
         assert_eq!(p("disable"), Ok(Cmd::Disable));
         assert_eq!(p("--print-config"), Ok(Cmd::Print));
         assert_eq!(p("--help"), Ok(Cmd::Help));
-        assert_eq!(p("gpu-check"), Ok(Cmd::GpuCheck));
+        assert_eq!(p("gpu-check"), Ok(Cmd::GpuCheck(vec![])));
+        let a = |n: &str, v| Adapter {
+            name: n.into(),
+            vendor: v,
+            device: 2,
+            driver: "x 1.0".into(),
+        };
+        let skip =
+            |a: &Adapter| OsString::from(format!("--skip={}", serde_json::to_string(a).unwrap()));
+        let args = ["gpu-check".into(), skip(&a("A", 1)), skip(&a("B: c", 3))];
+        assert_eq!(
+            parse(&args),
+            Ok(Cmd::GpuCheck(vec![a("A", 1), a("B: c", 3)]))
+        );
         for bad in [
             "--bogus",
             "file.insv",
@@ -628,6 +681,9 @@ mod tests {
             "--simx",
             "gpu-check --sim",
             "--sim gpu-check",
+            "gpu-check --skip",
+            "gpu-check --skip {}",
+            "gpu-check --skip=4090",
         ] {
             assert!(p(bad).is_err(), "{bad}");
         }
@@ -669,6 +725,16 @@ mod tests {
             gpu_checked(&gpu_check(&Backend::default())),
             Err((None, NO_GPU.to_string()))
         );
+        // the lines before it name the adapters tried, the last one the one a crash or hang was on
+        let a = |n: &str| Adapter {
+            name: n.into(),
+            ..Default::default()
+        };
+        let out = format!("{}\n{}\n", trying(&a("A")), trying(&a("B")));
+        assert_eq!(gpu_trying(&out), Some(a("B")));
+        assert_eq!(gpu_trying(&format!("{out}{l}\n")), Some(a("B")));
+        assert_eq!(gpu_trying(&l), None);
+        assert_eq!(gpu_trying(""), None);
         for bad in [
             "",
             "x5desk: oops",
