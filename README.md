@@ -5,6 +5,37 @@ It runs on Linux (Wayland or X11, Vulkan) and on macOS (Metal); everything from 
 GPU, and no FFmpeg is involved. The interface follows your system's language: British English where that is the custom
 (spelling, number plates, dates and a 24-hour clock), US English otherwise (Settings › General › Language overrides it).
 
+[![The Viewer showing a 360° recording of the Brandenburg Gate in the Wide lens preset with Dewarp, paused, the seek bar
+below it and the View, Stabilize, Follow a subject and Privacy settings beside it](docs/screenshots/viewer.webp)](docs/screenshots/viewer.webp)
+
+<table>
+  <tr>
+    <td><a href="docs/screenshots/library.webp"><img src="docs/screenshots/library.webp" width="390" alt="The Library
+      showing the connected camera's album grouped by day as thumbnails, one recording selected and its details and
+      Download button on the right"></a><br>Library: the camera's album by day, with details</td>
+    <td><a href="docs/screenshots/edit.webp"><img src="docs/screenshots/edit.webp" width="390" alt="Edit with three
+      clips on the timeline with highlight marks and their audio, the viewer at the playhead and the first clip's color
+      adjustments in the inspector"></a><br>Edit: three clips, highlight marks, color</td>
+  </tr>
+  <tr>
+    <td><a href="docs/screenshots/export.webp"><img src="docs/screenshots/export.webp" width="390" alt="The Export
+      sheet over the Viewer: preset cards, range, look, processing with face and license plate blur on, audio filters
+      and the size estimate"></a><br>The Export sheet over the Viewer</td>
+    <td><a href="docs/screenshots/camera.webp"><img src="docs/screenshots/camera.webp" width="390" alt="The Camera
+      place with the X5 connected over USB: the live preview in the Linear lens preset, the camera's modes, the record
+      button and its settings"></a><br>Camera: the live preview, modes and settings</td>
+  </tr>
+  <tr>
+    <td><a href="docs/screenshots/stream.webp"><img src="docs/screenshots/stream.webp" width="390" alt="Stream
+      following a person on the camera's live preview while live to OBS, the preview showing the person sharp and the
+      rest blurred, with the RTMP, OBS source and PipeWire camera cards"></a><br>Stream: following a person, live to
+      OBS with the background blurred</td>
+    <td><a href="docs/screenshots/activity.webp"><img src="docs/screenshots/activity.webp" width="390" alt="Activity
+      listing downloads from the camera and two exports, running, waiting and finished, with progress and the folders
+      files go to"></a><br>Activity: downloads and exports</td>
+  </tr>
+</table>
+
 x5desk is a personal project. It is not affiliated with, endorsed by or supported by Insta360 (Arashi Vision Inc.).
 "Insta360" and "X5" are their trademarks and are used here only to say which camera the app works with.
 
