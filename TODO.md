@@ -532,16 +532,9 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
      state's look, `player::hand`, `boxes`, `hint` shared with the Viewer); the audio line; Outputs as cards with
      switches and states (RTMP with a switch of its own, `rtmp=` in the live settings; OBS source; PipeWire camera). OBS
      and the PipeWire camera now run only while live (before: whenever checked; the user kept it, 2026-11-30). Live
-     following on
-     the camera preview and Webcam Mode not built, the card disabled with its reason: measured with
-     `capture::tests::follow_cost` (ignored) on the Radeon, the tracker steps at 9.4 ms median (114 a second) on the
-     2656 × 1328 equirect alone and 3.5 ms beside the 1080p30 RTMP encoder with no late output frame, +135 MiB VRAM and
-     +160 MiB GTT for the models; plan: a follower thread drawing the outputs' picture as an equirect, a tracker step
-     per frame under BURN (another AI job pauses it), causal smoothing of about 0.25 s, the pick on the live picture;
-     estimate (guess) 500–600 lines, one stage; the user: build it (2026-11-30). Left: nothing tried by hand in a real
-     window; at zoom
-     1 in 948 × 463 the source column scrolls; the Lost / Missing looks on Stream, an OBS client or PipeWire consumer
-     attached, RTMP at 360 not seen.
+     following on the camera preview and Webcam Mode: measured here first, then built 2026-12-01 (below). Left: nothing
+     tried by hand in a real window; at zoom 1 in 948 × 463 the source column scrolls; the Lost / Missing looks on
+     Stream, an OBS client or PipeWire consumer attached, RTMP at 360 not seen.
      Activity: done 2026-11-30 (`activity.rs`, `activity/host.rs`): one list of the camera's downloads (an item a row,
      in run order, `Cam::rows`), exports and agents' jobs; All / Downloads / Exports / Agents; Running, Waiting,
      Finished today, Earlier; the side panel (where files go, Change the download folder…, the disk's bar, the camera's
@@ -618,6 +611,21 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
      and `background` in `export`); a reflection joined at the feet is kept; a person touching the subject stays with
      them; frame grabs get no background; the real portal dialog, other projections than perspective and macOS not
      tried.
+     Live following (the user, 2026-11-30): done 2026-12-01 (`live/follow.rs`): Follow a person on the camera's live
+     preview and Webcam Mode's 2880 × 1440 picture as on the Player (Pick someone with the people found boxed on the
+     preview, found again every 0.3 s; a click picks one, `Ai::pick` on the picture of the moment, else the detection
+     nearest the box clicked; Pick someone else; the follow switch; the box in its state's look with its tag; "waiting"
+     while another AI job holds the models). A follower thread per pick draws each new picture the source holds as an
+     equirect (`Source::aim`), steps the tracker with the models taken per step (`Models::try_with`), and sets the
+     source's view to the direction smoothed causally (half Gaussian, σ 0.25 s: 0.2 s behind an even walk). Ends with
+     the source, another source or Stop. Measured on the Radeon (`live::follow::tests::cost`, ignored): RTMP 1080p30
+     identical with following on and off (900 of 900 frames, none late or dropped), steps 2.5 / 5.5 ms median (p99 53 /
+     90 ms), +83 MiB VRAM, +54 MiB GTT. Test sources made in its scratch from v627 (a `replay=` recording, a Webcam Mode
+     MJPEG). Open for the user: Stop also ends following; the pick's nearest-box fallback; the box stays while waiting;
+     the tracker's fixed 30 fps rate. Left: clicks by hand in a real window; the real X5; an OBS or PipeWire consumer
+     while following; macOS; a drag on the Camera place while following doesn't switch it off. An earlier failed run of
+     its measurement left an ffmpeg listener holding the Radeon's lock for an hour (fixed: the listener runs under
+     `timeout` and is reaped on drop).
   3. README screenshots (the user, 2026-11-30: "When you're done with the UI updates, add some (simulated) action
      screenshots to the readme file, so a user discovering this project on github knows what it looks like before
      downloading it"), once the redesign's stages are built: the places in use, the camera's on the simulated X5

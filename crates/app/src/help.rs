@@ -208,7 +208,7 @@ const KEYS: [(&str, &str, &str); 31] = [
     (
         "Stream",
         "Click",
-        "Picking someone on the Player's paused preview: follow the person there",
+        "Picking someone on the preview (the Player's paused): follow the person there",
     ),
     (
         "Window",
@@ -557,9 +557,11 @@ fn guide(p: Page) -> Guide {
                 (
                     "Preview and following",
                     "The preview shows the picture as sent: the lens presets and Dewarp change the source's view; \
-                     drag to look around. With the Player source, Pick someone, then click them on the paused \
-                     preview: the view turns with them. Statistics, in the three-dot menu, shows the output clock \
-                     and each output's counts.",
+                     drag to look around. Pick someone: the people found are boxed; click one (with the Player \
+                     source, on the paused preview) and the view turns with them. The box shows them followed, \
+                     missing or lost; Pick someone else, or switch following off. On the live camera another AI job \
+                     (an export's blur, the Viewer's tracking) pauses following until it is done, and Stop ends it. \
+                     Statistics, in the three-dot menu, shows the output clock and each output's counts.",
                 ),
                 (
                     "In the background",
