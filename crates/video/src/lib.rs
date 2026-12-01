@@ -34,6 +34,11 @@ pub use gpu::VideoQueue;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub static PICK: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
+/// [`PICK`] is a preference (the Settings screen's), not `--gpu`'s choice: when its device doesn't open, `Gpu::first`
+/// goes on with the others as without it.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub static PREFER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// The test hook's (`X5DESK_TEST=gpu-open-fail`): the device of the first adapter `Gpu::first` tries does not open.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub static FAIL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -78,20 +83,24 @@ fn adapter(i: &wgpu::Instance) -> Result<wgpu::Adapter> {
 }
 
 /// The adapters of `Gpu::first`, in the order it tries them: [`adapter`]'s, then, unless `--gpu` chose it (the user
-/// asked for that card: none in its place), the others as wgpu ranks them ([`rank`]). Err: [`adapter`]'s.
+/// asked for that card: none in its place; a [`PREFER`]red one has them), the others as wgpu ranks them ([`rank`]).
+/// Err: [`adapter`]'s.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn adapters(i: &wgpu::Instance) -> Result<Vec<wgpu::Adapter>> {
     let d = adapter(i)?;
-    if PICK.get().is_some() {
+    if PICK.get().is_some() && !PREFER.load(std::sync::atomic::Ordering::Relaxed) {
         return Ok(vec![d]);
     }
     let d = d.get_info();
     let mut a = pollster::block_on(i.enumerate_adapters(wgpu::Backends::all()));
-    a.sort_by_key(|a| {
-        let x = a.get_info();
-        (x != d, rank(x.device_type))
-    });
+    a.sort_by_key(|a| place(&a.get_info(), &d));
     Ok(a)
+}
+
+/// Where adapter `x` comes in `Gpu::first`'s order: [`adapter`]'s (`d`) first, then by [`rank`].
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn place(x: &wgpu::AdapterInfo, d: &wgpu::AdapterInfo) -> (bool, u8) {
+    (x != d, rank(x.device_type))
 }
 
 /// wgpu's rank of an adapter type for high performance, best first (wgpu-core's `request_adapter` takes the first
@@ -330,6 +339,50 @@ mod tests {
                 D::VirtualGpu,
                 D::Cpu
             ]
+        );
+    }
+
+    /// The order `Gpu::first` tries the adapters in: without a pick the default (wgpu's high-performance one) first,
+    /// then by rank; a pick first, then the others as without it. So a GPU picked in Settings (`PREFER`) whose device
+    /// fails falls back to the next as Automatic would take it, its error kept for the Passed over row; `--gpu`'s pick
+    /// is handed over alone and fails with its own error, which stops the start.
+    #[test]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn prefer() {
+        use super::Error;
+        use wgpu::DeviceType as D;
+        let a = [
+            ("RTX 4090", D::DiscreteGpu),
+            ("llvmpipe", D::Cpu),
+            ("Radeon 8060S", D::IntegratedGpu),
+            ("Arc B580", D::DiscreteGpu),
+        ]
+        .map(|(n, t)| wgpu::AdapterInfo {
+            name: n.into(),
+            ..wgpu::AdapterInfo::new(t, wgpu::Backend::Vulkan)
+        });
+        let order = |d: usize| {
+            let mut v: Vec<usize> = (0..a.len()).collect();
+            v.sort_by_key(|&k| super::place(&a[k], &a[d]));
+            v
+        };
+        assert_eq!(order(0), [0, 3, 2, 1], "Automatic");
+        assert_eq!(order(2), [2, 0, 3, 1], "the Radeon picked");
+        assert_eq!(order(3), [3, 0, 2, 1], "the Arc picked");
+        let n = |k: &usize| a[*k].name.clone();
+        let no = |bad: usize| {
+            move |k: usize| match k == bad {
+                true => Err(Error::Gpu("its device did not open".into())),
+                false => Ok(k),
+            }
+        };
+        let w = "Radeon 8060S: GPU setup: its device did not open";
+        assert!(matches!(super::fall(order(2), n, no(2)), Ok((0, Some(p))) if p == w));
+        assert!(matches!(super::fall(order(2), n, no(0)), Ok((2, None))));
+        let w = "RTX 4090: GPU setup: its device did not open";
+        assert!(matches!(super::fall(order(0), n, no(0)), Ok((3, Some(p))) if p == w));
+        assert!(
+            matches!(super::fall([2], n, no(2)), Err(Error::Gpu(e)) if e == "its device did not open")
         );
     }
 }

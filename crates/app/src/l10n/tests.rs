@@ -141,6 +141,15 @@ fn gb() {
     if keys.len() != cat.len() {
         bad.push(format!("{} entries for {} sources", cat.len(), keys.len()));
     }
+    // British usage: number plates where US English says license plates
+    for (k, v) in &cat {
+        let v = v.to_lowercase();
+        if k.to_lowercase().contains("license plate")
+            && (v.contains("licence plate") || !v.contains("number plate"))
+        {
+            bad.push(format!("not number plates: {k:?} → {v:?}"));
+        }
+    }
     let rd = std::fs::read_to_string(root.join("../../README.md"))
         .unwrap()
         .to_lowercase();
@@ -179,7 +188,7 @@ fn format() {
 
 /// The locale from a Unix environment (gettext's order: `LC_ALL`, `LC_MESSAGES`, `LANG`; `LANGUAGE`'s list first
 /// unless that is the C locale), the regions that spell the British way, a language without a catalog passed over for
-/// the next, and the Settings choice over all of it.
+/// the next, the Settings choice over all of it, and French Canada's French once a catalog has it.
 #[test]
 fn pick() {
     let env = |v: &[(&str, &str)]| {
@@ -245,6 +254,18 @@ fn pick() {
     assert_eq!(super::pick(Some(us), &["en-GB".into()]), us);
     assert_eq!(super::pick(Some(gb), &["en-US".into()]), gb);
     assert_eq!(super::pick(Some(gb), &[]), gb);
+    // Canada: US English, or French; with no French catalog yet French falls back to en-US, and once one is there
+    // French Canada takes it, a Canadian one first
+    for r in ["fr_CA.UTF-8", "fr-CA", "fr_CA"] {
+        assert_eq!(sys(&[("LANG", r)]), us, "{r}");
+        assert_eq!(super::pick(None, &[r.into()]), us, "{r}");
+        assert_eq!(serves(r, &["en-US", "en-GB", "fr-FR"]), Some(2), "{r}");
+        assert_eq!(serves(r, &["en-US", "fr-FR", "fr-CA"]), Some(2), "{r}");
+        assert_eq!(serves(r, &["en-US", "en-GB"]), None, "{r}");
+    }
+    assert_eq!(serves("en_CA.UTF-8", &["en-US", "en-GB", "fr-CA"]), Some(0));
+    let v = [("LANGUAGE", "fr_CA:fr"), ("LANG", "fr_CA.UTF-8")];
+    assert_eq!(sys(&v), us);
 }
 
 /// The lookup by locale (the source looks nothing up), named placeholders filled in any order (a brace that names no
@@ -257,6 +278,7 @@ fn lookup() {
     assert_eq!(get(gb, "Library"), "Library");
     let s: &'static str = get(gb, "Stabilization");
     assert_eq!(s, "Stabilisation");
+    assert_eq!(get(gb, "Blur license plates"), "Blur number plates");
     let a: [(&str, &dyn Display); 2] = [("n", &3), ("file", &"v.insv")];
     assert_eq!(fill("{file} has {n} {n}", &a), "v.insv has 3 3");
     assert_eq!(fill("{n}: {x} {} {{n}", &a), "3: {x} {} {3");

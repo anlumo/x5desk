@@ -35,6 +35,7 @@ mod browse;
 mod find;
 
 pub use browse::Src;
+pub(crate) use browse::{dated, hm2, long, stamp};
 
 /// How often the lists' files are looked for.
 const LOOK: Duration = Duration::from_secs(2);

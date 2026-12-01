@@ -4,9 +4,10 @@
 //! filter and denoise as the user last left them (`export.<key>`, `editor.<key>`: [`vals`]; the export folder picked
 //! last, `export_dest`), the text's locale (`lang`, a tag of `l10n::LOCALES`; none: the system's), the GPU to use
 //! (`gpu`, an adapter's name; none: Automatic), read before the window's device opens ([`pick`]: at the next start;
-//! `--gpu` overrides it; `x5desk mcp` takes `--gpu` alone). The download folder and auto-connect stay in the camera
-//! screen's own file (`camera`); this page edits them through it, and what agents may do through crate mcp's tiers
-//! file (`mcp::config`, as `x5desk mcp enable` writes it). Dates read YYYY-MM-DD, sizes in decimal units.
+//! Automatic when its device doesn't open; `--gpu` overrides it; `x5desk mcp` takes `--gpu` alone). The download folder
+//! and auto-connect stay in the camera screen's own file (`camera`); this page edits them through it, and what agents
+//! may do through crate mcp's tiers file (`mcp::config`, as `x5desk mcp enable` writes it). Dates as the locale writes
+//! them, sizes in decimal units.
 
 use crate::{
     album,
@@ -298,27 +299,30 @@ pub fn file() -> Option<PathBuf> {
 /// `--gpu`'s value at this start (`main`): it overrides [`Prefs::gpu`] until the next.
 pub static FLAG: OnceLock<String> = OnceLock::new();
 
-/// The window's adapter for `video::PICK`, read before its device opens: `--gpu`'s value (`flag`), else the GPU picked
-/// in Settings (the `gpu` line of the settings file `f`) as its index among the adapters `names` lists (`x5desk --gpu
-/// list`'s order); None: Automatic, also when the adapter picked is not here. Either said on stderr.
+/// The window's adapter for `video::PICK`, read before its device opens, and whether it is `video::PREFER`red:
+/// `--gpu`'s value (`flag`), that one alone, else the GPU picked in Settings (the `gpu` line of the settings file `f`)
+/// as its index among the adapters `names` lists (`x5desk --gpu list`'s order), Automatic after it when its device
+/// doesn't open; None: Automatic, also when the adapter picked is not here. Either said on stderr.
 pub fn pick(
     flag: Option<String>,
     f: Option<&Path>,
     names: impl FnOnce() -> Vec<String>,
-) -> Option<String> {
+) -> Option<(String, bool)> {
     if flag.is_some() {
-        return flag;
+        return flag.map(|w| (w, false));
     }
     let s = std::fs::read_to_string(f?).ok()?;
     let n = line(&s, "", "gpu").filter(|n| !n.is_empty())?;
     let i = names().iter().position(|x| x == n);
     match i {
-        Some(i) => eprintln!("x5desk: the GPU picked in Settings, {n}, is --gpu {i}"),
+        Some(i) => eprintln!(
+            "x5desk: the GPU picked in Settings, {n}, is adapter {i}: Automatic if its device doesn't open"
+        ),
         None => eprintln!(
             "x5desk: the GPU picked in Settings, {n}, is not here: the fastest that comes up instead"
         ),
     }
-    i.map(|i| i.to_string())
+    i.map(|i| (i.to_string(), true))
 }
 
 /// A random (version 4) UUID.
@@ -589,6 +593,8 @@ pub struct Settings {
     /// the adapter running, and why the ones tried before it failed (`video::Gpu::first`, the test hook's `passed=`)
     run: wgpu::AdapterInfo,
     passed: Option<String>,
+    /// the GPU picked did not open at this start: x5desk runs on Automatic's
+    fell: bool,
     /// every adapter (`video::list`), listed on the device's instance when the page first shows
     cards: Option<Vec<(wgpu::AdapterInfo, [String; 2], bool)>>,
     inst: wgpu::Instance,
@@ -962,6 +968,8 @@ impl Settings {
             gpu,
             run: i,
             passed,
+            fell: video::PREFER.load(std::sync::atomic::Ordering::Relaxed)
+                && g.passed_over.is_some(),
             cards: None,
             inst: g.instance.clone(),
             #[cfg(target_os = "linux")]
@@ -1106,7 +1114,11 @@ impl Settings {
                 }
                 note(
                     ui,
-                    "Dates read year-month-day; sizes are in decimal units (1 MB = 1 000 000 bytes).",
+                    &tr!(
+                        "Dates and times as the language writes them ({example}); sizes are in decimal units \
+                         (1 MB = 1 000 000 bytes).",
+                        example = crate::library::dated(20260116152900)
+                    ),
                 );
             });
             field(ui, |ui| {
@@ -1255,13 +1267,18 @@ impl Settings {
                                 ui.spacing_mut().item_spacing.y = 2.0;
                                 ui.label(RichText::new(t("Passed over")).font(semibold(13.0)));
                                 ui.add(Label::new(RichText::new(w).color(TEXT)).wrap());
-                                viewer::text(
-                                    ui,
-                                    "x5desk runs on the next GPU instead, and tries the faster one first again at \
-                                     the next start.",
-                                    12.0,
-                                    SECOND,
-                                );
+                                let s = match self.fell {
+                                    true => {
+                                        "This is the GPU picked under GPU to use. x5desk runs on Automatic's \
+                                         choice instead, the fastest GPU that came up, and tries the one picked first \
+                                         again at the next start."
+                                    }
+                                    false => {
+                                        "x5desk runs on the next GPU instead, and tries the faster one first again \
+                                         at the next start."
+                                    }
+                                };
+                                viewer::text(ui, s, 12.0, SECOND);
                             });
                         });
                     });
@@ -1309,7 +1326,7 @@ impl Settings {
     /// GPU to use: Automatic, each adapter (and the one picked when it is not here), the notes.
     fn gpus(&mut self, ui: &mut Ui) {
         let run = &self.run;
-        let auto = video::PICK.get().is_none();
+        let auto = video::PICK.get().is_none() || self.fell;
         let mut v = vec![(
             None,
             t("Automatic").to_string(),
@@ -1327,6 +1344,9 @@ impl Settings {
             });
             let tag = match (x == run, no) {
                 (true, _) => t("running now"),
+                (_, true) if self.fell && self.gpu0.as_ref() == Some(&x.name) => {
+                    t("did not open at this start: on Automatic")
+                }
                 (_, true) => t("did not open at this start"),
                 _ => "",
             };
@@ -1632,8 +1652,9 @@ mod tests {
     }
 
     /// The GPU to use: none (Automatic) until picked, then the adapter's name in a `gpu` line, read back; at the next
-    /// start ([`pick`]) its index among the adapters listed, `--gpu` over it (the adapters not even listed), Automatic
-    /// when none is picked, the file is missing or the adapter picked is not here.
+    /// start ([`pick`]) its index among the adapters listed, preferred (Automatic when its device doesn't open),
+    /// `--gpu` over it (the adapters not even listed; not preferred: that one alone), Automatic when none is picked,
+    /// the file is missing or the adapter picked is not here.
     #[test]
     fn gpu_pick() {
         let d = tmp("gpu");
@@ -1658,11 +1679,12 @@ mod tests {
             "{s}"
         );
         assert_eq!(Prefs::load(Some(f.clone())), p);
-        assert_eq!(pick(None, Some(&f), names).as_deref(), Some("1"));
+        // the pick preferred: Automatic after it when its device doesn't open; --gpu's alone
+        assert_eq!(pick(None, Some(&f), names), Some(("1".into(), true)));
         let none = || -> Vec<String> { panic!("listed the adapters under --gpu") };
         assert_eq!(
-            pick(Some("4090".into()), Some(&f), none).as_deref(),
-            Some("4090")
+            pick(Some("4090".into()), Some(&f), none),
+            Some(("4090".into(), false))
         );
         // a name in part is no pick: the adapter picked, exactly
         assert_eq!(

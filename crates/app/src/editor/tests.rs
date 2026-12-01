@@ -2169,7 +2169,7 @@ fn lens_of_views() {
 fn names() {
     let p = "/x/VID_20260116_154751_00_605.insv";
     assert_eq!(short(p), "…605");
-    assert_eq!(row_name(Path::new(p)), "15:47 · …605");
+    assert_eq!(row_name(Path::new(p)), "3:47 PM · …605");
     assert_eq!(short("/x/v627.insv"), "v627");
     assert_eq!(row_name(Path::new("/x/v627.insv")), "v627");
     assert_eq!(tick_label(70.0, 10.0), "1:10");

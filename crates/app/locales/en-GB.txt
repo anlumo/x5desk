@@ -9,7 +9,11 @@
 #   no longer has, and texts with a US spelling that have no entry here.
 #
 # This catalog holds the texts whose British spelling differs: colour, centre, grey, licence (the noun), analyse,
-# favourite, stabilise and stabilisation, minimise, authorise, cancelled. The notes under "#" say where each group is.
+# favourite, stabilise and stabilisation, minimise, authorise, cancelled; and British usage: number plates where US
+# English says license plates (a dataset's own name stays as it is). The notes under "#" say where each group is.
+# Dates and times are no entries: the locale's forms are its line of LOCALES in app/src/l10n.rs; the weekdays' and
+# months' names (Monday, Mon, January, Jan) and AM and PM would be entries here, in a language that writes them
+# otherwise.
 
 # app/ai
 < {what}: canceled
@@ -90,13 +94,13 @@
 
 # app/export
 <  · license plates blurred
->  · licence plates blurred
+>  · number plates blurred
 
 < license plates
-> licence plates
+> number plates
 
 < faces and license plates
-> faces and licence plates
+> faces and number plates
 
 # app/export/activity
 < Canceled
@@ -113,10 +117,10 @@
 > Match the two lenses' colour at the seam
 
 < Blur license plates
-> Blur licence plates
+> Blur number plates
 
 < Find license plates first (a plate detector on the vehicles YOLOX finds), then blur them in every frame
-> Find licence plates first (a plate detector on the vehicles YOLOX finds), then blur them in every frame
+> Find number plates first (a plate detector on the vehicles YOLOX finds), then blur them in every frame
 
 # app/help
 < The inspector's tabs work on the selected clip. Clip: in and out, speed and its ramps, a freeze frame, reverse.
@@ -152,7 +156,7 @@
 < Export sheet, a pass blurs them before the effect runs.
 > Freeze Trail, Echo Trail and the subject presets follow a subject tracked in that recording, on the Reframe tab
 > (Follow a subject) or in the Viewer; Passing Vehicle takes the vehicles overtaking close by that auto framing found
-> (Key the clip by auto framing, or Auto framing in the Viewer). With Blur faces or Blur licence plates on in the
+> (Key the clip by auto framing, or Auto framing in the Viewer). With Blur faces or Blur number plates on in the
 > Export sheet, a pass blurs them before the effect runs.
 
 < The outputs keep running while the window is hidden or minimized.
@@ -165,7 +169,7 @@
 < stays as it is) and grabs the 360 frame or the view. Save as names the file and its folder; a name in use gets a
 < number, nothing is replaced.
 > 360 exports carry spherical metadata; flat ones follow the view. Options: a look and adjustments, optical-flow seams
-> (RAFT), colour matching between the lenses, stabilisation, privacy blur of faces and licence plates (plates are
+> (RAFT), colour matching between the lenses, stabilisation, privacy blur of faces and number plates (plates are
 > found on the vehicles the detector sees), and a wind filter and voice denoise of the audio. Still of this frame sets
 > Grab still's JPEG quality and noise reduction (as strong as the frame is noisy: night footage gets cleaner, daylight
 > stays as it is) and grabs the 360 frame or the view. Save as names the file and its folder; a name in use gets a
@@ -179,10 +183,10 @@
 > export. The folder you pick is kept with Export too.
 
 < YOLOX-nano license plates
-> YOLOX-nano licence plates
+> YOLOX-nano number plates
 
 < license plate detection for the privacy blur (track)
-> licence plate detection for the privacy blur (track)
+> number plate detection for the privacy blur (track)
 
 < ⚠ The base weights were trained on COCO 2017. The fine-tune added Open Images V7 (images under CC BY 2.0), UC3M-LP
 < (CC BY 4.0), a Romanian license plate dataset (MIT), our own X5 footage, whose boxes were judged by eye among
@@ -191,7 +195,7 @@
 < license, so its terms are unknown. Details: crates/track/models/README. Check the datasets' terms before any
 < commercial use.
 > ⚠ The base weights were trained on COCO 2017. The fine-tune added Open Images V7 (images under CC BY 2.0), UC3M-LP
-> (CC BY 4.0), a Romanian licence plate dataset (MIT), our own X5 footage, whose boxes were judged by eye among
+> (CC BY 4.0), a Romanian number plate dataset (MIT), our own X5 footage, whose boxes were judged by eye among
 > candidates from several detectors, the earlier YOLOv9-t one (trained with GPL-3.0 code) included, and street photos
 > of a Vietnamese plate dataset on Hugging Face (hoanglvuit/Vietnam_License_Plate_Segment_Datasets) that states no
 > licence, so its terms are unknown. Details: crates/track/models/README. Check the datasets' terms before any
@@ -262,7 +266,7 @@
 < Blur faces and Blur license plates preview the export's privacy blur on the paused frame, and the file's export then
 < starts with that blur on. A face that stays as close as the camera holder's for the whole shot is taken for the
 < holder's and may stay sharp.
-> Blur faces and Blur licence plates preview the export's privacy blur on the paused frame, and the file's export then
+> Blur faces and Blur number plates preview the export's privacy blur on the paused frame, and the file's export then
 > starts with that blur on. A face that stays as close as the camera holder's for the whole shot is taken for the
 > holder's and may stay sharp.
 
@@ -304,7 +308,7 @@
 > is analysed first, once
 
 < Preview the export's license plate blur on the paused frame (the export starts with it on)
-> Preview the export's licence plate blur on the paused frame (the export starts with it on)
+> Preview the export's number plate blur on the paused frame (the export starts with it on)
 
 # app/settings
 < Modes, settings and shutters x5desk has not run on an X5, and favorites

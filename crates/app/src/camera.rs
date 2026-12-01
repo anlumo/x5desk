@@ -1464,7 +1464,8 @@ impl Cam {
                     ("Format", self.typed == "FORMAT")
                 }
                 Ask::Time => {
-                    let (_, _, off, tz, s) = clock();
+                    let (now, _, off, tz, _) = clock();
+                    let s = crate::library::long(crate::library::stamp(now as i64 + off as i64));
                     ui.label(tr!(
                         "Set the camera clock to this computer's: {s}, {tz} (UTC{off})?",
                         s,

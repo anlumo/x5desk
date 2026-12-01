@@ -409,7 +409,7 @@ fn short(p: &str) -> String {
     }
 }
 
-/// A Media row's name: `15:47 · …605` from a camera's file name (the time it started recording), else its stem.
+/// A Media row's name: `3:47 PM · …605` from a camera's file name (the time it started recording), else its stem.
 fn row_name(p: &Path) -> String {
     let s = p.to_string_lossy();
     let stem = p.file_stem().map_or(s.clone(), |s| s.to_string_lossy());
@@ -417,7 +417,8 @@ fn row_name(p: &Path) -> String {
         [_, d, t, .., _]
             if d.len() == 8 && t.len() == 6 && t.bytes().all(|b| b.is_ascii_digit()) =>
         {
-            format!("{}:{} · {}", &t[..2], &t[2..4], short(&s))
+            let n = |r: std::ops::Range<usize>| t[r].parse().unwrap_or(0);
+            format!("{} · {}", crate::library::hm2(n(0..2), n(2..4)), short(&s))
         }
         _ => stem.into(),
     }
@@ -2251,9 +2252,13 @@ impl Editor {
                         let x = th.right() + 10.0;
                         let tw = r.right() - x - 4.0;
                         let g = pt.layout(row_name(p), medium(13.0), TEXT, tw);
-                        pt.with_clip_rect(r).galley(pos2(x, r.top() + 9.0), g, TEXT);
+                        // a name on two lines (a 12-hour clock's time, a long stem) moves up and the length down
+                        let n = g.rows.len().max(1) as f32;
+                        let dy = g.size().y * (n - 1.0) / n;
+                        let y = r.top() + 9.0 - dy / 2.0;
+                        pt.with_clip_rect(r).galley(pos2(x, y), g, TEXT);
                         let len = row.map_or(String::new(), |x| mmss(x.1));
-                        pt.text(pos2(x, r.top() + 28.0), Align2::LEFT_TOP, len, FontId::monospace(12.0), QUIET);
+                        pt.text(pos2(x, y + 19.0 + dy), Align2::LEFT_TOP, len, FontId::monospace(12.0), QUIET);
                         res
                     });
                     let res = r.inner.on_hover_text(tr!(

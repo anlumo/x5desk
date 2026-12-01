@@ -3,7 +3,8 @@
 //! locale looks nothing up). `tr!` fills named placeholders (`{name}`) after the lookup, so a translation may reorder
 //! them; `trn!` picks the count's form first. The catalogs are `locales/<tag>.txt` (format: en-GB.txt's head),
 //! compiled in and parsed once, on the first lookup in another locale. The locale follows the system unless the
-//! Settings screen picks one ([`pick`]). A language is one catalog and one line of [`LOCALES`].
+//! Settings screen picks one ([`pick`]). A language is one catalog and one line of [`LOCALES`], its dates' and times'
+//! forms ([`Dates`]) included.
 
 use std::{
     borrow::Cow,
@@ -15,15 +16,53 @@ use std::{
     },
 };
 
-/// Tag (BCP 47), name in the Settings choice (in its own language), catalog; the first is the source.
-pub const LOCALES: [(&str, &str, &str); 2] = [
-    ("en-US", "English (US)", ""),
+/// Tag (BCP 47), name in the Settings choice (in its own language), catalog, dates; the first is the source.
+pub const LOCALES: [(&str, &str, &str, Dates); 2] = [
+    (
+        "en-US",
+        "English (US)",
+        "",
+        Dates {
+            day: "{weekday}, {month} {day}, {year}",
+            time: "{h12}:{mm} {ap}",
+            secs: "{h12}:{mm}:{ss} {ap}",
+            short: "{wd}, {mon} {day}, {time}",
+            dated: "{wd}, {mon} {day}, {year}, {time}",
+            long: "{weekday}, {month} {day}, {year} at {secs}",
+        },
+    ),
     (
         "en-GB",
         "English (UK)",
         include_str!("../locales/en-GB.txt"),
+        Dates {
+            day: "{weekday} {day} {month} {year}",
+            time: "{hh}:{mm}",
+            secs: "{hh}:{mm}:{ss}",
+            short: "{wd} {day} {mon}, {time}",
+            dated: "{wd} {day} {mon} {year}, {time}",
+            long: "{weekday} {day} {month} {year}, {secs}",
+        },
     ),
 ];
+
+/// How a locale writes a date and a time: templates filled by name. A date's `{weekday}` and `{wd}` (its weekday's
+/// name and short name), `{day}`, `{month}` and `{mon}`, `{year}`; the names are the English ones looked up in the
+/// locale's catalog (`Monday`, `Mon`, `January`, `Jan`). A time's `{hh}` (00–23), `{h12}` (1–12), `{mm}`, `{ss}` and
+/// `{ap}` (`AM` or `PM`, looked up too). `{time}` and `{secs}` in a date are its time in this locale's forms.
+#[derive(Clone, Copy)]
+pub struct Dates {
+    /// a day: `Friday, January 16, 2026`
+    pub day: &'static str,
+    /// a time: `3:29 PM`; with its seconds: `3:29:35 PM`
+    pub time: &'static str,
+    pub secs: &'static str,
+    /// a day in short with its time: `Fri, Jan 16, 3:29 PM`; with its year: `Fri, Jan 16, 2026, 3:29 PM`
+    pub short: &'static str,
+    pub dated: &'static str,
+    /// a day with its time to the second: `Friday, January 16, 2026 at 3:29:35 PM`
+    pub long: &'static str,
+}
 
 /// The regions whose English spells the British way (en-GB): the UK and its dependencies, Ireland, Australia, New
 /// Zealand, South Africa, South and Southeast Asia's Commonwealth members, Commonwealth Africa and the Caribbean.
@@ -65,6 +104,11 @@ static HOLES: LazyLock<Vec<Vec<(&'static str, &'static str)>>> = LazyLock::new(|
 /// The active locale's text for source `s`.
 pub fn t(s: &str) -> &str {
     get(ON.load(Relaxed), s)
+}
+
+/// The active locale: an index into [`LOCALES`].
+pub fn on() -> usize {
+    ON.load(Relaxed)
 }
 
 /// Locale `i`'s text for source `s`.
@@ -173,12 +217,13 @@ pub fn find(s: &str) -> Option<usize> {
 /// The locale for the Settings choice (an index into [`LOCALES`]; None: System) and the system's preferred languages,
 /// best first: the first preference a locale serves, else the source.
 pub fn pick(choice: Option<usize>, sys: &[String]) -> usize {
-    choice.unwrap_or_else(|| sys.iter().find_map(|s| serves(s)).unwrap_or(0))
+    let tags = LOCALES.map(|l| l.0);
+    choice.unwrap_or_else(|| sys.iter().find_map(|s| serves(s, &tags)).unwrap_or(0))
 }
 
-/// The locale that serves a system's language tag (`en_GB.UTF-8`, `en-AU`, `de_AT@euro`, `zh-Hans-CN`): one of that
-/// language and region, English by the region's spelling, else one of that language.
-fn serves(s: &str) -> Option<usize> {
+/// Which of the locales tagged `tags` serves a system's language tag (`en_GB.UTF-8`, `en-AU`, `de_AT@euro`,
+/// `zh-Hans-CN`): one of that language and region, English by the region's spelling, else one of that language.
+fn serves(s: &str, tags: &[&str]) -> Option<usize> {
     let s = s.split(['.', '@']).next()?;
     if s == "C" || s == "POSIX" {
         return Some(0);
@@ -188,21 +233,19 @@ fn serves(s: &str) -> Option<usize> {
     let reg = p
         .find(|x| x.len() == 2 || x.len() == 3 && x.bytes().all(|b| b.is_ascii_digit()))
         .map(str::to_ascii_uppercase);
-    let tag = |l: &(&str, &str, &str)| l.0.split('-').next() == Some(lang.as_str());
+    let tag = |l: &&str| l.split('-').next() == Some(lang.as_str());
     if let Some(r) = &reg
-        && let Some(i) = LOCALES
-            .iter()
-            .position(|l| tag(l) && l.0.ends_with(r.as_str()))
+        && let Some(i) = tags.iter().position(|l| tag(l) && l.ends_with(r.as_str()))
     {
         return Some(i);
     }
     match lang.as_str() {
-        "en" => find(if reg.is_some_and(|r| GB.contains(&r.as_str())) {
-            "en-GB"
-        } else {
-            "en-US"
-        }),
-        _ => LOCALES.iter().position(tag),
+        "en" => {
+            let gb = reg.is_some_and(|r| GB.contains(&r.as_str()));
+            tags.iter()
+                .position(|&l| l == if gb { "en-GB" } else { "en-US" })
+        }
+        _ => tags.iter().position(tag),
     }
 }
 

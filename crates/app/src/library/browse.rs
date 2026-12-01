@@ -17,7 +17,7 @@ use super::{
 use crate::{
     album::{self, Cache, Item, Kind, Sort, View},
     camera::{self, Cam, Conn, Shelf},
-    l10n::t,
+    l10n::{self, Dates, LOCALES, fill, t},
     theme::*,
 };
 use cam::work::{ext, key};
@@ -264,7 +264,7 @@ pub fn look(
 }
 
 /// Seconds since 1970 in local time as YYYYMMDDhhmmss.
-fn stamp(s: i64) -> u64 {
+pub(crate) fn stamp(s: i64) -> u64 {
     let (d, t) = (s.div_euclid(86400), s.rem_euclid(86400) as u64);
     let (y, m, dd) = civil(d);
     ((y as u64 * 100 + m as u64) * 100 + dd as u64) * 1_000_000
@@ -339,68 +339,70 @@ fn when(d: u64) -> Option<(usize, u64, usize, u64, u64, u64, u64)> {
     })
 }
 
-/// `Friday 16 January 2026`.
+/// Date `d` (YYYYMMDDhhmmss) in form `f` of locale `i`'s [`Dates`], the names from that locale's catalog; None when it
+/// is none.
+fn form(i: usize, d: u64, f: fn(&Dates) -> &'static str) -> Option<String> {
+    let n = |s| l10n::get(i, s);
+    when(d).map(|(w, dd, m, y, h, mi, s)| {
+        fill(
+            f(&LOCALES[i].3),
+            &[
+                ("weekday", &n(WEEK[w])),
+                ("wd", &n(WK[w])),
+                ("day", &dd),
+                ("month", &n(MONTHS[m])),
+                ("mon", &n(MON[m])),
+                ("year", &y),
+                ("time", &clock(i, |l| l.time, h, mi, s)),
+                ("secs", &clock(i, |l| l.secs, h, mi, s)),
+            ],
+        )
+    })
+}
+
+/// `h`:`mi`:`s` in time form `f` of locale `i`'s [`Dates`].
+fn clock(i: usize, f: fn(&Dates) -> &'static str, h: u64, mi: u64, s: u64) -> String {
+    let ap = l10n::get(i, if h < 12 { "AM" } else { "PM" });
+    fill(
+        f(&LOCALES[i].3),
+        &[
+            ("hh", &format_args!("{h:02}")),
+            ("h12", &((h + 11) % 12 + 1)),
+            ("mm", &format_args!("{mi:02}")),
+            ("ss", &format_args!("{s:02}")),
+            ("ap", &ap),
+        ],
+    )
+}
+
+/// `Friday, January 16, 2026`.
 fn day(d: u64) -> String {
-    when(d).map_or(t("Date unknown").into(), |(w, dd, m, y, ..)| {
-        tr!(
-            "{weekday} {day} {month} {year}",
-            weekday = t(WEEK[w]),
-            day = dd,
-            month = t(MONTHS[m]),
-            year = y
-        )
-    })
+    form(l10n::on(), d, |l| l.day).unwrap_or_else(|| t("Date unknown").into())
 }
 
-/// `Sat 17 Jan, 16:34`.
+/// `Sat, Jan 17, 4:34 PM`.
 fn short(d: u64) -> String {
-    when(d).map_or("".into(), |(w, dd, m, _, h, mi, _)| {
-        tr!(
-            "{wd} {day} {mon}, {time}",
-            wd = t(WK[w]),
-            day = dd,
-            mon = t(MON[m]),
-            time = hm2(h, mi)
-        )
-    })
+    form(l10n::on(), d, |l| l.short).unwrap_or_default()
 }
 
-/// `Fri 16 Jan 2026, 19:52`.
-fn dated(d: u64) -> String {
-    when(d).map_or("".into(), |(w, dd, m, y, h, mi, _)| {
-        tr!(
-            "{wd} {day} {mon} {year}, {time}",
-            wd = t(WK[w]),
-            day = dd,
-            mon = t(MON[m]),
-            year = y,
-            time = hm2(h, mi)
-        )
-    })
+/// `Fri, Jan 16, 2026, 7:52 PM`.
+pub(crate) fn dated(d: u64) -> String {
+    form(l10n::on(), d, |l| l.dated).unwrap_or_default()
 }
 
-/// `Saturday 17 January 2026, 16:34:12`.
-fn long(d: u64) -> String {
-    when(d).map_or("".into(), |(w, dd, m, y, h, mi, s)| {
-        tr!(
-            "{weekday} {day} {month} {year}, {time}",
-            weekday = t(WEEK[w]),
-            day = dd,
-            month = t(MONTHS[m]),
-            year = y,
-            time = format_args!("{h}:{mi:02}:{s:02}")
-        )
-    })
+/// `Saturday, January 17, 2026 at 4:34:12 PM`.
+pub(crate) fn long(d: u64) -> String {
+    form(l10n::on(), d, |l| l.long).unwrap_or_default()
 }
 
-/// `15:29`.
+/// `3:29 PM`.
 fn hm(d: u64) -> String {
-    when(d).map_or("".into(), |(.., h, mi, _)| hm2(h, mi))
+    form(l10n::on(), d, |_| "{time}").unwrap_or_default()
 }
 
-/// `15:29` of hour `h` and minute `mi`.
-fn hm2(h: u64, mi: u64) -> String {
-    format!("{h}:{mi:02}")
+/// `3:29 PM` of hour `h` and minute `mi`.
+pub(crate) fn hm2(h: u64, mi: u64) -> String {
+    clock(l10n::on(), |l| l.time, h, mi, 0)
 }
 
 /// `VID_20260116_152935_00_603.insv` → `VID …603`; another name: its stem.

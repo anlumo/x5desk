@@ -4,9 +4,9 @@
 //! would. `x5desk mcp …` is the MCP server instead (crate `mcp`), with no window; its GPU tools run on this app's
 //! engine (`export::agent`; `X5DESK_TEST=mcp-noattach` keeps burn off its device). One GPU setup for both (`gpu.rs`),
 //! on the adapter `--gpu <index or part of the name>` names anywhere in either's arguments (`video::PICK`), the window
-//! else on the one picked in Settings (`settings::pick`: its index, when it is here); `--gpu list` prints the adapters
-//! and exits. Without either, an adapter whose device doesn't open (an MCP host: or that fails its self-test) is
-//! passed over for the next (`video::Gpu::first`).
+//! else on the one picked in Settings (`settings::pick`: its index, when it is here; `video::PREFER`: Automatic when
+//! its device doesn't open); `--gpu list` prints the adapters and exits. Without either, an adapter whose device
+//! doesn't open (an MCP host: or that fails its self-test) is passed over for the next (`video::Gpu::first`).
 //!
 //! Test hooks: `X5DESK_SHOT=<file.png>` (with `X5DESK_SHOT_AFTER=<s>`, default 1) saves a screenshot once that time has
 //! passed and the player has nothing pending, then exits. `X5DESK_TEST=<tokens>` (comma separated) sets up the first
@@ -1434,7 +1434,8 @@ fn main() -> eframe::Result {
         Some(t) => t.prefs.clone(),
         None => settings::file(),
     };
-    if let Some(w) = settings::pick(flag, f.as_deref(), video::names) {
+    if let Some((w, prefer)) = settings::pick(flag, f.as_deref(), video::names) {
+        video::PREFER.store(prefer, Relaxed);
         _ = video::PICK.set(w)
     }
     // burn's device measurements and autotune results; the test hook's runs share a dir of their own (warm too)
@@ -1454,6 +1455,9 @@ fn main() -> eframe::Result {
     });
     let name = g.adapter.get_info().name;
     match (&g.passed_over, video::PICK.get()) {
+        (Some(w), Some(_)) => eprintln!(
+            "x5desk: the GPU picked in Settings did not open: on {name} instead (Automatic); passed over {w}"
+        ),
         (Some(w), _) => eprintln!("x5desk: on {name}; passed over {w}"),
         (_, Some(w)) => eprintln!("x5desk: on {name}, the GPU picked ({w})"),
         _ => {}

@@ -1,7 +1,8 @@
 use super::*;
 use std::time::Duration;
 
-/// Dates as the tiles and the details name them: the calendar both ways, weekdays, a local stamp; none for no date.
+/// Dates as the tiles and the details name them, in US and British English: the calendar both ways, weekdays, a local
+/// stamp, the 12-hour clock's midnight and noon; none for no date.
 #[test]
 fn dates() {
     assert_eq!((days(1970, 1, 1), civil(0)), (0, (1970, 1, 1)));
@@ -17,12 +18,61 @@ fn dates() {
     assert_eq!(days(2026, 1, 17) - days(2026, 1, 16), 1);
     let t = days(2026, 1, 16) * 86400 + 15 * 3600 + 29 * 60 + 35;
     assert_eq!(stamp(t), 20260116152935);
-    assert_eq!(day(20260116152935), "Friday 16 January 2026");
-    assert_eq!(day(20261130000000), "Monday 30 November 2026");
-    assert_eq!(short(20260117163412), "Sat 17 Jan, 16:34");
-    assert_eq!(long(20260117163412), "Saturday 17 January 2026, 16:34:12");
-    assert_eq!(hm(20260116092935), "9:29");
-    assert_eq!((day(0), short(0)), ("Date unknown".into(), String::new()));
+    // the source locale's, en-US, as the tests run
+    assert_eq!(day(20260116152935), "Friday, January 16, 2026");
+    assert_eq!(day(20261130000000), "Monday, November 30, 2026");
+    assert_eq!(short(20260117163412), "Sat, Jan 17, 4:34 PM");
+    assert_eq!(dated(20260116195241), "Fri, Jan 16, 2026, 7:52 PM");
+    assert_eq!(
+        long(20260117163412),
+        "Saturday, January 17, 2026 at 4:34:12 PM"
+    );
+    assert_eq!(hm(20260116092935), "9:29 AM");
+    let at = |h: u64, mi: u64| (hm(20260116000000 + h * 10000 + mi * 100), hm2(h, mi));
+    for (h, mi, s) in [
+        (0, 0, "12:00 AM"),
+        (0, 59, "12:59 AM"),
+        (1, 5, "1:05 AM"),
+        (11, 59, "11:59 AM"),
+        (12, 0, "12:00 PM"),
+        (12, 30, "12:30 PM"),
+        (13, 0, "1:00 PM"),
+        (23, 59, "11:59 PM"),
+    ] {
+        assert_eq!(at(h, mi), (s.into(), s.into()));
+    }
+    assert_eq!(
+        long(20260101000005),
+        "Thursday, January 1, 2026 at 12:00:05 AM"
+    );
+    assert_eq!(
+        (day(0), short(0), long(0)),
+        ("Date unknown".into(), String::new(), String::new())
+    );
+    // en-GB's
+    let gb = l10n::find("en-GB").unwrap();
+    let g = |d, f| form(gb, d, f).unwrap();
+    assert_eq!(g(20260116152935, |l| l.day), "Friday 16 January 2026");
+    assert_eq!(g(20261130000000, |l| l.day), "Monday 30 November 2026");
+    assert_eq!(g(20260117163412, |l| l.short), "Sat 17 Jan, 16:34");
+    assert_eq!(g(20260116195241, |l| l.dated), "Fri 16 Jan 2026, 19:52");
+    assert_eq!(
+        g(20260117163412, |l| l.long),
+        "Saturday 17 January 2026, 16:34:12"
+    );
+    assert_eq!(
+        g(20260101000005, |l| l.long),
+        "Thursday 1 January 2026, 00:00:05"
+    );
+    for (d, s) in [
+        (20260116092935, "09:29"),
+        (20260116000000, "00:00"),
+        (20260116120000, "12:00"),
+        (20260116235900, "23:59"),
+    ] {
+        assert_eq!(g(d, |_| "{time}"), s);
+    }
+    assert_eq!(form(gb, 0, |l| l.day), None);
 }
 
 /// The names and lines a tile and the file list show.
