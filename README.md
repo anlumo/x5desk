@@ -1,9 +1,9 @@
 # x5desk
 
-An unofficial desktop app for the Insta360 X5 360° camera: a player, an editor, camera control, live output and
-export. It runs on Linux (Wayland or X11, Vulkan) and on macOS (Metal); everything from decoding to the AI models runs
-on the GPU, and no FFmpeg is involved. The interface follows your system's language: British English where that is
-the custom, US English otherwise (Settings › General › Language overrides it).
+An unofficial desktop app for the Insta360 X5 360° camera: a player, an editor, camera control, live output and export.
+It runs on Linux (Wayland or X11, Vulkan) and on macOS (Metal); everything from decoding to the AI models runs on the
+GPU, and no FFmpeg is involved. The interface follows your system's language: British English where that is the custom
+(spelling, number plates, dates and a 24-hour clock), US English otherwise (Settings › General › Language overrides it).
 
 x5desk is a personal project. It is not affiliated with, endorsed by or supported by Insta360 (Arashi Vision Inc.).
 "Insta360" and "X5" are their trademarks and are used here only to say which camera the app works with.
@@ -54,7 +54,8 @@ untested in the app. `ARCHITECTURE.md` describes the code, `TODO.md` what is ope
   attached: playback, stills and exports work there. That driver now and then leaves a picture half decoded; x5desk
   notices and decodes it again (Settings → Graphics counts them). Intel graphics are untested. Settings → Graphics shows
   what the app found; on a machine with two GPUs the app takes the faster one, or the other when the faster one doesn't
-  come up (Settings → Graphics then says why). Settings → Graphics › GPU to use picks one from the next start,
+  come up (Settings → Graphics then says why). Settings → Graphics › GPU to use picks one from the next start (if it
+  doesn't come up, the app starts on the fastest that does and Graphics says why),
   `x5desk --gpu <number or part of the name>` (e.g. `--gpu radeon`) overrides it for one start, and `x5desk --gpu list`
   lists the GPUs with what they decode and encode; `x5desk mcp` takes `--gpu` too.
 - An Insta360 X5. Other Insta360 cameras have not been tried.

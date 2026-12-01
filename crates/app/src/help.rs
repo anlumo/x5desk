@@ -602,7 +602,9 @@ fn guide(p: Page) -> Guide {
                 (
                     "Language",
                     "Language: System follows this computer's language and region (British spelling where it is the \
-                     custom, else US English), or pick English (US) or English (UK); it applies at once.",
+                     custom, else US English), or pick English (US) or English (UK); it applies at once, dates and \
+                     times too: Friday, January 16, 2026 and 3:29 PM in US English, Friday 16 January 2026 and 15:29 \
+                     in UK English.",
                 ),
                 (
                     "Download folder and export preset",
@@ -630,9 +632,10 @@ fn guide(p: Page) -> Guide {
                 (
                     "GPU to use",
                     "With two GPUs x5desk runs on the faster one, or on the other when the faster one doesn't come \
-                     up (Graphics then says why). GPU to use picks one instead, from the next start; started as \
-                     x5desk --gpu <name or number> it runs on that one for that start (x5desk --gpu list lists them \
-                     with what they decode and encode). x5desk mcp takes --gpu too.",
+                     up (Graphics then says why). GPU to use picks one instead, from the next start; when it doesn't \
+                     come up, x5desk starts on the fastest that does and Graphics says why. Started as x5desk --gpu \
+                     <name or number> it runs on that one for that start, or stops if it doesn't come up (x5desk --gpu \
+                     list lists them with what they decode and encode). x5desk mcp takes --gpu too.",
                 ),
                 (
                     "AI agents",

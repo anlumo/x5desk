@@ -385,11 +385,11 @@ code uses them.
   export with the same `Key` finished in the session; `activity.rs`: the queue in Activity's rows, `Exp::ui`;
   `agent.rs`: the agents' engine); `camera.rs` (the Camera place's one screen, `Cam::ui`: the header, the not-connected
   state and the panel's faces, `Face` Shoot, Info and Link, `Pane::face` for the `camera=` hook, drawing `capture.rs`'s
-  `Capture::picture`, `shoot`, `webcam` and `facts`; `Cam::rows`, `act`, `clear`, the downloads as Activity's rows;
-  its worker, `cam::camera`, connects in this order: identity, settings, capture status, then the clock's two
-  WRITE_SETTINGS on every USB and Wi-Fi connect, not waited for: polled in its tick; once both were answered, a refusal
-  too, the settings are read again, so the Clock row shows the clock as the camera has it (set, even when only the zone
-  was refused); not when an answer never came or came garbled (timeout: READ_SETTINGS would hold the worker; link lost;
+  `Capture::picture`, `shoot`, `webcam` and `facts`; `Cam::rows`, `act`, `clear`, the downloads as Activity's rows; its
+  worker, `cam::camera`, connects in this order: identity, settings, capture status, then the clock's two WRITE_SETTINGS
+  on every USB and Wi-Fi connect, not waited for: polled in its tick; once both were answered, a refusal too, the
+  settings are read again, so the Clock row shows the clock as the camera has it (set, even when only the zone was
+  refused); not when an answer never came or came garbled (timeout: READ_SETTINGS would hold the worker; link lost;
   undecodable reply); then the connect note and a low-battery note come; a refusal or timeout adds an error note and the
   session stays; then the capture worker's tap and the listing; Sync time takes the same path; at quit only the running
   download's end is collected (`dl::end`), nothing new starts; `cam`'s `album`, `dl`; `disk`: a mounted card found
@@ -422,9 +422,11 @@ code uses them.
   are the keys into compiled-in catalogs, `locales/<tag>.txt`, parsed once on the first lookup in another locale; `t`
   returns the catalog's `&'static str` or the source, nothing allocated; `tr!` fills named placeholders after the
   lookup, `trn!` picks the count's form, `tx` matches a camera note against the catalog's templates; the Darkroom parts
-  look their own labels up; `LOCALES` lists tag, name and catalog; `pick` takes the Settings choice, else the system's
-  preferred languages, `system` per OS); `gpu.rs` (the process's one GPU setup, the window's and the MCP server's:
-  below). Work runs on the threads in PLAN.md §2; the UI thread only reads the newest state and draws.
+  look their own labels up; `LOCALES` lists tag, name, catalog and `Dates` (templates of a day, a time with and without
+  seconds, a short day with its time, with its year, a long day to the second; weekday and month names and AM / PM from
+  the catalog; `library::browse`'s `form` and `clock` fill the active locale's); `pick` takes the Settings choice, else
+  the system's preferred languages, `system` per OS); `gpu.rs` (the process's one GPU setup, the window's and the MCP
+  server's: below). Work runs on the threads in PLAN.md §2; the UI thread only reads the newest state and draws.
 - GPU choice: `main` takes `--gpu <which>` / `--gpu=<which>` (mcp's `cli::value`; the last one counts) out of the
   arguments, wherever it is, before the MCP dispatch, and sets `video::PICK`, which every `video::Gpu::new` of the
   process then opens: an index in the list, else a case-insensitive part of one adapter's name (none or several: the
@@ -438,9 +440,11 @@ code uses them.
   GPU-up log line and `status`' `gpu.passed_over`. A `--gpu` choice is never replaced; a crashed or hung self-test child
   is retried on the same adapter. Without the flag the window takes the GPU picked in Settings (`settings::pick`: the
   settings file's `gpu` line, a hook's `prefs=` file, matched by exact name against `video::names` and set as its
-  `--gpu` index; not present: said on stderr, Automatic; a picked adapter whose device fails stops the start as `--gpu`
-  does), after the MCP dispatch: an MCP host's GPU is its `--gpu` alone, since listing the adapters loads the drivers.
-  `video::list` gives Settings each adapter's info and codecs without a device; `--gpu list` prints it.
+  `--gpu` index; not present: said on stderr, Automatic; set with `video::PREFER`: tried first, the others after it in
+  Automatic's order (`place`) when its device doesn't open, said on stderr and in Settings' Passed over row, the pick's
+  card and Automatic's; a failing `--gpu` still stops the start), after the MCP dispatch: an MCP host's GPU is its
+  `--gpu` alone, since listing the adapters loads the drivers. `video::list` gives Settings each adapter's info and
+  codecs without a device; `--gpu list` prints it.
 - GPU setup (`gpu::open`, once per process): the device (`video::Gpu::first` over the adapters `take` accepts: the
   window's all, an MCP host's only the one its child passed, by vendor, device and driver), burn's cache dir
   (`stitch::cache`, before burn attaches: else cubecl keeps it under its Target root, an MCP client's project's

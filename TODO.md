@@ -520,8 +520,8 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
      en-GB entry, no stale entry, placeholders match. Not localized: the MCP server, README, log lines, playback
      statistics, parser errors, other crates' error text inside messages, the CLIP prompts. Left: macOS and Windows
      detection only type-checked; context (msgctxt) and three-form plurals not built; text made once (errors, notes, job
-     subtitles) keeps its language until made again; dates read "Friday 16 January 2026" in en-US too; "licence plates"
-     (British usage says number plates); decimal points; the agents' engine's "stabilisation" errors and "Licence
+     subtitles) keeps its language until made again; decimal points; the agents' engine's "stabilisation" errors and
+     "Licence
      plates" catalog name.
      Stream: done 2026-11-30 (`live.rs`): the header (Not live · n outputs ready, or Live for t · the outputs running;
      one amber Go live that starts the outputs switched on, and Stop); Source as three cards (Player, Camera live
@@ -531,13 +531,15 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
      Player (the Viewer's tracking: pick on the paused preview, Pick someone else, the follow switch, the box in its
      state's look, `player::hand`, `boxes`, `hint` shared with the Viewer); the audio line; Outputs as cards with
      switches and states (RTMP with a switch of its own, `rtmp=` in the live settings; OBS source; PipeWire camera). OBS
-     and the PipeWire camera now run only while live (before: whenever checked; open for the user). Live following on
+     and the PipeWire camera now run only while live (before: whenever checked; the user kept it, 2026-11-30). Live
+     following on
      the camera preview and Webcam Mode not built, the card disabled with its reason: measured with
      `capture::tests::follow_cost` (ignored) on the Radeon, the tracker steps at 9.4 ms median (114 a second) on the
      2656 × 1328 equirect alone and 3.5 ms beside the 1080p30 RTMP encoder with no late output frame, +135 MiB VRAM and
      +160 MiB GTT for the models; plan: a follower thread drawing the outputs' picture as an equirect, a tracker step
      per frame under BURN (another AI job pauses it), causal smoothing of about 0.25 s, the pick on the live picture;
-     estimate (guess) 500–600 lines, one stage; open for the user. Left: nothing tried by hand in a real window; at zoom
+     estimate (guess) 500–600 lines, one stage; the user: build it (2026-11-30). Left: nothing tried by hand in a real
+     window; at zoom
      1 in 948 × 463 the source column scrolls; the Lost / Missing looks on Stream, an OBS client or PipeWire consumer
      attached, RTMP at 360 not seen.
      Activity: done 2026-11-30 (`activity.rs`, `activity/host.rs`): one list of the camera's downloads (an item a row,
@@ -545,7 +547,8 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
      Finished today, Earlier; the side panel (where files go, Change the download folder…, the disk's bar, the camera's
      downloads, agents); the Exports | Downloads switch went. Agents' jobs from the MCP host's files (read with mcp's
      loaders, its lock telling whether it runs), the host's `job_list` once a second only while Activity shows an
-     unfinished one (each call a line in `mcp.log` and the host's idle timer reset; open for the user), Cancel through
+     unfinished one (each call a line in `mcp.log` and the host's idle timer reset; the user kept it, 2026-11-30),
+     Cancel through
      `job_cancel` over the endpoint (`mcp::endpoint::client`, unix; verified on a `--sim` host). The rail counts all
      three kinds. Left: Windows has no live reading or Cancel; AEB brackets are a row each; Settings has no agent tiers,
      the panel says to use `x5desk mcp enable`; agents' finished jobs from before today hidden, Clear finished on them
@@ -558,9 +561,9 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
      settings file, read where `--gpu` is, applied at the next start, `--gpu` over it; a pick not present: Automatic,
      said on stderr and on its card), AI agents (the tiers as switches through mcp's `config` as `x5desk mcp enable`
      writes them, the agent folder, what agents read, the Claude Code command with Copy). Activity's panel points at
-     Settings › AI agents. Open for the user: a picked GPU whose device fails stops the start as `--gpu` does (exit 1,
-     nothing seen from the desktop; falling back to Automatic would change `video::adapters`); `x5desk mcp` keeps its
-     own `--gpu` (the pick would load the drivers in the host). Left: the menus, Copy, the cards and switches not
+     Settings › AI agents. A picked GPU whose device fails falls back to Automatic (the user, 2026-11-30; built in the
+     polish below); `x5desk mcp` keeps its own `--gpu` (the pick would load the drivers in the host). Left: the menus,
+     Copy, the cards and switches not
      clicked in a real window; a running host picking up a tier change not seen live; macOS not built; finding:
      `export::sheet::row` puts its switch in a `scope_builder` over a centred rect, so a row whose sub-line is taller
      than the switch overlaps the next (the sheet's one-line rows lose about 6 px); `capture::tests::replay_path`
@@ -572,7 +575,8 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
      `Cam::sink`) until it is downloaded, then by its file; an AEB shot once. The view as LibrarySearch draws it:
      sources with their matches (a click narrows the search), tags, Matches for "…" with All | This computer | Camera,
      tiles with score, where and how judged, tags and ≈, details with Match, Tags, Looks like, Highlights, Duration,
-     Frames, Size, Video, Stored. The album's name filter went (names holding the words rank first; open for the user).
+     Frames, Size, Video, Stored. The album's name filter went (names holding the words rank first; the user: fine as
+     it is, 2026-11-30).
      Left: the real X5's album and `.insp` photos; the shots came out 468 × 463 (no monitor: XWayland's window),
      stand-ins at zoom 0.3 and 0.47 laid out as 948 × 463 at 0.6 and 1; clicks in a real window;
      `capture::tests::replay_path` failed again in the full suite (77 packets lost) and passed alone twice: it fails
@@ -589,6 +593,18 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
      old ones (`editor`, `lab` → Edit, `capture` → Camera, `live` → Stream, `export` → Viewer), and `about:<name>` opens
      a row. ⋯ and ⓘ, which no bundled font draws in text, became words. Left: clicks in a real window; a real 948 px
      window (stand-ins at zoom 0.3 and 0.47); macOS; the unused `NOT` entry in `l10n/tests.rs`.
+     Polish (the user, 2026-11-30 evening): done 2026-12-01 (`polish2`). A GPU picked in Settings whose device fails
+     falls back to Automatic (`video::PREFER`: the pick first, the others after it in Automatic's order), said on stderr
+     and in Graphics (Passed over names the pick; its card "did not open at this start: on Automatic"); `--gpu` still
+     stops the start. Dates and times in each locale's form from its `LOCALES` line (`l10n::Dates`; en-US "Friday,
+     January 16, 2026", "Sat, Jan 17, 4:34 PM", 12-hour; en-GB "Friday 16 January 2026", "Sat 17 Jan, 16:34", 24-hour
+     with two-digit hours), in the Library's headings, tiles and details, the search's tiles, the Viewer's line, the
+     Media rows (a two-line name now pushes its length down; it overlapped before), the camera's Set time question and
+     Settings' note; en-GB says number plates (model descriptions too, proper names not); fr-CA picks a French catalog
+     once one exists, en-US until then; en-CA stays en-US. Left: match tiles cut the date short at 948 px (en-US loses
+     the time); Activity's Earlier rows show no date; "May" is one key for the short and long name; macOS and Windows
+     not built; `cargo test -p video`'s targets after enc not run on this branch (an orphaned ffmpeg of the following
+     agent held the Radeon's lock).
   3. README screenshots (the user, 2026-11-30: "When you're done with the UI updates, add some (simulated) action
      screenshots to the readme file, so a user discovering this project on github knows what it looks like before
      downloading it"), once the redesign's stages are built: the places in use, the camera's on the simulated X5
