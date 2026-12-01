@@ -694,6 +694,19 @@ impl crate::live::Source for Webcam {
         ai.clear();
         ab.clear();
     }
+
+    /// The 360° picture's: none for the flat one, nor once the stream failed (the camera gone).
+    fn aim(&mut self) -> Option<(&mut View, u64, [u32; 2])> {
+        if self.pano() == Some(false) || self.err().is_some() {
+            return None;
+        }
+        let s = (self.pic.as_ref()).map_or([0; 2], |p| [p.tex.width(), p.tex.height()]);
+        Some((
+            &mut self.view,
+            self.pic.as_ref().map_or(0, |_| self.cur.0 + 1),
+            s,
+        ))
+    }
 }
 
 /// The camera is one device: the tests that stream from it take turns.

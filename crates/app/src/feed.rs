@@ -912,6 +912,11 @@ impl crate::live::Source for Feed {
     }
 
     fn audio(&mut self, _: &mut dyn FnMut(u64, &[u8])) {}
+
+    fn aim(&mut self) -> Option<(&mut View, u64, [u32; 2])> {
+        let n = self.h.lock().unwrap().held.map_or(0, |p| p.f + 1);
+        Some((&mut self.view, n, [2 * self.fr.w, self.fr.h]))
+    }
 }
 
 #[cfg(test)]

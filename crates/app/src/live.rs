@@ -57,6 +57,8 @@ use std::{
 };
 use video::{Encoder, Gpu, Input, Packet, Rate};
 
+mod follow;
+
 /// What the outputs show.
 pub trait Source {
     /// For the UI: what is playing.
@@ -73,6 +75,13 @@ pub trait Source {
     fn asc(&mut self) -> Option<&[u8]>;
     /// The AAC packets heard since the last call, each with the CLOCK_MONOTONIC ns it started playing at.
     fn audio(&mut self, f: &mut dyn FnMut(u64, &[u8]));
+    /// A live 360° source's own view (what the flat outputs show), the number of the picture it holds (each new one a
+    /// new number, 0 before the first) and the picture's size: following a person draws that picture as an equirect
+    /// and turns the view ([`follow`]). None where nothing follows: the player (the Viewer's tracking turns its view),
+    /// a flat or failed picture.
+    fn aim(&mut self) -> Option<(&mut stitch::View, u64, [u32; 2])> {
+        None
+    }
 }
 
 /// A source shared with the output thread.
@@ -325,6 +334,9 @@ pub struct Hook {
     pub stats: bool,
     /// the OBS socket instead of `live::obs::path` (tests)
     pub sock: Option<PathBuf>,
+    /// following on a live source: Pick someone once it shows (`arm`), then the most confident person found followed
+    /// (`first`), until lost (`lost`), until another AI job holds the models (`wait`)
+    pub follow: Option<String>,
 }
 
 fn tex(g: &Gpu, w: u32, h: u32, format: wgpu::TextureFormat) -> wgpu::Texture {
@@ -793,6 +805,14 @@ pub struct Live {
     pub end: bool,
     /// the source column's height besides the preview, last drawn: the preview takes the rest when it can
     rest: f32,
+    /// following a person on the live source (`follow`), and what starting a follower takes
+    fol: Option<follow::Follow>,
+    cx: stitch::Ctx,
+    ctx: egui::Context,
+    /// test hook: the following state `follow` asks for, its pick sent, the AI job it started (`wait`)
+    hf: Option<String>,
+    hsent: bool,
+    hjob: Option<Arc<crate::ai::Track>>,
 }
 
 impl Live {
@@ -824,6 +844,7 @@ impl Live {
         let live = hook
             .as_ref()
             .is_some_and(|h| !h.wait && (h.rtmp.is_some() || h.obs || h.cam));
+        let hf = hook.as_ref().and_then(|h| h.follow.clone());
         let sh = Arc::new(Mutex::new(Sh {
             set: set.clone(),
             live,
@@ -865,17 +886,121 @@ impl Live {
             go: None,
             end: false,
             rest: 300.0,
+            fol: None,
+            cx: cx.clone(),
+            ctx: ctx.clone(),
+            hf,
+            hsent: false,
+            hjob: None,
         }
     }
 
-    /// Every UI frame: the source the outputs show (the open player), the test hook's grab.
+    /// Every UI frame: the source the outputs show (the open player), the test hook's grab. Following ends with
+    /// another source (another pick, the preview or Webcam Mode stopped or started again), and once its thread ended
+    /// unless it failed (the card says why).
     pub fn tick(&mut self, src: Option<Src>) {
-        let mut s = self.sh.lock().unwrap();
-        s.frames += 1;
-        s.src = src.as_ref().map(Arc::downgrade);
-        if let Some(f) = self.grab.take() {
-            s.grab = Some(f);
+        {
+            let mut s = self.sh.lock().unwrap();
+            s.frames += 1;
+            s.src = src.as_ref().map(Arc::downgrade);
+            if let Some(f) = self.grab.take() {
+                s.grab = Some(f);
+            }
         }
+        let gone = self.fol.as_ref().is_some_and(|f| {
+            let x = f.fs();
+            (src.as_ref()).is_none_or(|s| !Weak::ptr_eq(&f.src, &Arc::downgrade(s)))
+                || x.over && x.note.is_none()
+        });
+        if gone {
+            self.fol = None;
+        }
+        if let (Some(h), Some(s)) = (self.hf.clone(), src) {
+            self.hooked(&h, &s);
+        }
+    }
+
+    /// Test hook (`follow`): Pick someone once the live source shows its 360° picture; then the most confident person
+    /// found picked, as a click on them; for `wait`, once followed for 2 s, a subject tracking run on
+    /// `$X5_SAMPLES/v627.insv` (it holds the models for its run, as the Viewer's does).
+    fn hooked(&mut self, h: &str, s: &Src) {
+        if self.pick == Pick::Player {
+            return;
+        }
+        let Some(f) = &self.fol else {
+            let go = {
+                let mut x = s.lock().unwrap();
+                x.ready() && x.aim().is_some_and(|a| a.1 > 0)
+            };
+            if go {
+                self.fol = Some(follow::Follow::start(&self.g, &self.ctx, s, true));
+            }
+            return;
+        };
+        let mut x = f.fs();
+        // nobody there by the time it picked (the boxes are up to 0.3 s old, a UI frame older here): again
+        if self.hsent && x.arm && x.at.is_none() && x.note.take().is_some() {
+            (self.hsent, x.dets) = (false, None);
+        }
+        let best = (x.dets.iter().flatten())
+            .filter(|d| d.cls == 0)
+            .max_by(|a, b| a.score.total_cmp(&b.score))
+            .map(|d| d.dir);
+        if h != "arm"
+            && !self.hsent
+            && let Some(d) = best
+        {
+            (x.at, self.hsent) = (Some(d), true);
+        }
+        if h == "wait"
+            && x.steps >= 60
+            && self.hjob.is_none()
+            && let Some(d) = std::env::var_os("X5_SAMPLES")
+        {
+            let s = track::Subject {
+                dir: glam::Vec3::NEG_X,
+                size: glam::Vec2::new(20.0, 40.0),
+                cls: None,
+            };
+            let f = PathBuf::from(d).join("v627.insv");
+            self.hjob = Some(crate::ai::Track::start(
+                &self.g,
+                &self.cx,
+                &self.ctx,
+                f,
+                (None, 0.0),
+                0,
+                usize::MAX,
+                s,
+            ));
+        }
+    }
+
+    /// Test hook: the following state `follow` asks for is reached (the people boxed, someone followed for 1.5 s,
+    /// lost, waiting for the models); always without it.
+    pub fn idle(&self) -> bool {
+        let Some(h) = self.hf.as_deref() else {
+            return true;
+        };
+        let Some(f) = &self.fol else {
+            return false;
+        };
+        let f = f.fs();
+        let s = f.smp.map(|s| s.state);
+        match h {
+            "arm" => f.dets.as_ref().is_some_and(|d| !d.is_empty()),
+            "lost" => s == Some(track::State::Lost),
+            "wait" => f.wait && self.hjob.is_some(),
+            _ => {
+                use track::State::*;
+                f.steps >= 45 && matches!(s, Some(Tracked | Checked | Found))
+            }
+        }
+    }
+
+    /// Stop: every output, and following.
+    fn stop(&mut self) {
+        (self.live, self.fol) = (false, None);
     }
 
     /// The Stream place: the header (what is live, Go live or Stop), the source (its cards; the preview as sent, with
@@ -985,10 +1110,10 @@ impl Live {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if self.live {
                     if btn(ui, Some(STOP), "Stop", false, true, None, true)
-                        .on_hover_text(t("Stop every output"))
+                        .on_hover_text(t("Stop every output, and following"))
                         .clicked()
                     {
-                        self.live = false;
+                        self.stop();
                     }
                 } else if btn(ui, Some(GO), "Go live", true, false, None, ready > 0)
                     .on_hover_text(t(match ready {
@@ -1419,7 +1544,27 @@ impl Live {
                     let live = x.hand(ui, &resp, fr);
                     tag = x.boxes(&pt, fr, live).map(|b| (b, x.follow));
                 }
-                None => drop(cap.view(|e, v, _| e.steer(ui, &resp, fr, v))),
+                None => {
+                    // a live source: armed, a click picks the person there; a drag steers, taking over from following
+                    let (moved, v) =
+                        (cap.view(|e, v, _| (e.steer(ui, &resp, fr, v), *v))).unwrap_or_default();
+                    if let Some(f) = &self.fol {
+                        let mut x = f.fs();
+                        x.follow &= !(moved && resp.dragged());
+                        if x.arm
+                            && resp.clicked()
+                            && let Some(q) = resp.interact_pointer_pos().filter(|q| fr.contains(*q))
+                        {
+                            let (m, mode, f, d) = crate::export::proj(&v);
+                            let (u, s) = (q - fr.min, glam::Vec2::new(fr.width(), fr.height()));
+                            let w = crate::export::ray(glam::Vec2::new(u.x, u.y), mode, f, d, s);
+                            (x.at, x.note) = (Some(m * w), None);
+                        }
+                        let on = x.follow;
+                        drop(x);
+                        tag = f.boxes(&pt, fr, &v).map(|b| (b, on));
+                    }
+                }
             }
             // the wheel zooms the view here, not the column
             if resp.hovered() {
@@ -1667,15 +1812,20 @@ impl Live {
     }
 
     /// Following a person: the player's tracking as the Viewer's Follow a subject has it (pick someone on the paused
-    /// preview, Pick someone else, the follow switch, the run's state); not for the live sources yet.
+    /// preview, Pick someone else, the follow switch, the run's state), or a live source's follower (`follow`: pick
+    /// someone on the preview as it runs, Pick someone else, the follow switch, its state).
     fn follow(&mut self, ui: &mut egui::Ui, src: &Srcs, ok: bool) {
         let pl = (src.player.as_ref()).filter(|_| ok && self.pick == Pick::Player);
         let mut p = pl.map(|p| p.lock().unwrap());
-        let main = p.as_ref().is_some_and(|p| !p.work.main.is_empty());
+        // a live source's 360° picture runs: Webcam Mode's flat one has no view to turn
+        let flat = self.pick == Pick::Webcam && src.cap.flat();
+        let lv = self.pick != Pick::Player && ok && !flat;
+        let fs = (self.fol.as_ref()).filter(|_| lv).map(|f| f.fs().clone());
+        let main = p.as_ref().is_some_and(|p| !p.work.main.is_empty()) || lv;
         let run = p.as_ref().and_then(|p| p.trk.as_ref().map(|t| t.st()));
         let s: String = match (&p, self.pick) {
             (None, Pick::Player) => t("Open a video to follow someone in it.").into(),
-            (None, _) => t(LIVE_FOLLOW).into(),
+            (None, _) => live_line(fs.as_ref(), ok, flat),
             (Some(_), _) if !main => t("Following needs the main file, not the proxy alone.").into(),
             (Some(p), _) if p.armed() => p.hint(),
             (Some(p), _) => match &run {
@@ -1690,7 +1840,16 @@ impl Live {
                 .into(),
             },
         };
-        let note = p.as_ref().and_then(|p| p.note().map(str::to_owned));
+        let note = match &p {
+            Some(p) => p.note().map(str::to_owned),
+            None => fs.as_ref().and_then(|f| f.note.clone()),
+        };
+        // the live follower's: armed (Cancel), following someone (Pick someone else, the switch)
+        let (armed, tracking) = fs
+            .as_ref()
+            .filter(|f| !f.over)
+            .map_or((false, false), |f| (f.arm, f.smp.is_some()));
+        let mut act = None;
         egui::Frame::new()
             .fill(SURFACE)
             .stroke((1.0, DIVIDER))
@@ -1715,6 +1874,9 @@ impl Live {
                         (Some(p), _) if p.armed() => (Some("Cancel"), false),
                         (Some(_), Some(crate::ai::St::Done)) => (Some("Pick someone else"), false),
                         (Some(_), _) if main => (Some("Pick someone"), false),
+                        (None, _) if armed => (Some("Cancel"), false),
+                        (None, _) if tracking => (Some("Pick someone else"), false),
+                        (None, _) if lv => (Some("Pick someone"), false),
                         _ => (None, false),
                     };
                     let bw = b.map_or(0.0, |b| {
@@ -1751,36 +1913,71 @@ impl Live {
                         },
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let done = run == Some(crate::ai::St::Done);
-                        let on = done && p.as_ref().is_some_and(|p| p.follow);
+                        let done = run == Some(crate::ai::St::Done) || tracking;
+                        let on = done
+                            && match &p {
+                                Some(p) => p.follow,
+                                None => fs.as_ref().is_some_and(|f| f.follow),
+                            };
                         let tip = match (&p, done) {
-                            (None, _) if self.pick != Pick::Player => LIVE_FOLLOW,
+                            (None, _) if !lv && self.pick != Pick::Player => {
+                                "Start the live source to follow someone in it."
+                            }
                             (_, false) => "Pick someone first",
+                            (None, true) => "The view the outputs send turns with them",
                             _ => "The view follows them (and so does a flat export)",
                         };
                         if viewer::switch(ui, on, done, "Follow a person")
                             .on_hover_text(t(tip))
                             .clicked()
-                            && let Some(p) = &mut p
                         {
-                            p.set_follow(!on);
+                            match &mut p {
+                                Some(p) => p.set_follow(!on),
+                                None => act = Some(if on { "Off" } else { "On" }),
+                            }
                         }
-                        if let (Some(b), Some(p)) = (b, &mut p)
+                        if let Some(b) = b
                             && btn(ui, None, b, false, bad, None, true).clicked()
                         {
-                            match b {
-                                "Stop tracking" => {
+                            match (&mut p, b) {
+                                (Some(p), "Stop tracking") => {
                                     if let Some(t) = &p.trk {
                                         t.stop.store(true, Relaxed)
                                     }
                                 }
-                                "Cancel" => p.arm(false),
-                                _ => p.arm(true),
+                                (Some(p), "Cancel") => p.arm(false),
+                                (Some(p), _) => p.arm(true),
+                                (None, b) => act = Some(b),
                             }
                         }
                     });
                 });
             });
+        drop(p);
+        // the live follower: started armed; armed again (its people found afresh); Cancel ends one that follows
+        // nobody yet
+        match act {
+            Some("Pick someone") => {
+                let k = match self.pick {
+                    Pick::Webcam => crate::capture::Src::Webcam,
+                    _ => crate::capture::Src::Preview,
+                };
+                self.fol = (src.cap.source(k))
+                    .map(|s| follow::Follow::start(&self.g, &self.ctx, &s, false));
+            }
+            Some("Cancel") if !tracking => self.fol = None,
+            Some(a) => {
+                if let Some(f) = &self.fol {
+                    let mut x = f.fs();
+                    match a {
+                        "Cancel" => (x.arm, x.at) = (false, None),
+                        "Pick someone else" => (x.arm, x.dets, x.note) = (true, None, None),
+                        _ => x.follow = a == "On",
+                    }
+                }
+            }
+            None => {}
+        }
     }
 }
 
@@ -1795,9 +1992,6 @@ pub struct Srcs<'a> {
 const NAME: [&str; 3] = ["Player", "Camera live preview", "Webcam Mode"];
 /// The outputs' names: RTMP, OBS, the camera.
 const NAMES: [&str; 3] = ["RTMP", "OBS source", "PipeWire camera"];
-/// Why the live sources have no following.
-const LIVE_FOLLOW: &str =
-    "Not on the live camera yet: follow someone in a recording, with the Player source.";
 /// Go live's icon (the rail's Stream), Stop's, the audio line's microphone.
 const GO: &str = "M12 10.5a1.5 1.5 0 1 0 0 3a1.5 1.5 0 1 0 0-3z M8.2 8.2a5.4 5.4 0 0 0 0 7.6 M15.8 8.2a5.4 5.4 0 0 1 0 7.6 \
                   M5.4 5.4a9.3 9.3 0 0 0 0 13.2 M18.6 5.4a9.3 9.3 0 0 1 0 13.2";
@@ -1945,6 +2139,42 @@ fn usable(p: Pick, h: &Have) -> (bool, String) {
             ),
             None => (false, t("Off: start it in the Camera place").into()),
         },
+    }
+}
+
+/// The Follow a person card's line on a live source: its follower's state (`f`; None: none runs), the source running
+/// (`ok`), Webcam Mode's flat picture (`flat`). While the models are held or loaded, what waits for them.
+fn live_line(f: Option<&follow::Fs>, ok: bool, flat: bool) -> String {
+    let wait = |what| crate::ai::St::Wait.line(what);
+    match f.filter(|f| !f.over) {
+        _ if flat => {
+            t("Webcam Mode's 1920 × 1080 picture is flat: following needs its 360° picture (2880 × 1440).").into()
+        }
+        _ if !ok => t("Start the live source to follow someone in it.").into(),
+        Some(f) if f.arm || f.at.is_some() || f.smp.is_some() => {
+            let busy = f.wait || !crate::ai::MODELS.note().is_empty();
+            match f.smp {
+                _ if f.at.is_some() && busy => wait("Picking"),
+                _ if f.at.is_some() => t("Picking…").into(),
+                _ if f.arm && busy => wait("Finding people"),
+                _ if f.arm => match &f.dets {
+                    Some(d) => tr!(
+                        "Click someone on the preview ({n} people and animals found)",
+                        n = d.len()
+                    ),
+                    None => t("Finding people and animals…").into(),
+                },
+                _ if busy => wait(if f.follow { "Following" } else { "Tracking" }),
+                Some(s) if s.state == track::State::Lost => {
+                    t("Lost them: looking for them again. Pick someone else to follow another person.").into()
+                }
+                _ if f.follow => t("Following: the view turns with them, so they stay in frame.").into(),
+                _ => t("Not following: switch it on to turn the view with them.").into(),
+            }
+        }
+        _ => t("Pick someone, then click them on the preview. The view turns with them, so they stay in frame while \
+                they walk around.")
+        .into(),
     }
 }
 

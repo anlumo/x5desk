@@ -33,7 +33,7 @@ pub const CANCELLED: &str = "cancelled";
 /// Equirect width the networks look at (the face tiles' and the tracker tests' resolution, crate track).
 const W: u32 = 3072;
 /// Smoothing of a finished track for views and keys, s (`track::smooth`'s σ).
-const SIGMA: f64 = 0.25;
+pub(crate) const SIGMA: f64 = 0.25;
 /// Auto framing and auto edit: every this many frames analysed; auto edit: the share of the clip the highlights fill
 /// (at least `MIN_AUTO` s).
 const STEP: usize = 10;
@@ -112,6 +112,23 @@ impl Models {
         f: impl FnOnce(&mut track::Ai) -> Result<T, String>,
     ) -> Result<T, String> {
         self.held(&mut lock(&self.ai), g, warm, ctx, f)
+    }
+
+    /// `with` unless another holds the models now: None then. Live following steps a picture at a time and waits
+    /// for no one (`live::follow`).
+    pub fn try_with<T>(
+        &self,
+        g: &Arc<Gpu>,
+        warm: bool,
+        ctx: Option<&egui::Context>,
+        f: impl FnOnce(&mut track::Ai) -> Result<T, String>,
+    ) -> Option<Result<T, String>> {
+        let mut m = match self.ai.try_lock() {
+            Ok(m) => m,
+            Err(TryLockError::Poisoned(e)) => e.into_inner(),
+            Err(TryLockError::WouldBlock) => return None,
+        };
+        Some(self.held(&mut m, g, warm, ctx, f))
     }
 
     /// `with` (no warm-up) where the wait for the models sees `stop` (`acquire`): a set one ends it with `CANCELLED`.

@@ -1567,4 +1567,4 @@ pub fn webcam_input(v: &str) -> webcam::Input {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

@@ -26,6 +26,9 @@
 //! (stream there once the file shows a picture; the key is the URL's last segment), `res=1080|1440|360`, `fps=<n>`,
 //! `kbps=<n>`, `obs` (serve the OBS source), `pwcam` (publish the PipeWire camera); these outputs are switched on and
 //! live (Go live pressed) unless `notlive` (they wait for Go live), `lstats` (the Stream place's statistics shown),
+//! `lfollow=arm|first|lost|wait` (following on the live preview or Webcam Mode: Pick someone once it shows; then the
+//! most confident person found followed; `lost`: until they are lost; `wait`: then a subject tracking run on
+//! `$X5_SAMPLES/v627.insv` holding the models; the shot waits for the people boxed, 1.5 s followed, lost, waiting),
 //! `grab=<file.png>` (once the player is idle, e.g. a
 //! paused frame's RAFT stitch done: save the live outputs' `view` and `360` pictures as `<file>-view.png`,
 //! `<file>-360.png`), `min=<s>` (minimise the window after s seconds: the compositor stops drawing it, the live outputs
@@ -340,6 +343,7 @@ impl Test {
                 "pwcam" => t.out.cam = true,
                 "notlive" => t.out.wait = true,
                 "lstats" => t.out.stats = true,
+                "lfollow" => t.out.follow = Some(v.into()),
                 "grab" => t.grab = Some(v.into()),
                 "min" => t.min = v.parse().ok(),
                 "max" => t.max = true,
@@ -1251,6 +1255,7 @@ impl eframe::App for App {
                 || self.cam.idle()
                 || self.hold)
             && self.cap.idle()
+            && self.live.idle()
             && (self.tab != Tab::Editor || self.ed.idle())
             && self.ed.ask.is_none()
             && self.auto.is_none()

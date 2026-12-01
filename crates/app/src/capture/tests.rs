@@ -18,7 +18,7 @@ use link::{Camera, code};
 use prost::Message;
 use std::{collections::HashSet, path::Path, sync::atomic::AtomicBool, thread};
 
-fn recording() -> Option<Arc<Replay>> {
+pub(crate) fn recording() -> Option<Arc<Replay>> {
     let (Some(l), Some(s)) = (std::env::var_os("X5_LIVE"), std::env::var_os("X5_SAMPLES")) else {
         eprintln!("X5_LIVE or X5_SAMPLES not set: skipping");
         return None;
@@ -34,7 +34,7 @@ fn recording() -> Option<Arc<Replay>> {
 }
 
 /// A camera worker on the simulated camera and a Capture screen on its session, without a window.
-fn rig(r: &Arc<Replay>, on: bool) -> (Arc<Gpu>, Worker, Capture) {
+pub(crate) fn rig(r: &Arc<Replay>, on: bool) -> (Arc<Gpu>, Worker, Capture) {
     let g = Arc::new(Gpu::new().unwrap());
     let cx = Ctx::new(&g.device, &g.queue);
     let tap = Taps::default();
@@ -58,7 +58,7 @@ fn rig(r: &Arc<Replay>, on: bool) -> (Arc<Gpu>, Worker, Capture) {
     (g, w, c)
 }
 
-fn until(c: &mut Capture, secs: f64, f: impl Fn(&Capture) -> bool) {
+pub(crate) fn until(c: &mut Capture, secs: f64, f: impl Fn(&Capture) -> bool) {
     let t = Instant::now();
     while !f(c) {
         assert!(t.elapsed().as_secs_f64() < secs, "timed out");
@@ -1779,7 +1779,7 @@ fn real_webcam() {
 }
 
 /// The GPU memory in use on the AMD device (amdgpu's counters for the whole device, every process): VRAM and GTT, MiB.
-fn amd_mem() -> Option<[u64; 2]> {
+pub(crate) fn amd_mem() -> Option<[u64; 2]> {
     let d = std::fs::read_dir("/sys/class/drm")
         .ok()?
         .flatten()
