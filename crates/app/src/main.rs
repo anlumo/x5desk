@@ -6,7 +6,9 @@
 //! on the adapter `--gpu <index or part of the name>` names anywhere in either's arguments (`video::PICK`), the window
 //! else on the one picked in Settings (`settings::pick`: its index, when it is here; `video::PREFER`: Automatic when
 //! its device doesn't open); `--gpu list` prints the adapters and exits. Without either, an adapter whose device
-//! doesn't open (an MCP host: or that fails its self-test) is passed over for the next (`video::Gpu::first`).
+//! doesn't open (an MCP host: or that fails its self-test) is passed over for the next (`video::Gpu::first`). The
+//! window remembers an adapter whose device it lost beside the settings file (`gpu::Lost`): a start without `--gpu`
+//! that would take it comes up on another adapter and asks (`settings::Settings::alert`).
 //!
 //! Test hooks: `X5DESK_SHOT=<file.png>` (with `X5DESK_SHOT_AFTER=<s>`, default 1) saves a screenshot once that time has
 //! passed and the player has nothing pending, then exits. `X5DESK_TEST=<tokens>` (comma separated) sets up the first
@@ -21,10 +23,10 @@
 //! `replay=`'s camera, else with `realcam` the X5 the USB bus shows; `camera` and `camera=album` start on the Library's
 //! Album source, `downloads` on Activity showing Downloads, `settings` on the Camera place with the camera's details in
 //! its panel, `wireless` with Bluetooth and Wi-Fi there; with `X5DESK_SHOT` the shot waits for the album's thumbnails),
-//! `realcam` (a real camera may be reached: without it a hook run follows no USB bus, connects nothing over USB or
-//! Wi-Fi, opens no Bluetooth adapter and no UVC device, and says on stderr what the tokens asked for that it left out;
-//! `replay=`, `ble=`, `webcam=<file>` and `mount=` stand in as before), `dl=<camera URI>` (queue a download,
-//! repeatable),
+//! `realcam` (a real camera may be reached: without it a hook run follows no USB bus, reads no mount table, connects
+//! nothing over USB or Wi-Fi, opens no Bluetooth adapter and no UVC device, and says on stderr what the tokens asked
+//! for that it left out; `replay=`, `ble=`, `webcam=<file>` and `mount=` stand in as before), `dl=<camera URI>`
+//! (queue a download, repeatable),
 //! `live` (start on the Stream place), `end` (show the Stream place's columns scrolled to their ends), `rtmp=<url>`
 //! (stream there once the file shows a picture; the key is the URL's last segment), `res=1080|1440|360`, `fps=<n>`,
 //! `kbps=<n>`, `obs` (serve the OBS source), `pwcam` (publish the PipeWire camera); these outputs are switched on and
@@ -89,8 +91,8 @@
 //! Export sheet and the editor's sound settings remember; still no thumbnail cache), `xset=<export= tokens>` (the
 //! Export sheet's settings at start, set to these as the user would: remembered). Other camera links:
 //! `camera=wireless` (the Bluetooth and Wi-Fi pane), `mount=<dir>` (a directory with a camera's `DCIM` counts as a
-//! mounted X5; repeatable; the real mount table is not read then; starts on the Library's Card source unless `camera=`
-//! or `lib=` says otherwise),
+//! mounted X5; repeatable; the real mount table is read too only with `realcam`; starts on the Library's Card source
+//! unless `camera=` or `lib=` says otherwise),
 //! `import` (import the mounted card's whole album once listed), `ble=sim` (a simulated Bluetooth adapter with one X5
 //! that scans, connects, pairs, reads its access point and joins `HomeNet` in station mode at once; starts on the
 //! Wireless pane), `ble=sta` (the same X5 on `HomeNet` from an earlier session: scans, connects, pairs and reads its
@@ -112,7 +114,10 @@
 //! clip's span), `lpre` (make its preview), `lexp=<preset>[:faces][:plates]` (export it with that preset, and the face
 //! or plate blur, once the clip, and for the subject effects the `box=` run, is there; the run ends with the queue),
 //! `lsheet` (then open the Export sheet for it, as its Export… does). GPU: `gpu-open-fail` (the
-//! first adapter tried doesn't open, `video::FAIL`: in the window's process and `x5desk mcp`'s and its child's).
+//! first adapter tried doesn't open, `video::FAIL`: in the window's process and `x5desk mcp`'s and its child's),
+//! `gpu-lose[=<s>]` (the window's device destroyed after s seconds, default 3: `Device::destroy`, lost as a real loss
+//! is, remembered beside `prefs=`'s file), `lost=keep|always|again` (the lost GPU alert's choice, made once it shows;
+//! `again` says what it would start instead of starting it).
 //! Window: `zoom=<factor>` (the interface's size, as Ctrl+Minus and Ctrl+Plus set it: a window lower than the rail's
 //! full height, e.g. on a host without a monitor, shows the rail's names at 0.75). Library: `lib=folder|exports|recent|
 //! album|new|card` (the browser's source at start; `album` and `new` follow no USB bus: with `replay=` the simulated
@@ -165,6 +170,7 @@ use l10n::t;
 use std::{
     cell::RefCell,
     ffi::OsString,
+    panic::{AssertUnwindSafe, catch_unwind},
     path::PathBuf,
     sync::{
         Arc, Mutex, MutexGuard, PoisonError, RwLock, RwLockWriteGuard,
@@ -255,6 +261,9 @@ pub struct Test {
     pub act: Option<Option<activity::Kind>>,
     pub agents: Option<PathBuf>,
     pub acancel: bool,
+    /// the window's device destroyed after this many seconds (`gpu-lose`); the lost GPU alert's choice (`lost=`)
+    pub lose: Option<f64>,
+    pub lost: Option<settings::Choice>,
 }
 
 /// `x0/y0/x1/y1`.
@@ -423,6 +432,8 @@ impl Test {
                 "activity" => t.act = Some(activity::Kind::parse(v)),
                 "agents" => t.agents = Some(v.into()),
                 "acancel" => t.acancel = true,
+                "gpu-lose" => t.lose = Some(v.parse().unwrap_or(3.0)),
+                "lost" => t.lost = settings::Choice::parse(v),
                 // main's, before the MCP dispatch
                 "zoom" => t.zoom = v.parse().ok(),
                 "gpu-open-fail" => {}
@@ -480,6 +491,16 @@ fn reach(t: Option<&Test>) -> (bool, bool) {
     (real && t.is_none_or(Test::bus), real)
 }
 
+/// Where a run looks for mounted cards: the mount table and the `mount=` directories where it reaches a real camera
+/// ([`reach`]'s `real`), else those directories alone; nowhere when it reaches none and names none.
+fn disks(real: bool, mount: Vec<PathBuf>) -> Option<disk::Watch> {
+    match (real, mount.is_empty()) {
+        (true, _) => Some(disk::Watch::new(mount)),
+        (false, false) => Some(disk::Watch::hook(mount)),
+        (false, true) => None,
+    }
+}
+
 /// wgpu-core's `Surface::configure` waits for the queue to go idle and fails (`GpuWaitTimeout`) when another thread
 /// submits meanwhile. egui-wgpu then draws the new window size into the old swapchain, and on native Wayland nothing
 /// reports that swapchain `Outdated`. So the app retries it: the threads of its own that submit on their own hold
@@ -507,15 +528,61 @@ thread_local! {
 
 /// The device's error policy: a surface configure that ran while another thread submitted is retried (above),
 /// anything else is a bug and panics, as wgpu's default handler does. Installed after burn attaches to the device
-/// (`stitch::attach`), which installs cubecl's own once and never again.
-pub fn errors(dev: &wgpu::Device) {
-    dev.on_uncaptured_error(Arc::new(|e| {
+/// (`stitch::attach`), which installs cubecl's own once and never again. A lost device is remembered first ([`gone`]:
+/// `mark`, the marker file and the adapter): through wgpu's device-lost callback, which replaces cubecl's (its burn
+/// poison matters to no window, which goes after a loss), and through an error before that callback ran ([`fault`]).
+pub fn errors(dev: &wgpu::Device, mark: Option<(PathBuf, wgpu::AdapterInfo)>) {
+    let m = Arc::new((mark, AtomicBool::new(false)));
+    let n = m.clone();
+    dev.set_device_lost_callback(move |r, s| {
+        gone(&n, &format!("device-lost callback, {r:?}: {s}"))
+    });
+    let d = dev.clone();
+    dev.on_uncaptured_error(Arc::new(move |e| {
         if !race(&e) {
+            fault(&e, &d, &m);
             panic!("wgpu error: {e}");
         }
         RACE.store(true, Relaxed);
         eprintln!("x5desk: surface reconfigure overlapped another thread's submit; retrying it");
     }));
+}
+
+/// [`errors`]' marker file and adapter, and whether the loss is remembered already.
+type Mark = (Option<(PathBuf, wgpu::AdapterInfo)>, AtomicBool);
+
+/// Before the policy's panic on `e`: a device lost before its callback ran is remembered. wgpu reports a loss to no
+/// error handler and calls the callback of a destroyed device (`Device::destroy`, the test hook's `gpu-lose`) only in
+/// a poll, so the policy polls once: the callback may run in it, and a device really lost panics in it.
+fn fault(e: &wgpu::Error, d: &wgpu::Device, m: &Mark) {
+    if m.1.load(Relaxed) {
+        return;
+    }
+    eprintln!("x5desk: wgpu error with no loss reported; polling the device");
+    if catch_unwind(AssertUnwindSafe(|| d.poll(wgpu::PollType::Poll))).is_err() {
+        gone(m, &format!("wgpu error, then a failed poll: {e}"))
+    }
+}
+
+/// The device is lost (`why`): said on stderr and, once, written to the marker file (none under a test hook without
+/// `prefs=`).
+fn gone(m: &Mark, why: &str) {
+    if m.1.swap(true, Relaxed) {
+        return;
+    }
+    let Some((f, i)) = &m.0 else {
+        return eprintln!("x5desk: the GPU's device was lost ({why})");
+    };
+    match gpu::Lost::of(i, why).write(f) {
+        Ok(()) => eprintln!(
+            "x5desk: the GPU's device was lost ({why}); remembered in {}",
+            f.display()
+        ),
+        Err(e) => eprintln!(
+            "x5desk: the GPU's device was lost ({why}); {}: {e}",
+            f.display()
+        ),
+    }
 }
 
 /// Paints nothing; ends a retry. egui paints it once the surface is configured and the frame acquired, before the
@@ -751,15 +818,19 @@ struct App {
     max: Option<(Duration, u8)>,
     /// the test hook's simulated camera never answers: the screenshot doesn't wait for its connection
     hold: bool,
+    /// the test hook's loss: when, the device
+    lose: Option<(Duration, wgpu::Device)>,
     t0: Instant,
 }
 
 impl App {
+    /// `lost`: the GPU lost last time, as this start found it (Settings' Graphics, the alert).
     fn new(
         cc: &eframe::CreationContext,
         g: Arc<video::Gpu>,
         file: Option<PathBuf>,
         test: Option<Test>,
+        lost: Option<settings::Gone>,
     ) -> App {
         theme::apply(&cc.egui_ctx);
         if let Some(z) = test.as_ref().and_then(|t| t.zoom) {
@@ -858,11 +929,6 @@ impl App {
         let (mount, ble) = test
             .as_ref()
             .map_or((vec![], None), |t| (t.mount.clone(), t.ble));
-        let disks = match test.is_some() {
-            // the hook's directories only
-            true => disk::Watch::hook(mount.clone()),
-            false => disk::Watch::new(mount.clone()),
-        };
         let mut first = vec![
             bt::Cmd::Scan(true),
             bt::Cmd::Connect(::ble::Dev("sim/X5 SIM001".into())),
@@ -898,7 +964,7 @@ impl App {
             sim,
             real,
             &prefs,
-            (usb || !mount.is_empty()).then_some(disks),
+            disks(real, mount.clone()),
             (open, first),
             test.is_none(),
         );
@@ -962,6 +1028,8 @@ impl App {
         let act = activity::Activity::new(agents, show);
         let thumbs = prefs.thumbs();
         let hold = test.as_ref().is_some_and(|t| t.hold);
+        let lose = (test.as_ref().and_then(|t| t.lose))
+            .map(|s| (Duration::from_secs_f64(s), g.device.clone()));
         let (grab, min, max) = test.as_ref().map_or((None, None, None), |t| {
             (t.grab.clone(), t.min, t.max.then_some((Duration::ZERO, 12)))
         });
@@ -973,7 +1041,11 @@ impl App {
         let (sec, passed) = test
             .as_ref()
             .map_or((None, None), |t| (t.sec, t.passed.clone()));
-        let set = settings::Settings::new(&g, prefs, at, sec, passed);
+        let mut set = settings::Settings::new(&g, prefs, at, sec, passed);
+        set.lost = lost.map(|l| settings::Gone {
+            auto: test.as_ref().and_then(|t| t.lost),
+            ..l
+        });
         let mut lib = library::Library::new(&g, &cx, &cc.egui_ctx, still, thumbs, test);
         for p in cam.done() {
             lib.downloaded(&p);
@@ -1017,6 +1089,7 @@ impl App {
             min,
             max,
             hold,
+            lose,
             t0: Instant::now(),
         }
     }
@@ -1025,6 +1098,18 @@ impl App {
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        // the test hook's loss before this frame draws: invalid, then the callback, as wgpu loses a device it sees
+        // lost (`Device::destroy` alone runs it in a later poll, and egui's renderer panics on the next frame first)
+        let now = self.t0.elapsed();
+        match self.lose.take_if(|l| now >= l.0) {
+            Some((_, d)) => {
+                eprintln!("x5desk: gpu-lose: Device::destroy, then a poll");
+                d.destroy();
+                _ = d.poll(wgpu::PollType::wait_indefinitely())
+            }
+            None if self.lose.is_some() => ctx.request_repaint_after(Duration::from_millis(50)),
+            None => {}
+        }
         let dropped: Vec<PathBuf> = ctx.input(|i| {
             i.raw
                 .dropped_files
@@ -1294,6 +1379,10 @@ impl eframe::App for App {
             ctx.input_mut(|i| i.events = e);
         }
         self.exp.sheet(&ctx);
+        if self.set.alert(&ctx) {
+            AGAIN.store(true, Relaxed);
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close)
+        }
         // what the user last set in the Export sheet (its folder too) once it closed, and in the editor's sound
         // settings, once a slider's drag is over
         let p = &mut self.set.p;
@@ -1429,6 +1518,20 @@ fn icon() -> egui::IconData {
     eframe::icon_data::from_png_bytes(include_bytes!("../icon/x5desk.png")).expect("x5desk.png")
 }
 
+/// The lost GPU alert's "Try the lost one again": x5desk starts again once the window closed ([`again`]).
+static AGAIN: AtomicBool = AtomicBool::new(false);
+
+/// The arguments x5desk starts again with: this start's (no `--gpu`: the alert shows only without it), so the file
+/// opened at the start opens again, less an old macOS's process serial number. Without the marker the start takes
+/// the GPU it would have taken, the lost one: Automatic's or the Settings pick, Automatic after it when its device
+/// doesn't open (`--gpu` would end the start instead).
+fn again(a: &[OsString]) -> Vec<OsString> {
+    (a.iter())
+        .filter(|x| !x.as_encoded_bytes().starts_with(b"-psn_"))
+        .cloned()
+        .collect()
+}
+
 /// Takes `--gpu <which>` (or `--gpu=<which>`, as the MCP's flags) out of `a`: the last one's value.
 fn gpu_flag(a: &mut Vec<OsString>) -> Result<Option<String>, String> {
     let (mut w, mut i) = (None, 0);
@@ -1500,6 +1603,31 @@ fn main() -> eframe::Result {
         Some(t) => t.prefs.clone(),
         None => settings::file(),
     };
+    // a GPU lost last time (`gpu::Lost`, beside the settings file): without --gpu, asked about before the start takes
+    // it, the adapters listed only then
+    let mark = f.as_deref().map(gpu::Lost::file);
+    let lost = (mark.as_deref().filter(|_| flag.is_none())).and_then(|m| {
+        let l = gpu::Lost::read(m)?;
+        let pick = settings::picked(f.as_deref());
+        let ask = gpu::ask(&l, pick.as_deref(), &video::infos());
+        let s = match ask {
+            gpu::Ask::Other { here: true } => "on another GPU until the alert's choice",
+            gpu::Ask::Other { here: false } => "it is not here now; the alert says so",
+            gpu::Ask::Only => "the only GPU, on it again; Settings says so this time",
+            gpu::Ask::No => "not the GPU this start takes",
+        };
+        eprintln!("x5desk: the {} was lost last time ({}): {s}", l.name, l.why);
+        // nothing to decide: the next start says nothing of this loss
+        if ask == gpu::Ask::Only
+            && let Err(e) = std::fs::remove_file(m)
+        {
+            eprintln!("x5desk: {}: {e}", m.display())
+        }
+        Some(settings::Gone::new(l, ask, m.into()))
+    });
+    let avoid = (lost.as_ref())
+        .filter(|l| matches!(l.ask, gpu::Ask::Other { .. }))
+        .map(|l| l.l.clone());
     if let Some((w, prefer)) = settings::pick(flag, f.as_deref(), video::names) {
         video::PREFER.store(prefer, Relaxed);
         _ = video::PICK.set(w)
@@ -1515,12 +1643,15 @@ fn main() -> eframe::Result {
     };
     // cubecl's handler panics on the surface race: burn attaches first, so ours replaces it for good (RAFT and the
     // trackers reuse the attachment)
-    let (g, a) = gpu::open(cc.as_deref(), gpu::Policy::Panic, true, |_| true).unwrap_or_else(|e| {
+    let p = gpu::Policy::Panic(mark);
+    let take = |i: &wgpu::AdapterInfo| avoid.as_ref().is_none_or(|l| !l.is(i));
+    let (g, a) = gpu::open(cc.as_deref(), p, true, take).unwrap_or_else(|e| {
         eprintln!("x5desk: {e}");
         std::process::exit(1)
     });
     let name = g.adapter.get_info().name;
     match (&g.passed_over, video::PICK.get()) {
+        _ if avoid.is_some() => eprintln!("x5desk: on {name}, not on the GPU lost last time"),
         (Some(w), Some(_)) => eprintln!(
             "x5desk: the GPU picked in Settings did not open: on {name} instead (Automatic); passed over {w}"
         ),
@@ -1560,11 +1691,29 @@ fn main() -> eframe::Result {
         dithering: false,
         ..Default::default()
     };
-    eframe::run_native(
+    let hook = test.is_some();
+    let r = eframe::run_native(
         "x5desk",
         opts,
-        Box::new(move |cc| Ok(Box::new(App::new(cc, g, file, test)))),
-    )
+        Box::new(move |cc| Ok(Box::new(App::new(cc, g, file, test, lost)))),
+    );
+    if AGAIN.load(Relaxed) {
+        let mut c =
+            std::process::Command::new(std::env::current_exe().unwrap_or_else(|_| "x5desk".into()));
+        c.args(again(&args));
+        // the test hook's run says it instead of starting another app under its tokens
+        match hook {
+            true => eprintln!("x5desk: lost=again: would start {c:?}"),
+            #[cfg(unix)]
+            false => eprintln!(
+                "x5desk: starting again: {}",
+                std::os::unix::process::CommandExt::exec(&mut c)
+            ),
+            #[cfg(not(unix))]
+            false => eprintln!("x5desk: starting again: {:?}", c.spawn().map(drop)),
+        }
+    }
+    r
 }
 
 #[cfg(test)]
@@ -1691,6 +1840,108 @@ mod tests {
         );
         assert_eq!(t.unreal(false), [bus, bt]);
         assert_eq!(reach(None), (true, true));
+    }
+
+    /// Where a run looks for mounted cards: outside the hook and with `realcam` the mount table too (the X5 in U-disk
+    /// mode, a card in a reader, as without the hook), else the `mount=` directories alone, or nowhere.
+    #[test]
+    fn mount_table() {
+        use super::{Test, disks, reach};
+        let table = cam::disk::Watch::new(vec![]).info;
+        let w = |s: Option<&str>| {
+            let t = s.map(Test::parse);
+            let m = t.as_ref().map_or(vec![], |t| t.mount.clone());
+            disks(reach(t.as_ref()).1, m).map(|w| (w.info == table, w.fake))
+        };
+        let m = vec![std::path::PathBuf::from("/m")];
+        assert_eq!(w(None), Some((true, vec![])));
+        assert_eq!(w(Some("realcam")), Some((true, vec![])));
+        assert_eq!(
+            w(Some("lib=card,realcam,mount=/m")),
+            Some((true, m.clone()))
+        );
+        assert_eq!(w(Some("mount=/m,import")), Some((false, m)));
+        assert_eq!(w(Some("replay=/r/live.h264,camera")), None);
+        assert_eq!(w(Some("lib=card")), None);
+    }
+
+    /// "Try the lost one again" starts x5desk with this start's arguments, the file opened at the start among them,
+    /// less an old macOS's process serial number: no `--gpu` (the alert shows only without it).
+    #[test]
+    fn restart_args() {
+        let a = |s: &[&str]| s.iter().map(std::ffi::OsString::from).collect::<Vec<_>>();
+        assert_eq!(
+            super::again(&a(&["/v/VID_1_00_627.insv"])),
+            a(&["/v/VID_1_00_627.insv"])
+        );
+        assert_eq!(
+            super::again(&a(&["-psn_0_1234567", "/v/a b.insv"])),
+            a(&["/v/a b.insv"])
+        );
+        assert_eq!(super::again(&[]), a(&[]));
+        let t = super::Test::parse("gpu-lose=2.5,lost=always");
+        assert_eq!(
+            (t.lose, t.lost),
+            (Some(2.5), Some(super::settings::Choice::Always))
+        );
+        assert_eq!(super::Test::parse("gpu-lose").lose, Some(3.0));
+    }
+
+    /// The window's policy on a device: an error on a healthy one is a bug, no loss remembered; the device-lost
+    /// callback remembers a loss (`Device::destroy`'s runs in a poll), and so does an error that comes first (the
+    /// policy polls, the callback runs in it), once. On the GPU the app runs on.
+    #[test]
+    fn lost_device() {
+        use std::sync::{Arc, atomic::AtomicBool};
+        let d = std::env::var_os("X5_FIXTURES")
+            .map_or_else(std::env::temp_dir, std::path::PathBuf::from)
+            .join(format!("x5desk-lostdev-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let err = || wgpu::Error::Validation {
+            source: Box::new(std::fmt::Error),
+            description: "a test's".into(),
+        };
+        // the policy: a bug's error panics, nothing written; the callback writes the marker
+        let (f, g) = (d.join("gpu-lost"), video::Gpu::new().unwrap());
+        let i = g.adapter.get_info();
+        super::errors(&g.device, Some((f.clone(), i.clone())));
+        let bug = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            g.device.create_buffer(&wgpu::BufferDescriptor {
+                label: None,
+                size: 3,
+                usage: wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: true,
+            })
+        }));
+        assert!(bug.is_err() && !f.exists(), "a bug's error");
+        g.device.destroy();
+        g.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        let l = super::gpu::Lost::read(&f).unwrap();
+        assert!(
+            l.is(&i) && l.why.starts_with("device-lost callback, Destroyed"),
+            "{l:?}"
+        );
+        // an error before the callback ran: the policy's poll runs it
+        let (f, g) = (d.join("first"), video::Gpu::new().unwrap());
+        let m = Arc::new((
+            Some((f.clone(), g.adapter.get_info())),
+            AtomicBool::new(false),
+        ));
+        let n = m.clone();
+        g.device
+            .set_device_lost_callback(move |r, s| super::gone(&n, &format!("{r:?}: {s}")));
+        super::fault(&err(), &g.device, &m);
+        assert!(!f.exists(), "a healthy device's error");
+        g.device.destroy();
+        super::fault(&err(), &g.device, &m);
+        assert_eq!(
+            super::gpu::Lost::read(&f).map(|l| l.why),
+            Some("Destroyed: ".into())
+        );
+        std::fs::remove_file(&f).unwrap();
+        super::gone(&m, "again");
+        assert!(!f.exists(), "once");
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     /// `--gpu` taken out of the arguments wherever it is, as `--gpu v` or `--gpu=v` (the last one counts), the rest left

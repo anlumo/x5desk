@@ -14,6 +14,7 @@ use crate::{
     camera::Cam,
     editor::doc,
     export::{self, PRESETS, Set, sheet},
+    gpu,
     l10n::{self, t},
     theme::*,
     viewer,
@@ -348,9 +349,8 @@ pub fn pick(
     if flag.is_some() {
         return flag.map(|w| (w, false));
     }
-    let s = std::fs::read_to_string(f?).ok()?;
-    let n = line(&s, "", "gpu").filter(|n| !n.is_empty())?;
-    let i = names().iter().position(|x| x == n);
+    let n = picked(f)?;
+    let i = names().iter().position(|x| *x == n);
     match i {
         Some(i) => eprintln!(
             "x5desk: the GPU picked in Settings, {n}, is adapter {i}: Automatic if its device doesn't open"
@@ -360,6 +360,82 @@ pub fn pick(
         ),
     }
     i.map(|i| (i.to_string(), true))
+}
+
+/// The GPU picked in Settings: the `gpu` line of the settings file `f`; None: Automatic.
+pub fn picked(f: Option<&Path>) -> Option<String> {
+    let s = std::fs::read_to_string(f?).ok()?;
+    line(&s, "", "gpu")
+        .filter(|n| !n.is_empty())
+        .map(Into::into)
+}
+
+/// The choices of the alert at a start after a lost GPU ([`Settings::alert`]): keep using the GPU running now for now,
+/// always use it, try the lost one again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Choice {
+    Keep,
+    Always,
+    Again,
+}
+
+impl Choice {
+    /// The test hook's `lost=keep|always|again`.
+    pub fn parse(v: &str) -> Option<Choice> {
+        let c = [Choice::Keep, Choice::Always, Choice::Again];
+        ["keep", "always", "again"]
+            .iter()
+            .position(|x| *x == v)
+            .map(|i| c[i])
+    }
+}
+
+/// The GPU lost last time as this start found it: the marker's adapter ([`gpu::Lost`]), what the start did about it,
+/// the marker file; the alert's choice (None: not made), why it failed, the test hook's choice to make.
+#[derive(Debug)]
+pub struct Gone {
+    pub l: gpu::Lost,
+    pub ask: gpu::Ask,
+    pub f: PathBuf,
+    pub chose: Option<Choice>,
+    pub err: Option<String>,
+    pub auto: Option<Choice>,
+}
+
+impl Gone {
+    pub fn new(l: gpu::Lost, ask: gpu::Ask, f: PathBuf) -> Gone {
+        Gone {
+            l,
+            ask,
+            f,
+            chose: None,
+            err: None,
+            auto: None,
+        }
+    }
+}
+
+/// The alert's choice `c` with x5desk on the adapter named `run`: Always makes it the GPU to use (`p` saved); Always
+/// and Again clear the marker `f` (decided; Keep leaves it, to ask at the next start again). Err: the marker stays.
+pub fn chosen(c: Choice, p: &mut Prefs, f: &Path, run: &str) -> Result<(), String> {
+    match c {
+        Choice::Keep => return Ok(()),
+        Choice::Always => {
+            p.gpu = Some(run.into());
+            p.save()
+        }
+        Choice::Again => {}
+    }
+    match std::fs::remove_file(f) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("{}: {e}", f.display())),
+        _ => Ok(()),
+    }
+}
+
+/// A Unix time as the locale writes a day and time (`Tue, Dec 1, 2026, 2:03 PM`), in this computer's zone now.
+fn when(at: u64) -> String {
+    let off = cam::camera::clock().2 as i64;
+    crate::library::dated(crate::library::stamp(at as i64 + off))
 }
 
 /// A random (version 4) UUID.
@@ -658,6 +734,8 @@ pub struct Settings {
     copied: Option<Instant>,
     /// test hook: the section scrolled to ([`SECS`])
     go: Option<usize>,
+    /// the GPU lost last time (Graphics says it; the alert asks)
+    pub lost: Option<Gone>,
 }
 
 type Usage = (usize, u64);
@@ -949,6 +1027,30 @@ fn choice(ui: &mut Ui, on: bool, name: &str, tag: &str, sub: &str) -> bool {
         .clicked()
 }
 
+/// A notice of the Graphics card: the warning icon, `title` (source text), `body` and `more` (quieter) under it.
+fn warn(ui: &mut Ui, title: &str, body: &str, more: &str) {
+    egui::Frame::new()
+        .fill(RAISED)
+        .stroke((1.0, LINE))
+        .corner_radius(8)
+        .inner_margin(Margin::symmetric(12, 10))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = 10.0;
+                let (r, _) = ui.allocate_exact_size(vec2(16.0, 18.0), Sense::hover());
+                let r = Rect::from_min_size(r.min + vec2(0.0, 1.0), vec2(16.0, 16.0));
+                icon(ui.painter(), r, WARN, 1.75, TEXT);
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    ui.label(RichText::new(t(title)).font(semibold(13.0)));
+                    ui.add(Label::new(RichText::new(body).color(TEXT)).wrap());
+                    ui.add(Label::new(RichText::new(more).size(12.0).color(SECOND)).wrap());
+                });
+            });
+        });
+}
+
 impl Settings {
     /// `at`: the MCP host's config dir (its tiers file `<dir>/mcp`) and the agent folder, as Activity reads them;
     /// `go` and `passed`: the test hook's `settings=` (an index of [`SECS`]) and `passed=` (an adapter's name: shown
@@ -1023,6 +1125,7 @@ impl Settings {
             add: mcp::cli::exe_path().map(|e| mcp::cli::claude_code(&e)),
             copied: None,
             go,
+            lost: None,
         }
     }
 
@@ -1288,37 +1391,48 @@ impl Settings {
         let mut pick = Rect::NOTHING;
         let r = card(ui, "Graphics", |ui| {
             if let Some(w) = &self.passed {
-                egui::Frame::new()
-                    .fill(RAISED)
-                    .stroke((1.0, LINE))
-                    .corner_radius(8)
-                    .inner_margin(Margin::symmetric(12, 10))
-                    .show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        ui.horizontal_top(|ui| {
-                            ui.spacing_mut().item_spacing.x = 10.0;
-                            let (r, _) = ui.allocate_exact_size(vec2(16.0, 18.0), Sense::hover());
-                            let r = Rect::from_min_size(r.min + vec2(0.0, 1.0), vec2(16.0, 16.0));
-                            icon(ui.painter(), r, WARN, 1.75, TEXT);
-                            ui.vertical(|ui| {
-                                ui.spacing_mut().item_spacing.y = 2.0;
-                                ui.label(RichText::new(t("Passed over")).font(semibold(13.0)));
-                                ui.add(Label::new(RichText::new(w).color(TEXT)).wrap());
-                                let s = match self.fell {
-                                    true => {
-                                        "This is the GPU picked under GPU to use. x5desk runs on Automatic's \
-                                         choice instead, the fastest GPU that came up, and tries the one picked first \
-                                         again at the next start."
-                                    }
-                                    false => {
-                                        "x5desk runs on the next GPU instead, and tries the faster one first again \
-                                         at the next start."
-                                    }
-                                };
-                                viewer::text(ui, s, 12.0, SECOND);
-                            });
-                        });
-                    });
+                let s = match self.fell {
+                    true => {
+                        "This is the GPU picked under GPU to use. x5desk runs on Automatic's choice instead, the \
+                         fastest GPU that came up, and tries the one picked first again at the next start."
+                    }
+                    false => {
+                        "x5desk runs on the next GPU instead, and tries the faster one first again at the next \
+                         start."
+                    }
+                };
+                warn(ui, "Passed over", w, t(s));
+            }
+            if let Some(g) = &self.lost {
+                let run = &self.run.name;
+                let s = match (g.ask, g.chose) {
+                    (_, Some(Choice::Always)) => {
+                        tr!(
+                            "x5desk runs on the {run} from now on: it is the GPU to use below.",
+                            run
+                        )
+                    }
+                    (gpu::Ask::Only, _) => {
+                        t("It is the only GPU here: x5desk runs on it again.").into()
+                    }
+                    (gpu::Ask::Other { here: false }, _) => tr!(
+                        "It is not here now: x5desk runs on the {run} and asks again at the next start.",
+                        run
+                    ),
+                    (gpu::Ask::Other { .. }, _) => {
+                        tr!(
+                            "x5desk runs on the {run} for now and asks again at the next start.",
+                            run
+                        )
+                    }
+                    (gpu::Ask::No, _) => t("x5desk asks before it runs on it again.").into(),
+                };
+                warn(
+                    ui,
+                    "Lost last time",
+                    &format!("{} · {}", g.l.name, when(g.l.at)),
+                    &s,
+                );
             }
             let i = &self.run;
             let ty = format!(
@@ -1385,6 +1499,7 @@ impl Settings {
                     t("did not open at this start: on Automatic")
                 }
                 (_, true) => t("did not open at this start"),
+                _ if self.lost.as_ref().is_some_and(|g| g.l.is(x)) => t("lost last time"),
                 _ => "",
             };
             let sub = [t(kind(x.device_type)).to_string(), driver(x)]
@@ -1427,6 +1542,100 @@ impl Settings {
             "--gpu on the command line overrides this: x5desk --gpu radeon, or a GPU's number from x5desk --gpu \
              list. x5desk mcp takes --gpu too.",
         );
+    }
+
+    /// The alert at a start after a lost GPU ([`gpu::Ask::Other`]): what happened (the GPU, when) and the choices
+    /// ([`chosen`]; Escape or a click beside it keeps this one for now). True: start again (Try the lost one again).
+    pub fn alert(&mut self, ctx: &egui::Context) -> bool {
+        let Some(g) = self.lost.as_mut().filter(|g| g.chose.is_none()) else {
+            return false;
+        };
+        let gpu::Ask::Other { here } = g.ask else {
+            return false;
+        };
+        let (mut c, run, l) = (g.auto.take(), &self.run.name, &g.l);
+        let w = (ctx.content_rect().width() - 48.0).clamp(280.0, 480.0);
+        let frame = egui::Frame::new()
+            .fill(SURFACE)
+            .stroke((1.0, LINE))
+            .corner_radius(14)
+            .inner_margin(Margin::same(22))
+            .shadow(egui::Shadow {
+                offset: [0, 24],
+                blur: 64,
+                spread: 0,
+                color: egui::Color32::from_black_alpha(128),
+            });
+        let m = egui::Modal::new(egui::Id::unique("gpu lost"))
+            .backdrop_color(egui::Color32::from_rgba_unmultiplied(8, 9, 10, 199))
+            .frame(frame)
+            .show(ctx, |ui| {
+                ui.set_width(w);
+                ui.spacing_mut().item_spacing.y = 6.0;
+                ui.horizontal_top(|ui| {
+                    ui.spacing_mut().item_spacing.x = 10.0;
+                    let (r, _) = ui.allocate_exact_size(vec2(20.0, 22.0), Sense::hover());
+                    let r = Rect::from_min_size(r.min + vec2(0.0, 1.0), vec2(20.0, 20.0));
+                    icon(ui.painter(), r, WARN, 1.75, AMBER);
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 2.0;
+                        let h = tr!("The {name} was lost", name = l.name);
+                        ui.add(Label::new(RichText::new(h).font(semibold(16.0)).color(TEXT)).wrap());
+                        let s = tr!("{when} · driver {driver}", when = when(l.at), driver = l.driver);
+                        ui.add(Label::new(RichText::new(s).size(12.0).color(QUIET)).wrap());
+                    });
+                });
+                ui.add_space(4.0);
+                let s = match here {
+                    true => tr!(
+                        "It stopped answering while x5desk ran on it (a driver reset, a timeout, or the GPU went \
+                         away), and x5desk had to close. x5desk runs on the {run} now.",
+                        run
+                    ),
+                    false => tr!(
+                        "It stopped answering while x5desk ran on it, and it is not here now (unplugged, or its \
+                         driver did not load). x5desk runs on the {run} now.",
+                        run
+                    ),
+                };
+                ui.add(Label::new(RichText::new(s).size(13.0).color(TEXT)).wrap());
+                ui.add_space(8.0);
+                let again = match here {
+                    true => tr!("Restarts x5desk on the {name}.", name = l.name),
+                    false => t("It is not here now.").into(),
+                };
+                for (k, b, sub, on) in [
+                    (Choice::Keep, "Keep using this one for now", t("Asks again at the next start.").into(), true),
+                    (Choice::Always, "Always use this one", t("Picks it under GPU to use in Settings.").into(), true),
+                    (Choice::Again, "Try the lost one again", again, here),
+                ] {
+                    ui.horizontal(|ui| {
+                        if btn(ui, None, b, k == Choice::Keep, false, Some(214.0), on).clicked() {
+                            c = Some(k)
+                        }
+                        let sub: String = sub;
+                        ui.add(Label::new(RichText::new(sub).size(12.0).color(SECOND)).wrap());
+                    });
+                }
+                if let Some(e) = &g.err {
+                    ui.add(Label::new(RichText::new(e).size(12.0).color(DANGER)).wrap());
+                }
+            });
+        if m.should_close() && c.is_none() {
+            c = Some(Choice::Keep)
+        }
+        let Some(c) = c else { return false };
+        match chosen(c, &mut self.p, &g.f, run) {
+            Ok(()) => {
+                g.chose = Some(c);
+                c == Choice::Again
+            }
+            Err(e) => {
+                eprintln!("x5desk: the lost GPU's marker: {e}");
+                g.err = Some(e);
+                false
+            }
+        }
     }
 
     /// AI agents: what x5desk mcp is, the tiers, the folders, the command that adds it. Its rect and that of the part
@@ -1740,6 +1949,41 @@ mod tests {
         std::fs::write(&f, std::fs::read_to_string(&f).unwrap() + "gpu=\n").unwrap();
         assert_eq!(Prefs::load(Some(f.clone())).gpu, None);
         assert_eq!(pick(None, Some(&f), names), None);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// The lost GPU alert's choices: Keep changes nothing, the marker stays; Always makes the GPU running now the GPU
+    /// to use (saved, read back as the next start's pick) and clears the marker; Again clears it alone (x5desk then
+    /// starts again: `main::again`). A marker gone already is no error; one that can't go is, and stays.
+    #[test]
+    fn lost_choices() {
+        let d = tmp("lost");
+        let (f, m) = (d.join("settings"), d.join("gpu-lost"));
+        let run = "AMD Radeon 8060S Graphics (RADV GFX1151)";
+        let mut p = Prefs::load(Some(f.clone()));
+        let s0 = std::fs::read_to_string(&f).unwrap();
+        for (c, gpu, left) in [
+            (Choice::Keep, None, true),
+            (Choice::Again, None, false),
+            (Choice::Always, Some(run), false),
+        ] {
+            std::fs::write(&m, "name=NVIDIA GeForce RTX 4090\n").unwrap();
+            assert_eq!(chosen(c, &mut p, &m, run), Ok(()), "{c:?}");
+            assert_eq!((p.gpu.as_deref(), m.exists()), (gpu, left), "{c:?}");
+        }
+        assert_eq!(picked(Some(&f)).as_deref(), Some(run));
+        assert_eq!(Prefs::load(Some(f.clone())).gpu.as_deref(), Some(run));
+        let s = std::fs::read_to_string(&f).unwrap();
+        assert!(
+            s.contains(&format!("\ngpu={run}\n")) && !s0.contains("gpu="),
+            "{s}"
+        );
+        assert_eq!(chosen(Choice::Again, &mut p, &m, run), Ok(()), "no marker");
+        std::fs::create_dir_all(m.join("x")).unwrap();
+        let e = chosen(Choice::Again, &mut p, &m, run).unwrap_err();
+        assert!(e.starts_with(&m.display().to_string()) && m.exists(), "{e}");
+        assert_eq!(Choice::parse("always"), Some(Choice::Always));
+        assert_eq!(Choice::parse("sometimes"), None);
         std::fs::remove_dir_all(&d).unwrap();
     }
 

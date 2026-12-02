@@ -2,19 +2,20 @@
 //! adapter when the default's device doesn't open, an MCP host's only on the adapter its self-test passed), burn's
 //! cache dir before burn attaches (else cubecl keeps it under its Target root: an MCP client's project's `target/`),
 //! burn attached, the device's error policy, the export threads' locks. The window panics on an uncaptured error, as
-//! wgpu does (`crate::errors`: a bug); a headless host logs and counts it instead ([`Policy::Log`]): the handler runs
-//! on whatever thread made the failing call, a lane's or a tokio worker's, in the process that holds the camera. wgpu
-//! hands a lost device to no error handler, and cubecl only logs it (its device-lost callback stays: replacing it
-//! blinds burn), so a headless host also installs a `log` logger, which notes cubecl's loss line ([`Watch`]).
+//! wgpu does (`crate::errors`: a bug), and remembers a lost device for the next start ([`Lost`], [`ask`]); a headless
+//! host logs and counts it instead ([`Policy::Log`]): the handler runs on whatever thread made the failing call, a
+//! lane's or a tokio worker's, in the process that holds the camera. wgpu hands a lost device to no error handler, and
+//! cubecl only logs it (a host keeps its device-lost callback: replacing it blinds burn), so a headless host also
+//! installs a `log` logger, which notes cubecl's loss line ([`Watch`]).
 
 use std::{
     panic::{AssertUnwindSafe, catch_unwind},
-    path::Path,
+    path::{Path, PathBuf},
     sync::{
         Arc, Mutex, OnceLock, PoisonError,
         atomic::{AtomicBool, AtomicU32, Ordering::Relaxed},
     },
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 /// What `open(.., attach: false)` says instead of attaching.
@@ -52,10 +53,106 @@ impl Watch {
     }
 }
 
-/// The device's error policy: the window's panic, or a headless host's log.
+/// The device's error policy: the window's panic (and the file a lost device is remembered in: [`Lost::file`]), or a
+/// headless host's log.
 pub enum Policy {
-    Panic,
+    Panic(Option<PathBuf>),
     Log(Arc<Watch>),
+}
+
+/// The adapter whose device the window lost, as `gpu-lost` beside the settings file remembers it until the user
+/// decides at a start (`settings::chosen`): name, vendor, device and driver, when (Unix time), how the loss showed
+/// (the device-lost callback's reason, or the error before it).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Lost {
+    pub name: String,
+    pub vendor: u32,
+    pub device: u32,
+    pub driver: String,
+    pub at: u64,
+    pub why: String,
+}
+
+impl Lost {
+    /// Beside the settings file `f`.
+    pub fn file(f: &Path) -> PathBuf {
+        f.with_file_name("gpu-lost")
+    }
+
+    /// Adapter `i`, lost now.
+    pub fn of(i: &wgpu::AdapterInfo, why: &str) -> Lost {
+        Lost {
+            name: i.name.clone(),
+            vendor: i.vendor,
+            device: i.device,
+            driver: crate::settings::driver(i),
+            at: (SystemTime::now().duration_since(SystemTime::UNIX_EPOCH))
+                .map_or(0, |d| d.as_secs()),
+            why: why.replace('\n', " "),
+        }
+    }
+
+    /// `key=value` lines, written whole (a new file renamed over it, as the settings file is).
+    pub fn write(&self, f: &Path) -> std::io::Result<()> {
+        let s = format!(
+            "name={}\nvendor={:04x}\ndevice={:04x}\ndriver={}\nat={}\nwhy={}\n",
+            self.name, self.vendor, self.device, self.driver, self.at, self.why
+        );
+        let t = f.with_extension("new");
+        std::fs::write(&t, s).and_then(|_| std::fs::rename(&t, f))
+    }
+
+    /// None: no file, or no name in it.
+    pub fn read(f: &Path) -> Option<Lost> {
+        let s = std::fs::read_to_string(f).ok()?;
+        let v =
+            |k: &str| (s.lines().find_map(|l| l.strip_prefix(k)?.strip_prefix('='))).unwrap_or("");
+        let x = |k| u32::from_str_radix(v(k), 16).unwrap_or(0);
+        let name = v("name").to_string();
+        (!name.is_empty()).then(|| Lost {
+            name,
+            vendor: x("vendor"),
+            device: x("device"),
+            driver: v("driver").into(),
+            at: v("at").parse().unwrap_or(0),
+            why: v("why").into(),
+        })
+    }
+
+    /// `i` is this adapter: name, vendor and device (with another driver too).
+    pub fn is(&self, i: &wgpu::AdapterInfo) -> bool {
+        (i.name.as_str(), i.vendor, i.device) == (self.name.as_str(), self.vendor, self.device)
+    }
+}
+
+/// What a start without `--gpu` does about a [`Lost`] adapter.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ask {
+    /// the start takes another (picked in Settings; under Automatic the fastest, or the lost one is missing)
+    No,
+    /// it takes the lost one, the only adapter: the window comes up on it, Settings says so at this start alone (the
+    /// marker cleared)
+    Only,
+    /// it would take the lost one: the window comes up on another and asks; `here`: listed now (else the Settings
+    /// pick names it, unplugged or its driver gone)
+    Other { here: bool },
+}
+
+/// [`Ask`] about `l` given the GPU picked in Settings (`pick`, an adapter's name; None: Automatic) and the adapters
+/// (`list`: each one's info, whether it is Automatic's: `video::infos`). The start would take the pick when it is
+/// here, else Automatic's; a pick naming `l` while it is missing asks too.
+pub fn ask(l: &Lost, pick: Option<&str>, list: &[(wgpu::AdapterInfo, bool)]) -> Ask {
+    let took = match (pick, pick.and_then(|n| list.iter().find(|x| x.0.name == n))) {
+        (_, Some(x)) => l.is(&x.0),
+        (Some(n), None) if n == l.name => true,
+        _ => list.iter().any(|x| x.1 && l.is(&x.0)),
+    };
+    let here = list.iter().any(|x| l.is(&x.0));
+    match (took, list.iter().any(|x| !l.is(&x.0))) {
+        (false, _) => Ask::No,
+        (true, false) => Ask::Only,
+        (true, true) => Ask::Other { here },
+    }
 }
 
 /// Once per process: the device (the default adapter, else the next whose device opens: `video::Gpu::first`, of the
@@ -75,13 +172,13 @@ pub fn open(
     let at = || stitch::attach(&g.instance, &g.adapter, &g.device, &g.queue).map(drop);
     let a = match (attach, &p) {
         (false, _) => Err(NOATTACH.into()),
-        (true, Policy::Panic) => at(),
+        (true, Policy::Panic(_)) => at(),
         (true, Policy::Log(_)) => catch_unwind(AssertUnwindSafe(at))
             .map_err(|_| "burn's attach panicked".to_string())
             .and_then(|r| r),
     };
     match p {
-        Policy::Panic => crate::errors(&g.device),
+        Policy::Panic(f) => crate::errors(&g.device, f.map(|f| (f, g.adapter.get_info()))),
         Policy::Log(w) => logged(&g.device, w),
     }
     ::export::locks(&crate::GATE, &crate::BURN);
@@ -206,5 +303,133 @@ impl Drop for Engine {
             false => s.0 -= 1,
         }
         cv.notify_all();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Ask, Lost, ask};
+
+    fn info(name: &str, vendor: u32, device: u32, t: wgpu::DeviceType) -> wgpu::AdapterInfo {
+        wgpu::AdapterInfo {
+            name: name.into(),
+            vendor,
+            device,
+            driver: "drv".into(),
+            driver_info: "1.0".into(),
+            ..wgpu::AdapterInfo::new(t, wgpu::Backend::Vulkan)
+        }
+    }
+
+    /// The marker as written and read back; a file without a name is none, the vendor and device in hex; the same
+    /// adapter by name, vendor and device, whatever its driver.
+    #[test]
+    fn marker() {
+        let d = std::env::var_os("X5_FIXTURES")
+            .map_or_else(std::env::temp_dir, std::path::PathBuf::from)
+            .join(format!("x5desk-marker-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let f = Lost::file(&d.join("settings"));
+        assert_eq!(f, d.join("gpu-lost"));
+        let i = info(
+            "NVIDIA GeForce RTX 4090",
+            0x10de,
+            0x2684,
+            wgpu::DeviceType::DiscreteGpu,
+        );
+        let l = Lost::of(
+            &i,
+            "device-lost callback, Unknown: VK_ERROR_DEVICE_LOST\nmore",
+        );
+        assert_eq!(
+            (l.driver.as_str(), l.why.as_str()),
+            (
+                "drv 1.0",
+                "device-lost callback, Unknown: VK_ERROR_DEVICE_LOST more"
+            )
+        );
+        l.write(&f).unwrap();
+        let s = std::fs::read_to_string(&f).unwrap();
+        assert!(
+            s.starts_with(
+                "name=NVIDIA GeForce RTX 4090\nvendor=10de\ndevice=2684\ndriver=drv 1.0\nat="
+            ),
+            "{s}"
+        );
+        assert_eq!(Lost::read(&f), Some(l.clone()));
+        assert!(l.is(&info(
+            "NVIDIA GeForce RTX 4090",
+            0x10de,
+            0x2684,
+            wgpu::DeviceType::Cpu
+        )));
+        assert!(l.is(&wgpu::AdapterInfo {
+            driver: "new".into(),
+            ..i.clone()
+        }));
+        assert!(!l.is(&wgpu::AdapterInfo {
+            device: 0x2685,
+            ..i.clone()
+        }));
+        assert!(!l.is(&wgpu::AdapterInfo {
+            name: "NVIDIA GeForce RTX 4080".into(),
+            ..i
+        }));
+        std::fs::write(&f, "vendor=10de\n").unwrap();
+        assert_eq!(Lost::read(&f), None);
+        assert_eq!(Lost::read(&d.join("missing")), None);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// What a start asks: the lost adapter is what it would take (Automatic's, or the Settings pick when it is here;
+    /// Automatic's when the pick is not) and another is here: the alert, on another one; the only one: no alert, on
+    /// it; the pick naming the lost one while it is missing: the alert saying so; anything else: nothing.
+    #[test]
+    fn ask_start() {
+        let nv = info(
+            "NVIDIA GeForce RTX 4090",
+            0x10de,
+            0x2684,
+            wgpu::DeviceType::DiscreteGpu,
+        );
+        let amd = info(
+            "AMD Radeon 8060S Graphics (RADV GFX1151)",
+            0x1002,
+            0x1586,
+            wgpu::DeviceType::IntegratedGpu,
+        );
+        let lost = |i: &wgpu::AdapterInfo| Lost::of(i, "test");
+        let (both, radeon) = (
+            [(nv.clone(), true), (amd.clone(), false)],
+            [(amd.clone(), true)],
+        );
+        let (n4090, nradeon) = (Some(nv.name.as_str()), Some(amd.name.as_str()));
+        for (l, pick, list, a) in [
+            (&nv, None, &both[..], Ask::Other { here: true }),
+            (&amd, None, &both[..], Ask::No),
+            (&amd, nradeon, &both[..], Ask::Other { here: true }),
+            (&nv, nradeon, &both[..], Ask::No),
+            (&nv, n4090, &both[..], Ask::Other { here: true }),
+            (&nv, Some("Old GPU"), &both[..], Ask::Other { here: true }),
+            (&amd, None, &radeon[..], Ask::Only),
+            (&amd, nradeon, &radeon[..], Ask::Only),
+            (&nv, None, &radeon[..], Ask::No),
+            (&nv, n4090, &radeon[..], Ask::Other { here: false }),
+            (&nv, nradeon, &radeon[..], Ask::No),
+        ] {
+            assert_eq!(
+                ask(&lost(l), pick, list),
+                a,
+                "{} lost, {pick:?} picked, {} listed",
+                l.name,
+                list.len()
+            );
+        }
+        // another adapter with the same name is another one
+        let nv2 = wgpu::AdapterInfo {
+            device: 0x2685,
+            ..nv.clone()
+        };
+        assert_eq!(ask(&lost(&nv2), None, &both), Ask::No);
     }
 }

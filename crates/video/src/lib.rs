@@ -191,6 +191,14 @@ pub fn list(i: &wgpu::Instance) -> Vec<(wgpu::AdapterInfo, [String; 2], bool)> {
         .collect()
 }
 
+/// [`list`]'s adapters: each one's info and whether it is the default; opens no device.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub fn infos() -> Vec<(wgpu::AdapterInfo, bool)> {
+    (list(&gpu::instance()).into_iter())
+        .map(|(x, _, d)| (x, d))
+        .collect()
+}
+
 /// The adapters' names in `--gpu list`'s order (its indices); opens no device.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub fn names() -> Vec<String> {
