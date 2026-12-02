@@ -770,12 +770,19 @@ cuts on the music's beats), seam flow on exports and paused frames (RAFT-small),
   remembered with the rest. The MCP export and test hooks are unaffected (hooks: `prefs=`, `xset=`). The export folder
   picked last is remembered too (`export_dest`; at start only while it is a directory, else the default: an unplugged
   disk's path isn't made again).
-- [ ] **Wind: cage-less rides, the default, option 2.** The user records rides without the cage (riding at several
-  speeds with and without talking, standing still in wind somewhere quiet, a stretch with the cage for comparison);
-  `target/windf-scratch/scripts/realeval.py <out> <folder>` scores the filter on them. Then: the default (on at
-  strength 1 if the snippets sound right), and option 2, RNNoise retrained to remove wind and keep everything else
-  (same code, new weights; wind-only recordings mixed with clean ones, training data under a licence the user
-  accepts), scored against the filter on the same clips.
+- [ ] **Wind: cage-less rides, the default, option 2.** First cage-less rides (2026-12-02, 18 min, the camera's
+  wind suppression on "high", `target/windr-scratch`): trailer audio mode 9 as on every earlier file and no other field
+  changed, so the setting doesn't show in the file; no talking (Silero); no stretch tellable as caged. Outdoors a
+  broadband rumble under 100 Hz holds most of the energy, standing still as much as riding, near the caged rides'
+  level (per-second median −22 against −19…−20 dBFS). Wind filter at strength 1 (`realeval.py` measures per
+  stretch): −11…−14 dB below 100 Hz riding, −10…−13 standing, −0.5…−2.3 dB at 100–300 Hz, voice band −0.1…−0.5 dB,
+  nothing above 3.4 kHz, 3–5.5 LU quieter; the fixed low cut does most of it (20–50 Hz −15…−21 dB alone), the gust
+  part adds 1–3 dB. Without wind (indoors) it acts as an 80 Hz high-pass (voice band −0.2 dB). RNNoise 1: voice band
+  −24…−33 dB, near silence. Snippets (original, wind 1, wind 0.5): `target/windr-scratch/listen`. Left: the default
+  (on at strength 1 if they sound right to the user); recordings with the camera's wind reduction off (each audio
+  setting's mode; stereo L ≠ R?), with talking and a caged stretch; option 2, RNNoise retrained to remove wind and
+  keep everything else (same code, new weights; X5 wind-only takes mixed with speech and ambience under licences the
+  user accepts; candidates and licences in the windr report), scored against the filter on the same clips.
 - [x] **Forward view.** `stab::Lock::Forward`, "Forward" beside the locks in the player, the Export screen, the
   editor and the MCP's `stabilisation` (`forward`, catalog and docs); auto edit's framer looks along it where no
   subject wins (`track::Framer::ahead`: none yet, or the subject gone for `GONE`). The direction of travel from the
