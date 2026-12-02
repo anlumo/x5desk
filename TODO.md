@@ -431,71 +431,71 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
      selection's. Not drawn yet: Edit's Effects tab, the tracking states, the other help pages (built in HelpViewer's
      form);
   2. built in egui (the user, 2026-11-29), in stages, one agent at a time, each reviewed on screenshots: the look and
-     the rail; Library and Viewer (lens presets, Dewarp) with the Export sheet; Edit; Camera with Capture; Stream.
-     The look and the rail: done 2026-11-29 (`theme.rs`; Inter 4.001 and JetBrains Mono 2.304 bundled, 1.13 MiB; the
-     rail with the camera chip; today's screens behind it until their stages: Edit = Editor | Effects, Camera = Camera
-     | Capture, Stream = Live, Activity = Export, its queue being today's only activity). Left for the screens'
-     stages: one amber button per view, switches in place of checkboxes, the 30 px controls crowding a small window,
-     the music lane and speed curve, the album tile's star and tick,
-     Activity's downloads and agent jobs. The Library: done 2026-11-30 (`library/browse.rs`): one browser of the
-     x5desk folder, Exports, Recent, the camera's album (all, Not downloaded) and a mounted card, by day, with the
-     album's filters and sorts, today's picture search and tags, details and actions on the right (one amber button:
-     Open, or Download / Import); Open shows the item in place of the browser with "‹ Library" to go back, as the
-     Viewer will have it; the Camera screen's Album pane went. Left: thumbnails of plain exports (nothing decodes them
-     without the GPU player); a camera video's size is shown from its lens's square (3840² as 8K 360), unchecked
-     against the real X5's listing; the picture search over photos and the album (LibrarySearch). The Viewer: done
-     2026-11-30 (`viewer.rs`, the player, photo and plain-video viewers): the bar (‹ Library, name, date, length,
-     picture; Grab still, the frame as shown; Add to edit; Export… to today's Export screen), chips for the lens,
-     seam, stabilisation and proxy, yaw / pitch, Dewarp on the picture; the seek bar with white highlight marks and the
-     tracking band in its three looks; frame step, timecodes, Loop, volume, a ⋯ menu (proxy, flow seams while
-     playing, statistics), full screen; one side panel: View, Stabilise, Follow a subject, Privacy, Auto edit. Lens
-     presets on edit's projection axis, our values: Tiny Planet stereographic 280° looking down; Wide general
-     perspective d 0.5 at 150°, with Dewarp Panini 1; Linear d 0.25 at 100°, with Dewarp rectilinear (the default,
-     the old view); Narrow rectilinear 70°; the whole sphere; a flat export gets the same projection. Left: the
-     presets in the MCP catalog (agents still choose perspective, panini or planet); a box can be drawn only in
-     Narrow or Linear with Dewarp (the tracker's subject comes from a rectilinear camera). The Export sheet and
-     Activity's exports: done 2026-11-30 (`export/sheet.rs`, `export/activity.rs`): every Export… (Viewer, Library,
-     editor, Effects) opens the sheet over its screen: preset cards with size and rate, the default marked; Custom…
-     (output, size, codec, 10-bit, bitrate or QP, frame rate); range; look with intensity and adjustments; processing
-     (seams, colour matching, stabilisation, face and plate blur); audio; Still of this frame (Grab still's JPEG
-     quality and noise reduction, Grab 360 / view); save as (name, folder); the estimate (the size at a constant
-     bitrate over the length, audio left out; the disk's free space; a time only after a like export this session).
-     Export queues the job and closes the sheet; Grab still grabs at once and stays in the Viewer. Activity lists the
-     exports running, waiting and finished (progress, frames/s, time left; Cancel, Retry, Remove, Show in folder,
-     Open; Clear finished); the Export screen went. Cancel kept what was changed, as the screen did (until the
+     the rail; Library and Viewer (lens presets, Dewarp) with the Export sheet; Edit; Camera with Capture; Stream. The
+     look and the rail: done 2026-11-29 (`theme.rs`; Inter 4.001 and JetBrains Mono 2.304 bundled, 1.13 MiB; the rail
+     with the camera chip; today's screens behind it until their stages: Edit = Editor | Effects, Camera = Camera |
+     Capture, Stream = Live, Activity = Export, its queue being today's only activity). Left for the screens' stages:
+     one amber button per view, switches in place of checkboxes, the 30 px controls crowding a small window, the music
+     lane and speed curve, the album tile's star and tick, Activity's downloads and agent jobs. The Library: done
+     2026-11-30 (`library/browse.rs`): one browser of the x5desk folder, Exports, Recent, the camera's album (all, Not
+     downloaded) and a mounted card, by day, with the album's filters and sorts, today's picture search and tags,
+     details and actions on the right (one amber button: Open, or Download / Import); Open shows the item in place of
+     the browser with "‹ Library" to go back, as the Viewer will have it; the Camera screen's Album pane went. Left:
+     thumbnails of plain exports (nothing decodes them without the GPU player); a camera video's size is shown from its
+     lens's square (3840² as 8K 360), unchecked against the real X5's listing; the picture search over photos and the
+     album (LibrarySearch). The Viewer: done 2026-11-30 (`viewer.rs`, the player, photo and plain-video viewers): the
+     bar (‹ Library, name, date, length, picture; Grab still, the frame as shown; Add to edit; Export… to today's Export
+     screen), chips for the lens, seam, stabilisation and proxy, yaw / pitch, Dewarp on the picture; the seek bar with
+     white highlight marks and the tracking band in its three looks; frame step, timecodes, Loop, volume, a ⋯ menu
+     (proxy, flow seams while playing, statistics), full screen; one side panel: View, Stabilise, Follow a subject,
+     Privacy, Auto edit. Lens presets on edit's projection axis, our values: Tiny Planet stereographic 280° looking
+     down; Wide general perspective d 0.5 at 150°, with Dewarp Panini 1; Linear d 0.25 at 100°, with Dewarp rectilinear
+     (the default, the old view); Narrow rectilinear 70°; the whole sphere; a flat export gets the same projection.
+     Agents get the presets too (2026-12-01): `view.lens` (tiny_planet, wide, linear, narrow) with `dewarp` (default
+     true), in the catalog's `lenses`; a preset's still is the Viewer's grab of it byte for byte (`agent_lens_parity`).
+     Left: a box can be drawn only in Narrow or Linear with Dewarp (the tracker's subject comes from a rectilinear
+     camera). The Export sheet and Activity's exports: done 2026-11-30 (`export/sheet.rs`, `export/activity.rs`): every
+     Export… (Viewer, Library, editor, Effects) opens the sheet over its screen: preset cards with size and rate, the
+     default marked; Custom… (output, size, codec, 10-bit, bitrate or QP, frame rate); range; look with intensity and
+     adjustments; processing (seams, colour matching, stabilisation, face and plate blur); audio; Still of this frame
+     (Grab still's JPEG quality and noise reduction, Grab 360 / view); save as (name, folder); the estimate (the size at
+     a constant bitrate over the length, audio left out; the disk's free space; a time only after a like export this
+     session). Export queues the job and closes the sheet; Grab still grabs at once and stays in the Viewer. Activity
+     lists the exports running, waiting and finished (progress, frames/s, time left; Cancel, Retry, Remove, Show in
+     folder, Open; Clear finished); the Export screen went. Cancel kept what was changed, as the screen did (until the
      decisions below). Left: Activity's downloads and agents' jobs, its kind filter and disk bar; a timeline's codec
      limits are checked only as it queues; in a low window at zoom 1 the sheet's body is about a row tall; Change…, Show
-     in folder, Open, Clear finished and Escape not tried in a real window. Edit: done
-     2026-11-30 (`editor.rs`, `lab.rs`): the bar (the project's name with its menu: New, Open, Save, Save as; undo /
-     redo; Flat | 360; the preset the viewer frames for, with the RAFT seam; Export… to the sheet); Media (the
-     timeline's and the Library's recordings with the camera's thumbnail and length; Auto edit music); the viewer's
-     timecode, a chip per tab and the transport (±1 s; volume on the Audio tab); the timeline (V1 names, white marks,
-     amber keys, the tracking band; A1 waveforms, read from the AAC track on a thread; the Music lane; a clip's menu:
-     move, split, duplicate, delete; shorter rows under 600 points of window height); one inspector: Clip (in, out,
-     speed and ramps, freeze, reverse, duplicate, delete), Reframe (the Viewer's lens presets and Dewarp on the keys'
-     views, per key as before; yaw, pitch, roll, zoom; keys; easing; Follow a subject; auto framing; under them keys on
-     clip or timeline, the whole sphere, camera movements, the edit's stabilisation), Colour, Audio (the clip's volume
-     and points; the edit's music, gain, duck; wind filter and denoise), Effects (the effects on the selected clip's
-     recording, its source span the range until changed, the editor's or else the Viewer's finished runs of it;
-     Preview, shown large on a click; Export… to the sheet; Add to timeline, Replace the clip; Overlays). The Effects
-     screen and Edit's switch went; an effect now needs its recording on the timeline. Left: dropping files and music,
-     double-click, the menus, the large preview, Replace the clip and Add to timeline not tried in a real window; the
-     `lab=…,box=…` flow, playback with the new transport, `tlexport=` and `xsheet` over the editor not run; at zoom 1
-     in a 948 × 463 window the picture is about 140 points tall; In / Out text centred (egui's field).
-     The user's decisions of 2026-11-30: done the same day (`ui-polish`). The Export sheet's Cancel, ✕ and Escape put
-     every setting back as it was when it opened (`Sheet::was`: the settings, the kept settings with the default preset
-     rule, the range, the folder; a folder dialog's late answer dropped; opening another sheet counts as Cancel); only
-     Export keeps them, and the settings file is written once no sheet is open; the backdrop never closed the sheet.
-     Grab still confirms over the Viewer once the JPEG is written (`viewer::toast`: its name and Show in folder, or the
-     failure in the danger colour; 4 s, 7 s for a failure, longer while hovered). The estimate includes the audio as
-     written: the source's AAC rate when copied (`sheet::aac`; v606 about 189 kbit/s), `ABR` (192 kbit/s) when the wind
-     filter or denoise mix it, a timeline's soundtrack (`sheet::soundtrack`, through `export::plain`); a real 1080p
-     export came out about 9 % over its video bitrate on a 5.8 s clip (encoder and container, not the audio). Shift+← /
-     → move the editor's playhead a second. US English in what people read: the app's strings, help, README, the MCP
-     server's descriptions (`help::tests::us_spelling`); identifiers, hook tokens, settings keys, project and MCP field
-     names and values unchanged. Left: MCP errors naming `stabilisation`, the catalog's "Licence plates" (an input
-     value); the Camera stage then wrote its own text in US English (`us_spelling` covers it); Show in folder, Escape
-     and Close not tried in a real window.
+     in folder, Open, Clear finished and Escape not tried in a real window. Edit: done 2026-11-30 (`editor.rs`,
+     `lab.rs`): the bar (the project's name with its menu: New, Open, Save, Save as; undo / redo; Flat | 360; the preset
+     the viewer frames for, with the RAFT seam; Export… to the sheet); Media (the timeline's and the Library's
+     recordings with the camera's thumbnail and length; Auto edit music); the viewer's timecode, a chip per tab and the
+     transport (±1 s; volume on the Audio tab); the timeline (V1 names, white marks, amber keys, the tracking band; A1
+     waveforms, read from the AAC track on a thread; the Music lane; a clip's menu: move, split, duplicate, delete;
+     shorter rows under 600 points of window height); one inspector: Clip (in, out, speed and ramps, freeze, reverse,
+     duplicate, delete), Reframe (the Viewer's lens presets and Dewarp on the keys' views, per key as before; yaw,
+     pitch, roll, zoom; keys; easing; Follow a subject; auto framing; under them keys on clip or timeline, the whole
+     sphere, camera movements, the edit's stabilisation), Colour, Audio (the clip's volume and points; the edit's music,
+     gain, duck; wind filter and denoise), Effects (the effects on the selected clip's recording, its source span the
+     range until changed, the editor's or else the Viewer's finished runs of it; Preview, shown large on a click;
+     Export… to the sheet; Add to timeline, Replace the clip; Overlays). The Effects screen and Edit's switch went; an
+     effect now needs its recording on the timeline. Left: dropping files and music, double-click, the menus, the large
+     preview, Replace the clip and Add to timeline not tried in a real window; the `lab=…,box=…` flow, playback with the
+     new transport, `tlexport=` and `xsheet` over the editor not run; at zoom 1 in a 948 × 463 window the picture is
+     about 140 points tall; In / Out text centred (egui's field). The user's decisions of 2026-11-30: done the same day
+     (`ui-polish`). The Export sheet's Cancel, ✕ and Escape put every setting back as it was when it opened
+     (`Sheet::was`: the settings, the kept settings with the default preset rule, the range, the folder; a folder
+     dialog's late answer dropped; opening another sheet counts as Cancel); only Export keeps them, and the settings
+     file is written once no sheet is open; the backdrop never closed the sheet. Grab still confirms over the Viewer
+     once the JPEG is written (`viewer::toast`: its name and Show in folder, or the failure in the danger colour; 4 s, 7
+     s for a failure, longer while hovered). The estimate includes the audio as written: the source's AAC rate when
+     copied (`sheet::aac`; v606 about 189 kbit/s), `ABR` (192 kbit/s) when the wind filter or denoise mix it, a
+     timeline's soundtrack (`sheet::soundtrack`, through `export::plain`); a real 1080p export came out about 9 % over
+     its video bitrate on a 5.8 s clip (encoder and container, not the audio). Shift+← / → move the editor's playhead a
+     second. US English in what people read: the app's strings, help, README, the MCP server's descriptions
+     (`help::tests::us_spelling`); identifiers, hook tokens, settings keys, project and MCP field names and values
+     unchanged. Left: MCP errors naming `stabilisation`, the catalog's "Licence plates" (an input value); the Camera
+     stage then wrote its own text in US English (`us_spelling` covers it); Show in folder, Escape and Close not tried
+     in a real window.
      Camera with Capture: done 2026-11-30 (`camera.rs`, `capture.rs`, `bt.rs`): one screen. The header (model and state,
      Recording with its time; link · firmware · clock; battery, card space with its bar, the time or photos left; Live
      preview | Webcam Mode, ⓘ for the details, Disconnect); the picture with the Live chip, size and rate, the level
@@ -1078,9 +1078,14 @@ cuts on the music's beats), seam flow on exports and paused frames (RAFT-small),
 Tests on the real X5 send only request types the camera is known to take (unknown codes once rebooted it); never
 format the SD card.
 
-- [ ] **Hook runs and the real X5.** An app run under `X5DESK_TEST` with `camera=` and no `replay=` follows the real
-  USB bus and auto-connects: the stage-1 screenshots (2026-11-29) connected to the plugged-in X5 and set its clock.
-  Open: should a hook run touch a real camera only when a token asks for it?
+- [x] **Hook runs and the real X5** (the user, 2026-12-01: build it). An app run under `X5DESK_TEST` with `camera=` and
+  no `replay=` used to follow the real USB bus and auto-connect (the stage-1 screenshots of 2026-11-29 connected to the
+  plugged-in X5 and set its clock). Now a hook run reaches a real camera only with the token `realcam`: without it the
+  app follows no USB bus (also when `replay=`'s simulator fails to open), connects nothing over USB or Wi-Fi, opens no
+  Bluetooth adapter and no Webcam Mode UVC device, and says on stderr what its tokens asked for; `x5desk mcp` under
+  `X5DESK_TEST` without `--sim` likewise (no bus, mount table or connect). `replay=`, `ble=sim|sta`, `webcam=<file>`,
+  `mount=<dir>` and `--sim` stand in as before; the cargo tests with `X5_CAMERA*` are unchanged. Open: whether `realcam`
+  should also read the real mount table (the X5 in U-disk mode).
 - [ ] **Wi-Fi tests in station mode** on the home network, which needs its credentials from the user. Never join the
   camera's own access point: it takes this machine offline.
 - [x] **Activation.** Dropped (the user, 2026-11-29): x5desk does no camera activation. The question was how the

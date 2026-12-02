@@ -646,11 +646,14 @@ code uses them.
     workspace. Under XWayland on COSMIC's tiling the window is otherwise tiled, 602 × 996 here; with `max` it fills the
     output's work area, 2488 × 1012 on a 2560 × 1080 output. The screenshot is taken in a frame the window is maximised
     in; once the asks are spent the run logs the size it got and goes on);
-  - camera: `camera[=album]` (follow the USB bus and connect; start on the Library's Album),
-    `camera=downloads|settings|wireless` (Activity showing Downloads; the Camera place with its details or Bluetooth and
-    Wi-Fi in its panel), `dl=<uri>`, `mount=<dir>` (repeatable fake card, the Library starting on its Card source;
-    neither the mount table nor what is mounted, `/Volumes` on macOS, is read: `disk::Watch::hook`), `import`,
-    `ble=sim`, `ble=sta` (the simulated X5 on HomeNet from an earlier session: connect, pair, read its station
+  - camera: `realcam` (a real camera may be reached; without it `main::reach` keeps the run off the USB bus, connects
+    fail, `cam::camera::none`, Wi-Fi is refused, `Cam::wifi`, Bluetooth has no adapter, `bt::off`, Webcam Mode opens no
+    UVC device, and `Test::unreal` says on stderr what the tokens asked for; `x5desk mcp` under the hook without `--sim`
+    gets `Opts::nocam`), `camera[=album]` (connect: `replay=`'s camera, else with `realcam` the X5 on the USB bus; start
+    on the Library's Album), `camera=downloads|settings|wireless` (Activity showing Downloads; the Camera place with its
+    details or Bluetooth and Wi-Fi in its panel), `dl=<uri>`, `mount=<dir>` (repeatable fake card, the Library starting
+    on its Card source; neither the mount table nor what is mounted, `/Volumes` on macOS, is read: `disk::Watch::hook`),
+    `import`, `ble=sim`, `ble=sta` (the simulated X5 on HomeNet from an earlier session: connect, pair, read its station
     connection; no join), `battery=<%>` (the `replay=` camera's level);
   - library: `lib=folder|exports|recent|album|new|card` (the browser's source at start; follows no USB bus: with
     `replay=` the simulated camera's), `pick=<text>` (select the first tile with a file whose name holds it),
@@ -847,7 +850,9 @@ code uses them.
   answers as already deleted.
 - GPU tools (`server::render`). `catalog` (read): what the other two accept, from the app's tables (presets, the video
   sizes: 360 widths without the photos' 11904 and the flat sizes, codecs, rates and ranges, frame rates, looks with
-  their names and aliases, the editor's adjustments, stabilisation modes, the flat projections, the still's preset-free
+  their names and aliases, the editor's adjustments, stabilisation modes, the flat projections and the Viewer's lens
+  presets (`lenses`: id, name, `about`, zoom range, default view, the projection each Dewarp setting comes to;
+  `view.lens` + `dewarp` map through `player::Eye`, a contradicting `view.projection` refused), the still's preset-free
   defaults: 360 at 7680, flat 1920 × 1080, quality 92; the blur targets, `faces` and `plates` with their aliases, and
   the pass: one source frame in `blur_every` (3) searched, best effort, what it costs, unavailable with why while the
   GPU is up without burn; what agents can't do yet: follow, photos, LUTs, overlays, timelines, effects), narrowed to
@@ -882,23 +887,23 @@ code uses them.
   span's length on a Radeon 8060S", as measured there; the tool texts say so too). Agent jobs are strict: an export
   fails at the first picture that could not be decoded (after the Mac slept, a damaged GOP), its error naming
   `allow_frozen: true`, which exports it with repeated frames and counts them (`concealed_frames`); a still ends done
-  with `concealed`. The job tools take both kinds under one numbering: `job_status` and `job_wait` (50 s a call at
-  most, then called again) in frames, with the settings and a phase (`gpu_starting`, `waiting`, `detecting`: the blur
-  pass, `setting_up`, `compiling`: the first RAFT flow, `frames`, `finishing`), progress the frames searched and made
-  plus a creep while none comes (a quarter of what is left to the next every 5 s) out of the frames to search (the
-  record's `search`, so the total holds from the first answer) + the frames + 1, a notification a second at most (while
-  detecting the frames searched and the pass's time left, before the first "loading the detectors"). A blurred job's
-  result has a `blur` object: its targets, the frames searched and to search, while detecting the pass's frames/s and
-  seconds left (the top-level `fps` and `eta_s`, the frames', null then), once done what it found (detections and
-  tracks per target asked, the frames blurred of the span's, the pass's seconds; `End::found` in the record; one that
-  ended before done keeps the frames it searched, `End::searched`) and a note: detection is best effort (it can miss
-  small, distant, turned-away or partly hidden faces and plates), as the schema, the tool texts and the catalog say
-  too; a job whose pass kept no track (plate detections `Hide::plates` does not hide count for nothing) ends done, its
-  note saying nothing was blurred. A still's pass searches one frame, where no plate track can pass
-  `Hide::plates`, so its plates are a photo's (`Ai::plates_still`: the sure ones), as the tool texts say. `job_list` newest first, `kind` and
-  `limit` (50, at most 500), render rows short; `job_cancel` ends a render with no file and no `.part` (waited for 3 s,
-  else "stopping at its next frame"). `status` shows the GPU without starting it and counts both kinds; a card's
-  `album_list` items carry their first file's path; an AEB shot's, its bracket count.
+  with `concealed`. The job tools take both kinds under one numbering: `job_status` and `job_wait` (50 s a call at most,
+  then called again) in frames, with the settings and a phase (`gpu_starting`, `waiting`, `detecting`: the blur pass,
+  `setting_up`, `compiling`: the first RAFT flow, `frames`, `finishing`), progress the frames searched and made plus a
+  creep while none comes (a quarter of what is left to the next every 5 s) out of the frames to search (the record's
+  `search`, so the total holds from the first answer) + the frames + 1, a notification a second at most (while detecting
+  the frames searched and the pass's time left, before the first "loading the detectors"). A blurred job's result has a
+  `blur` object: its targets, the frames searched and to search, while detecting the pass's frames/s and seconds left
+  (the top-level `fps` and `eta_s`, the frames', null then), once done what it found (detections and tracks per target
+  asked, the frames blurred of the span's, the pass's seconds; `End::found` in the record; one that ended before done
+  keeps the frames it searched, `End::searched`) and a note: detection is best effort (it can miss small, distant,
+  turned-away or partly hidden faces and plates), as the schema, the tool texts and the catalog say too; a job whose
+  pass kept no track (plate detections `Hide::plates` does not hide count for nothing) ends done, its note saying
+  nothing was blurred. A still's pass searches one frame, where no plate track can pass `Hide::plates`, so its plates
+  are a photo's (`Ai::plates_still`: the sure ones), as the tool texts say. `job_list` newest first, `kind` and `limit`
+  (50, at most 500), render rows short; `job_cancel` ends a render with no file and no `.part` (waited for 3 s, else
+  "stopping at its next frame"). `status` shows the GPU without starting it and counts both kinds; a card's `album_list`
+  items carry their first file's path; an AEB shot's, its bracket count.
 - The GPU (`export::agent`, the app's engine behind `mcp::render::Render`; mcp has no GPU dependency, and its side is
   tested on a fake). One engine per process (`ENG`, never dropped: dropping an `export::Queue` joins its thread, which
   may be in the driver), its device opened at the first `render_still` or `export` that passed its checks (never by

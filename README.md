@@ -71,9 +71,10 @@ x5desk is a personal project. It is not affiliated with, endorsed by or supporte
   for a flat export that follows a person, a color, a picture or a blur behind them.
   The job runs in Activity, with the camera's downloads and the jobs agents start through `x5desk mcp`; there you
   follow, cancel or retry it.
-- **For AI agents.** `x5desk mcp` is an MCP server that lets an agent list and download the album, render stills and
-  run exports, in tiers you enable in Settings › AI agents (or `x5desk mcp enable`); the command that adds x5desk to
-  Claude Code is there too (`x5desk mcp --print-config` also prints Claude Desktop's entry).
+- **For AI agents.** `x5desk mcp` is an MCP server that lets an agent list and download the album, render stills and run
+  exports (the 360 sphere or a flat view, the Viewer's lens presets too), in tiers you enable in Settings › AI agents
+  (or `x5desk mcp enable`); the command that adds x5desk to Claude Code is there too (`x5desk mcp --print-config` also
+  prints Claude Desktop's entry).
 
 The app's Help has a page for each place, with its keys. Settings x5desk has not been run with on a real X5 are marked
 untested in the app. `ARCHITECTURE.md` describes the code, `TODO.md` what is open.
