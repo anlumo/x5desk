@@ -88,6 +88,35 @@ fn headless(dest: PathBuf, q: dl::Shared) -> (Cam, Sender<Up>, Receiver<Cmd>) {
     Cam::headless(dest, q)
 }
 
+/// A connect over Wi-Fi (the address Bluetooth's station mode reported) goes to the worker only when the run reaches a
+/// real camera; a test-hook run without `realcam` sends nothing and says why.
+#[test]
+fn wifi_real() {
+    let ip = std::net::IpAddr::from([192, 168, 1, 57]);
+    for real in [false, true] {
+        let q = Arc::new(Mutex::new(dl::Queue::load(None)));
+        let (mut c, _up, cmd) = headless(dir("wifi"), q);
+        c.real = real;
+        c.wifi(ip);
+        match (real, cmd.try_recv()) {
+            (
+                true,
+                Ok(Cmd::Wifi {
+                    ip: i, clock: true, ..
+                }),
+            ) => assert_eq!(i, ip),
+            (false, Err(_)) => assert_eq!(
+                c.note,
+                Some((
+                    "Wi-Fi: X5DESK_TEST without realcam reaches no real camera".into(),
+                    true
+                ))
+            ),
+            (r, x) => panic!("real {r}: {:?}", x.is_ok()),
+        }
+    }
+}
+
 /// The album keeps [`TEX`] thumbnail textures: past that, ones not asked for are not kept and come again when they are
 /// shown; the least recently drawn go first, never the ones on screen. A frame as the Library draws the album: the
 /// newest first, the thumbnails it lacks asked for.

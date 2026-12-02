@@ -146,8 +146,8 @@ fn mic(sh: &Arc<Mutex<Sh>>) -> Option<Mic> {
 }
 
 /// Reads JPEGs and decodes each (2880 × 1440 in ~9 ms here: the camera's 4 queued buffers cover it) into the queue in
-/// `sh`, which drops its oldest beyond 3.
-fn run(src: Input, sh: Arc<Mutex<Sh>>, quit: Arc<AtomicBool>, wake: impl Fn()) {
+/// `sh`, which drops its oldest beyond 3. `real`: the camera may be opened (off: a test-hook run without `realcam`).
+fn run(src: Input, real: bool, sh: Arc<Mutex<Sh>>, quit: Arc<AtomicBool>, wake: impl Fn()) {
     let fail = |m: String| lock(&sh).err = Some(m);
     let (mut m, mut px) = (Mjpeg::default(), vec![]);
     let mut dec = |j: &[u8]| {
@@ -179,6 +179,10 @@ fn run(src: Input, sh: Arc<Mutex<Sh>>, quit: Arc<AtomicBool>, wake: impl Fn()) {
         wake();
     };
     match src {
+        Input::Uvc(..) if !real => fail(format!(
+            "Webcam Mode: {} (webcam=<file> replays a capture)",
+            crate::camera::NOREAL
+        )),
         // V4L2 only: macOS keeps a UVC camera for AVFoundation
         #[cfg(not(all(target_os = "linux", target_pointer_width = "64")))]
         Input::Uvc(..) => fail(crate::l10n::t("Webcam Mode: UVC capture is Linux only").into()),
@@ -289,7 +293,14 @@ pub struct Webcam {
 }
 
 impl Webcam {
-    pub fn new(g: &Arc<Gpu>, cx: &Ctx, input: Input, wake: impl Fn() + Send + 'static) -> Webcam {
+    /// `real`: a camera input may be opened (off: a test-hook run without `realcam`, whose stream fails saying why).
+    pub fn new(
+        g: &Arc<Gpu>,
+        cx: &Ctx,
+        input: Input,
+        real: bool,
+        wake: impl Fn() + Send + 'static,
+    ) -> Webcam {
         let (sh, quit) = (
             Arc::new(Mutex::new(Sh::default())),
             Arc::new(AtomicBool::new(false)),
@@ -297,7 +308,7 @@ impl Webcam {
         let (s2, q2, i2) = (sh.clone(), quit.clone(), input.clone());
         let th = thread::Builder::new()
             .name("webcam".into())
-            .spawn(move || run(i2, s2, q2, wake))
+            .spawn(move || run(i2, real, s2, q2, wake))
             .expect("webcam thread");
         let d = &g.device;
         let m = d.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -749,7 +760,7 @@ pub(crate) mod tests {
         };
         let g = Arc::new(Gpu::new().unwrap());
         let cx = Ctx::new(&g.device, &g.queue);
-        let mut c = Webcam::new(&g, &cx, Input::File(f), || {});
+        let mut c = Webcam::new(&g, &cx, Input::File(f), true, || {});
         let t0 = Instant::now();
         while c.taken() < 10 {
             assert!(t0.elapsed() < Duration::from_secs(10), "{:?}", c.err());
@@ -774,7 +785,7 @@ pub(crate) mod tests {
         let held = Mic::open(|_, _, _| {}, |e| panic!("{e}")).unwrap();
         let g = Arc::new(Gpu::new().unwrap());
         let cx = Ctx::new(&g.device, &g.queue);
-        let mut c = Webcam::new(&g, &cx, Input::Uvc(1920, 1080), || {});
+        let mut c = Webcam::new(&g, &cx, Input::Uvc(1920, 1080), true, || {});
         let t0 = Instant::now();
         while c.taken() < 10 {
             assert!(t0.elapsed() < Duration::from_secs(10), "{:?}", c.err());
@@ -818,7 +829,7 @@ pub(crate) mod tests {
         for (i, w, h) in files.chain(uvc.into_iter().filter(|_| cam)) {
             let f = format!("{i:?}");
             let file = matches!(i, Input::File(_));
-            let mut c = Webcam::new(&g, &cx, i, || {});
+            let mut c = Webcam::new(&g, &cx, i, true, || {});
             let t = g.device.create_texture(&wgpu::TextureDescriptor {
                 label: None,
                 size: wgpu::Extent3d {

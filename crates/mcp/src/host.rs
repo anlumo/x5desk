@@ -150,6 +150,9 @@ pub struct Opts {
     /// cache, nothing of the user's config read, a Wi-Fi client id of its own, the tiers as under `--sim` (tests on
     /// a camera, `X5DESK_TEST`)
     pub dir: Option<PathBuf>,
+    /// with `dir`: no real camera either: the bus not followed, no mount table, a connect fails
+    /// ([`cam::camera::NOREAL`]: `X5DESK_TEST` without `realcam`)
+    pub nocam: bool,
     /// the GPU tools' backend; none: catalog, render_still and export are not listed
     pub backend: Backend,
     /// the executable the backend's GPU self-test runs as `<exe> mcp gpu-check`; none: in process
@@ -165,6 +168,7 @@ impl Default for Opts {
             tiers: None,
             idle: IDLE,
             dir: None,
+            nocam: false,
             backend: Backend::default(),
             gpu_child: None,
         }
@@ -1665,9 +1669,15 @@ impl Host {
             None if o.dir.is_some() => {
                 let d = o.dir.as_ref().unwrap();
                 (
-                    Box::new(link::Camera::usb) as cam::camera::Connect,
+                    match o.nocam {
+                        true => cam::camera::none("--sim"),
+                        false => Box::new(link::Camera::usb) as cam::camera::Connect,
+                    },
                     Cache::at(None),
-                    disk::Watch::new(vec![]),
+                    match o.nocam {
+                        true => disk::Watch::hook(vec![]),
+                        false => disk::Watch::new(vec![]),
+                    },
                     d.join("agent"),
                     Some(d.join("mcp.log")),
                     false,
@@ -1736,14 +1746,14 @@ impl Host {
         tap.lock().unwrap().notes = Some(Box::new(move |n: &link::Note| {
             drop(t2.send(capture::Cmd::Note(n.clone())))
         }));
-        // the bus is followed (the camera's plug state) but never connected on its own; the simulated camera is
-        // "plugged in" instead
+        // the bus is followed (the camera's plug state; not with `nocam`) but never connected on its own; the
+        // simulated camera is "plugged in" instead
         let w = Worker::spawn(
             connect,
             q.clone(),
             cache,
             auto,
-            sim.is_none(),
+            sim.is_none() && !o.nocam,
             tap.clone(),
             || {},
         );

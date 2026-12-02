@@ -474,6 +474,7 @@ fn cat() -> Catalog {
             roll: 0.0,
             default_fov: 100.0,
         }],
+        lenses: vec![],
         still: Still {
             pano_width: 3200,
             flat: [1920, 1080],

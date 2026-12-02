@@ -4,10 +4,11 @@
 //!   process's client (`front`); `--allow-dir` adds read roots of the host (each must exist). `--sim`: the simulated
 //!   camera in temp dirs, no endpoint unless `X5DESK_MCP_ENDPOINT` names one, the tiers from `X5DESK_MCP_TIERS` (else
 //!   all but `delete` and `untested`). `X5DESK_TEST` likewise uses no endpoint, and without `--sim` keeps the agent
-//!   folder and log in a temp dir (`Opts::dir`: a real camera, so `X5DESK_MCP_TIERS` gives at most `read,local`); its
-//!   token `mcp-print` prints a line through `println!` before serving, which the guard sends to stderr; with
-//!   `--sim`, its token `mcp-sim-dir` keeps the simulated camera's dirs in `$TMPDIR/x5desk-mcp-<pid>` (process tests
-//!   read the agent folder after the end).
+//!   folder and log in a temp dir (`Opts::dir`: a real camera, so `X5DESK_MCP_TIERS` gives at most `read,local`; with
+//!   its token `realcam` only, else none: `Opts::nocam`, no USB bus, mount table or connect); its token `mcp-print`
+//!   prints a line through `println!` before serving, which the guard sends to stderr; with `--sim`, its token
+//!   `mcp-sim-dir` keeps the simulated camera's dirs in `$TMPDIR/x5desk-mcp-<pid>` (process tests read the agent
+//!   folder after the end).
 //! - `x5desk mcp enable --tiers read,local[,camera][,delete][,untested]` writes `<config>/x5desk/mcp` (the set
 //!   replaced) and prints what is enabled; `x5desk mcp disable` turns every tier off.
 //! - `x5desk mcp --print-config` prints the Claude Code command and Claude Desktop's `mcpServers` entry for this
@@ -390,6 +391,11 @@ fn token(test: Option<&str>, t: &str) -> bool {
     test.is_some_and(|x| x.split(',').any(|w| w.trim() == t))
 }
 
+/// A test-hook host without `--sim` reaches a real camera only with the token `realcam`.
+fn nocam(test: Option<&str>, sim: bool) -> bool {
+    test.is_some() && !sim && !token(test, "realcam")
+}
+
 /// stdin's lines, read on a thread of their own (a blocking read nobody can cancel; it goes with the process).
 fn reader() -> mpsc::UnboundedReceiver<Vec<u8>> {
     let (tx, rx) = mpsc::unbounded_channel();
@@ -538,6 +544,13 @@ fn serve(sim: bool, narrow: Option<Tiers>, allow: Vec<PathBuf>, backend: Backend
             d.display()
         );
     }
+    let nocam = nocam(test.as_deref(), sim);
+    if nocam {
+        eprintln!(
+            "x5desk mcp: {}: no USB bus, mount table or connect (--sim simulates the X5; realcam reaches the real one)",
+            cam::camera::NOREAL
+        );
+    }
     // the simulated camera's dirs kept, so a process test reads them after the end
     let keep = (sim && token(test.as_deref(), "mcp-sim-dir")).then_some(mine);
     if let Some(d) = &keep {
@@ -572,6 +585,7 @@ fn serve(sim: bool, narrow: Option<Tiers>, allow: Vec<PathBuf>, backend: Backend
         narrow,
         allow,
         dir,
+        nocam,
         backend,
         gpu_child: exe(),
         ..Default::default()
@@ -623,6 +637,15 @@ mod tests {
 
     fn p(s: &str) -> Result<Cmd, String> {
         parse(&s.split_whitespace().map(OsString::from).collect::<Vec<_>>())
+    }
+
+    /// A test-hook host without `--sim` reaches no real camera unless `realcam` asks for it; `--sim` and a host
+    /// without the hook are as they were.
+    #[test]
+    fn real_camera() {
+        assert!(nocam(Some(""), false) && nocam(Some("mcp-print,gpu-open-fail"), false));
+        assert!(!nocam(Some("mcp-print, realcam"), false));
+        assert!(!nocam(Some("mcp-sim-dir"), true) && !nocam(None, false) && !nocam(None, true));
     }
 
     #[test]

@@ -315,11 +315,14 @@ pub enum Output {
     Flat,
 }
 
-/// A flat output's projection and direction, degrees; None: the projection's default.
+/// A flat output's projection or lens preset and direction, degrees; None: the projection's (or the preset's) default.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct View {
     /// a catalog projection id
     pub projection: Option<String>,
+    /// a catalog lens preset id, and its Dewarp (with a preset: on unless false)
+    pub lens: Option<String>,
+    pub dewarp: Option<bool>,
     pub yaw: Option<f32>,
     pub pitch: Option<f32>,
     pub roll: Option<f32>,
@@ -433,6 +436,9 @@ pub struct Catalog {
     pub wind: Range,
     pub adjust: Vec<Adjust>,
     pub projections: Vec<Projection>,
+    /// the app's Viewer's lens presets (none: this x5desk offers none)
+    #[serde(default)]
+    pub lenses: Vec<Lens>,
     pub still: Still,
     /// what `blur` takes (none: this x5desk has no blur)
     #[serde(default)]
@@ -500,6 +506,23 @@ pub struct Projection {
     pub pitch: f32,
     pub roll: f32,
     pub default_fov: f32,
+}
+
+/// A lens preset of the app's Viewer: id, display name, aliases, a line about it, its field of view's range and its
+/// default direction (degrees), and the projection id it comes to without and with Dewarp (none: a general
+/// perspective, which no projection id names).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Lens {
+    pub id: String,
+    pub name: String,
+    pub aliases: Vec<String>,
+    pub about: String,
+    pub fov: [f32; 2],
+    pub yaw: f32,
+    pub pitch: f32,
+    pub roll: f32,
+    pub default_fov: f32,
+    pub projection: [Option<String>; 2],
 }
 
 /// The still's defaults, preset-free.

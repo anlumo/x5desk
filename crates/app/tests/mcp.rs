@@ -1618,6 +1618,97 @@ fn x5_samples() {
     );
 }
 
+/// The app's lens presets through the server on real footage, `X5_SAMPLES`' v627 (read in place): the catalog lists the
+/// four, a line about each; a flat 1280 × 720 still of Wide at yaw 40 (dewarp by default: Panini at 150°) is the still
+/// asked as that projection and fov, byte for byte, and its results name the preset; Linear without dewarp comes to no
+/// projection id; a projection that contradicts the preset is refused. (The agent's still of each preset against the
+/// app's own grab of that view: the unit test `agent_lens_parity`.)
+#[test]
+fn x5_lens() {
+    let Some(d) = std::env::var_os("X5_SAMPLES").map(PathBuf::from) else {
+        println!("X5_SAMPLES unset: skipped");
+        return;
+    };
+    let real = std::fs::canonicalize(d.join("v627.insv")).unwrap();
+    let _g = gpu();
+    let t = Tmp::new("lens");
+    let mut k = gpu_kid(&t, real.parent().unwrap(), "", &warm());
+    let p = real.to_str().unwrap();
+    let c = k.ok("catalog", json!({}));
+    let l = c["lenses"]["presets"].as_array().unwrap();
+    let ids: Vec<&str> = l.iter().map(|x| x["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, ["tiny_planet", "wide", "linear", "narrow"]);
+    assert!(
+        l.iter()
+            .all(|x| x["about"].as_str().is_some_and(|a| a.contains('°')))
+    );
+    assert_eq!(
+        l[1]["projection"],
+        json!({ "dewarp": "panini", "no_dewarp": null })
+    );
+    let still = |k: &mut Kid, view: Value| {
+        let a = json!({
+            "path": p, "output": "flat", "width": 1280, "height": 720, "time_s": 1, "raft": false, "view": view,
+        });
+        let (v, _) = k.render("render_still", a, 120);
+        assert_eq!(v["state"], "done", "{v}");
+        let b = std::fs::read(v["path"].as_str().unwrap()).unwrap();
+        assert_eq!(jpeg_size(&b), [1280, 720]);
+        (b, v["settings"]["view"].clone())
+    };
+    let (wide, s) = still(&mut k, json!({ "lens": "wide", "yaw": 40 }));
+    assert_eq!(
+        (&s["lens"], &s["dewarp"], &s["projection"], &s["fov"]),
+        (
+            &json!("wide"),
+            &json!(true),
+            &json!("panini"),
+            &json!(150.0)
+        ),
+        "{s}"
+    );
+    let (panini, s) = still(
+        &mut k,
+        json!({ "projection": "panini", "fov": 150, "yaw": 40 }),
+    );
+    assert!(s.get("lens").is_none() && s.get("dewarp").is_none(), "{s}");
+    println!(
+        "Wide with dewarp at yaw 40: {} bytes; panini at 150°: {} bytes; {}",
+        wide.len(),
+        panini.len(),
+        if wide == panini {
+            "the same"
+        } else {
+            "different"
+        }
+    );
+    assert!(
+        wide == panini,
+        "the preset's still differs from its projection's"
+    );
+    let (_, s) = still(
+        &mut k,
+        json!({ "lens": "linear", "dewarp": false, "yaw": 40 }),
+    );
+    assert_eq!(
+        (&s["projection"], &s["dewarp"], &s["fov"]),
+        (&json!(null), &json!(false), &json!(100.0)),
+        "{s}"
+    );
+    let v = json!({ "lens": "linear", "projection": "panini" });
+    let e = refused(
+        &mut k,
+        "render_still",
+        json!({ "path": p, "output": "flat", "view": v }),
+    );
+    assert_eq!(
+        e,
+        "projection \"panini\" contradicts lens \"linear\": Linear with dewarp true is \"perspective\"; give one of \
+         them"
+    );
+    assert!(k.close().success(), "{}", k.stderr());
+}
+
 /// Frames of a video or picture as RGB24, scaled to a size, as FFmpeg (a test tool) decodes them.
 struct Rgb {
     c: Child,

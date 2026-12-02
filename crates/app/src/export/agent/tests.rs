@@ -101,7 +101,7 @@ fn set_of_wants() {
         (x.preset, x.pano, x.size(), x.jq, x.raft, x.faces, x.plates),
         (None, true, [7680, 3840], 92, true, false, false)
     );
-    assert_eq!((p, x.nr), ("perspective", NR));
+    assert_eq!((p, x.nr), (Some("perspective"), NR));
     let w = Want {
         output: Some(Output::Flat),
         jpeg_quality: Some(70),
@@ -120,7 +120,7 @@ fn set_of_wants() {
     );
     assert_eq!(
         (p, v.yaw, v.fov, v.pitch),
-        ("perspective", 30.0, 100.0, 0.0)
+        (Some("perspective"), 30.0, 100.0, 0.0)
     );
     let w = Want {
         output: Some(Output::Flat),
@@ -286,6 +286,133 @@ fn ranges() {
     );
     // a frame's worth is enough
     assert!(range(&part(Some(4.96), None), Kind::Export, fps, 5.0).is_ok());
+}
+
+/// The Viewer's lens presets through the catalog: each preset, with and without Dewarp, is the view `player::Eye` gives
+/// it, its yaw, pitch, roll and fov replaced when asked; the catalog lists them in `player::Lens::ALL`'s order with
+/// their names, zoom ranges, defaults, a line naming the field of view, and the projection each comes to (none for
+/// the general perspectives of Wide and Linear without Dewarp); a projection beside a preset must be that one; results
+/// show the preset and its Dewarp, and nothing new without one.
+#[test]
+fn lens_views() {
+    let c = catalog();
+    // stitch's View has no PartialEq
+    let f = |v: View| (v.mode, v.yaw, v.pitch, v.roll, v.fov, v.panini, v.planet);
+    let flat = |v: r::View| Want {
+        output: Some(Output::Flat),
+        view: Some(v),
+        ..want(Kind::Still)
+    };
+    let lens = |id: &str, dewarp: Option<bool>| r::View {
+        lens: Some(id.into()),
+        dewarp,
+        ..Default::default()
+    };
+    let to = [
+        [Some("planet"), Some("planet")],
+        [None, Some("panini")],
+        [None, Some("perspective")],
+        [Some("perspective"), Some("perspective")],
+    ];
+    assert_eq!(c.lenses.len(), player::Lens::ALL.len());
+    for ((l, k), to) in c.lenses.iter().zip(player::Lens::ALL).zip(to) {
+        let e = player::Eye {
+            lens: k,
+            ..Default::default()
+        };
+        assert_eq!(
+            (l.name.as_str(), l.fov, l.default_fov, l.pitch),
+            (k.name(), k.fov(), e.view().fov, e.view().pitch)
+        );
+        assert!(
+            l.about.contains(&format!("{}°", l.default_fov)),
+            "{}",
+            l.about
+        );
+        assert_eq!(l.projection, to.map(|p| p.map(String::from)));
+        for dewarp in [false, true] {
+            let e = player::Eye { dewarp, ..e };
+            let (x, v, p) = set_of(&flat(lens(&l.id, Some(dewarp))), Kind::Still, true).unwrap();
+            assert_eq!(
+                (f(v), p),
+                (f(e.view()), to[dewarp as usize]),
+                "{} {dewarp}",
+                l.id
+            );
+            let s = settings(
+                &x,
+                &v,
+                p,
+                &flat(lens(&l.id, Some(dewarp))),
+                Kind::Still,
+                [0.0; 2],
+                0.0,
+            );
+            assert_eq!(
+                (
+                    &s["view"]["lens"],
+                    &s["view"]["dewarp"],
+                    &s["view"]["projection"]
+                ),
+                (&json!(l.id), &json!(dewarp), &json!(p)),
+            );
+            let w = flat(r::View {
+                yaw: Some(40.0),
+                pitch: Some(-10.0),
+                roll: Some(5.0),
+                fov: Some(l.fov[0]),
+                ..lens(&l.id, Some(dewarp))
+            });
+            let v = set_of(&w, Kind::Still, true).unwrap().1;
+            let want = View {
+                yaw: 40.0,
+                pitch: -10.0,
+                roll: 5.0,
+                fov: l.fov[0],
+                ..e.view()
+            };
+            assert_eq!(f(v), f(want), "{} {dewarp}", l.id);
+        }
+    }
+    // Dewarp is on unless asked off, as in the app; the hook's id is an alias
+    let v = |w: &Want| f(set_of(w, Kind::Still, true).unwrap().1);
+    assert_eq!(
+        v(&flat(lens("wide", None))),
+        f(player::Lens::Wide.view(true))
+    );
+    assert_eq!(
+        v(&flat(lens("planet", None))),
+        f(player::Lens::Planet.view(true))
+    );
+    let ok = |l, d, p: &str| {
+        let w = flat(r::View {
+            projection: Some(p.into()),
+            ..lens(l, d)
+        });
+        set_of(&w, Kind::Still, true).map(|x| f(x.1))
+    };
+    assert_eq!(
+        ok("wide", None, "panini"),
+        Ok(f(player::Lens::Wide.view(true)))
+    );
+    assert_eq!(
+        ok("narrow", Some(false), "persp"),
+        Ok(f(player::Lens::Narrow.view(false)))
+    );
+    assert_eq!(
+        ok("wide", Some(false), "panini").unwrap_err(),
+        "projection \"panini\": not lens \"wide\"'s with dewarp false"
+    );
+    assert!(ok("linear", None, "planet").is_err());
+    assert!(set_of(&flat(lens("fisheye", None)), Kind::Still, true).is_err());
+    // without a preset the results are as they were
+    let w = flat(r::View::default());
+    let (x, v, p) = set_of(&w, Kind::Still, true).unwrap();
+    let s = settings(&x, &v, p, &w, Kind::Still, [0.0; 2], 0.0);
+    assert_eq!(
+        s["view"].as_object().unwrap().keys().collect::<Vec<_>>(),
+        ["fov", "pitch", "projection", "roll", "yaw"]
+    );
 }
 
 /// Results show the settings as resolved: a still's time, quality and noise reduction, an export's preset, rate and
@@ -1436,6 +1563,108 @@ fn agent_grab_parity() {
             "the detectors aren't deterministic in this process: two grabs of the screen differ; only the agent's \
              blur checked"
         ),
+    }
+    std::fs::remove_dir_all(&o).unwrap();
+}
+
+/// An agent's still of each lens preset (`view.lens`; with and without Dewarp where it changes the preset) is the
+/// Export screen's grab of the Viewer showing that preset (`player::Eye`'s view) turned to the same yaw and pitch, at
+/// the same size, byte for byte: v627 of `X5_SAMPLES` at 1 s, flat 1280 × 720, the template seam, the stabilisation
+/// the check resolves.
+#[test]
+fn agent_lens_parity() {
+    use super::super::tests::{gpu, task};
+    let Some(f) = std::env::var_os("X5_SAMPLES").map(|d| PathBuf::from(d).join("v627.insv")) else {
+        eprintln!("X5_SAMPLES unset: skipped");
+        return;
+    };
+    assert!(f.exists(), "{}", f.display());
+    let (_l, g, cx) = gpu();
+    let o = std::env::temp_dir().join(format!("x5-agent-lens-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&o);
+    std::fs::create_dir_all(&o).unwrap();
+    let a = engine(&g, &cx, None);
+    let (files, at) = ([f.clone()], 1.0);
+    let dur = probe(&f).unwrap().1;
+    let (mut k, ctx) = (
+        super::super::Keep::default(),
+        eframe::egui::Context::default(),
+    );
+    use player::Lens::*;
+    for (id, lens, dewarp, pitch) in [
+        ("tiny_planet", Planet, true, None),
+        ("wide", Wide, true, None),
+        ("wide", Wide, false, Some(-10.0)),
+        ("linear", Linear, true, None),
+        ("linear", Linear, false, None),
+        ("narrow", Narrow, true, Some(15.0)),
+    ] {
+        let view = r::View {
+            lens: Some(id.into()),
+            dewarp: Some(dewarp),
+            yaw: Some(40.0),
+            pitch,
+            ..Default::default()
+        };
+        let mut w = Want {
+            output: Some(Output::Flat),
+            width: Some(1280),
+            height: Some(720),
+            raft: Some(false),
+            time_s: Some(at),
+            view: Some(view),
+            ..Want::default()
+        };
+        let p = a.check(&req(Kind::Still, &files, w.clone())).unwrap();
+        w.stabilisation = p.settings["stabilisation"].as_str().map(String::from);
+        let x = set_of(&w, Kind::Still, false).unwrap().0;
+        // the Viewer on the preset, turned
+        let eye = player::Eye {
+            lens,
+            dewarp,
+            sphere: false,
+        };
+        let e = eye.view();
+        let s = Spec {
+            files: files.to_vec(),
+            photo: false,
+            dur,
+            t: at,
+            view: View {
+                yaw: 40.0,
+                pitch: pitch.unwrap_or(e.pitch),
+                ..e
+            },
+            eye,
+            stab: x.stab,
+            smooth: x.smooth,
+            follow: None,
+            faces: false,
+            plates: false,
+        };
+        let n = format!("{id}-dewarp-{dewarp}");
+        let t = task(s, x, o.join(format!("{n}-gui.jpg")), [at; 2], true);
+        k.video(&g, &cx, &t, &ctx).unwrap();
+        let gui = std::fs::read(&t.it.path).unwrap();
+        // a folder each: the stills' default names are the same
+        let od = o.join(&n);
+        std::fs::create_dir_all(&od).unwrap();
+        let dst = run_on(&a, req(Kind::Still, &files, w), &od, Lane::Still).2;
+        let agent = std::fs::read(&dst).unwrap();
+        eprintln!(
+            "{n}: the screen's grab {} bytes, the agent's still {} bytes: {}",
+            gui.len(),
+            agent.len(),
+            if agent == gui {
+                "the same"
+            } else {
+                "different"
+            }
+        );
+        assert!(
+            agent == gui,
+            "{n}: the agent's still differs from the screen's grab"
+        );
     }
     std::fs::remove_dir_all(&o).unwrap();
 }

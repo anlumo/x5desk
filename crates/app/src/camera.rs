@@ -32,7 +32,7 @@ use crate::{
     viewer,
 };
 pub use cam::camera::{
-    Cmd, Conn, Connect, Info, Stats, Taps, Up, Worker, battery, clock, empty, level, low,
+    Cmd, Conn, Connect, Info, NOREAL, Stats, Taps, Up, Worker, battery, clock, empty, level, low,
 };
 use eframe::{egui, egui_wgpu::RenderState};
 use link::{Camera, Plug, pb};
@@ -284,6 +284,8 @@ pub struct Cam {
     id: String,
     /// the worker follows the bus
     usb: bool,
+    /// a connect over USB or Wi-Fi reaches a real camera (off: a test-hook run without `realcam`)
+    real: bool,
     /// test hook: import a card's whole album once it is listed
     pub import: bool,
     /// the queue's entries finished before today, as this start found them (Activity's Earlier while unchanged)
@@ -336,7 +338,9 @@ pub fn status(i: &Info) -> String {
 
 impl Cam {
     /// `usb`: follow the bus and connect (off for test-hook runs of other screens); `dls`: camera URIs to queue
-    /// (test hook); `sim`: connect to this (a simulated camera) at once instead. `p`: the client id and the
+    /// (test hook); `sim`: connect to this (a simulated camera) at once instead; `real`: without it a connect over
+    /// USB reaches the real camera, and one over Wi-Fi does (off: a test-hook run without `realcam`, where they fail
+    /// saying why). `p`: the client id and the
     /// thumbnail cache ([`Prefs::thumbs`](crate::settings::Prefs::thumbs)); `disks`: where to look for mounted cards;
     /// `ble`: the Bluetooth adapter and commands to run at once (test hook); `keep`: the camera settings and the
     /// download queue are the user's (not under the hook: neither read nor written).
@@ -347,6 +351,7 @@ impl Cam {
         dls: &[String],
         usb: bool,
         sim: Option<Connect>,
+        real: bool,
         p: &crate::settings::Prefs,
         disks: Option<disk::Watch>,
         ble: (bt::Open, Vec<bt::Cmd>),
@@ -382,7 +387,10 @@ impl Cam {
             pane,
             set,
             q,
-            sim.unwrap_or_else(|| Box::new(Camera::usb)),
+            sim.unwrap_or_else(|| match real {
+                true => Box::new(Camera::usb),
+                false => cam::camera::none("replay="),
+            }),
             p.thumbs(),
             usb && !s,
         );
@@ -395,7 +403,7 @@ impl Cam {
         }
         c.id.clone_from(&p.id);
         c.bt = Some(bt::Bt::new(ctx, ble.0, p.id.clone(), ble.1));
-        (c.log, c.old) = (!keep, old);
+        (c.log, c.old, c.real) = (!keep, old, real);
         c
     }
 
@@ -474,6 +482,7 @@ impl Cam {
             bt: None,
             id: String::new(),
             usb,
+            real: true,
             import: false,
             old: HashMap::new(),
         }
@@ -1119,13 +1128,22 @@ impl Cam {
                     let _ = self.w.tx.send(Cmd::Connect { clock: true });
                 }
             }
-            Some(bt::Act::Wifi(ip)) => {
-                let (id, clock) = (self.id.clone(), true);
-                let _ = self.w.tx.send(Cmd::Wifi { ip, id, clock });
-                self.show = true;
-            }
+            Some(bt::Act::Wifi(ip)) => self.wifi(ip),
             None => {}
         }
+    }
+
+    /// Connects over Wi-Fi to the camera at `ip`, unless the run reaches no real camera: then it says so.
+    fn wifi(&mut self, ip: std::net::IpAddr) {
+        if !self.real {
+            let n = format!("Wi-Fi: {NOREAL}");
+            eprintln!("x5desk: camera: {n}");
+            self.note = Some((n, true));
+            return;
+        }
+        let (id, clock) = (self.id.clone(), true);
+        let _ = self.w.tx.send(Cmd::Wifi { ip, id, clock });
+        self.show = true;
     }
 
     /// The panel's face of the camera's details: identity, battery, card, clock (Sync time), what the capture worker

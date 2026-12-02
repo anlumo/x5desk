@@ -242,6 +242,32 @@ fn adapter_off() {
     assert_eq!(down(&Error::NoAdapter), "Bluetooth: no Bluetooth adapter");
 }
 
+/// A test-hook run without `realcam` opens no adapter: a scan, a connect and a wake-up each find none, and the scan
+/// row says why.
+#[test]
+fn no_real_adapter() {
+    let why =
+        "Bluetooth: X5DESK_TEST without realcam reaches no real camera (ble=sim simulates one)";
+    for c in [
+        Cmd::Scan(true),
+        Cmd::Connect(Dev("sim/X5 SIM001".into())),
+        Cmd::Wake("SIM001".into()),
+    ] {
+        let mut b = Bt::new(
+            &egui::Context::default(),
+            off(),
+            "client-id".into(),
+            vec![c],
+        );
+        until(&mut b, 3.0, |s| s.err.is_some());
+        let s = &b.st;
+        assert_eq!(
+            (s.err.as_deref(), s.scan, s.conn, s.busy),
+            (Some(why), false, Conn::Off, None)
+        );
+    }
+}
+
 /// A camera attached by USB takes the connection and sends nothing: the pane says why.
 #[test]
 fn usb_attached() {

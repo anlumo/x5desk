@@ -1924,6 +1924,7 @@ mod tests {
             &[],
             false,
             None,
+            false,
             &p,
             None,
             (crate::bt::sim(false), vec![]),

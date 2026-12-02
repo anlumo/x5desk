@@ -92,6 +92,31 @@ const VIEWS: [(&str, &[&str], player::Look); 3] = [
     ("panini", &[], player::Look::Panini),
     ("planet", &[], player::Look::Planet),
 ];
+/// The Viewer's lens presets (stable API ids; the test hook's `lens=` id an alias where it differs), each with a line
+/// about it, its views those of `player::Eye`.
+const LENSES: [(&str, &[&str], player::Lens, &str); 4] = [
+    (
+        "tiny_planet",
+        &["planet"],
+        player::Lens::Planet,
+        "the whole sphere as a little planet: stereographic, 280°, looking straight down",
+    ),
+    (
+        "wide",
+        &[],
+        player::Lens::Wide,
+        "150°: with dewarp a Panini projection (verticals and the horizon straight); without it a general \
+         perspective that keeps some of a fisheye's bend",
+    ),
+    (
+        "linear",
+        &[],
+        player::Lens::Linear,
+        "100°, the app's default: with dewarp rectilinear (straight lines stay straight); without it a general \
+         perspective with a slight fisheye bend",
+    ),
+    ("narrow", &[], player::Lens::Narrow, "70°, rectilinear"),
+];
 /// Blur targets (stable API): id, name, aliases, in `Set::faces`, `Set::plates` order.
 const BLUR: [(&str, &str, &[&str]); 2] = [
     ("faces", "Faces", &["face"]),
@@ -1545,6 +1570,23 @@ fn catalog() -> Catalog {
                 }
             })
             .collect(),
+        lenses: (LENSES.iter())
+            .map(|&(id, al, l, about)| {
+                let v = l.view(true);
+                r::Lens {
+                    id: id.into(),
+                    name: l.name().into(),
+                    aliases: al.iter().map(|a| a.to_string()).collect(),
+                    about: about.into(),
+                    fov: l.fov(),
+                    yaw: v.yaw,
+                    pitch: v.pitch,
+                    roll: v.roll,
+                    default_fov: v.fov,
+                    projection: [false, true].map(|d| projection(l.view(d)).map(String::from)),
+                }
+            })
+            .collect(),
         still: r::Still {
             pano_width: STILL_360,
             flat: STILL_FLAT,
@@ -1573,12 +1615,21 @@ fn catalog() -> Catalog {
     }
 }
 
+/// The projection id of view `v`'s projection (none: a general perspective, which none names).
+fn projection(v: View) -> Option<&'static str> {
+    let of = |v: View| (v.mode, v.panini, v.planet);
+    (VIEWS.iter())
+        .find(|x| of(x.2.view()) == of(v))
+        .map(|x| x.0)
+}
+
 /// `w`, every option already checked against the catalog by mcp, as the Export sheet's settings and flat view (and
-/// its projection's id) hold them, set as its widgets set them: a still from preset-free defaults (360 at 7680, flat
-/// 1920 × 1080, quality 92, the screen's noise reduction), an export from its preset (a changed size, codec, depth or
-/// rate clears it, as on the screen); then the options asked, the blur's boxes too. `raft`: the seam's default.
-/// `w.stabilisation` is the resolved one (`check`).
-fn set_of(w: &Want, kind: Kind, raft: bool) -> Result<(Set, View, &'static str), String> {
+/// its projection's id, none for a general perspective) hold them, set as its widgets set them: a still from
+/// preset-free defaults (360 at 7680, flat 1920 × 1080, quality 92, the screen's noise reduction), an export from its
+/// preset (a changed size, codec, depth or rate clears it, as on the screen); then the options asked, the blur's boxes
+/// too; a lens preset's view the Viewer's (`player::Eye`). `raft`: the seam's default. `w.stabilisation` is the
+/// resolved one (`check`).
+fn set_of(w: &Want, kind: Kind, raft: bool) -> Result<(Set, View, Option<&'static str>), String> {
     let bad = |what: &str, v: &str| format!("{what} {v:?}: not in the catalog");
     let flat = w.output == Some(Output::Flat);
     let mut x = Set::default();
@@ -1669,10 +1720,33 @@ fn set_of(w: &Want, kind: Kind, raft: bool) -> Result<(Set, View, &'static str),
     (x.faces, x.plates) = (on(0), on(1));
     let a = w.view.clone().unwrap_or_default();
     let p = a.projection.as_deref().unwrap_or(VIEWS[0].0);
-    let (id, l) = (VIEWS.iter().find(|v| v.0 == p || v.1.contains(&p)))
-        .map(|v| (v.0, v.2))
-        .ok_or_else(|| bad("projection", p))?;
-    let d = l.view();
+    let named = VIEWS.iter().find(|v| v.0 == p || v.1.contains(&p));
+    let (id, d) = match a.lens.as_deref() {
+        Some(k) => {
+            let lens = (LENSES.iter().find(|x| x.0 == k || x.1.contains(&k)))
+                .ok_or_else(|| bad("lens", k))?
+                .2;
+            let dewarp = a.dewarp.unwrap_or(true);
+            let d = player::Eye {
+                lens,
+                dewarp,
+                sphere: false,
+            }
+            .view();
+            // the preset sets the projection: another one asked beside it contradicts it
+            let id = projection(d);
+            if a.projection.is_some() && (id.is_none() || named.map(|v| v.0) != id) {
+                return Err(format!(
+                    "projection {p:?}: not lens {k:?}'s with dewarp {dewarp}"
+                ));
+            }
+            (id, d)
+        }
+        None => {
+            let v = named.ok_or_else(|| bad("projection", p))?;
+            (Some(v.0), v.2.view())
+        }
+    };
     let v = View {
         yaw: a.yaw.unwrap_or(d.yaw),
         pitch: a.pitch.unwrap_or(d.pitch),
@@ -1717,7 +1791,15 @@ fn blur_ids(x: &Set) -> Vec<String> {
 }
 
 /// The settings a job renders with, as results show them (`blur` always, `[]` without); `t`: a still's time asked.
-fn settings(x: &Set, v: &View, proj: &str, w: &Want, kind: Kind, ab: [f64; 2], t: f64) -> Value {
+fn settings(
+    x: &Set,
+    v: &View,
+    proj: Option<&str>,
+    w: &Want,
+    kind: Kind,
+    ab: [f64; 2],
+    t: f64,
+) -> Value {
     let [pw, ph] = x.size();
     let stab = (gyro::MODES.iter().position(|m| m.0 == x.stab)).map_or("off", |i| STAB[i]);
     let look = (x.look).and_then(|l| fx::Look::ALL.iter().position(|&k| k == l).map(|i| LOOKS[i]));
@@ -1736,6 +1818,15 @@ fn settings(x: &Set, v: &View, proj: &str, w: &Want, kind: Kind, ab: [f64; 2], t
     });
     if !x.pano {
         s["view"] = json!({ "projection": proj, "yaw": v.yaw, "pitch": v.pitch, "roll": v.roll, "fov": v.fov });
+        // a lens preset as asked, its Dewarp resolved
+        if let Some(l) = w
+            .view
+            .as_ref()
+            .and_then(|a| Some((a.lens.as_deref()?, a.dewarp)))
+        {
+            s["view"]["lens"] = l.0.into();
+            s["view"]["dewarp"] = l.1.unwrap_or(true).into();
+        }
     }
     match kind {
         Kind::Still => {

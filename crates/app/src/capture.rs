@@ -111,6 +111,8 @@ pub struct Capture {
     pub web: Option<Arc<Mutex<Webcam>>>,
     pub src: Src,
     web_in: webcam::Input,
+    /// Webcam Mode may open the camera (off: a test-hook run without `realcam`)
+    pub real: bool,
     /// the user wants the preview; the self-timer's shutter time
     want: bool,
     timer: Option<Instant>,
@@ -157,6 +159,7 @@ impl Capture {
                 Src::Preview
             },
             web_in: h.webcam.clone().unwrap_or(webcam::Input::Uvc(2880, 1440)),
+            real: true,
             want: h.on,
             timer: None,
             stats: h.stats.is_some(),
@@ -274,9 +277,13 @@ impl Capture {
         match (&self.web, self.want && self.src == Src::Webcam) {
             (None, true) => {
                 let c = self.ctx.clone();
-                let mut w = Webcam::new(&self.g, &self.cx, self.web_in.clone(), move || {
-                    c.request_repaint()
-                });
+                let mut w = Webcam::new(
+                    &self.g,
+                    &self.cx,
+                    self.web_in.clone(),
+                    self.real,
+                    move || c.request_repaint(),
+                );
                 if let Some(h) = &self.hook {
                     w.eye = h.eye.unwrap_or(w.eye);
                     w.view = stitch::View {

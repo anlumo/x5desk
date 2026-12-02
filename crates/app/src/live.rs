@@ -4348,7 +4348,13 @@ mod tests {
                 ..Default::default()
             };
             let mut l = Live::new(&g, &cx, &egui::Context::default(), Some(hook));
-            let src = Arc::new(Mutex::new(Webcam::new(&g, &cx, Input::Uvc(w, h), || {})));
+            let src = Arc::new(Mutex::new(Webcam::new(
+                &g,
+                &cx,
+                Input::Uvc(w, h),
+                true,
+                || {},
+            )));
             l.tick(Some(src.clone() as Src));
             // the Live screen shows (the hook's stream starts once the source has a picture)
             let (t, mut on) = (Instant::now(), None);

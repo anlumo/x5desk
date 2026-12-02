@@ -17,11 +17,14 @@
 //! `stats=<s>` (play, print pacing statistics after s seconds, exit), `novsync` (present
 //! without waiting for vblank, repaint on a 60 Hz timer: for a compositor that sends no frame callbacks, e.g. with the
 //! display off), `full` (no automatic switch to the proxy), `stab=off|free|horizon|direction` (default horizon),
-//! `smooth=<s>` (the stabilisation's σ, default 0.5), `camera[=album|downloads|settings|wireless]` (follow the USB bus
-//! and connect; `camera` and `camera=album` start on the Library's Album source, `downloads` on Activity showing
-//! Downloads, `settings` on the Camera place with the camera's details in its panel, `wireless` with Bluetooth and
-//! Wi-Fi there;
-//! with `X5DESK_SHOT` the shot waits for the album's thumbnails), `dl=<camera URI>` (queue a download, repeatable),
+//! `smooth=<s>` (the stabilisation's σ, default 0.5), `camera[=album|downloads|settings|wireless]` (connect:
+//! `replay=`'s camera, else with `realcam` the X5 the USB bus shows; `camera` and `camera=album` start on the Library's
+//! Album source, `downloads` on Activity showing Downloads, `settings` on the Camera place with the camera's details in
+//! its panel, `wireless` with Bluetooth and Wi-Fi there; with `X5DESK_SHOT` the shot waits for the album's thumbnails),
+//! `realcam` (a real camera may be reached: without it a hook run follows no USB bus, connects nothing over USB or
+//! Wi-Fi, opens no Bluetooth adapter and no UVC device, and says on stderr what the tokens asked for that it left out;
+//! `replay=`, `ble=`, `webcam=<file>` and `mount=` stand in as before), `dl=<camera URI>` (queue a download,
+//! repeatable),
 //! `live` (start on the Stream place), `end` (show the Stream place's columns scrolled to their ends), `rtmp=<url>`
 //! (stream there once the file shows a picture; the key is the URL's last segment), `res=1080|1440|360`, `fps=<n>`,
 //! `kbps=<n>`, `obs` (serve the OBS source), `pwcam` (publish the PipeWire camera); these outputs are switched on and
@@ -191,6 +194,8 @@ pub struct Test {
     pub camera: Option<camera::Pane>,
     /// `camera` in any form: follow the USB bus and connect
     pub usb: bool,
+    /// `realcam`: a real camera may be reached (without it a hook run reaches none: [`reach`])
+    pub realcam: bool,
     pub dl: Vec<String>,
     pub live: bool,
     pub end: bool,
@@ -324,6 +329,7 @@ impl Test {
                 }
                 "stab" => t.stab = gyro::parse(v),
                 "smooth" => t.smooth = v.parse().ok(),
+                "realcam" => t.realcam = true,
                 "camera" => {
                     t.usb = true;
                     match v {
@@ -430,6 +436,48 @@ impl Test {
         }
         t
     }
+
+    /// Its screens use the camera on USB: `camera`, `capture` (not Webcam Mode), `src=preview`.
+    fn bus(&self) -> bool {
+        self.usb
+            || self.out.pick == live::Pick::Preview
+            || (self.cap.as_ref()).is_some_and(|h| h.on && h.webcam.is_none())
+    }
+
+    /// What of a real camera the tokens ask for that this run does not reach (`sim`: `replay=`'s camera opened), as
+    /// said on stderr: none with `realcam`.
+    fn unreal(&self, sim: bool) -> Vec<&'static str> {
+        let uvc =
+            (self.cap.as_ref()).is_some_and(|h| matches!(h.webcam, Some(webcam::Input::Uvc(..))));
+        let wireless = self.camera == Some(camera::Pane::Wireless) && self.ble.is_none();
+        [
+            (
+                self.bus() && !sim,
+                "the USB bus is not followed (replay= simulates the X5; realcam follows it)",
+            ),
+            (
+                wireless,
+                "no Bluetooth adapter (ble=sim simulates one; realcam opens the real one)",
+            ),
+            (
+                uvc,
+                "Webcam Mode opens no UVC device (webcam=<file> replays a capture; realcam opens it)",
+            ),
+        ]
+        .into_iter()
+        .filter(|x| x.0 && !self.realcam)
+        .map(|x| x.1)
+        .collect()
+    }
+}
+
+/// What of a camera a run reaches: whether it follows the USB bus (connecting the X5 that shows up on it), and whether
+/// it reaches the real camera at all (a connect by hand over USB or Wi-Fi, Bluetooth's adapter, Webcam Mode's UVC
+/// device). A run without the hook reaches both; a hook run only with `realcam`, and the bus only where its screens use
+/// the camera. Its fakes stand in either way: `replay=`, `ble=sim|sta`, `webcam=<file>`, `mount=<dir>`.
+fn reach(t: Option<&Test>) -> (bool, bool) {
+    let real = t.is_none_or(|t| t.realcam);
+    (real && t.is_none_or(Test::bus), real)
 }
 
 /// wgpu-core's `Surface::configure` waits for the queue to go idle and fails (`GpuWaitTimeout`) when another thread
@@ -783,12 +831,8 @@ impl App {
         let (mut pane, dls) = test
             .as_ref()
             .map_or((None, vec![]), |t| (t.camera, t.dl.clone()));
-        // a test-hook run of another screen leaves the camera alone
-        let preview = test.as_ref().is_some_and(|t| {
-            t.out.pick == live::Pick::Preview
-                || ch.as_ref().is_some_and(|h| h.on && h.webcam.is_none())
-        });
-        let usb = test.as_ref().is_none_or(|t| t.usb) || preview;
+        // a test-hook run reaches a real camera only with `realcam`, and of another screen leaves the camera alone
+        let (usb, real) = reach(test.as_ref());
         let sim = test.as_ref().and_then(|t| t.replay.as_ref()).and_then(|r| {
             let s = std::env::var_os("X5_SAMPLES").map(PathBuf::from)?;
             let c = test
@@ -808,6 +852,9 @@ impl App {
                 }
             }
         });
+        for m in test.iter().flat_map(|t| t.unreal(sim.is_some())) {
+            eprintln!("x5desk: {}: {m}", camera::NOREAL)
+        }
         let (mount, ble) = test
             .as_ref()
             .map_or((vec![], None), |t| (t.mount.clone(), t.ble));
@@ -829,9 +876,10 @@ impl App {
             Some(true) => first.push(bt::Cmd::Sta),
             None => first.clear(),
         }
-        let open: bt::Open = match ble {
-            Some(s) => bt::sim(s),
-            None => Box::new(::ble::Ble::open),
+        let open: bt::Open = match (ble, real) {
+            (Some(s), _) => bt::sim(s),
+            (None, true) => Box::new(::ble::Ble::open),
+            (None, false) => bt::off(),
         };
         pane = pane.or(ble.map(|_| camera::Pane::Wireless));
         // a mounted card shows in the Library unless another screen or source is asked for
@@ -848,6 +896,7 @@ impl App {
             &dls,
             usb,
             sim,
+            real,
             &prefs,
             (usb || !mount.is_empty()).then_some(disks),
             (open, first),
@@ -859,7 +908,8 @@ impl App {
                 cam.set_dest(d.clone(), false)
             }
         }
-        let cap = capture::Capture::new(&g, &cx, &cc.egui_ctx, cam.tap.clone(), ch.clone());
+        let mut cap = capture::Capture::new(&g, &cx, &cc.egui_ctx, cam.tap.clone(), ch.clone());
+        cap.real = real;
         let mut live = live::Live::new(&g, &cx, &cc.egui_ctx, test.as_ref().map(|t| t.out.clone()));
         // the RAFT worker the player and the editor share
         let still = player::still(&g, &cx);
@@ -1587,6 +1637,60 @@ mod tests {
                 Some("city".into())
             )
         );
+    }
+
+    /// A hook run reaches a real camera only with `realcam`: without it no path does (the USB bus, a connect over USB
+    /// or Wi-Fi, Bluetooth's adapter, Webcam Mode's UVC device), and what the tokens asked for is said; with it they
+    /// are as before, the bus followed where the screens use the camera. The fakes stand in either way. A run without
+    /// the hook reaches all of it.
+    #[test]
+    fn real_camera() {
+        use super::{Test, reach};
+        let bus = "the USB bus is not followed (replay= simulates the X5; realcam follows it)";
+        let bt = "no Bluetooth adapter (ble=sim simulates one; realcam opens the real one)";
+        let uvc =
+            "Webcam Mode opens no UVC device (webcam=<file> replays a capture; realcam opens it)";
+        for (s, usb, said) in [
+            ("camera", true, vec![bus]),
+            ("camera=album", true, vec![bus]),
+            (
+                "camera=downloads,dl=/DCIM/Camera01/VID_1_00_627.insv",
+                true,
+                vec![bus],
+            ),
+            ("camera=settings", true, vec![bus]),
+            ("camera=wireless", true, vec![bus, bt]),
+            ("camera=wireless,ble=sim", true, vec![bus]),
+            ("ble=sta", false, vec![]),
+            ("capture,cmode=PHOTO_SINGLE,crec", true, vec![bus]),
+            ("live,src=preview,obs", true, vec![bus]),
+            ("webcam", false, vec![uvc]),
+            ("webcam=1920,src=webcam", false, vec![uvc]),
+            ("webcam=/r/x5.mjpg", false, vec![]),
+            ("lib=album", false, vec![]),
+            ("lib=new,find=a dog", false, vec![]),
+            ("mount=/m,import", false, vec![]),
+            ("dl=/DCIM/Camera01/VID_1_00_627.insv", false, vec![]),
+            ("play,export=flat1080", false, vec![]),
+        ] {
+            let t = Test::parse(s);
+            assert_eq!(
+                (reach(Some(&t)), t.unreal(false)),
+                ((false, false), said),
+                "{s}"
+            );
+            let t = Test::parse(&format!("{s},realcam"));
+            let r = (reach(Some(&t)), t.unreal(false));
+            assert_eq!(r, ((usb, true), vec![]), "{s},realcam");
+        }
+        // `replay=`'s camera stands in for the bus, when it opened
+        let t = Test::parse("replay=/r/live.h264,camera=wireless");
+        assert_eq!(
+            (reach(Some(&t)), t.unreal(true)),
+            ((false, false), vec![bt])
+        );
+        assert_eq!(t.unreal(false), [bus, bt]);
+        assert_eq!(reach(None), (true, true));
     }
 
     /// `--gpu` taken out of the arguments wherever it is, as `--gpu v` or `--gpu=v` (the last one counts), the rest left

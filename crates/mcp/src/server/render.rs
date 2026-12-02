@@ -126,19 +126,25 @@ const BEST_EFFORT: &str = "best effort: detection can miss small, distant, turne
 const NONE_FOUND: &str =
     "nothing was found, so nothing was blurred: say none were detected, not that they were blurred";
 
-/// A flat output's projection and direction, degrees.
+/// A flat output's projection (or the app's lens preset) and direction, degrees.
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(super) struct ViewArgs {
-    /// a catalog projection id or alias (default: the first, perspective)
+    /// a catalog projection id or alias (default: the first, perspective; with lens: the lens's, and only that one)
     projection: Option<String>,
+    /// a lens preset of the app's viewer, as it shows it: tiny_planet, wide, linear, narrow (catalog lenses). It sets
+    /// the projection and the default direction and fov, which yaw, pitch, roll and fov override
+    lens: Option<String>,
+    /// with lens only: the app's Dewarp (default true): Wide becomes Panini and Linear rectilinear; false keeps some
+    /// of a fisheye's bend
+    dewarp: Option<bool>,
     /// right, -180 to 180 (0: the center of the 360 output)
     yaw: Option<f32>,
     /// up, -90 to 90
     pitch: Option<f32>,
     /// -180 to 180
     roll: Option<f32>,
-    /// horizontal, within the projection's range (catalog projections)
+    /// horizontal, within the projection's range (catalog projections; with lens, the lens's)
     fov: Option<f32>,
 }
 
@@ -473,30 +479,61 @@ fn output(o: &OutArg) -> Result<Output, String> {
     }
 }
 
-/// A flat view checked against the catalog's projections (the first when none is named).
+/// A flat view checked against the catalog's projections (the first when none is named) and lens presets: a preset
+/// sets the projection, so one named beside it must be the one it comes to.
 fn view(v: &ViewArgs, c: &Catalog) -> Result<RView, String> {
-    let p = match &v.projection {
-        Some(s) => {
-            let is = |x: &String| x.eq_ignore_ascii_case(s.trim());
-            (c.projections.iter())
-                .find(|p| is(&p.id) || p.aliases.iter().any(is))
+    let is = |x: &String, s: &str| x.eq_ignore_ascii_case(s.trim());
+    let lens = match &v.lens {
+        Some(s) => Some(
+            (c.lenses.iter())
+                .find(|l| is(&l.id, s) || l.aliases.iter().any(|a| is(a, s)))
                 .ok_or_else(|| {
-                    let all = c.projections.iter().map(|p| &p.id);
-                    format!("projection {s:?}: one of {}", ids(all))
-                })?
+                    let all = c.lenses.iter().map(|l| &l.id);
+                    format!("lens {s:?}: one of {}", ids(all))
+                })?,
+        ),
+        None if v.dewarp.is_some() => {
+            return Err("dewarp: with lens only (the app's lens presets, catalog lenses)".into());
         }
+        None => None,
+    };
+    let p = match &v.projection {
+        Some(s) => (c.projections.iter())
+            .find(|p| is(&p.id, s) || p.aliases.iter().any(|a| is(a, s)))
+            .ok_or_else(|| {
+                let all = c.projections.iter().map(|p| &p.id);
+                format!("projection {s:?}: one of {}", ids(all))
+            })?,
         None => c
             .projections
             .first()
             .ok_or("this x5desk has no flat views")?,
     };
+    let dewarp = v.dewarp.unwrap_or(true);
+    if let Some(l) = lens
+        && v.projection.is_some()
+        && l.projection[dewarp as usize].as_ref() != Some(&p.id)
+    {
+        let to = l.projection[dewarp as usize].as_ref();
+        return Err(format!(
+            "projection {:?} contradicts lens {:?}: {} with dewarp {dewarp} is {}; give one of them",
+            p.id,
+            l.id,
+            l.name,
+            to.map_or(
+                "a general perspective, which no projection names".into(),
+                |x| format!("{x:?}")
+            )
+        ));
+    }
+    let (id, fov) = lens.map_or((&p.id, p.fov), |l| (&l.id, l.fov));
     let r = |a: f32, b: f32| Range {
         min: a as f64,
         max: b as f64,
         default: None,
     };
     if let Some(f) = v.fov {
-        within(&format!("fov ({})", p.id), f, &r(p.fov[0], p.fov[1]))?
+        within(&format!("fov ({id})"), f, &r(fov[0], fov[1]))?
     }
     for (n, x, m) in [
         ("yaw", v.yaw, 180.0),
@@ -509,6 +546,8 @@ fn view(v: &ViewArgs, c: &Catalog) -> Result<RView, String> {
     }
     Ok(RView {
         projection: v.projection.as_ref().map(|_| p.id.clone()),
+        lens: lens.map(|l| l.id.clone()),
+        dewarp: lens.map(|_| dewarp),
         yaw: v.yaw,
         pitch: v.pitch,
         roll: v.roll,
@@ -1169,6 +1208,19 @@ fn shown_catalog(c: &Catalog, gpu: Value, raft: Option<&str>, blur: Option<&str>
             })
         })
         .collect();
+    let lenses: Vec<Value> = (c.lenses.iter())
+        .map(|l| {
+            json!({
+                "id": l.id,
+                "name": l.name,
+                "aliases": l.aliases,
+                "about": l.about,
+                "fov": l.fov,
+                "default": { "yaw": l.yaw, "pitch": l.pitch, "roll": l.roll, "fov": l.default_fov },
+                "projection": { "dewarp": l.projection[1], "no_dewarp": l.projection[0] },
+            })
+        })
+        .collect();
     let mut rf = json!({
         "default": c.raft && raft.is_none(),
         "note": "optical-flow seams; the server's first RAFT job compiles kernels (10-46 s)",
@@ -1231,6 +1283,13 @@ fn shown_catalog(c: &Catalog, gpu: Value, raft: Option<&str>, blur: Option<&str>
         "look_strength": c.look_strength,
         "adjust": c.adjust,
         "projections": projections,
+        "lenses": {
+            "presets": lenses,
+            "dewarp": "default true, as in the app; it changes only Wide and Linear",
+            "rule": "view.lens instead of view.projection: the preset sets the projection (projection above) and the \
+                     default direction and fov; a projection given with it must be the one it comes to, else the \
+                     call is refused; yaw, pitch, roll and fov override the defaults, fov within the preset's range",
+        },
         "view_angles": {
             "yaw": [-180, 180], "pitch": [-90, 90], "roll": [-180, 180],
             "unit": "degrees: yaw right, pitch up; yaw 0 faces the center of the 360 output (x = width/2)",
@@ -2193,7 +2252,8 @@ mod tests {
         config::Source,
         host::Rec,
         render::{
-            Adapter, Adjust, Backend, Codec, Found, Later, Phase, Projection, Run, RunSt, Still,
+            Adapter, Adjust, Backend, Codec, Found, Later, Lens, Phase, Projection, Run, RunSt,
+            Still,
         },
         renders::{Renders, Snap, tests::rjob},
     };
@@ -2710,7 +2770,8 @@ mod tests {
         }
     }
 
-    /// Two presets, two codecs, two looks, two projections, one adjustment, two blur targets, the effects later.
+    /// Two presets, two codecs, two looks, two projections, two lens presets, one adjustment, two blur targets, the
+    /// effects later.
     fn cat() -> Catalog {
         let r = |min, max, d| Range {
             min,
@@ -2793,6 +2854,32 @@ mod tests {
             projections: vec![
                 proj("perspective", s(&["persp"]), [20.0, 160.0], 0.0),
                 proj("planet", vec![], [90.0, 350.0], -90.0),
+            ],
+            lenses: vec![
+                Lens {
+                    id: "linear".into(),
+                    name: "Linear".into(),
+                    aliases: vec![],
+                    about: "100°".into(),
+                    fov: [50.0, 140.0],
+                    yaw: 0.0,
+                    pitch: 0.0,
+                    roll: 0.0,
+                    default_fov: 100.0,
+                    projection: [None, Some("perspective".into())],
+                },
+                Lens {
+                    id: "tiny_planet".into(),
+                    name: "Tiny Planet".into(),
+                    aliases: s(&["planet"]),
+                    about: "280°".into(),
+                    fov: [90.0, 350.0],
+                    yaw: 0.0,
+                    pitch: -90.0,
+                    roll: 0.0,
+                    default_fov: 280.0,
+                    projection: [Some("planet".into()), Some("planet".into())],
+                },
             ],
             still: Still {
                 pano_width: 7680,
@@ -3026,6 +3113,15 @@ mod tests {
             (&nr["min"], &nr["max"], &nr["default"]),
             (&json!(0.0), &json!(1.0), &json!(0.5))
         );
+        let l = &v["lenses"]["presets"];
+        assert_eq!(
+            (&l[0]["id"], &l[0]["projection"], &l[1]["default"]["pitch"]),
+            (
+                &json!("linear"),
+                &json!({ "dewarp": "perspective", "no_dewarp": null }),
+                &json!(-90.0)
+            )
+        );
         // 1. the arguments: a later feature by name before a bad look; a word for blur, a blur of the wrong type; the
         // other tool's fields; a typo
         let e = |r: Result<Value, String>| r.unwrap_err();
@@ -3166,6 +3262,38 @@ mod tests {
                 "export",
                 json!({ "output": "flat", "view": { "projection": "planet", "pitch": -91 } }),
                 "pitch -91: -90 to 90",
+            ),
+            (
+                "render_still",
+                json!({ "output": "flat", "view": { "lens": "fisheye" } }),
+                "lens \"fisheye\": one of linear, tiny_planet",
+            ),
+            (
+                "render_still",
+                json!({ "output": "flat", "view": { "dewarp": false } }),
+                "dewarp: with lens only (the app's lens presets, catalog lenses)",
+            ),
+            (
+                "render_still",
+                json!({ "output": "flat", "view": { "lens": "linear", "projection": "planet" } }),
+                "projection \"planet\" contradicts lens \"linear\": Linear with dewarp true is \"perspective\"; give \
+                 one of them",
+            ),
+            (
+                "export",
+                json!({ "output": "flat", "view": { "lens": "linear", "dewarp": false, "projection": "persp" } }),
+                "projection \"perspective\" contradicts lens \"linear\": Linear with dewarp false is a general \
+                 perspective, which no projection names; give one of them",
+            ),
+            (
+                "render_still",
+                json!({ "output": "flat", "view": { "lens": "linear", "fov": 150 } }),
+                "fov (linear) 150: 50 to 140",
+            ),
+            (
+                "render_still",
+                json!({ "view": { "lens": "linear" } }),
+                "view: for output flat only (360 is the whole sphere)",
             ),
             (
                 "export",
@@ -3339,6 +3467,36 @@ mod tests {
             ),
             (Some("29.97"), Some("perspective"), true)
         );
+        // a lens preset by its alias, dewarp on by default; with the projection it comes to
+        for (v, proj, lens, dewarp) in [
+            (
+                json!({ "lens": "Planet", "pitch": -45 }),
+                None,
+                "tiny_planet",
+                true,
+            ),
+            (
+                json!({ "lens": "linear", "projection": "persp" }),
+                Some("perspective"),
+                "linear",
+                true,
+            ),
+            (
+                json!({ "lens": "linear", "dewarp": false }),
+                None,
+                "linear",
+                false,
+            ),
+        ] {
+            let a = ex(json!({ "output": "flat", "view": v }));
+            assert_eq!(e(call(&c, "render_still", a).await), "no Insta360 trailer");
+            let w = f.asked.lock().unwrap().clone().unwrap().view.unwrap();
+            assert_eq!(
+                (w.projection.as_deref(), w.lens.as_deref(), w.dewarp),
+                (proj, Some(lens), Some(dewarp)),
+                "{v}"
+            );
+        }
         // a 360 still's height follows its width; no preset
         assert_eq!(
             e(call(
@@ -3371,7 +3529,7 @@ mod tests {
             assert_eq!(e(r.await), "no Insta360 trailer");
             assert_eq!(f.asked.lock().unwrap().clone().unwrap().blur, w, "{k} {b}");
         }
-        assert_eq!(f.checks.load(Relaxed), 9);
+        assert_eq!(f.checks.load(Relaxed), 12);
         *f.fail.lock().unwrap() = None;
         // 6. the device: lost, failed for good, a lane stuck, RAFT asked of a GPU without, a codec it lacks
         let set = |g| *f.gpu.lock().unwrap() = g;

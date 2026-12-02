@@ -880,6 +880,12 @@ pub fn sim(sta: bool) -> Open {
     })
 }
 
+/// No adapter: a test-hook run without `realcam` opens none, the scan row saying why.
+pub fn off() -> Open {
+    let e = format!("{} (ble=sim simulates one)", crate::camera::NOREAL);
+    Box::new(move || Err(Error::Os(e.clone())))
+}
+
 /// The simulated X5's Wi-Fi: its mode ([`msg::AP`] at first), its station-mode connection.
 type Net = (i32, msg::Station);
 

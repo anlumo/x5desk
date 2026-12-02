@@ -69,6 +69,35 @@ fn silent_note() {
     );
 }
 
+/// A test-hook run's connect without `realcam` opens nothing: the connection fails at once and says why.
+#[test]
+fn no_real_camera() {
+    let q = Arc::new(Mutex::new(dl::Queue::load(None)));
+    let auto = Arc::new(AtomicBool::new(true));
+    let w = Worker::spawn(
+        none("replay="),
+        q,
+        Cache::at(None),
+        auto,
+        false,
+        Taps::default(),
+        || {},
+    );
+    w.tx.send(Cmd::Connect { clock: true }).unwrap();
+    wait(&w, 5.0, |u| match u {
+        Up::Info(i) if i.conn == Conn::Off && i.tries == 1 => Some(()),
+        _ => None,
+    });
+    let s = wait(&w, 5.0, |u| match u {
+        Up::Note(s, true) => Some(s),
+        _ => None,
+    });
+    assert_eq!(
+        s,
+        "connect: X5DESK_TEST without realcam reaches no real camera (replay= simulates one)"
+    );
+}
+
 /// Connect, album with metadata and favourites, thumbnails from the camera and then from the disk cache; battery
 /// and file notifications; an unplug.
 #[test]

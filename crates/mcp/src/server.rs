@@ -350,8 +350,8 @@ pub const TOOLS: &[Def] = &[
         name: "catalog",
         tier: Tier::Read,
         desc: "What render_still and export accept: presets, sizes, codecs, frame rates, looks, adjustments, \
-               stabilisation, projections, blur targets, denoise, wind, defaults, what agents can't do yet, and the \
-               GPU's state and limits (it starts with the first render_still or export).",
+               stabilisation, projections, the app's lens presets, blur targets, denoise, wind, defaults, what agents \
+               can't do yet, and the GPU's state and limits (it starts with the first render_still or export).",
         schema: schema_for_empty_input,
         ann: None,
         gpu: true,

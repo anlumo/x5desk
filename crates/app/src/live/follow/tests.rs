@@ -422,7 +422,13 @@ fn pick() {
     let (_one, g, cx) = crate::ai::tests::gpu();
     let d = Rm(out("follow-pick"));
     let f = capture(&g, &sd, &d.0, 0, 90);
-    let w = Arc::new(Mutex::new(Webcam::new(&g, &cx, Input::File(f), || {})));
+    let w = Arc::new(Mutex::new(Webcam::new(
+        &g,
+        &cx,
+        Input::File(f),
+        true,
+        || {},
+    )));
     let s = w.clone() as Src;
     let f = Follow::start(&g, &egui::Context::default(), &s, false);
     let mut ds = vec![];
@@ -556,7 +562,13 @@ fn cost() {
     let cx = stitch::Ctx::new(&g.device, &g.queue);
     let d = Rm(out("follow-cost"));
     let f = capture(&g, &sd, &d.0, 0, 300);
-    let w = Arc::new(Mutex::new(Webcam::new(&g, &cx, Input::File(f), || {})));
+    let w = Arc::new(Mutex::new(Webcam::new(
+        &g,
+        &cx,
+        Input::File(f),
+        true,
+        || {},
+    )));
     measure("Webcam Mode, 2880 × 1440", &g, w, None);
     if let Some(r) = crate::capture::tests::recording() {
         let (g, _w, mut c) = crate::capture::tests::rig(&r, true);

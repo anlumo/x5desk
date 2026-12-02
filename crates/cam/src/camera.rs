@@ -32,6 +32,16 @@ use std::{
 
 pub type Connect = Box<dyn FnMut() -> link::Opening + Send>;
 
+/// Why a test-hook run reaches no real camera: without its token `realcam` the USB bus, a connect over USB or Wi-Fi,
+/// Bluetooth, Webcam Mode's UVC device and (`x5desk mcp`) the mount table are off.
+pub const NOREAL: &str = "X5DESK_TEST without realcam reaches no real camera";
+
+/// A connect that opens no device: it fails with [`NOREAL`] and `alt`, what simulates a camera instead.
+pub fn none(alt: &str) -> Connect {
+    let e = format!("{NOREAL} ({alt} simulates one)");
+    Box::new(move || Err(Error::Io(std::io::Error::other(e.clone()))).into())
+}
+
 /// What the Capture screen takes from the session: the handle and its session number, and where the events thread
 /// hands the live-preview packets (a full channel drops them, counted) and copies of the notifications.
 #[derive(Default)]
