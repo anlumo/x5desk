@@ -469,13 +469,17 @@ code uses them.
   window's all, an MCP host's only the one its child passed, by vendor, device and driver), burn's cache dir
   (`stitch::cache`, before burn attaches: else cubecl keeps it under its Target root, an MCP client's project's
   `target/`), burn attached (`stitch::attach`, first, as cubecl installs its own error handler then), the error policy
-  (`gpu::Policy`), then `export::locks(&GATE, &BURN)`. The window's policy is `Panic` (`errors`, below; a panic in the
-  attach ends the app); a headless host's is `Log` (Agents): each uncaptured error logged and counted, never a panic
-  (the handler runs on whatever thread made the failing call, a lane's or a tokio worker's, in the process that holds
-  the camera), an out-of-memory or internal one making the GPU suspect, a panic in the attach an error (RAFT off). wgpu
-  hands a lost device to no handler and cubecl only logs it (its device-lost callback stays: replacing it blinds burn),
-  so a headless host also installs a `log` logger (warn and up into its `gpu::Watch`'s sink, the newest host's log, 20
-  lines a minute), and cubecl's line "the wgpu device was lost" makes the GPU suspect.
+  (`gpu::Policy`), then `export::locks(&GATE, &BURN)`. The window's policy is `Panic(marker)` (`errors`, below; a panic
+  in the attach ends the app; `errors` installs a device-lost callback, replacing cubecl's, and before a panic polls
+  once, `fault`; either writes `gpu::Lost` beside the settings file; at the start `main` reads it without `--gpu`,
+  `gpu::ask` decides from the Settings pick or Automatic's adapter, `video::infos`, `gpu::open`'s `take` leaves the lost
+  adapter out, and `Settings::alert` / Graphics show it); a headless host's is `Log` (Agents): each uncaptured error
+  logged and counted, never a panic (the handler runs on whatever thread made the failing call, a lane's or a tokio
+  worker's, in the process that holds the camera), an out-of-memory or internal one making the GPU suspect, a panic in
+  the attach an error (RAFT off). wgpu hands a lost device to no handler and cubecl only logs it (its device-lost
+  callback stays: replacing it blinds burn), so a headless host also installs a `log` logger (warn and up into its
+  `gpu::Watch`'s sink, the newest host's log, 20 lines a minute), and cubecl's line "the wgpu device was lost" makes the
+  GPU suspect.
 - AI (`ai.rs`): `ai::MODELS` loads one `track::Ai` per run and device on first use (warm-up: the tracker and the
   detector at every batch size, one network call at a time under BURN; re-identification runs no network), shared by
   subject tracking, auto edit and every privacy pass. Subject tracking sets `Tracker::fps` from the clip
@@ -654,9 +658,11 @@ code uses them.
     gets `Opts::nocam`), `camera[=album]` (connect: `replay=`'s camera, else with `realcam` the X5 on the USB bus; start
     on the Library's Album), `camera=downloads|settings|wireless` (Activity showing Downloads; the Camera place with its
     details or Bluetooth and Wi-Fi in its panel), `dl=<uri>`, `mount=<dir>` (repeatable fake card, the Library starting
-    on its Card source; neither the mount table nor what is mounted, `/Volumes` on macOS, is read: `disk::Watch::hook`),
-    `import`, `ble=sim`, `ble=sta` (the simulated X5 on HomeNet from an earlier session: connect, pair, read its station
-    connection; no join), `battery=<%>` (the `replay=` camera's level);
+    on its Card source; the mount table is read too only with `realcam`, `main::disks`: else `disk::Watch::hook`),
+    `gpu-lose[=<s>]` (destroy the device and poll on the UI thread after s seconds, 3 by default: a simulated loss),
+    `lost=keep|always|again` (the alert's choice once it shows), `import`, `ble=sim`, `ble=sta` (the simulated X5 on
+    HomeNet from an earlier session: connect, pair, read its station connection; no join), `battery=<%>` (the `replay=`
+    camera's level);
   - library: `lib=folder|exports|recent|album|new|card` (the browser's source at start; follows no USB bus: with
     `replay=` the simulated camera's), `pick=<text>` (select the first tile with a file whose name holds it),
     `find=<words>` (the picture search), `tag=<name>`;

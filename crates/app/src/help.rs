@@ -651,7 +651,11 @@ fn guide(p: Page) -> Guide {
                      up (Graphics then says why). GPU to use picks one instead, from the next start; when it doesn't \
                      come up, x5desk starts on the fastest that does and Graphics says why. Started as x5desk --gpu \
                      <name or number> it runs on that one for that start, or stops if it doesn't come up (x5desk --gpu \
-                     list lists them with what they decode and encode). x5desk mcp takes --gpu too.",
+                     list lists them with what they decode and encode). x5desk mcp takes --gpu too. If the GPU x5desk \
+                     runs on stops answering (a driver reset, a timeout, a card that went away), x5desk has to close; \
+                     at the next start it comes up on the other GPU and asks: keep using that one for now, always use \
+                     it, or try the lost one again (x5desk restarts on it). With only one GPU it starts on it again \
+                     and Graphics says it was lost last time. Started with --gpu it asks nothing.",
                 ),
                 (
                     "AI agents",

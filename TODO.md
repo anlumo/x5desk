@@ -1112,8 +1112,8 @@ format the SD card.
   app follows no USB bus (also when `replay=`'s simulator fails to open), connects nothing over USB or Wi-Fi, opens no
   Bluetooth adapter and no Webcam Mode UVC device, and says on stderr what its tokens asked for; `x5desk mcp` under
   `X5DESK_TEST` without `--sim` likewise (no bus, mount table or connect). `replay=`, `ble=sim|sta`, `webcam=<file>`,
-  `mount=<dir>` and `--sim` stand in as before; the cargo tests with `X5_CAMERA*` are unchanged. Open: whether `realcam`
-  should also read the real mount table (the X5 in U-disk mode).
+  `mount=<dir>` and `--sim` stand in as before; the cargo tests with `X5_CAMERA*` are unchanged. Since 2026-12-02
+  `realcam` reads the mount table too (`main::disks`), so the X5 in U-disk mode shows.
 - [ ] **Wi-Fi tests in station mode** on the home network, which needs its credentials from the user. Never join the
   camera's own access point: it takes this machine offline.
 - [x] **Activation.** Dropped (the user, 2026-11-29): x5desk does no camera activation. The question was how the
@@ -1161,7 +1161,15 @@ format the SD card.
   hangs on it: the child names each adapter before touching it, and the host skips that one for the process and runs the
   child again at once (`Agent::kid`; hooks `gpu-check-crash`, `gpu-check-hang`, `target/gpu2-scratch`; checked with both
   GPUs listed, the 4090 never opened). Changed: an adapter that crashed is not tried again in that process while another
-  is tried, even one failing only with errors. Not covered: a child that exits with a code after naming an adapter still
-  counts as an error, not a crash (about 3 lines); the window runs no self-test, so a 4090 that opens but decodes
-  wrongly, or is lost after opening, is still taken (a device-lost marker the next start passes over once, about 40
-  lines, or the host's child at every start, +0.15–1.2 s a start: the user's call). Not compiled for macOS here.
+  is tried, even one failing only with errors. Since 2026-12-02 the window remembers a lost device (the user: "pop up an
+  alert and let the user decide"): wgpu's device-lost callback (in the window replacing cubecl's) writes `gpu-lost`
+  beside the settings file (name, vendor, device, driver, when, how), and so does an error the policy sees first (it
+  polls once); a start without `--gpu` that would take it (Automatic's, or the Settings pick, also when that pick is
+  missing) comes up on another adapter and asks: keep for now (asks again), always use this one (GPU to use; marker
+  cleared), try the lost one again (marker cleared, restarts with the same arguments); only one adapter: no alert,
+  Graphics notes it once (hooks `gpu-lose`, `lost=`; `target/lost-scratch`; simulated with `Device::destroy` on the
+  Radeon, the 4090 only listed). Found: wgpu-core calls the callback synchronously when it first sees a loss, before any
+  error; DeviceLost errors reach no handler; after a loss the window ends on egui-wgpu's renderer panic, not on the
+  policy. Not covered: a child that exits with a code after naming an adapter still counts as an error, not a crash
+  (about 3 lines); the window runs no self-test, so a 4090 that opens but decodes wrongly is still taken (the host's
+  child at every start would find it, +0.15–1.2 s a start). Not compiled for macOS here.
