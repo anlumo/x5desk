@@ -352,6 +352,24 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
   reader does, so the test expects the file's samples. `encodes_v635_like_ffmpeg` and `rates_across_samples` held
   our AAC encoder to the installed FFmpeg's (9.1's gained 3–12 dB SNR); now to our own figures of October, judged
   then against FFmpeg 9.0.2, less 1 dB, with FFmpeg's printed beside them; ours unchanged.
+  Fixed 2026-12-01 (`flakes`): `capture::tests::replay_path`'s packets "lost on the link" were the camera worker
+  dropping live-preview packets while the Feed's 64-packet queue was full; it filled because each picture's decode
+  waited 200 ms or more (the decode thread's cap) on the video engine, which about a dozen footage tests share at the
+  suite's start (VCN 94–99 % busy; decode p99 200 ms in all 13 failures seen, 5 ms when passing; one export beside it
+  leaves it at 304/304). The real-time tests now take the engine alone (`gpu::Engine::alone`: `replay_path`,
+  `replay_output`) and the footage tests keep it busy (`Engine::busy`: ai's and export's `gpu()`, `player::verify`'s
+  rig, the clip, movie, player and editor footage tests); the two run after `stab_v606`, about 21 s at the suite's end.
+  `live::tests::rtmp_reconnect` forked its second ffmpeg listener after the first died; forking the suite's test process
+  took 35–826 ms (1 ms in a small process), sometimes too late for the publisher's retry 1 s later (reconnects 2, "never
+  live again"; reproduced with a 1.2 s stand-in delay); `listen` now forks before the first listener goes and execs
+  ffmpeg after, listening 42 ms later. Three full suites with `X5_LIVE` and `X5_CONF` passed in a row (1526, 1525, 1527
+  s), plus `--test mcp`. Left: "reconnects == 1 failing with 2" not reproduced; a new footage test must take
+  `Engine::busy`, or the real-time tests share the engine with it again.
+- [ ] **Live preview after dropped packets.** When the preview's decode falls behind and the camera worker drops packets
+  because the Feed's queue is full (`cam/src/camera.rs` `t.lost`, `capture.rs` `sync_channel(64)`), the newest packets
+  are dropped mid-GOP and decoding doesn't restart at the next IDR, so the pictures are likely wrong until then and
+  nothing reports it (found while fixing the flaky `replay_path`, 2026-12-01; a guess, not checked on a picture).
+  Dropping until the next IDR, or asking for one, would show a frozen picture instead of a broken one.
 - [x] **`plates_rides` 66 of 85: the labels' frame, not the blur** (2026-11-23, `target/level-scratch/plates`). The
   labelled plates (`rides_plates.txt` of 11-09, `v606` / `v627` / `v635_plates.txt` of 11-07) are directions in the
   equirect as stitched then, with stab's direction-locked poses. 8868548 (stab's gravity filter on a vibrating mount)
