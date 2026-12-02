@@ -31,8 +31,9 @@ fn fixtures() -> PathBuf {
     d
 }
 
-/// The player's pieces without a window.
+/// The player's pieces without a window, keeping the video engine busy.
 struct Rig {
+    _e: crate::gpu::Engine,
     g: Arc<Gpu>,
     cx: Ctx,
     ctx: egui::Context,
@@ -41,8 +42,10 @@ struct Rig {
 
 impl Rig {
     fn new() -> Rig {
+        let _e = crate::gpu::Engine::busy();
         let g = Arc::new(Gpu::new().unwrap());
         Rig {
+            _e,
             cx: Ctx::new(&g.device, &g.queue),
             g,
             ctx: egui::Context::default(),

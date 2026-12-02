@@ -2848,6 +2848,7 @@ mod tests {
             return;
         };
         let out = std::env::var_os("X5_FIXTURES").map_or_else(std::env::temp_dir, PathBuf::from);
+        let _e = crate::gpu::Engine::busy();
         let g = Arc::new(Gpu::new().unwrap());
         let cx = Ctx::new(&g.device, &g.queue);
         let ctx = egui::Context::default();
@@ -2999,6 +3000,7 @@ mod tests {
             eprintln!("X5_SAMPLES not set: skipping");
             return;
         };
+        let _e = crate::gpu::Engine::busy();
         let g = Arc::new(Gpu::new().unwrap());
         let cx = Ctx::new(&g.device, &g.queue);
         let ctx = egui::Context::default();
@@ -3078,6 +3080,7 @@ mod tests {
             eprintln!("X5_SAMPLES not set: skipping");
             return;
         };
+        let _e = crate::gpu::Engine::busy();
         let g = Arc::new(Gpu::new().unwrap());
         let cx = Ctx::new(&g.device, &g.queue);
         let ctx = egui::Context::default();

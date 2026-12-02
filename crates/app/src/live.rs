@@ -4131,11 +4131,14 @@ mod tests {
     }
 
     /// `ffmpeg -listen` (test tool) on `port` into `file` once it listens, and its URL; None when it ends before it
-    /// listens (the port is taken).
-    fn listen(port: u16, file: &Path) -> Option<(Kid, String)> {
+    /// listens (the port is taken). Forked before `go` runs, ffmpeg started after it: a fork of this process took up
+    /// to 0.6 s in the suite (its threads and GPU mappings; 1 ms in a process of its own, 2026-12-01), so a listener
+    /// taking over a port `go` frees listens within 50 ms of it.
+    fn listen(port: u16, file: &Path, go: impl FnOnce()) -> Option<(Kid, String)> {
         let url = format!("rtmp://127.0.0.1:{port}/live/test");
         let mut ff = Kid::new(
-            std::process::Command::new("ffmpeg")
+            std::process::Command::new("sh")
+                .args(["-c", "read _ && exec \"$0\" \"$@\" </dev/null", "ffmpeg"])
                 .args([
                     "-hide_banner",
                     "-loglevel",
@@ -4148,9 +4151,11 @@ mod tests {
                 ])
                 .args(["-c", "copy"])
                 .arg(file)
-                .stdin(std::process::Stdio::null()),
+                .stdin(std::process::Stdio::piped()),
             file,
         );
+        go();
+        ff.0.stdin.take().unwrap().write_all(b"\n").unwrap();
         // until it listens, on a socket of its own: another run's listener may hold the port. A probe connection
         // would be taken as the publisher
         let pid = ff.0.id();
@@ -4208,7 +4213,7 @@ mod tests {
                     .local_addr()
                     .unwrap()
                     .port();
-                listen(p, file).map(|(k, u)| (k, u, p))
+                listen(p, file, || {}).map(|(k, u)| (k, u, p))
             })
             .expect("no port ffmpeg could listen on")
     }
@@ -4221,7 +4226,8 @@ mod tests {
             return;
         }
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        assert!(listen(l.local_addr().unwrap().port(), &out("live-taken.flv")).is_none());
+        let p = l.local_addr().unwrap().port();
+        assert!(listen(p, &out("live-taken.flv"), || {}).is_none());
     }
 
     fn reap(c: &mut std::process::Child) {
@@ -4279,10 +4285,13 @@ mod tests {
         };
         let mut l = Live::new(&g, &cx, &egui::Context::default(), Some(hook));
         let p = pat(&g, &d);
-        // between IDRs (0 and 60): what's queued at the reconnect holds none
-        run(&mut l, &p, 2.3, |_| {});
-        drop(a);
-        let (mut b, _) = listen(port, &fb).expect("the port was taken");
+        // between IDRs (0 and 60): what's queued at the reconnect holds none. The publisher retries 1 s after the
+        // server goes
+        let (mut b, _) = listen(port, &fb, || {
+            run(&mut l, &p, 2.3, |_| {});
+            drop(a)
+        })
+        .expect("the port was taken");
         // the frame handed to the encoder when the new session went live
         let mut at = None;
         run(&mut l, &p, 5.0, |l| {

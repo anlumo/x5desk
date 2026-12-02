@@ -1,5 +1,6 @@
 use super::*;
 pub(super) use crate::ai::tests::no_cf_home;
+use crate::gpu::Engine;
 
 /// `px` inverts the preview's ray in every projection (perspective, Panini, planet, equirect) within 0.05 px, and the
 /// view matrix is the preview's: the view's forward direction lands on the centre.
@@ -1483,8 +1484,8 @@ fn parity() {
     }
 }
 
-/// One device for the GPU tests, one test at a time.
-pub(super) fn gpu() -> (std::sync::MutexGuard<'static, ()>, Arc<Gpu>, Ctx) {
+/// One device for the GPU tests, one test at a time, keeping the video engine busy.
+pub(super) fn gpu() -> ((std::sync::MutexGuard<'static, ()>, Engine), Arc<Gpu>, Ctx) {
     static G: std::sync::OnceLock<(Mutex<()>, Arc<Gpu>, Ctx)> = std::sync::OnceLock::new();
     let (m, g, cx) = G.get_or_init(|| {
         let g = Arc::new(Gpu::new().expect("GPU"));
@@ -1492,7 +1493,7 @@ pub(super) fn gpu() -> (std::sync::MutexGuard<'static, ()>, Arc<Gpu>, Ctx) {
         (Mutex::new(()), g, cx)
     });
     (
-        m.lock().unwrap_or_else(|e| e.into_inner()),
+        (m.lock().unwrap_or_else(|e| e.into_inner()), Engine::busy()),
         g.clone(),
         cx.clone(),
     )

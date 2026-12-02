@@ -72,6 +72,7 @@ pub(crate) fn until(c: &mut Capture, secs: f64, f: impl Fn(&Capture) -> bool) {
 #[test]
 fn replay_path() {
     let Some(r) = recording() else { return };
+    let _e = crate::gpu::Engine::alone();
     let (g, _w, mut c) = rig(&r, true);
     let t = g.device.create_texture(&wgpu::TextureDescriptor {
         label: None,
@@ -187,6 +188,7 @@ fn idle_webcam_error() {
 #[test]
 fn replay_output() {
     let Some(r) = recording() else { return };
+    let _e = crate::gpu::Engine::alone();
     let (g, _w, mut c) = rig(&r, true);
     let tex = |w, h| {
         g.device

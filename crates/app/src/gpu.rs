@@ -156,3 +156,55 @@ impl log::Log for Logger {
 
     fn flush(&self) {}
 }
+
+/// The GPU's video engine (Vulkan Video: VCN, NVDEC / NVENC) takes the jobs of all its devices in turn: a test that
+/// streams through it in real time needs it to itself ([`Engine::alone`]); the tests that decode or encode footage as
+/// fast as it goes keep it busy ([`Engine::busy`], any number at once). Behind theirs, a live-preview picture's decode
+/// waited 200 ms and more at the suite's start (2026-12-01).
+#[cfg(test)]
+pub struct Engine(bool);
+
+/// tests keeping the engine busy, one having it alone
+#[cfg(test)]
+static ENGINE: (Mutex<(u32, bool)>, std::sync::Condvar) =
+    (Mutex::new((0, false)), std::sync::Condvar::new());
+
+#[cfg(test)]
+impl Engine {
+    /// Once none has it alone.
+    pub fn busy() -> Engine {
+        Engine::take(false)
+    }
+
+    /// Once none keeps it busy, and none until this ends: it may wait for the suite's last footage test, which never
+    /// waits for it longer than it runs.
+    pub fn alone() -> Engine {
+        Engine::take(true)
+    }
+
+    fn take(alone: bool) -> Engine {
+        let (m, cv) = &ENGINE;
+        let s = m.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut s = cv
+            .wait_while(s, |s| s.1 || alone && s.0 > 0)
+            .unwrap_or_else(PoisonError::into_inner);
+        match alone {
+            true => s.1 = true,
+            false => s.0 += 1,
+        }
+        Engine(alone)
+    }
+}
+
+#[cfg(test)]
+impl Drop for Engine {
+    fn drop(&mut self) {
+        let (m, cv) = &ENGINE;
+        let mut s = m.lock().unwrap_or_else(PoisonError::into_inner);
+        match self.0 {
+            true => s.1 = false,
+            false => s.0 -= 1,
+        }
+        cv.notify_all();
+    }
+}

@@ -792,6 +792,7 @@ pub(crate) mod tests {
     #[test]
     fn bframes() {
         let dir = Tmp::new("bframes");
+        let _e = crate::gpu::Engine::busy();
         let g = Arc::new(Gpu::new().unwrap());
         for (name, enc) in [
             ("bf1", &["-c:v", "libx264", "-bf", "1"][..]),
@@ -872,6 +873,7 @@ pub(crate) mod tests {
         let x265 =
             "log-level=error:keyint=50:min-keyint=50:scenecut=0:open-gop=1:bframes=4:b-adapt=0";
         let x264 = "open-gop=1:scenecut=0:b-adapt=0";
+        let _e = crate::gpu::Engine::busy();
         let g = Arc::new(Gpu::new().unwrap());
         for (name, enc) in [
             (
@@ -1020,6 +1022,7 @@ pub(crate) mod tests {
         if !numbered(&p, &enc) {
             return;
         }
+        let _e = crate::gpu::Engine::busy();
         let g = Arc::new(Gpu::new().unwrap());
         let mut v = Video::open(&g, std::slice::from_ref(&p), || {}).unwrap();
         assert!(v.rings[0].deep());
@@ -1049,6 +1052,7 @@ pub(crate) mod tests {
             return;
         };
         let p = d.join("v635.insv");
+        let _e = crate::gpu::Engine::busy();
         let g = Arc::new(Gpu::new().unwrap());
         let mut v = Video::open(&g, std::slice::from_ref(&p), || {}).unwrap();
         assert_eq!((v.rings.len(), v.times.len()), (2, 175));

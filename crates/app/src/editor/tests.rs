@@ -1436,6 +1436,7 @@ fn paused_edit() {
         eprintln!("X5_SAMPLES unset: skipped");
         return;
     };
+    let _e = crate::gpu::Engine::busy();
     let g = Arc::new(Gpu::new().unwrap());
     let cx = stitch::Ctx::new(&g.device, &g.queue);
     let (ctx, rs) = (egui::Context::default(), rs(&g));
@@ -1550,6 +1551,7 @@ fn deck_exact() {
         eprintln!("X5_SAMPLES unset: skipped");
         return;
     };
+    let _e = crate::gpu::Engine::busy();
     let g = Arc::new(Gpu::new().unwrap());
     let cx = stitch::Ctx::new(&g.device, &g.queue);
     let mut e = Editor::new(
@@ -1687,6 +1689,7 @@ fn poses() {
         eprintln!("X5_SAMPLES unset: skipped");
         return;
     };
+    let _e = crate::gpu::Engine::busy();
     let g = Arc::new(Gpu::new().unwrap());
     let cx = stitch::Ctx::new(&g.device, &g.queue);
     let mut e = Editor::new(
@@ -1755,6 +1758,7 @@ fn ebox() {
         eprintln!("X5_SAMPLES unset: skipped");
         return;
     };
+    let _e = crate::gpu::Engine::busy();
     let g = Arc::new(Gpu::new().unwrap());
     let cx = stitch::Ctx::new(&g.device, &g.queue);
     let (ctx, rs) = (egui::Context::default(), rs(&g));
@@ -1832,6 +1836,7 @@ fn subject_track() {
         eprintln!("X5_SAMPLES unset: skipped");
         return;
     };
+    let _e = crate::gpu::Engine::busy();
     let g = Arc::new(Gpu::new().unwrap());
     let cx = stitch::Ctx::new(&g.device, &g.queue);
     let mut e = Editor::new(
@@ -1903,6 +1908,7 @@ fn auto_framing() {
         eprintln!("X5_SAMPLES unset: skipped");
         return;
     };
+    let _e = crate::gpu::Engine::busy();
     let g = Arc::new(Gpu::new().unwrap());
     let cx = stitch::Ctx::new(&g.device, &g.queue);
     let mut e = Editor::new(

@@ -1,15 +1,16 @@
 use super::*;
+use crate::gpu::Engine;
 use std::time::Instant;
 
-/// One device for the GPU tests of this module and `lab`'s, one test at a time.
-pub(crate) fn gpu() -> (MutexGuard<'static, ()>, Arc<Gpu>, stitch::Ctx) {
+/// One device for the GPU tests of this module and `lab`'s, one test at a time, keeping the video engine busy.
+pub(crate) fn gpu() -> ((MutexGuard<'static, ()>, Engine), Arc<Gpu>, stitch::Ctx) {
     static G: OnceLock<(Mutex<()>, Arc<Gpu>, stitch::Ctx)> = OnceLock::new();
     let (m, g, cx) = G.get_or_init(|| {
         let g = Arc::new(Gpu::new().expect("GPU"));
         let cx = stitch::Ctx::new(&g.device, &g.queue);
         (Mutex::new(()), g, cx)
     });
-    (lock(m), g.clone(), cx.clone())
+    ((lock(m), Engine::busy()), g.clone(), cx.clone())
 }
 
 pub(crate) fn samples() -> Option<PathBuf> {

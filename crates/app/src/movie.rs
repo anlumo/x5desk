@@ -473,6 +473,7 @@ mod tests {
             eprintln!("X5_SAMPLES unset: skipped");
             return;
         };
+        let _e = crate::gpu::Engine::busy();
         let g = Arc::new(Gpu::new().unwrap());
         let cx = Ctx::new(&g.device, &g.queue);
         let ctx = egui::Context::default();
@@ -579,6 +580,7 @@ mod tests {
         if !crate::clip::tests::numbered(&p, &["-c:v", "libx264", "-bf", "1"]) {
             return;
         }
+        let _e = crate::gpu::Engine::busy();
         let g = Arc::new(Gpu::new().unwrap());
         let cx = Ctx::new(&g.device, &g.queue);
         let ctx = egui::Context::default();
