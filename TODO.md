@@ -159,7 +159,14 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
     4090 over all reviewed frames 13.2 → 22.2 crops, 38.3 → 50.0 ms. The whole ring on every frame: 58 regions on no
     labelled spot (61 new regions, 42 on nothing by eye) and 9–10 ms more again. Skipping ring crops a vehicle crop
     already shows saves nothing (1.4 % of them lie 90 % inside one). Next if retried: hard negatives from the ring's
-    own hits (their labels are clean, unlike the flags), then measure again.
+    own hits (their labels are clean, unlike the flags), then measure again. Rechecked on 2026-12-01 with the
+    fine-tuned model and the level search (the patch had stayed applied, uncommitted, in `target/plates-wt`; adapted to
+    today's tree in `target/platewrap-scratch/ring-today.patch`, not ported; Radeon): `plates` v606's area holding no
+    labelled plate 0.11 → 62.08 deg² a labelled frame (guess: the same truck's lettering), plates found v606
+    226 → 308, v627 236 → 284, uncovered the same 61 of 100, plate search v635 / v606 / v627 25.1 / 28.0 / 33.1 →
+    32.0 / 35.1 / 38.4 ms a searched frame (median); `plates_rides` 2 → 1 of 85 uncovered (718 frame 60 covered),
+    readable 0 of 32 either way. The fine-tune's negatives were all vehicle crops and the ring's false hits stay:
+    dropped.
   - Done: unlevelled exports (stabilisation off or free; 2026-11-23, `target/level-scratch/unlevel`). With
     stabilisation off the rides' horizon tilts by 47–82° (the median of each clip's labelled frames, 61–66° on most;
     the IMU's, and plain on the stitched frames of the sheets), the walks' by 8–12°, and the search there saw vehicles,
@@ -403,8 +410,22 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
   `make_large_fx.py` appends it to the fixture line (the original kept as `make_large_fx.py.orig`); a dry run on 669
   frame 1200 (`target/level-scratch/unlevel/dry`) made a line `plate` reads, its plate in the body 0.022° from the
   fixture's own label of it (labelled under 0018c58's poses), covered by `plates_rides`.
-- [ ] **Wrap up.** `plates_flags`, `plates_rides`, `plates` and the still checks; `cargo fmt`; models/README
-  (sha256, data, results), the About page and `PLAN.md`; commit, merge and push on the user's word.
+- [x] **Wrap up** (2026-12-01, `target/platewrap-scratch`). `plates_flags`, `plates_rides`, `plates` and the still
+  checks; `cargo fmt`; models/README (sha256, data, results), the About page and `PLAN.md`; commit, merge and push on
+  the user's word ("review and finish them"). The five files plates-wt held uncommitted since 11-20 were
+  `target/crop-scratch/ring.patch` byte for byte: its TODO.md half is on main since f1b8fce (the unlevelled note's
+  fix since f4a07af), its code is the dropped ring search (rechecked above), so nothing was ported. Checks on main
+  4a96261 (Radeon) against the last recorded (11-29 with `FINER`, Radeon): `plates_flags` 28 / 28 of 741 still
+  blurred, 203 / 203 of 216 kept, 0 / 0 marks uncovered; `plates_rides` 2 / 2 of 85 uncovered (718 frame 60, 693
+  frame 150), 0 / 0 of 32 readable; `plates` 61 / 61 of 100 uncovered, regions on no labelled plate v635 / v606 / v627
+  0 / 0.11 / 0.20 deg² a labelled frame both (the three in one process 1,454 s; before 916 s and 551 s apart). Nothing
+  moved: crates track, stitch and stab are as then but for the old model's removal (1019a53). The still checks (the
+  shipped file on the stored vehicle crops, onnxruntime): every box the same as the fine-tune's. `vs_onnxruntime`
+  passes; `cargo fmt` clean. models/README: its opening still called the plate detector the GPL-trained YOLOv9-t and
+  quoted that model's onnxruntime differences (stale since 1e566ae), now today's; today's figures beside the
+  fine-tune's; sha256 and training data were current. The About page's row stands (its data list covers the detection
+  review: own footage, judged by eye). plates-train's `PLAN.md` caught up from 11-13. Commit, merge and push: the
+  lead's.
 - [x] **Remove the old yolo-v9 plate model files** (the user, 2026-11-29). `yolo-v9-t-256-license-plates.onnx` and
   `LICENSE-yolov9-plates` are out of the tree, in git history up to ce2edd8; plates-train's `scripts/score_tiles.py`
   reads its copy in `target/plates-wt`.

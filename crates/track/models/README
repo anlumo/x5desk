@@ -1,10 +1,11 @@
 Networks compiled into crate track by burn-onnx (build.rs), all under permissive licences whose texts are next to
-this file, but for the plate detector: its repository is MIT, its weights have no licence of their own and were trained
-with GPL-3.0 code (plate-detector-licensing.md). Checked against onnxruntime on crops of a real frame, two crops per
-batch against one run each: src/tests.rs `vs_onnxruntime`, largest output differences 1.6e-6 (VitTrack), 2.2e-4
-(YOLOX-nano, outputs up to 3.2), 8.8e-6 (YuNet, up to 8.4), 6.7e-4 on the plate detector's boxes (pixels, up to 554)
-and 2.1e-6 on its scores (up to 0.91), 5.2e-7 on TinyCLIP's image embeddings (an equirect's two halves in one batch,
-unit length) and 4.2e-7 on its text ones (three texts). Person re-identification uses no network (last section).
+this file; of the plate detector's training data one dataset states no licence (its entry). The earlier plate detector,
+whose weights were trained with GPL-3.0 code, left the tree (plate-detector-licensing.md). Checked against onnxruntime
+on crops of a real frame, two crops per batch against one run each: src/tests.rs `vs_onnxruntime`, largest output
+differences 1.6e-6 (VitTrack), 2.2e-4 (YOLOX-nano, outputs up to 3.2), 8.8e-6 (YuNet, up to 8.4), 2.8e-5 on the plate
+detector's box terms (grid cells and log sizes, up to 2.5) and 3.5e-6 on its probabilities (up to 0.92; 2026-12-01),
+5.2e-7 on TinyCLIP's image embeddings (an equirect's two halves in one batch, unit length) and 4.2e-7 on its text ones
+(three texts). Person re-identification uses no network (last section).
 
 object_tracking_vittrack_2023sep.onnx
   What: VitTrack, single-object tracker (OSTrack-style one-stream ViT), template 1x3x128x128 + search 1x3x256x256 ->
@@ -98,6 +99,15 @@ plates-yolox-nano-256.onnx
            the labelled plates were left out, as possibly unlabelled plates. The set's other half stays a test. The
            detection review: 470 crops of 22 segments of three bike rides, repeated 10 times: 82 around detections the
            user marked wrong (no label), 388 around plates the user confirmed (400 boxes); never in git.
+  Measured again on 2026-12-01 (main 4a96261: this file, `plate_crops` with `FINER`, the level search; Radeon 8060S,
+  Vulkan Video decode): tests/footage.rs `plates_flags` regions without a plate still blurred 28 of 741, plates 30 px
+  wide or more still blurred 203 of 216, marked plates uncovered 0; `plates_rides` 2 of 85 uncovered (tier C, 32 and
+  49 px), readable 0 of 32; `plates` 61 of 100 uncovered, regions holding no labelled plate, v635 / v606 / v627,
+  0 / 0.11 / 0.20 deg^2 per labelled frame, plate search 25.1 / 28.0 / 33.1 ms a searched frame (median). The same as
+  on 2026-11-29 with `FINER` (crates track, stitch and stab unchanged since). The still photos (target/neg-scratch's
+  py/stills_add.py, plates-train's score_stills_add.py on the stored vehicle crops, onnxruntime on the CPU): every box
+  the same as at the fine-tune; covered at 0.1 (scripts/stills_report.py), plates in a vehicle crop of the held-out
+  street photos and the close-ups, two-line 1,482 of 1,493, one-line 1,085 of 1,093; car photos 243 of 299.
   Hard negatives from the detection review (2026-11-25; this file): the user marked 240 plate detections of the
   export's search on the rides, each on the crop the detector saw (63 wrong, 5 unsure, the rest plates that no label
   held). Fine-tune of the two-line model as above. The crops are the detector's own (tests/footage.rs `plate_dump`,
