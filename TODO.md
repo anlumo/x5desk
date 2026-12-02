@@ -116,8 +116,17 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
   crop is under 0.75 of the other's (15.04 → 15.07 crops a frame, estimated). `plates_flags` (RTX 4090 / Radeon):
   27 / 28 of 741 still blurred, 203 / 203 of 216 kept, no mark uncovered (was 1 / 1); `plates_rides` and `plates`
   unchanged (Radeon). 0.75 is set on this one van (its ratio 0.70): no labelled near-vehicle plates to check it on.
-- [ ] **The 669 false positive.** The gap between a scooter rider and the scooter (2026-03-04, held out): a real
-  detector mistake, still open with the fine-tune shelved.
+- [x] **The 669 false positive** (2026-12-02, `target/p669-scratch`). The gap between a scooter rider's leg and the
+  scooter's leg shield, 669 frame 1357 (2026-03-04, held out): region 1 of the first gallery's yaw −90 view, flagged
+  wrong, the only region of that view in every later gallery showing the frame (`views2` to `views6o`).
+  `junk_held.json`'s entry for the frame is the delivery box's lower panel beside it, flagged too and dropped by
+  `Hide`'s later rules. The hard-negative fine-tune dropped the gap without having seen the ride. Searched as the
+  export does (every 3rd frame within 2 s, level, 7680, Radeon), the plate model sees it in the 61–76° crop of a tall
+  YOLOX truck box (19° × 47–57°, 0.11–0.67) over the rider and the building behind him: the shipped model scores it
+  0.012–0.017 on 3 of 80 searched frames (nothing ≥ 0.1, no track, unblurred on all 241 frames), the pre-fine-tune
+  model 0.11–0.58 on 71 (6 sure, 131–144 px: one track, hidden by `TWICE`, blurred on all 241). The box panel: one
+  detection of 0.10, not hidden. An 8K export with plate blur (horizon lock, frames 1237–1477) blurs the three parked
+  cars' plates and nothing within 60° of the scooter.
 - [x] **Re-pick `Hide`'s plate rule** (0018c58). A track is now also hidden
   with `MANY` 8 detections of score `VERY` 0.8 or more within one second, at any width (`privacy.rs`); `TWICE` sure
   detections stay. On the reviewed views (`rule_eval.py`): blurs on nothing 14 → 17 (a car seat behind glass 720/803,
