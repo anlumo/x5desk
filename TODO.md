@@ -372,11 +372,18 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
   ffmpeg after, listening 42 ms later. Three full suites with `X5_LIVE` and `X5_CONF` passed in a row (1526, 1525, 1527
   s), plus `--test mcp`. Left: "reconnects == 1 failing with 2" not reproduced; a new footage test must take
   `Engine::busy`, or the real-time tests share the engine with it again.
-- [ ] **Live preview after dropped packets.** When the preview's decode falls behind and the camera worker drops packets
-  because the Feed's queue is full (`cam/src/camera.rs` `t.lost`, `capture.rs` `sync_channel(64)`), the newest packets
-  are dropped mid-GOP and decoding doesn't restart at the next IDR, so the pictures are likely wrong until then and
-  nothing reports it (found while fixing the flaky `replay_path`, 2026-12-01; a guess, not checked on a picture).
-  Dropping until the next IDR, or asking for one, would show a frozen picture instead of a broken one.
+- [x] **Live preview after dropped packets** (2026-12-02, `target/drop-scratch`). Confirmed on pictures: the decoder
+  took the pictures after a mid-GOP drop without an error and filled the missing references with stale pictures, so the
+  preview and the live outputs showed broken pictures until the next IDR (5 packets dropped: 26 dB against the decode
+  without them, content missing; 1 in 4 kept, as under load: blocky noise down to 23 dB; the replay path with the decode
+  slowed: coloured blocky noise). Fixed in the Feed: the camera worker counts a loss before it sends a later packet
+  (`Tap::lost`, shared with the Feed); after a loss the decode thread drops the queued video and the rest of the GOP and
+  restarts at the first IDR framed after the loss was seen (`feed::Gate`), holding its last good picture; the statistics
+  say how many it skipped ("N lost on the link (M more skipped to the next IDR)"), and losses on the link no longer
+  count as camera gaps. The backlog goes, not the newest packets: with the decode slowed to 150 ms a picture, pictures
+  up to 3.2 s old (3.3–4.0 s under the suite's load) became at most 1.7 s (the channel's 64 packets), with ≤ 1 s held.
+  No request to the camera; Webcam Mode's JPEGs need nothing. Left: the channel's size still sets the worst latency
+  before a loss; a lost IMU packet also closes the gate; the real X5's USB timing not tried.
 - [x] **`plates_rides` 66 of 85: the labels' frame, not the blur** (2026-11-23, `target/level-scratch/plates`). The
   labelled plates (`rides_plates.txt` of 11-09, `v606` / `v627` / `v635_plates.txt` of 11-07) are directions in the
   equirect as stitched then, with stab's direction-locked poses. 8868548 (stab's gravity filter on a vibrating mount)

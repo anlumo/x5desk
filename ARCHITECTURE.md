@@ -103,7 +103,8 @@ code uses them.
   slot `f % slots()`, and consumers bind per slot.
 - H.264 input may miss whole access units (the live preview drops packets when the decode thread falls behind):
   frame_num gaps infer non-existing frames (8.2.5.2) that stand in with the pushed-out picture, and an IDR always
-  recovers a full DPB. Loss shows as concealment until the next IDR, never as a refused stream.
+  recovers a full DPB. Loss shows as concealment until the next IDR, never as a refused stream. The live preview, whose
+  camera worker drops packets when its decode thread falls behind, hands none of that to the decoder (`feed::Gate`).
 - A consumer that seeks calls `Decoder::restart()` before the access unit decoding restarts at: the DPB is emptied,
   the next decode resets the video session (VCN keeps state of its own: with only the DPB emptied, H.264 pictures some
   frames after a restart came out wrong), and the POC / frame_num state starts over, as in a new decoder; an H.265 CRA
@@ -411,40 +412,41 @@ code uses them.
   would not stay in view, the current mode always), `rows`: the mode's settings, `MAIN` first, the rest under More
   settings, `words`: the shutter's label and what fits; `feed.rs`: live preview decode thread, pictures handed over
   under one lock and taken as they fall due, paced on the camera clock from the slowest of the last 32 deliveries, IMU
-  levelling; `webcam.rs`: Webcam Mode via `media::uvc` + MJPEG; `replay.rs`: link's simulated camera streaming a
-  recorded preview, every loop from its first IDR (leading packets stamped 0 are sent again a frame apart), remembering
-  a mode switch and a capture's start and stop; `mute`, the `chold` hook's, answers nothing); `live.rs` (the Stream
-  place, `Live::ui`: the header with Go live, `Sh::live`, the source cards, the preview as sent with the source's own
-  `Eye` and the player's Follow a subject through `player.rs`'s `hand`, `boxes` and `hint`, the output cards with
-  `states`; the output thread starts and stops each output as `outs` asks, switched on and live, in `Outs::apply`;
-  `live/follow.rs`: a `Follow` per pick on the live preview or Webcam Mode, its thread drawing each new picture of the
-  source (`Source::aim`: its view, picture number and size) as an equirect and stepping the tracker with `ai::MODELS`
-  taken per step (`Models::try_with`; held by another job, it waits), the direction smoothed causally (half Gaussian, σ
-  `ai::SIGMA`) and set as the source's view; ended by its source (`aim` None) or by the Stream place (another source,
-  Stop), never waited for; locks models → GATE (shared, the draw) → source, BURN for the networks; the background behind
-  the followed person on OBS's view source (`Bg`, `Bgo`): `Source::subject` (the Player's tracking run's box at the
-  frame drawn; a live follower's sample kept by the source, `Source::followed`), a `live background` worker running
-  `effects::Matte::split` on a recent output frame under BURN and publishing the mask, each frame's `effects::Fit` on a
-  copy of the ring image (transparent: straight alpha in the AB24 frame; or blurred) drawn back by `Conv`'s RGBA pass
-  before its release, never waited for, frames before the first mask as drawn; while it applies, the Stream place's
-  preview shows that frame (`Bgo.pic`: Transparent over a checkerboard through `Conv`'s `chk` pass, or blurred) and its
-  chip says which output it shows (`lead`: as sent to OBS, to RTMP, or as sent); a follower waiting for the models draws
-  its box and tag dimmed (`follow::DIM`); sources `live::Pick {Player, Preview, Webcam}`; `live::Source::tick(at)` takes
-  the tick's scheduled `CLOCK_MONOTONIC` time); `export.rs` (an output name is numbered past one on disk, a dangling
-  link too, one whose `.part` a job in any process is writing, and one a queued job will write, `media::part::free`; a
-  clip's job built by `span` and `clip_job` and named by `stem_tag`, which the agents' engine `export/agent.rs` shares,
-  so both build the same job; `Keep::video` runs it through `export::run_into`, `Task.dest` a reserved `.part`'s place,
-  M4) with the `photo.rs` and `movie.rs` viewers (`movie.rs`: plain videos such as our exports or B-frame MP4s, NV12 or
-  P010 to RGBA through BT.709 limited range); `ai.rs`; `settings.rs`; `help.rs`; `l10n.rs` (the text people read, by the
-  active locale: US English source strings are the keys into compiled-in catalogs, `locales/<tag>.txt`, parsed once on
-  the first lookup in another locale; `t` returns the catalog's `&'static str` or the source, nothing allocated; `tr!`
-  fills named placeholders after the lookup, `trn!` picks the count's form, `tx` matches a camera note against the
-  catalog's templates; the Darkroom parts look their own labels up; `LOCALES` lists tag, name, catalog and `Dates`
-  (templates of a day, a time with and without seconds, a short day with its time, with its year, a long day to the
-  second; weekday and month names and AM / PM from the catalog; `library::browse`'s `form` and `clock` fill the active
-  locale's); `pick` takes the Settings choice, else the system's preferred languages, `system` per OS); `gpu.rs` (the
-  process's one GPU setup, the window's and the MCP server's: below). Work runs on the threads in PLAN.md §2; the UI
-  thread only reads the newest state and draws.
+  levelling; after a loss on the link (`camera::Tap::lost`, counted before any later packet is sent), the video queued
+  and the rest of its GOP are skipped to the first IDR sent after it (`Gate`), the last good picture held; `webcam.rs`:
+  Webcam Mode via `media::uvc` + MJPEG; `replay.rs`: link's simulated camera streaming a recorded preview, every loop
+  from its first IDR (leading packets stamped 0 are sent again a frame apart), remembering a mode switch and a capture's
+  start and stop; `mute`, the `chold` hook's, answers nothing); `live.rs` (the Stream place, `Live::ui`: the header with
+  Go live, `Sh::live`, the source cards, the preview as sent with the source's own `Eye` and the player's Follow a
+  subject through `player.rs`'s `hand`, `boxes` and `hint`, the output cards with `states`; the output thread starts and
+  stops each output as `outs` asks, switched on and live, in `Outs::apply`; `live/follow.rs`: a `Follow` per pick on the
+  live preview or Webcam Mode, its thread drawing each new picture of the source (`Source::aim`: its view, picture
+  number and size) as an equirect and stepping the tracker with `ai::MODELS` taken per step (`Models::try_with`; held by
+  another job, it waits), the direction smoothed causally (half Gaussian, σ `ai::SIGMA`) and set as the source's view;
+  ended by its source (`aim` None) or by the Stream place (another source, Stop), never waited for; locks models → GATE
+  (shared, the draw) → source, BURN for the networks; the background behind the followed person on OBS's view source
+  (`Bg`, `Bgo`): `Source::subject` (the Player's tracking run's box at the frame drawn; a live follower's sample kept by
+  the source, `Source::followed`), a `live background` worker running `effects::Matte::split` on a recent output frame
+  under BURN and publishing the mask, each frame's `effects::Fit` on a copy of the ring image (transparent: straight
+  alpha in the AB24 frame; or blurred) drawn back by `Conv`'s RGBA pass before its release, never waited for, frames
+  before the first mask as drawn; while it applies, the Stream place's preview shows that frame (`Bgo.pic`: Transparent
+  over a checkerboard through `Conv`'s `chk` pass, or blurred) and its chip says which output it shows (`lead`: as sent
+  to OBS, to RTMP, or as sent); a follower waiting for the models draws its box and tag dimmed (`follow::DIM`); sources
+  `live::Pick {Player, Preview, Webcam}`; `live::Source::tick(at)` takes the tick's scheduled `CLOCK_MONOTONIC` time);
+  `export.rs` (an output name is numbered past one on disk, a dangling link too, one whose `.part` a job in any process
+  is writing, and one a queued job will write, `media::part::free`; a clip's job built by `span` and `clip_job` and
+  named by `stem_tag`, which the agents' engine `export/agent.rs` shares, so both build the same job; `Keep::video` runs
+  it through `export::run_into`, `Task.dest` a reserved `.part`'s place, M4) with the `photo.rs` and `movie.rs` viewers
+  (`movie.rs`: plain videos such as our exports or B-frame MP4s, NV12 or P010 to RGBA through BT.709 limited range);
+  `ai.rs`; `settings.rs`; `help.rs`; `l10n.rs` (the text people read, by the active locale: US English source strings
+  are the keys into compiled-in catalogs, `locales/<tag>.txt`, parsed once on the first lookup in another locale; `t`
+  returns the catalog's `&'static str` or the source, nothing allocated; `tr!` fills named placeholders after the
+  lookup, `trn!` picks the count's form, `tx` matches a camera note against the catalog's templates; the Darkroom parts
+  look their own labels up; `LOCALES` lists tag, name, catalog and `Dates` (templates of a day, a time with and without
+  seconds, a short day with its time, with its year, a long day to the second; weekday and month names and AM / PM from
+  the catalog; `library::browse`'s `form` and `clock` fill the active locale's); `pick` takes the Settings choice, else
+  the system's preferred languages, `system` per OS); `gpu.rs` (the process's one GPU setup, the window's and the MCP
+  server's: below). Work runs on the threads in PLAN.md §2; the UI thread only reads the newest state and draws.
 - GPU choice: `main` takes `--gpu <which>` / `--gpu=<which>` (mcp's `cli::value`; the last one counts) out of the
   arguments, wherever it is, before the MCP dispatch, and sets `video::PICK`, which every `video::Gpu::new` of the
   process then opens: an index in the list, else a case-insensitive part of one adapter's name (none or several: the
