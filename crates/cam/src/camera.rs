@@ -23,7 +23,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering::Relaxed},
+        atomic::{AtomicBool, AtomicU64, Ordering::Relaxed},
         mpsc::{self, Receiver, RecvTimeoutError, Sender},
     },
     thread::{self, JoinHandle},
@@ -43,13 +43,14 @@ pub fn none(alt: &str) -> Connect {
 }
 
 /// What the Capture screen takes from the session: the handle and its session number, and where the events thread
-/// hands the live-preview packets (a full channel drops them, counted) and copies of the notifications.
+/// hands the live-preview packets (a full channel drops them, counted before any later packet is sent: the receiver
+/// sees the count rise before it takes a packet sent after the loss) and copies of the notifications.
 #[derive(Default)]
 pub struct Tap {
     pub cam: Option<Camera>,
     pub sid: u32,
     pub frames: Option<mpsc::SyncSender<link::Frame>>,
-    pub lost: u64,
+    pub lost: Arc<AtomicU64>,
     pub notes: Option<NoteFn>,
 }
 
@@ -632,11 +633,11 @@ impl W {
                             // the live preview's packets go straight to the Capture screen, a copy of each note too
                             let e = match e {
                                 Event::Frame(f) => {
-                                    let mut t = tap.lock().unwrap();
+                                    let t = tap.lock().unwrap();
                                     if let Some(x) = &t.frames
                                         && x.try_send(f).is_err()
                                     {
-                                        t.lost += 1;
+                                        t.lost.fetch_add(1, Relaxed);
                                     }
                                     continue;
                                 }

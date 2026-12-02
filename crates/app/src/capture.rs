@@ -28,7 +28,7 @@ use eframe::{
 use link::{Note, pb};
 use std::{
     path::PathBuf,
-    sync::{Arc, Mutex, mpsc},
+    sync::{Arc, Mutex, atomic::AtomicU64, mpsc},
     time::{Duration, Instant},
 };
 use stitch::Ctx;
@@ -207,9 +207,9 @@ impl Capture {
 
     /// Every UI frame: the session, the worker's reports, the preview's start and stop, the self-timer.
     pub fn tick(&mut self) {
-        let (sid, cam, lost) = {
+        let (sid, cam) = {
             let t = self.tap.lock().unwrap();
-            (t.sid, t.cam.clone(), t.lost)
+            (t.sid, t.cam.clone())
         };
         if sid != self.sid {
             // a new session: a preview of the old one starts again on it
@@ -242,10 +242,16 @@ impl Capture {
         match (&self.feed, want && on) {
             (None, true) => {
                 let (tx, rx) = mpsc::sync_channel(64);
+                let lost = Arc::<AtomicU64>::default();
                 let c = self.ctx.clone();
-                let mut f = Feed::new(&self.g, &self.cx, rx, "Camera live preview", move || {
-                    c.request_repaint()
-                });
+                let mut f = Feed::new(
+                    &self.g,
+                    &self.cx,
+                    rx,
+                    lost.clone(),
+                    "Camera live preview",
+                    move || c.request_repaint(),
+                );
                 if let Some(h) = &self.hook {
                     f.eye = h.eye.unwrap_or(f.eye);
                     f.view = stitch::View {
@@ -257,7 +263,7 @@ impl Capture {
                 }
                 {
                     let mut t = self.tap.lock().unwrap();
-                    (t.frames, t.lost) = (Some(tx), 0);
+                    (t.frames, t.lost) = (Some(tx), lost);
                 }
                 self.feed = Some(Arc::new(Mutex::new(f)));
                 // a new feed takes the calibration of a new report
@@ -271,7 +277,6 @@ impl Capture {
                     let _ = self.w.tx.send(Cmd::Live(false));
                 }
             }
-            (Some(f), true) => f.lock().unwrap().lost = lost,
             _ => {}
         }
         match (&self.web, self.want && self.src == Src::Webcam) {

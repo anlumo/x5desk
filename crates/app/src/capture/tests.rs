@@ -16,7 +16,12 @@ use crate::{
 };
 use link::{Camera, code};
 use prost::Message;
-use std::{collections::HashSet, path::Path, sync::atomic::AtomicBool, thread};
+use std::{
+    collections::HashSet,
+    path::Path,
+    sync::atomic::{AtomicBool, Ordering::Relaxed},
+    thread,
+};
 
 pub(crate) fn recording() -> Option<Arc<Replay>> {
     let (Some(l), Some(s)) = (std::env::var_os("X5_LIVE"), std::env::var_os("X5_SAMPLES")) else {
@@ -256,7 +261,7 @@ fn replay_output() {
          stalled, {} decoded, {} lost on the link; viewer drew {}; {}",
         late as f64 * 1e-6,
         k.dec - k0.dec,
-        f.lost,
+        f.lost.load(Relaxed),
         f.stats.shown - s0,
         f.report()
     );

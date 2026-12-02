@@ -24,7 +24,7 @@ use std::{
     ops::Range,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicU8, Ordering::Relaxed},
+        atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering::Relaxed},
         mpsc::{Receiver, RecvTimeoutError},
     },
     thread,
@@ -46,14 +46,15 @@ pub struct Pic {
 }
 
 /// What was counted: IMU samples, video packets, packets before the first IDR (a stream that starts mid-GOP),
-/// pictures decoded, decoded but never drawn, camera-side gaps in the timestamps (frames the camera did not send),
-/// packets the decoder refused, pictures ready over 10 ms after they were due (stalls); output clock ticks with a
-/// picture, those that repeated the last one.
+/// packets skipped after a loss on the link ([`Gate`]), pictures decoded, decoded but never drawn, camera-side gaps in
+/// the timestamps (frames the camera did not send), packets the decoder refused, pictures ready over 10 ms after they
+/// were due (stalls); output clock ticks with a picture, those that repeated the last one.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Counts {
     pub imu: u64,
     pub got: u64,
     pub wait: u64,
+    pub cut: u64,
     pub dec: u64,
     pub skip: u64,
     pub gaps: u64,
@@ -279,6 +280,45 @@ impl Att {
     }
 }
 
+/// After a loss on the link (the full channel refused packets), the video queued before the loss was seen goes, and
+/// so does the rest of its GOP: decoding restarts at the first IDR framed after that, so no picture references a lost
+/// one, and the preview holds its last good picture meanwhile. A full channel admits nothing between a loss and the
+/// next receive, which sees it: that IDR is the first one sent after the loss. The backlog goes rather than the newest
+/// packets: with the decode slowed to 150 ms a picture, the viewer showed pictures up to 3.2 s old with it kept, 1.7 s
+/// (the channel filling) with it dropped (2026-12-02).
+#[derive(Default)]
+struct Gate {
+    /// the loss count seen; while shut, when its rise was seen
+    seen: u64,
+    shut: Option<Instant>,
+}
+
+impl Gate {
+    /// The loss count `n`, read at `now` after a packet was received (the events thread counts a loss before it sends
+    /// a later packet).
+    fn lost(&mut self, n: u64, now: Instant) -> bool {
+        let new = n != self.seen;
+        if new {
+            (self.seen, self.shut) = (n, Some(now));
+        }
+        new
+    }
+
+    /// Whether the video packet framed `at` with NAL units `au` goes to the decoder: always, but while shut only an
+    /// IDR framed after the loss was seen, whole (its parameter sets with it), which opens the gate.
+    fn pass(&mut self, at: Instant, au: &[&[u8]]) -> bool {
+        let Some(t) = self.shut else { return true };
+        let idr = au
+            .iter()
+            .any(|n| !n.is_empty() && video::h264::nal_type(n) == 5);
+        if at < t || !idr {
+            return false;
+        }
+        self.shut = None;
+        true
+    }
+}
+
 /// Camera ms more than this apart: frames the camera did not send (it streams at 30 fps).
 const GAP: u64 = 50;
 
@@ -287,11 +327,13 @@ fn run(
     g: Arc<Gpu>,
     h: Arc<Mutex<Hold>>,
     rx: Receiver<link::Frame>,
+    lost: Arc<AtomicU64>,
     quit: Arc<AtomicBool>,
     wake: impl Fn(),
 ) {
     let (mut dec, mut ns, mut att, mut last, mut prev) =
         (None::<Decoder>, vec![], Att::default(), 0u64, 0u64);
+    let mut gate = Gate::default();
     let lock = || h.lock().unwrap_or_else(|e| e.into_inner());
     let fail = |m: String| {
         let mut h = lock();
@@ -307,6 +349,10 @@ fn run(
             Err(RecvTimeoutError::Timeout) => continue,
             Err(RecvTimeoutError::Disconnected) => break,
         };
+        // the camera time jumping over a loss is no camera gap
+        if gate.lost(lost.load(Relaxed), Instant::now()) {
+            last = 0;
+        }
         match fr.kind {
             stream::GYRO => {
                 let mut h = lock();
@@ -337,6 +383,10 @@ fn run(
                     *a = &fr.data[r.clone()];
                 }
                 let au = &au[..k];
+                if !gate.pass(fr.at, au) {
+                    lock().c.cut += 1;
+                    continue;
+                }
                 if dec.is_none() {
                     // the stream starts at an IDR with its parameter sets in band
                     let ps: Vec<&[u8]> = au
@@ -488,7 +538,7 @@ pub struct Feed {
     /// CLOCK_MONOTONIC ns − camera ns: from READ_SETTINGS `media_clock` round trips
     pub off: Option<i64>,
     /// packets the link dropped because the decode thread fell behind
-    pub lost: u64,
+    pub lost: Arc<AtomicU64>,
     name: String,
     /// the outputs have taken no picture since they started
     start: bool,
@@ -497,12 +547,13 @@ pub struct Feed {
 }
 
 impl Feed {
-    /// Starts the decode thread on the camera's packets `rx`; `wake` runs after each decoded picture. It draws once
-    /// it has the calibration ([`Feed::cal`]).
+    /// Starts the decode thread on the camera's packets `rx`, of which the sender counts those it dropped in `lost`;
+    /// `wake` runs after each decoded picture. It draws once it has the calibration ([`Feed::cal`]).
     pub fn new(
         g: &Arc<Gpu>,
         cx: &Ctx,
         rx: Receiver<link::Frame>,
+        lost: Arc<AtomicU64>,
         name: &str,
         wake: impl Fn() + Send + 'static,
     ) -> Feed {
@@ -511,10 +562,10 @@ impl Feed {
             ..Default::default()
         };
         let (h, quit) = (Arc::new(Mutex::new(h)), Arc::new(AtomicBool::new(false)));
-        let (g2, h2, q2) = (g.clone(), h.clone(), quit.clone());
+        let (g2, h2, l2, q2) = (g.clone(), h.clone(), lost.clone(), quit.clone());
         let th = thread::Builder::new()
             .name("live decode".into())
-            .spawn(move || run(g2, h2, rx, q2, wake))
+            .spawn(move || run(g2, h2, rx, l2, q2, wake))
             .expect("live decode thread");
         let stamp = g
             .device
@@ -568,7 +619,7 @@ impl Feed {
             stamp,
             stats: Stats::default(),
             off: None,
-            lost: 0,
+            lost,
             name: name.into(),
             start: false,
             subj: None,
@@ -830,7 +881,8 @@ impl Feed {
         let secs = s.t0.map_or(0.0, |t| t.elapsed().as_secs_f64());
         format!(
             "{:.1} s ({pace}): {} pictures shown ({:.1} fps); packets {} received ({} before the first IDR), {} decoded, {} lost \
-             on the link, {} refused, {} stalled (ready over 10 ms after due); dropped {} (decoded, never drawn); \
+             on the link ({} more skipped to the next IDR), {} refused, {} stalled (ready over 10 ms after due); dropped {} \
+             (decoded, never drawn); \
              outputs: {} ticks, {} repeated the last picture; camera gaps {}; packet interval ms {} ({} under 17 ms); decode ms {}; stitch ms (GPU) {}; \
              packet → shown ms {}; capture → shown ms {}; IMU samples {}{}",
             secs,
@@ -839,7 +891,8 @@ impl Feed {
             c.got,
             c.wait,
             c.dec,
-            self.lost,
+            self.lost.load(Relaxed),
+            c.cut,
             c.bad,
             c.late,
             c.skip,
@@ -940,6 +993,73 @@ mod tests {
         nals(&b, &mut v);
         let n: Vec<&[u8]> = v.iter().map(|r| &b[r.clone()]).collect();
         assert_eq!(n, [&[0x67, 1, 2][..], &[0x68, 3], &[0x65, 4, 5, 0, 0]]);
+    }
+
+    /// The gate against losses as the events thread makes them (`cam::camera`: a packet the full channel refuses is
+    /// counted before the next is sent), on a clock of one ms per step: a camera sends GOPs of 6 (an IDR with its
+    /// parameter sets, then pictures alternating non-reference and reference) into a channel of 4. While the consumer
+    /// takes each packet as it comes nothing is held back. Stalled while packets 10 to 20 are sent (10–13 queued, an
+    /// IDR among them, the rest lost), the queued ones and those sent after the loss up to the next IDR never reach the
+    /// decoder; that IDR goes whole, parameter sets with it, and everything after it; the count is what was held back.
+    /// Without a loss, everything goes.
+    #[test]
+    fn gate() {
+        let pkt = |j: usize| -> Vec<u8> {
+            let b = j as u8;
+            match j % 6 {
+                0 => vec![
+                    0, 0, 0, 1, 0x67, 1, 0, 0, 0, 1, 0x68, 2, 0, 0, 0, 1, 0x65, b,
+                ],
+                k if k % 2 == 0 => vec![0, 0, 0, 1, 0x61, b],
+                _ => vec![0, 0, 0, 1, 0x01, b],
+            }
+        };
+        let (tx, rx) = std::sync::mpsc::sync_channel(4);
+        let (lost, t0, mut ms) = (AtomicU64::new(0), Instant::now(), 0);
+        let mut clock = || {
+            ms += 1;
+            t0 + Duration::from_millis(ms)
+        };
+        let (mut gate, mut ns, mut got, mut cut) = (Gate::default(), vec![], vec![], 0);
+        let mut step = |send: Option<usize>, take: bool| {
+            if let Some(j) = send {
+                let f = link::Frame {
+                    kind: stream::VIDEO,
+                    ts: j as u64,
+                    data: pkt(j),
+                    at: clock(),
+                };
+                if tx.try_send(f).is_err() {
+                    lost.fetch_add(1, Relaxed);
+                }
+            }
+            while let Some(f) = take.then(|| rx.try_recv().ok()).flatten() {
+                gate.lost(lost.load(Relaxed), clock());
+                nals(&f.data, &mut ns);
+                let au: Vec<&[u8]> = ns.iter().map(|r| &f.data[r.clone()]).collect();
+                match gate.pass(f.at, &au) {
+                    true => got.push((f.ts, au.iter().map(|n| n[0] & 31).collect::<Vec<_>>())),
+                    false => cut += 1,
+                }
+            }
+        };
+        for j in 0..10 {
+            step(Some(j), true);
+        }
+        for j in 10..20 {
+            step(Some(j), false);
+        }
+        // the next is sent before the consumer takes again: lost too
+        for j in 20..30 {
+            step(Some(j), true);
+        }
+        let ts: Vec<u64> = got.iter().map(|g| g.0).collect();
+        let want: Vec<u64> = (0..10).chain(24..30).collect();
+        assert_eq!(ts, want);
+        assert_eq!(got[10].1, [7, 8, 5], "the IDR without its parameter sets");
+        assert_eq!((lost.load(Relaxed), cut), (7, 7));
+        let mut g = Gate::default();
+        assert!(!g.lost(0, t0) && g.pass(t0, &[&[0x01, 0]]));
     }
 
     /// One run of [`pacing`]: the X5's delivery of `n` pictures to a consumer ticking every `per` ns from `t0`, through a
