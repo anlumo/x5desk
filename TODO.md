@@ -204,6 +204,16 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
     +8.2 ms a searched frame on a quiet and a busy ride clip (Radeon). Next: ring-only detections link only into
     tracks of their own, then the false hits, which need the model (the hard-negative fine-tune measured again with
     both fixes: its lost plates may have been the same `merge` loss).
+  - Try 4 (2026-12-03, `target/ring-scratch`): the 3 plates the merged-first ring still lost were the ring's own
+    detections taking links from plate tracks. With those linked only among themselves (`Hide::ring`, tracks of their
+    own; `ring-tools-link.patch`), today's model plus the ring holds today's figures on the reviewed views (blurs on
+    nothing 14, unreadable 13, plates 351 of 572, 203 of 216 ≥ 30 px), in `plates_flags` (28 still blurred, 203 kept,
+    no mark uncovered), `plates_rides` (2 of 85), `plates` (61 of 100) and on the test ride (38 of 41), and covers
+    717/2638 and 692/56. Still dropped: regions on no labelled spot 29 → 46 and v606's no-plate area
+    0.11 → 62.08 deg² (the truck's lettering as a ring-only track). The try-1 fine-tune measured with both fixes:
+    23 regions on no labelled spot, but its losses (604/8401, 722/2829, a test-ride plate, 672/270) happen without the
+    ring too, so it stays shelved. Cost +7.7 / +8.2 ms a searched frame (quiet / busy clip, Radeon). Next: a
+    stricter rule for ring-only tracks (their false hits are wide: median 87 px against 48 px for plates).
   - Done: unlevelled exports (stabilisation off or free; 2026-11-23, `target/level-scratch/unlevel`). With
     stabilisation off the rides' horizon tilts by 47–82° (the median of each clip's labelled frames, 61–66° on most;
     the IMU's, and plain on the stitched frames of the sheets), the walks' by 8–12°, and the search there saw vehicles,
