@@ -214,6 +214,16 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
     23 regions on no labelled spot, but its losses (604/8401, 722/2829, a test-ride plate, 672/270) happen without the
     ring too, so it stays shelved. Cost +7.7 / +8.2 ms a searched frame (quiet / busy clip, Radeon). Next: a
     stricter rule for ring-only tracks (their false hits are wide: median 87 px against 48 px for plates).
+  - Try 5 (2026-12-04, `target/ring-scratch`, `ring-tools-width.patch`): ring-only detections wider than 4.5°
+    dropped, the cap chosen on the stage-1 review alone (rides that may train): it keeps all 11 of the 28 plates `Hide`
+    hid and 60 of the 277 no-plates (117 without it); a score ≥ 0.8 would keep 4 plates and 12 no-plates. With today's
+    model it holds today's figures everywhere (reviewed views 14 / 13 / 351 of 572 / 203 of 216 ≥ 30 px,
+    `plates_flags` 28 / 203 with no mark uncovered, `plates_rides` 2 of 85, `plates` 61 of 100, test ride 38 of 41),
+    covers 717/2638, and v606's no-plate area is back to 0.11 deg². Regions on no labelled spot 29 → 35: by eye the
+    717/2638 mark, probably a car's plate between the rider's legs (690/3214), and 4 false (a bus bumper's shadow, a
+    parked scooter's rack, a wall plaque, a high-vis vest), none separable by width. Cost +7.3 / +7.1 ms a searched
+    frame (quiet / busy clip, Radeon). Not shipped: it misses the gate by those 4 false regions. Left for the user: ship
+    it with the cap anyway or park the ring.
   - Done: unlevelled exports (stabilisation off or free; 2026-11-23, `target/level-scratch/unlevel`). With
     stabilisation off the rides' horizon tilts by 47–82° (the median of each clip's labelled frames, 61–66° on most;
     the IMU's, and plain on the stitched frames of the sheets), the walks' by 8–12°, and the search there saw vehicles,
