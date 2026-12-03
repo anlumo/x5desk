@@ -191,6 +191,19 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
     Guess: `merge` lets a ring box replace the vehicle crop's box on the same plate, which changes `Hide`'s tracks.
     Next: vehicle-crop boxes win the merge (today's model first), then more ring-context positives (the ring hits a
     vehicle crop explains, reviewed). Photos stay without the ring (its false hits are wide, median 87 px).
+  - Rechecked (2026-12-03, `target/ring-scratch`, today's model): the ring's lost plates came from `merge`. A ring box
+    replaced the vehicle crop's box on the same plate, by a higher score (2026-04-16 `_743` frame 0: its second sure
+    detection 27 px instead of 35) or because the vehicle box touched its crop's edge (604 frame 8401, 17 px:
+    0.83–0.87 replaced by 0.78–0.81), and the track fell short of `Hide`'s rule; the second test-ride plate (`_739`
+    frame 495) was run-to-run noise. With the vehicle crops' boxes merged first and ring boxes only adding spots
+    (`ring-tools-merge.patch`): every mark covered (717/2638 and 692/56), test ride 38 of 41 plates as today,
+    `plates_rides` 2 of 85 as today, `plates` 61 of 100 uncovered as today. Still dropped: blurs on nothing 14 → 16 on
+    the reviewed views and 28 → 31 in `plates_flags` (plates ≥ 30 px kept 203 → 202), regions on no labelled spot
+    29 → 53, v606 0.11 → 62.08 deg² (a truck's side lettering), and 3 reviewed plates lost (670/1934, 738/546,
+    690/267) because ring-only detections join `Hide`'s tracks and take links from the plate's track. Cost +7.7 and
+    +8.2 ms a searched frame on a quiet and a busy ride clip (Radeon). Next: ring-only detections link only into
+    tracks of their own, then the false hits, which need the model (the hard-negative fine-tune measured again with
+    both fixes: its lost plates may have been the same `merge` loss).
   - Done: unlevelled exports (stabilisation off or free; 2026-11-23, `target/level-scratch/unlevel`). With
     stabilisation off the rides' horizon tilts by 47–82° (the median of each clip's labelled frames, 61–66° on most;
     the IMU's, and plain on the stitched frames of the sheets), the walks' by 8–12°, and the search there saw vehicles,
