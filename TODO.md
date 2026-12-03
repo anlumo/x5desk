@@ -770,9 +770,9 @@ cuts on the music's beats), seam flow on exports and paused frames (RAFT-small),
   remembered with the rest. The MCP export and test hooks are unaffected (hooks: `prefs=`, `xset=`). The export folder
   picked last is remembered too (`export_dest`; at start only while it is a directory, else the default: an unplugged
   disk's path isn't made again).
-- [ ] **Wind: cage-less rides, the default, option 2.** First cage-less rides (2026-12-02, 18 min, the camera's
-  wind suppression on "high", `target/windr-scratch`): trailer audio mode 9 as on every earlier file and no other field
-  changed, so the setting doesn't show in the file; no talking (Silero); no stretch tellable as caged. Outdoors a
+- [ ] **Wind: cage-less rides, the default, option 2.** First cage-less rides (2026-12-02, 18 min, `target/windr-scratch`;
+  the user: no talking, no cage, and the camera's wind reduction on its strongest setting, as on every earlier ride):
+  trailer audio mode 9 as on every earlier file and no field records the level. Outdoors a
   broadband rumble under 100 Hz holds most of the energy, standing still as much as riding, near the caged rides'
   level (per-second median −22 against −19…−20 dBFS). Wind filter at strength 1 (`realeval.py` measures per
   stretch): −11…−14 dB below 100 Hz riding, −10…−13 standing, −0.5…−2.3 dB at 100–300 Hz, voice band −0.1…−0.5 dB,
