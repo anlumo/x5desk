@@ -176,6 +176,21 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
     32.0 / 35.1 / 38.4 ms a searched frame (median); `plates_rides` 2 → 1 of 85 uncovered (718 frame 60 covered),
     readable 0 of 32 either way. The fine-tune's negatives were all vehicle crops and the ring's false hits stay:
     dropped.
+  - Tried and dropped (2026-12-03, `target/ring-scratch`; tooling kept as `ring-tools.patch`): hard negatives from the
+    ring's own hits. The ring over the 22 clips of the three rides that may train, searched as the export does:
+    42,224 ring detections ≥ 0.1, 80 % on a spot a vehicle crop finds too. 350 hits no vehicle crop explains (all 192
+    tracks `Hide` hid only because of the ring) and 150 empty ring crops, reviewed by the user: 277 no plate, 28 plate
+    (the user rejected night lights, boxes beside a plate and plate-like stickers). Fine-tuned from the shipped model
+    with 350 hard-negative and 133 empty crops plus 13 positive ×10 (at most 8 crops an object; plates within 30 s of a
+    mark kept out), 40 epochs, AP 49.16 (shipped 49.58). It halves the ring's regions on no labelled spot on the
+    reviewed views (53 → 27; 29 without the ring), covers 3 more of the samples' 100 labelled plates and more still
+    photos, but loses 604/8401 and 722/2829 in `plates_flags`, a test-ride plate (37 → 36 of 41) and a held-out ride
+    plate (672/270); blurs on nothing on the reviewed views 14 → 17. A second try (×5, the vehicle crops' candidate
+    boxes blurred in the ring crops) was worse in `plates_flags`. The ring with today's model covers 717/2638 but
+    loses 604/8401 and 2 test-ride plates, regions on no labelled spot 29 → 53, +5…+7 ms a searched frame (Radeon).
+    Guess: `merge` lets a ring box replace the vehicle crop's box on the same plate, which changes `Hide`'s tracks.
+    Next: vehicle-crop boxes win the merge (today's model first), then more ring-context positives (the ring hits a
+    vehicle crop explains, reviewed). Photos stay without the ring (its false hits are wide, median 87 px).
   - Done: unlevelled exports (stabilisation off or free; 2026-11-23, `target/level-scratch/unlevel`). With
     stabilisation off the rides' horizon tilts by 47–82° (the median of each clip's labelled frames, 61–66° on most;
     the IMU's, and plain on the stitched frames of the sheets), the walks' by 8–12°, and the search there saw vehicles,
