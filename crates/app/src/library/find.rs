@@ -18,7 +18,6 @@ use std::{
     collections::{HashMap, VecDeque},
     path::{Path, PathBuf},
     sync::{Arc, mpsc},
-    thread,
     time::UNIX_EPOCH,
 };
 use track::search::{DIM, PICS};
@@ -106,80 +105,77 @@ impl Find {
         let (tx, rq) = mpsc::channel();
         let (ut, rx) = mpsc::channel();
         let (g, cx, c, d) = (g.clone(), cx.clone(), ctx.clone(), dir.clone());
-        thread::Builder::new()
-            .name("search".into())
-            .spawn(move || {
-                let send = |u| {
-                    let ok = ut.send(u).is_ok();
-                    c.request_repaint();
-                    ok
+        crate::gpu::spawn("search", move || {
+            let send = |u| {
+                let ok = ut.send(u).is_ok();
+                c.request_repaint();
+                ok
+            };
+            let mut p: Vec<&str> = TAGS.iter().map(|t| t.1).collect();
+            p.push(BASE);
+            match MODELS.with(&g, false, Some(&c), |ai| {
+                let _b = BURN.lock();
+                ai.text(&p)
+            }) {
+                Ok(t) => drop(send(Up::Tags(t))),
+                Err(e) => eprintln!("search tags: {e}"),
+            }
+            let (mut todo, mut text) = (VecDeque::new(), None);
+            loop {
+                let mut rs: Vec<Req> = rq.try_iter().collect();
+                if rs.is_empty() && todo.is_empty() && text.is_none() {
+                    let Ok(r) = rq.recv() else { return };
+                    rs.push(r);
+                }
+                for r in rs {
+                    match r {
+                        Req::Text(t) => text = Some(t),
+                        r => todo.push_back(r),
+                    }
+                }
+                let scoped =
+                    |f: &dyn Fn() -> Result<Vec<f32>, String>| crate::export::scoped(&g.device, f);
+                // the query first: typing waits for one entry at most
+                let u = if let Some(t) = text.take() {
+                    let e = MODELS.with(&g, false, Some(&c), |ai| {
+                        let _b = BURN.lock();
+                        ai.text(&[&t])
+                    });
+                    Up::Text(t, e)
+                } else {
+                    match todo.pop_front() {
+                        Some(Req::File(p)) if crate::photo::is(&p) => {
+                            let f = d.as_deref().and_then(|d| entry(d, PHOTO, &p));
+                            let r = kept(f, || scoped(&|| photo(&g, &p)));
+                            Up::Pics(Id::File(p), r)
+                        }
+                        Some(Req::File(p)) => {
+                            // a recording by its main file, unless only the proxy was there
+                            let m = super::pair(&p)
+                                .main
+                                .first()
+                                .cloned()
+                                .unwrap_or_else(|| p.clone());
+                            let f = d.as_deref().and_then(|d| entry(d, KIND, &m));
+                            Up::Pics(Id::File(p), kept(f, || scoped(&|| clip(&g, &cx, &m))))
+                        }
+                        Some(Req::Thumb(k, f, at, px)) => {
+                            let r = kept(f, || {
+                                let px = px.or_else(|| at.as_deref().and_then(Cache::get));
+                                let (w, h, px) = px.ok_or("no thumbnail yet")?;
+                                scoped(&|| pic(&g, (w, h, &px)))
+                            });
+                            Up::Pics(Id::Thumb(k), r)
+                        }
+                        _ => continue,
+                    }
                 };
-                let mut p: Vec<&str> = TAGS.iter().map(|t| t.1).collect();
-                p.push(BASE);
-                match MODELS.with(&g, false, Some(&c), |ai| {
-                    let _b = BURN.lock();
-                    ai.text(&p)
-                }) {
-                    Ok(t) => drop(send(Up::Tags(t))),
-                    Err(e) => eprintln!("search tags: {e}"),
+                if !send(u) {
+                    return;
                 }
-                let (mut todo, mut text) = (VecDeque::new(), None);
-                loop {
-                    let mut rs: Vec<Req> = rq.try_iter().collect();
-                    if rs.is_empty() && todo.is_empty() && text.is_none() {
-                        let Ok(r) = rq.recv() else { return };
-                        rs.push(r);
-                    }
-                    for r in rs {
-                        match r {
-                            Req::Text(t) => text = Some(t),
-                            r => todo.push_back(r),
-                        }
-                    }
-                    let scoped = |f: &dyn Fn() -> Result<Vec<f32>, String>| {
-                        crate::export::scoped(&g.device, f)
-                    };
-                    // the query first: typing waits for one entry at most
-                    let u = if let Some(t) = text.take() {
-                        let e = MODELS.with(&g, false, Some(&c), |ai| {
-                            let _b = BURN.lock();
-                            ai.text(&[&t])
-                        });
-                        Up::Text(t, e)
-                    } else {
-                        match todo.pop_front() {
-                            Some(Req::File(p)) if crate::photo::is(&p) => {
-                                let f = d.as_deref().and_then(|d| entry(d, PHOTO, &p));
-                                let r = kept(f, || scoped(&|| photo(&g, &p)));
-                                Up::Pics(Id::File(p), r)
-                            }
-                            Some(Req::File(p)) => {
-                                // a recording by its main file, unless only the proxy was there
-                                let m = super::pair(&p)
-                                    .main
-                                    .first()
-                                    .cloned()
-                                    .unwrap_or_else(|| p.clone());
-                                let f = d.as_deref().and_then(|d| entry(d, KIND, &m));
-                                Up::Pics(Id::File(p), kept(f, || scoped(&|| clip(&g, &cx, &m))))
-                            }
-                            Some(Req::Thumb(k, f, at, px)) => {
-                                let r = kept(f, || {
-                                    let px = px.or_else(|| at.as_deref().and_then(Cache::get));
-                                    let (w, h, px) = px.ok_or("no thumbnail yet")?;
-                                    scoped(&|| pic(&g, (w, h, &px)))
-                                });
-                                Up::Pics(Id::Thumb(k), r)
-                            }
-                            _ => continue,
-                        }
-                    };
-                    if !send(u) {
-                        return;
-                    }
-                }
-            })
-            .expect("search thread");
+            }
+        })
+        .expect("search thread");
         Find::with(tx, rx, dir)
     }
 
@@ -502,7 +498,7 @@ fn save(f: &Path, v: &[f32]) {
 mod tests {
     use super::*;
     use crate::ai::tests::{gpu, samples};
-    use std::time::Instant;
+    use std::{thread, time::Instant};
 
     /// The sample clips through the worker as the Library asks it: words rank the clip they describe first (v606: the
     /// Brandenburg Gate's square on a sunny afternoon, people about; v627: the same square at night; v635: a zoo's

@@ -33,18 +33,16 @@ impl Thumbs {
         let (tx, rq) = mpsc::channel::<(String, PathBuf)>();
         let (rt, rx) = mpsc::channel();
         let (g, cx, c) = (g.clone(), cx.clone(), ctx.clone());
-        thread::Builder::new()
-            .name("thumbs".into())
-            .spawn(move || {
-                for (k, p) in rq {
-                    let r = crate::export::scoped(&g.device, || shots(&g, &cx, &p));
-                    if rt.send((k, r)).is_err() {
-                        break;
-                    }
-                    c.request_repaint();
+        crate::gpu::spawn("thumbs", move || {
+            for (k, p) in rq {
+                let r = crate::export::scoped(&g.device, || shots(&g, &cx, &p));
+                if rt.send((k, r)).is_err() {
+                    break;
                 }
-            })
-            .expect("thumbs thread");
+                c.request_repaint();
+            }
+        })
+        .expect("thumbs thread");
         Thumbs {
             tx,
             rx,

@@ -174,7 +174,7 @@ use std::{
     panic::{AssertUnwindSafe, catch_unwind},
     path::PathBuf,
     sync::{
-        Arc, Mutex, MutexGuard, PoisonError, RwLock, RwLockWriteGuard,
+        Arc, Mutex, MutexGuard, OnceLock, PoisonError, RwLock, RwLockWriteGuard,
         atomic::{AtomicBool, Ordering::Relaxed},
     },
     time::{Duration, Instant},
@@ -1100,6 +1100,13 @@ impl App {
 }
 
 impl eframe::App for App {
+    /// The window closed: the runs no screen's drop ends stop, and the exit is bounded from here ([`watch`]).
+    fn on_exit(&mut self) {
+        self.ed.stop();
+        self.lab.stop();
+        watch()
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         // the test hook's loss before this frame draws: invalid, then the callback, as wgpu loses a device it sees
@@ -1700,29 +1707,92 @@ fn main() -> eframe::Result {
         dithering: false,
         ..Default::default()
     };
-    let hook = test.is_some();
-    let r = eframe::run_native(
-        "x5desk",
-        opts,
-        Box::new(move |cc| Ok(Box::new(App::new(cc, g, file, test, lost)))),
-    );
-    if AGAIN.load(Relaxed) {
-        let mut c =
-            std::process::Command::new(std::env::current_exe().unwrap_or_else(|_| "x5desk".into()));
-        c.args(again(&args));
-        // the test hook's run says it instead of starting another app under its tokens
-        match hook {
-            true => eprintln!("x5desk: lost=again: would start {c:?}"),
-            #[cfg(unix)]
-            false => eprintln!(
-                "x5desk: starting again: {}",
-                std::os::unix::process::CommandExt::exec(&mut c)
-            ),
-            #[cfg(not(unix))]
-            false => eprintln!("x5desk: starting again: {:?}", c.spawn().map(drop)),
+    _ = RUN.set((args, test.is_some()));
+    // a panic on the window's thread (its policy on an uncaptured error, egui's renderer on a lost device) unwinds out
+    // of run_native, the screens dropped on the way: the exit waits as after a close, then the panic goes on
+    let r = catch_unwind(AssertUnwindSafe(|| {
+        eframe::run_native(
+            "x5desk",
+            opts,
+            Box::new(move |cc| Ok(Box::new(App::new(cc, g, file, test, lost)))),
+        )
+    }));
+    // the threads that own GPU state drop it before main returns (the device itself goes with the process: burn's
+    // attachment holds it)
+    watch();
+    gpu::settle();
+    if ENDED.swap(true, Relaxed) {
+        // the watch ends the process
+        loop {
+            std::thread::park()
         }
     }
+    let r = r.unwrap_or_else(|p| std::panic::resume_unwind(p));
+    restart();
     r
+}
+
+/// How long the exit waits, from the window's close, for the threads that own GPU state to drop it ([`watch`]).
+const ENDING: Duration = Duration::from_secs(5);
+/// The exit is past its wait, or the watch ends the process: whichever comes first.
+static ENDED: AtomicBool = AtomicBool::new(false);
+/// This start's arguments and whether it is a test-hook run, for [`restart`].
+static RUN: OnceLock<(Vec<OsString>, bool)> = OnceLock::new();
+
+/// Bounds the exit, from the first call on: the window's close (`App::on_exit`), else `run_native`'s return. A
+/// thread stuck in the driver (a lost or hung device) would hold the exit's wait (`gpu::settle`), and the joins in the
+/// screens' drops, up for good: [`ENDING`] later the process ends with `_exit` instead, which runs no exit handlers,
+/// so nothing unloads the driver under that thread (the kernel ends it with the rest), after starting again if the
+/// alert asked for it ([`restart`]: `exec` runs none either).
+fn watch() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let r = std::thread::Builder::new()
+            .name("exit watch".into())
+            .spawn(|| {
+                std::thread::sleep(ENDING);
+                if ENDED.swap(true, Relaxed) {
+                    return;
+                }
+                let l = gpu::live();
+                eprintln!(
+                    "x5desk: {} s after the window closed its teardown still runs ({}): ending at once, without \
+                     the exit handlers",
+                    ENDING.as_secs(),
+                    match l.is_empty() {
+                        true => "the window's thread, or burn's queue".into(),
+                        false => l.join(", "),
+                    }
+                );
+                restart();
+                // SAFETY: _exit(2) only ends the process; stderr is unbuffered, stdout flushes each line
+                unsafe { libc::_exit(1) }
+            });
+        if let Err(e) = r {
+            eprintln!("x5desk: the exit's watch: {e}")
+        }
+    });
+}
+
+/// Starts x5desk again if the lost GPU alert asked for it ([`AGAIN`]): `exec` replaces this process (the test hook's
+/// run says what it would start instead).
+fn restart() {
+    let Some((args, hook)) = RUN.get().filter(|_| AGAIN.load(Relaxed)) else {
+        return;
+    };
+    let mut c =
+        std::process::Command::new(std::env::current_exe().unwrap_or_else(|_| "x5desk".into()));
+    c.args(again(args));
+    match hook {
+        true => eprintln!("x5desk: lost=again: would start {c:?}"),
+        #[cfg(unix)]
+        false => eprintln!(
+            "x5desk: starting again: {}",
+            std::os::unix::process::CommandExt::exec(&mut c)
+        ),
+        #[cfg(not(unix))]
+        false => eprintln!("x5desk: starting again: {:?}", c.spawn().map(drop)),
+    }
 }
 
 #[cfg(test)]

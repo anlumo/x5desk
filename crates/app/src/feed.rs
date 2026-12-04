@@ -563,9 +563,7 @@ impl Feed {
         };
         let (h, quit) = (Arc::new(Mutex::new(h)), Arc::new(AtomicBool::new(false)));
         let (g2, h2, l2, q2) = (g.clone(), h.clone(), lost.clone(), quit.clone());
-        let th = thread::Builder::new()
-            .name("live decode".into())
-            .spawn(move || run(g2, h2, rx, l2, q2, wake))
+        let th = crate::gpu::spawn("live decode", move || run(g2, h2, rx, l2, q2, wake))
             .expect("live decode thread");
         let stamp = g
             .device

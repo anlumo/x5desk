@@ -195,6 +195,14 @@ pub fn attach(
     Ok(d)
 }
 
+/// Waits for burn's work on every device it attached to: cubecl runs it on a thread of its own per device, kernel
+/// launches queued too, so it may still go into the driver after the thread that queued it ended.
+pub fn sync() {
+    for (.., d) in BURN.lock().unwrap_or_else(|e| e.into_inner()).iter() {
+        let _ = d.sync();
+    }
+}
+
 pub struct Raft {
     m: model::Model,
     dev: Device,

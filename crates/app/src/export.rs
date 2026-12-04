@@ -643,10 +643,7 @@ impl Exp {
     ) -> Exp {
         let (tx, rx) = mpsc::channel();
         let (g, cx, c) = (g.clone(), cx.clone(), ctx.clone());
-        let th = thread::Builder::new()
-            .name("export".into())
-            .spawn(move || worker(g, cx, c, rx))
-            .expect("export thread");
+        let th = crate::gpu::spawn("export", move || worker(g, cx, c, rx)).expect("export thread");
         Exp {
             ctx: ctx.clone(),
             src: None,

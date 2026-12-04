@@ -14,7 +14,7 @@ mod raft;
 
 pub use calib::{Calib, Lens, Model};
 pub use preview::{Input, Mode, Preview, View};
-pub use raft::{Raft, attach, cache};
+pub use raft::{Raft, attach, cache, sync};
 
 use calib::PLEN;
 use glam::{Mat3, Quat, Vec3};

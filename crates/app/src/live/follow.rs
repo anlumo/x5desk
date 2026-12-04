@@ -111,24 +111,22 @@ impl Follow {
             n: Mutex::default(),
         });
         let (g, c, s, w) = (g.clone(), ctx.clone(), sh.clone(), Arc::downgrade(src));
-        thread::Builder::new()
-            .name("live follow".into())
-            .spawn(move || {
-                let _a = crate::awake::hold();
-                let r = crate::export::scoped(&g.device, || run(&g, &c, &s, &w, hook));
-                if let Some(x) = w.upgrade()
-                    && let Some(m) = x.lock().unwrap().followed()
-                {
-                    *m = None;
-                }
-                let mut f = lock(&s.fs);
-                (f.over, f.smp, f.wait) = (true, None, false);
-                if let Err(e) = r {
-                    f.note = Some(tr!("Following failed: {e}", e));
-                }
-                c.request_repaint();
-            })
-            .expect("live follow thread");
+        crate::gpu::spawn("live follow", move || {
+            let _a = crate::awake::hold();
+            let r = crate::export::scoped(&g.device, || run(&g, &c, &s, &w, hook));
+            if let Some(x) = w.upgrade()
+                && let Some(m) = x.lock().unwrap().followed()
+            {
+                *m = None;
+            }
+            let mut f = lock(&s.fs);
+            (f.over, f.smp, f.wait) = (true, None, false);
+            if let Err(e) = r {
+                f.note = Some(tr!("Following failed: {e}", e));
+            }
+            c.request_repaint();
+        })
+        .expect("live follow thread");
         Follow {
             sh,
             src: Arc::downgrade(src),

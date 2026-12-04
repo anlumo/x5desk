@@ -15,7 +15,6 @@ use std::{
         atomic::{AtomicBool, Ordering::Relaxed},
         mpsc,
     },
-    thread,
     time::Instant,
 };
 use video::Gpu;
@@ -169,10 +168,7 @@ pub fn worker() -> mpsc::Sender<Req> {
             r.ctx.request_repaint();
         }
     };
-    thread::Builder::new()
-        .name("stab".into())
-        .spawn(run)
-        .expect("stab thread");
+    crate::gpu::spawn("stab", run).expect("stab thread");
     tx
 }
 

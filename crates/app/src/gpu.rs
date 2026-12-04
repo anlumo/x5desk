@@ -12,9 +12,10 @@ use std::{
     panic::{AssertUnwindSafe, catch_unwind},
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex, OnceLock, PoisonError,
+        Arc, Condvar, Mutex, OnceLock, PoisonError,
         atomic::{AtomicBool, AtomicU32, Ordering::Relaxed},
     },
+    thread::{self, JoinHandle},
     time::{Duration, Instant, SystemTime},
 };
 
@@ -183,6 +184,56 @@ pub fn open(
     }
     ::export::locks(&crate::GATE, &crate::BURN);
     Ok((g, a))
+}
+
+/// The threads that own GPU state (wgpu or Vulkan objects, a `video::Gpu`, burn's models and tensors), by name, from
+/// their spawn until all they hold is dropped. The window's `main` returns once none is left ([`settle`]): libc's
+/// exit handlers unload the Vulkan loader, its layers and the driver then, and a thread still in them crashes (the
+/// RAFT worker destroying its pipelines through a debug build's validation layer, torn down meanwhile: SIGSEGV).
+static LIVE: (Mutex<Vec<&'static str>>, Condvar) = (Mutex::new(Vec::new()), Condvar::new());
+
+/// A thread named `name` that owns GPU state, counted in [`LIVE`] until `f` and everything it holds are dropped (a
+/// panic's unwinding too).
+pub fn spawn(
+    name: &'static str,
+    f: impl FnOnce() + Send + 'static,
+) -> std::io::Result<JoinHandle<()>> {
+    struct Out(&'static str);
+    impl Drop for Out {
+        fn drop(&mut self) {
+            let mut l = LIVE.0.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some(i) = l.iter().position(|&n| n == self.0) {
+                l.swap_remove(i);
+            }
+            LIVE.1.notify_all();
+        }
+    }
+    LIVE.0
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .push(name);
+    let o = Out(name);
+    thread::Builder::new().name(name.into()).spawn(move || {
+        let _o = o;
+        f()
+    })
+}
+
+/// The names of the threads [`spawn`] counts that still hold GPU state.
+pub fn live() -> Vec<&'static str> {
+    LIVE.0
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone()
+}
+
+/// Waits until no thread of [`spawn`]'s holds GPU state, then for burn's work on its device threads (`stitch::sync`):
+/// nothing goes into the driver once `main` returns. Unbounded: a thread stuck in the driver (a hung device) holds it
+/// up, and the window's exit watch bounds the exit (`crate::watch`).
+pub fn settle() {
+    let l = LIVE.0.lock().unwrap_or_else(PoisonError::into_inner);
+    drop(LIVE.1.wait_while(l, |l| !l.is_empty()));
+    stitch::sync();
 }
 
 /// A headless device's policy: each uncaptured error logged and counted, out-of-memory and internal ones make the
@@ -431,5 +482,36 @@ mod tests {
             ..nv.clone()
         };
         assert_eq!(ask(&lost(&nv2), None, &both), Ask::No);
+    }
+
+    /// The exit's order: their senders gone, `settle` returns once the GPU workers dropped all they held (the RAFT
+    /// worker's stitcher's pipelines: a debug build's exit crashed in their drop after `main` returned, 2026-12). In a
+    /// child process of this binary: `settle` waits for every GPU thread of the process, the suite's others too.
+    #[test]
+    fn exit_order() {
+        use std::sync::Arc;
+        if std::env::var_os("X5_EXIT_ORDER").is_none() {
+            let o = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["gpu::tests::exit_order", "--exact", "--nocapture"])
+                .env("X5_EXIT_ORDER", "1")
+                .output()
+                .unwrap();
+            let (out, err) = (
+                String::from_utf8_lossy(&o.stdout),
+                String::from_utf8_lossy(&o.stderr),
+            );
+            assert!(o.status.success() && out.contains("1 passed"), "{out}{err}");
+            return;
+        }
+        let g = Arc::new(video::Gpu::new().expect("GPU"));
+        let cx = stitch::Ctx::new(&g.device, &g.queue);
+        // the worker's clones are the last: its end drops the pipelines
+        drop((crate::player::still(&g, &cx), cx));
+        super::settle();
+        assert_eq!(
+            Arc::strong_count(&g),
+            1,
+            "the RAFT worker still holds the device"
+        );
     }
 }

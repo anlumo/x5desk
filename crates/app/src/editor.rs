@@ -668,6 +668,14 @@ impl Editor {
         self.hook.as_ref().is_some_and(|h| h.on)
     }
 
+    /// Its tracking or auto framing run and its auto edit stop (the window closed: their threads hold the GPU).
+    pub fn stop(&self) {
+        let t = self.trk.iter().map(|t| &t.t.stop);
+        for s in t.chain(self.auto.iter().map(|a| &a.stop)) {
+            s.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
     fn changed(&mut self) {
         self.ver += 1;
         self.dirty = true;
@@ -1529,7 +1537,7 @@ impl Editor {
                 self.g.clone(),
                 self.cx.clone(),
             );
-            thread::spawn(move || {
+            crate::gpu::spawn("editor poses", move || {
                 // the forward view: the clip's analysis first (kept for the process)
                 let fwd = match lock {
                     stab::Lock::Forward => {
@@ -1547,7 +1555,8 @@ impl Editor {
                     });
                 let _ = tx.send((path, key, r));
                 ctx.request_repaint();
-            });
+            })
+            .expect("editor poses thread");
         }
         self.info.get(p)?.as_ref().ok()
     }
@@ -1787,7 +1796,7 @@ impl Editor {
         if let Some(i) = i {
             let mut d = self.decks.remove(i);
             d.held = None;
-            thread::spawn(move || drop(d));
+            crate::gpu::spawn("deck drop", move || drop(d)).expect("deck drop thread");
         }
         self.info(path)?;
         let inf = self.info.get(path)?.as_ref().ok()?;

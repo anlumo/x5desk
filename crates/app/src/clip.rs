@@ -236,10 +236,10 @@ impl Video {
         let rings = decs.iter().map(|d| d.ring.clone()).collect();
         let view = decs[0].view;
         let (g, s, t) = (g.clone(), sh.clone(), times.clone());
-        let th = thread::Builder::new()
-            .name("media".into())
-            .spawn(move || run(&g, &s, &mp4s, &st, decs, n, &ord, &t, &sync, wake))
-            .map_err(|e| e.to_string())?;
+        let th = crate::gpu::spawn("media", move || {
+            run(&g, &s, &mp4s, &st, decs, n, &ord, &t, &sync, wake)
+        })
+        .map_err(|e| e.to_string())?;
         Ok(Video {
             sh,
             th: Some(th),

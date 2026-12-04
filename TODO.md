@@ -1221,6 +1221,16 @@ format the SD card.
 
 ## Host
 
+- [x] **Exit race: GPU workers outlived `main`** (2026-12-04). A debug build on the user's other machine (Radeon 780M,
+  validation layer installed) died with SIGSEGV as the user quit: the RAFT still worker dropped its stitcher's
+  pipelines while libc's exit handlers tore the validation layer down. Every thread that owns GPU state now starts
+  through `gpu::spawn` (21 threads); `main` waits for them after `run_native` returns (`gpu::settle`), then for burn's
+  queue (`stitch::sync`); the window's close stops the editor's and the lab's runs (`on_exit`); a panic on the window
+  thread waits the same way. Bounded: 5 s after the close, `_exit(1)` (no exit handlers), restarting first if the
+  lost-GPU alert asked. Shown on the Radeon by closing during a RAFT still (raft dropped its state 46 ms after
+  `run_native` returned; with the fix `main` waits for it); `gpu::tests::exit_order` fails without the count. Open: a
+  run with the validation layer; the MCP host's cubecl tail (its lanes are static, never dropped); the `AGAIN` restart
+  not run.
 - [ ] **RTX 4090 PCIe link.** Thousands of link replays; training stalls in `cuStreamSynchronize`, and a crop dump
   lost the device on 2026-11-10 (Xid 32 in ffmpeg's decoder). Cap the link at Gen3, or change the OcuLink cable or
   adapter. At gen 3 (2026-11-23, `target/level-scratch/unlevel`): ten track footage runs of 57–2117 s under the stall

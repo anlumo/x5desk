@@ -641,10 +641,7 @@ pub fn still(g: &Arc<Gpu>, cx: &Ctx) -> mpsc::Sender<Job> {
             j.ctx.request_repaint();
         }
     };
-    thread::Builder::new()
-        .name("raft".into())
-        .spawn(run)
-        .expect("RAFT thread");
+    crate::gpu::spawn("raft", run).expect("RAFT thread");
     tx
 }
 
@@ -688,25 +685,23 @@ impl Seam {
         let pv = Preview::seam(&st.lock().unwrap(), FMT);
         let ((go, jobs), (tx, rx)) = (mpsc::channel::<()>(), mpsc::channel());
         let (g, w) = (g.clone(), st.clone());
-        thread::Builder::new()
-            .name("raft playing".into())
-            .spawn(move || {
-                let raft = match Raft::new(&g.instance, &g.adapter, &g.device, &g.queue) {
-                    Ok(r) => Arc::new(r),
-                    Err(e) => return drop(tx.send(Err(e))),
+        crate::gpu::spawn("raft playing", move || {
+            let raft = match Raft::new(&g.instance, &g.adapter, &g.device, &g.queue) {
+                Ok(r) => Arc::new(r),
+                Err(e) => return drop(tx.send(Err(e))),
+            };
+            let _ = tx.send(Ok(Some(raft.clone())));
+            while jobs.recv().is_ok() {
+                let r = {
+                    let _b = crate::BURN.lock();
+                    w.lock().unwrap().flow(&raft)
                 };
-                let _ = tx.send(Ok(Some(raft.clone())));
-                while jobs.recv().is_ok() {
-                    let r = {
-                        let _b = crate::BURN.lock();
-                        w.lock().unwrap().flow(&raft)
-                    };
-                    if tx.send(r.map(|_| None)).is_err() {
-                        break;
-                    }
+                if tx.send(r.map(|_| None)).is_err() {
+                    break;
                 }
-            })
-            .map_err(|e| e.to_string())?;
+            }
+        })
+        .map_err(|e| e.to_string())?;
         Ok(Seam {
             id: s.id,
             st,
@@ -1381,13 +1376,14 @@ impl Player {
         };
         let (tx, rx) = mpsc::channel();
         let (g, cx, ctx, f) = (self.g.clone(), self.cx.clone(), self.ctx.clone(), f.clone());
-        thread::spawn(move || {
+        crate::gpu::spawn("subject pick", move || {
             let st = (k.1, f64::from_bits(k.2));
             let _ = tx.send(crate::export::scoped(&g.device, || {
                 ai::pick(&g, &cx, &f, st, k.0, at)
             }));
             ctx.request_repaint();
-        });
+        })
+        .expect("subject pick thread");
         self.dq = Some((k, at, rx));
     }
 
@@ -1638,12 +1634,13 @@ impl Player {
                 f.clone(),
                 (k.1, f64::from_bits(k.2)),
             );
-            thread::spawn(move || {
+            crate::gpu::spawn("privacy", move || {
                 let _ = tx.send(crate::export::scoped(&g.device, || {
                     ai::privacy(&g, &cx, &f, st, k.0, k.3)
                 }));
                 ctx.request_repaint();
-            });
+            })
+            .expect("privacy thread");
             self.fq = Some((k, rx));
         }
         // tracking armed on a paused frame: its people and animals boxed, a click's subject tracked (if it is still

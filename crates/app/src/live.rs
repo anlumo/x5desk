@@ -870,14 +870,12 @@ impl Bgo {
         let win = t(U::COPY_DST | U::COPY_SRC | U::TEXTURE_BINDING);
         let sh = Arc::new(Bsh::default());
         let (g2, s2, w2) = (g.clone(), sh.clone(), win.clone());
-        let th = thread::Builder::new()
-            .name("live background".into())
-            .spawn(move || {
-                if let Err(e) = crate::export::scoped(&g2.device, || masks(&g2, &s2, &w2)) {
-                    *s2.err.lock().unwrap() = Some(e);
-                }
-            })
-            .expect("live background thread");
+        let th = crate::gpu::spawn("live background", move || {
+            if let Err(e) = crate::export::scoped(&g2.device, || masks(&g2, &s2, &w2)) {
+                *s2.err.lock().unwrap() = Some(e);
+            }
+        })
+        .expect("live background thread");
         Bgo {
             th: th.thread().clone(),
             pv: pic.create_view(&Default::default()),
@@ -1125,20 +1123,18 @@ impl Live {
         o.publish();
         let quit = Arc::new(AtomicBool::new(false));
         let q = quit.clone();
-        let th = thread::Builder::new()
-            .name("live".into())
-            .spawn(move || {
-                while !q.load(Relaxed) {
-                    // a surface configure the UI retries waits for this pass, the next pass for it
-                    let (d, held) = {
-                        let _g = crate::GATE.read();
-                        (o.step(), o.held.take())
-                    };
-                    drop(held);
-                    thread::park_timeout(d);
-                }
-            })
-            .expect("live thread");
+        let th = crate::gpu::spawn("live", move || {
+            while !q.load(Relaxed) {
+                // a surface configure the UI retries waits for this pass, the next pass for it
+                let (d, held) = {
+                    let _g = crate::GATE.read();
+                    (o.step(), o.held.take())
+                };
+                drop(held);
+                thread::park_timeout(d);
+            }
+        })
+        .expect("live thread");
         Live {
             sh,
             quit,
@@ -2924,9 +2920,7 @@ impl Outs {
         let (done, err) = (Arc::new(AtomicU64::new(0)), Arc::new(Mutex::new(None)));
         let input = e.input.clone();
         let (g, r2, d2, e2) = (self.g.clone(), r.clone(), done.clone(), err.clone());
-        let th = thread::Builder::new()
-            .name("rtmp encode".into())
-            .spawn(move || encode(g, e, rx, r2, d2, e2))
+        let th = crate::gpu::spawn("rtmp encode", move || encode(g, e, rx, r2, d2, e2))
             .map_err(|e| e.to_string())?;
         Ok(Tx {
             rtmp: r,
@@ -3406,7 +3400,7 @@ impl Outs {
         self.st.err[0] = None;
         // the publisher may take rtmp::STOP to send what's queued: not on this thread
         if let Some(t) = self.tx.take() {
-            drop(thread::spawn(move || drop(t)))
+            drop(crate::gpu::spawn("rtmp stop", move || drop(t)).expect("rtmp stop thread"))
         }
         if on {
             match self.start() {

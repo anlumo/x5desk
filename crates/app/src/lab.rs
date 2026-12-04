@@ -307,6 +307,13 @@ impl Lab {
         self.hook.as_ref().is_some_and(|h| h.on)
     }
 
+    /// Its preview stops (the window closed: its thread holds the GPU).
+    pub fn stop(&self) {
+        if let Some((_, p)) = &self.pre {
+            p.stop.store(true, Relaxed);
+        }
+    }
+
     /// The stabilisation an effect stitches with: the direction lock (no smoothing) for a still camera, else the
     /// source's.
     fn stab(&self, s: &Spec) -> (gyro::Mode, f64) {
@@ -808,166 +815,159 @@ impl Lab {
             self.range,
             self.p.n.clamp(2, 64) as usize,
         );
-        thread::Builder::new()
-            .name("effects preview".into())
-            .spawn(move || {
-                let _a = crate::awake::hold();
-                let r = crate::export::scoped(&g.device, || {
-                    let c = effects::Clip::open(&s.files[0])?;
-                    let ps = ai::poses(&c, st)?;
-                    let pose = |k| c.pose(k, ps.as_deref());
-                    let stop = || match p.stop.load(Relaxed) {
-                        true => Err(ai::CANCELLED.to_string()),
-                        false => Ok(()),
-                    };
-                    let mut out = None;
-                    match (mk, tl) {
-                        (Some((mk, k0)), _) => {
-                            let k1 = c
-                                .times
-                                .partition_point(|&t| t < range[1] - 1e-3)
-                                .max(k0 + 1)
-                                - 1;
-                            let mut ks: Vec<usize> = match fx {
-                                Fx::Empty => {
-                                    (0..nm).map(|i| k0 + (k1 - k0) * i / (nm - 1)).collect()
-                                }
-                                _ => (k1.saturating_sub(SPAN).max(k0)..=k1).collect(),
-                            };
-                            ks.dedup();
-                            // the maker and the hook take BURN where they run burn: never inside GATE
-                            let mut h = mk(&g, PW, PW / 2, wgpu::TextureFormat::Rgba8Unorm)?;
-                            let (n, mut i) = (ks.len(), 0);
-                            let mut gate = Some(GATE.read());
-                            c.frames(&g, &cx, PW, false, &ks, pose, |tex, k| {
-                                stop()?;
-                                gate.take();
-                                let mut e = g.device.create_command_encoder(&Default::default());
-                                // Empty Scene's preview: every frame into the median
-                                h(export::Fx {
-                                    enc: &mut e,
-                                    tex,
-                                    k: if fx == Fx::Empty { 0 } else { (k - k0) as u64 },
-                                    t: c.times[k] - c.times[k0],
-                                    sub: &mut |e| crate::export::sub(&g, e),
-                                });
-                                gate = Some(GATE.read());
-                                g.queue.submit([e.finish()]);
-                                i += 1;
-                                *p.st.lock().unwrap_or_else(|e| e.into_inner()) = ai::St::Run(i, n);
-                                ctx.request_repaint();
-                                if i == n {
-                                    out = Some((
-                                        stitch::read_texture(&g.device, &g.queue, tex),
-                                        PW,
-                                        PW / 2,
-                                    ));
-                                }
-                                Ok(())
-                            })?;
-                        }
-                        (_, Some(tl)) => {
-                            // four output times through the timeline's views, each from its source frame
-                            let d = tl.dur();
-                            let mut want: Vec<(usize, View, usize)> = (0..4)
-                                .filter_map(|i| {
-                                    let e = tl.at((d * i as f64 / 3.0)
-                                        .min(d - tl.out.fps.t(1))
-                                        .max(0.0))?;
-                                    Some((
-                                        crate::clip::frame_at(&c.times, e.src),
-                                        export::view(&e.view),
-                                        i,
-                                    ))
-                                })
-                                .collect();
-                            want.sort_by_key(|w| w.0);
-                            let ks: Vec<usize> = want.iter().map(|w| w.0).collect();
-                            let grid = g.device.create_texture(&wgpu::TextureDescriptor {
-                                label: Some("effects preview"),
-                                size: wgpu::Extent3d {
-                                    width: 2 * CW,
-                                    height: 2 * CH,
-                                    depth_or_array_layers: 1,
-                                },
-                                mip_level_count: 1,
-                                sample_count: 1,
-                                dimension: wgpu::TextureDimension::D2,
-                                format: wgpu::TextureFormat::Rgba8Unorm,
-                                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                                    | wgpu::TextureUsages::COPY_SRC,
-                                view_formats: &[],
-                            });
-                            let gv = grid.create_view(&Default::default());
-                            let pv = stitch::Preview::pano(&cx, wgpu::TextureFormat::Rgba8Unorm);
-                            let (n, mut done) = (want.len(), 0);
-                            let mut gate = Some(GATE.read());
-                            c.frames(&g, &cx, PW, false, &ks, pose, |tex, k| {
-                                stop()?;
-                                // a surface configure the UI retries gets its turn between frames
-                                gate.take();
-                                gate = Some(GATE.read());
-                                let pano = cx.pano(&tex.create_view(&Default::default()));
-                                for (_, v, i) in want.iter().filter(|w| w.0 == k) {
-                                    let r = [(i % 2) as u32 * CW, (i / 2) as u32 * CH]
-                                        .map(|x| x as f32);
-                                    pv.set(v, [r[0], r[1], CW as f32, CH as f32]);
-                                    let mut e =
-                                        g.device.create_command_encoder(&Default::default());
-                                    {
-                                        let mut rp =
-                                            e.begin_render_pass(&wgpu::RenderPassDescriptor {
-                                                label: Some("effects preview"),
-                                                color_attachments: &[Some(
-                                                    wgpu::RenderPassColorAttachment {
-                                                        view: &gv,
-                                                        depth_slice: None,
-                                                        resolve_target: None,
-                                                        ops: wgpu::Operations {
-                                                            load: match done {
-                                                                0 => wgpu::LoadOp::Clear(
-                                                                    wgpu::Color::BLACK,
-                                                                ),
-                                                                _ => wgpu::LoadOp::Load,
-                                                            },
-                                                            store: wgpu::StoreOp::Store,
-                                                        },
-                                                    },
-                                                )],
-                                                ..Default::default()
-                                            });
-                                        rp.set_viewport(r[0], r[1], CW as f32, CH as f32, 0.0, 1.0);
-                                        pv.draw(&mut rp, &pano);
-                                    }
-                                    g.queue.submit([e.finish()]);
-                                    done += 1;
-                                    *p.st.lock().unwrap_or_else(|e| e.into_inner()) =
-                                        ai::St::Run(done, n);
-                                }
-                                ctx.request_repaint();
-                                Ok(())
-                            })?;
-                            out = Some((
-                                stitch::read_texture(&g.device, &g.queue, &grid),
-                                2 * CW,
-                                2 * CH,
-                            ));
-                        }
-                        _ => {}
-                    }
-                    out.ok_or_else(|| crate::l10n::t("nothing to preview").to_string())
-                });
-                *p.st.lock().unwrap_or_else(|e| e.into_inner()) = match r {
-                    Ok(x) => {
-                        *p.px.lock().unwrap_or_else(|e| e.into_inner()) = Some(x);
-                        ai::St::Done
-                    }
-                    Err(_) if p.stop.load(Relaxed) => ai::St::Cancelled,
-                    Err(e) => ai::St::Failed(e),
+        crate::gpu::spawn("effects preview", move || {
+            let _a = crate::awake::hold();
+            let r = crate::export::scoped(&g.device, || {
+                let c = effects::Clip::open(&s.files[0])?;
+                let ps = ai::poses(&c, st)?;
+                let pose = |k| c.pose(k, ps.as_deref());
+                let stop = || match p.stop.load(Relaxed) {
+                    true => Err(ai::CANCELLED.to_string()),
+                    false => Ok(()),
                 };
-                ctx.request_repaint();
-            })
-            .expect("effects preview thread");
+                let mut out = None;
+                match (mk, tl) {
+                    (Some((mk, k0)), _) => {
+                        let k1 = c
+                            .times
+                            .partition_point(|&t| t < range[1] - 1e-3)
+                            .max(k0 + 1)
+                            - 1;
+                        let mut ks: Vec<usize> = match fx {
+                            Fx::Empty => (0..nm).map(|i| k0 + (k1 - k0) * i / (nm - 1)).collect(),
+                            _ => (k1.saturating_sub(SPAN).max(k0)..=k1).collect(),
+                        };
+                        ks.dedup();
+                        // the maker and the hook take BURN where they run burn: never inside GATE
+                        let mut h = mk(&g, PW, PW / 2, wgpu::TextureFormat::Rgba8Unorm)?;
+                        let (n, mut i) = (ks.len(), 0);
+                        let mut gate = Some(GATE.read());
+                        c.frames(&g, &cx, PW, false, &ks, pose, |tex, k| {
+                            stop()?;
+                            gate.take();
+                            let mut e = g.device.create_command_encoder(&Default::default());
+                            // Empty Scene's preview: every frame into the median
+                            h(export::Fx {
+                                enc: &mut e,
+                                tex,
+                                k: if fx == Fx::Empty { 0 } else { (k - k0) as u64 },
+                                t: c.times[k] - c.times[k0],
+                                sub: &mut |e| crate::export::sub(&g, e),
+                            });
+                            gate = Some(GATE.read());
+                            g.queue.submit([e.finish()]);
+                            i += 1;
+                            *p.st.lock().unwrap_or_else(|e| e.into_inner()) = ai::St::Run(i, n);
+                            ctx.request_repaint();
+                            if i == n {
+                                out = Some((
+                                    stitch::read_texture(&g.device, &g.queue, tex),
+                                    PW,
+                                    PW / 2,
+                                ));
+                            }
+                            Ok(())
+                        })?;
+                    }
+                    (_, Some(tl)) => {
+                        // four output times through the timeline's views, each from its source frame
+                        let d = tl.dur();
+                        let mut want: Vec<(usize, View, usize)> = (0..4)
+                            .filter_map(|i| {
+                                let e =
+                                    tl.at((d * i as f64 / 3.0).min(d - tl.out.fps.t(1)).max(0.0))?;
+                                Some((
+                                    crate::clip::frame_at(&c.times, e.src),
+                                    export::view(&e.view),
+                                    i,
+                                ))
+                            })
+                            .collect();
+                        want.sort_by_key(|w| w.0);
+                        let ks: Vec<usize> = want.iter().map(|w| w.0).collect();
+                        let grid = g.device.create_texture(&wgpu::TextureDescriptor {
+                            label: Some("effects preview"),
+                            size: wgpu::Extent3d {
+                                width: 2 * CW,
+                                height: 2 * CH,
+                                depth_or_array_layers: 1,
+                            },
+                            mip_level_count: 1,
+                            sample_count: 1,
+                            dimension: wgpu::TextureDimension::D2,
+                            format: wgpu::TextureFormat::Rgba8Unorm,
+                            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                                | wgpu::TextureUsages::COPY_SRC,
+                            view_formats: &[],
+                        });
+                        let gv = grid.create_view(&Default::default());
+                        let pv = stitch::Preview::pano(&cx, wgpu::TextureFormat::Rgba8Unorm);
+                        let (n, mut done) = (want.len(), 0);
+                        let mut gate = Some(GATE.read());
+                        c.frames(&g, &cx, PW, false, &ks, pose, |tex, k| {
+                            stop()?;
+                            // a surface configure the UI retries gets its turn between frames
+                            gate.take();
+                            gate = Some(GATE.read());
+                            let pano = cx.pano(&tex.create_view(&Default::default()));
+                            for (_, v, i) in want.iter().filter(|w| w.0 == k) {
+                                let r =
+                                    [(i % 2) as u32 * CW, (i / 2) as u32 * CH].map(|x| x as f32);
+                                pv.set(v, [r[0], r[1], CW as f32, CH as f32]);
+                                let mut e = g.device.create_command_encoder(&Default::default());
+                                {
+                                    let mut rp = e.begin_render_pass(&wgpu::RenderPassDescriptor {
+                                        label: Some("effects preview"),
+                                        color_attachments: &[Some(
+                                            wgpu::RenderPassColorAttachment {
+                                                view: &gv,
+                                                depth_slice: None,
+                                                resolve_target: None,
+                                                ops: wgpu::Operations {
+                                                    load: match done {
+                                                        0 => {
+                                                            wgpu::LoadOp::Clear(wgpu::Color::BLACK)
+                                                        }
+                                                        _ => wgpu::LoadOp::Load,
+                                                    },
+                                                    store: wgpu::StoreOp::Store,
+                                                },
+                                            },
+                                        )],
+                                        ..Default::default()
+                                    });
+                                    rp.set_viewport(r[0], r[1], CW as f32, CH as f32, 0.0, 1.0);
+                                    pv.draw(&mut rp, &pano);
+                                }
+                                g.queue.submit([e.finish()]);
+                                done += 1;
+                                *p.st.lock().unwrap_or_else(|e| e.into_inner()) =
+                                    ai::St::Run(done, n);
+                            }
+                            ctx.request_repaint();
+                            Ok(())
+                        })?;
+                        out = Some((
+                            stitch::read_texture(&g.device, &g.queue, &grid),
+                            2 * CW,
+                            2 * CH,
+                        ));
+                    }
+                    _ => {}
+                }
+                out.ok_or_else(|| crate::l10n::t("nothing to preview").to_string())
+            });
+            *p.st.lock().unwrap_or_else(|e| e.into_inner()) = match r {
+                Ok(x) => {
+                    *p.px.lock().unwrap_or_else(|e| e.into_inner()) = Some(x);
+                    ai::St::Done
+                }
+                Err(_) if p.stop.load(Relaxed) => ai::St::Cancelled,
+                Err(e) => ai::St::Failed(e),
+            };
+            ctx.request_repaint();
+        })
+        .expect("effects preview thread");
         self.pre = Some((self.fx, pre));
     }
 

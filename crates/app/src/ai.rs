@@ -325,27 +325,25 @@ impl Track {
     ) -> Arc<Track> {
         let t = Track::new(file, stab, k0, false);
         let (g, cx, ctx, t2) = (g.clone(), cx.clone(), ctx.clone(), t.clone());
-        thread::Builder::new()
-            .name("subject tracking".into())
-            .spawn(move || {
-                let _a = crate::awake::hold();
-                let t = &t2;
-                let r = crate::export::scoped(&g.device, || t.run(&g, &cx, &ctx, k1, s));
-                let ts = t.times.get().map_or(&[][..], |v| &v[..]);
-                let fps = match ts.len() {
-                    n @ 2.. => (n - 1) as f64 / (ts[n - 1] - ts[0]).max(1e-3),
-                    _ => 30.0,
-                };
-                let smp = lock(&t.smp).clone();
-                let _ = t.path.set(track::smooth(&smp, (SIGMA * fps) as f32));
-                *lock(&t.st) = match r {
-                    Ok(()) => St::Done,
-                    Err(_) if t.stop.load(Relaxed) => St::Cancelled,
-                    Err(e) => St::Failed(e),
-                };
-                ctx.request_repaint();
-            })
-            .expect("subject tracking thread");
+        crate::gpu::spawn("subject tracking", move || {
+            let _a = crate::awake::hold();
+            let t = &t2;
+            let r = crate::export::scoped(&g.device, || t.run(&g, &cx, &ctx, k1, s));
+            let ts = t.times.get().map_or(&[][..], |v| &v[..]);
+            let fps = match ts.len() {
+                n @ 2.. => (n - 1) as f64 / (ts[n - 1] - ts[0]).max(1e-3),
+                _ => 30.0,
+            };
+            let smp = lock(&t.smp).clone();
+            let _ = t.path.set(track::smooth(&smp, (SIGMA * fps) as f32));
+            *lock(&t.st) = match r {
+                Ok(()) => St::Done,
+                Err(_) if t.stop.load(Relaxed) => St::Cancelled,
+                Err(e) => St::Failed(e),
+            };
+            ctx.request_repaint();
+        })
+        .expect("subject tracking thread");
         t
     }
 
@@ -461,22 +459,20 @@ impl Track {
     ) -> Arc<Track> {
         let t = Track::new(file, stab, 0, true);
         let (g, cx, ctx, t2) = (g.clone(), cx.clone(), ctx.clone(), t.clone());
-        thread::Builder::new()
-            .name("auto framing".into())
-            .spawn(move || {
-                let _a = crate::awake::hold();
-                let t = &t2;
-                let r = crate::export::scoped(&g.device, || {
-                    t.framed(&g, &cx, aspect, Hold::Pass, &t.stop, Some(&ctx))
-                });
-                *lock(&t.st) = match r {
-                    Ok(()) => St::Done,
-                    Err(_) if t.stop.load(Relaxed) => St::Cancelled,
-                    Err(e) => St::Failed(e),
-                };
-                ctx.request_repaint();
-            })
-            .expect("auto framing thread");
+        crate::gpu::spawn("auto framing", move || {
+            let _a = crate::awake::hold();
+            let t = &t2;
+            let r = crate::export::scoped(&g.device, || {
+                t.framed(&g, &cx, aspect, Hold::Pass, &t.stop, Some(&ctx))
+            });
+            *lock(&t.st) = match r {
+                Ok(()) => St::Done,
+                Err(_) if t.stop.load(Relaxed) => St::Cancelled,
+                Err(e) => St::Failed(e),
+            };
+            ctx.request_repaint();
+        })
+        .expect("auto framing thread");
         t
     }
 
@@ -1021,23 +1017,21 @@ impl Auto {
             stop: AtomicBool::new(false),
         });
         let (g, cx, ctx, a2) = (g.clone(), cx.clone(), ctx.clone(), a.clone());
-        thread::Builder::new()
-            .name("auto edit".into())
-            .spawn(move || {
-                let _a = crate::awake::hold();
-                let a = &a2;
-                let r = crate::export::scoped(&g.device, || a.run(&g, &cx, &ctx, aspect));
-                *lock(&a.st) = match r {
-                    Ok(tl) => {
-                        *lock(&a.out) = Some(tl);
-                        St::Done
-                    }
-                    Err(_) if a.stop.load(Relaxed) => St::Cancelled,
-                    Err(e) => St::Failed(e),
-                };
-                ctx.request_repaint();
-            })
-            .expect("auto edit thread");
+        crate::gpu::spawn("auto edit", move || {
+            let _a = crate::awake::hold();
+            let a = &a2;
+            let r = crate::export::scoped(&g.device, || a.run(&g, &cx, &ctx, aspect));
+            *lock(&a.st) = match r {
+                Ok(tl) => {
+                    *lock(&a.out) = Some(tl);
+                    St::Done
+                }
+                Err(_) if a.stop.load(Relaxed) => St::Cancelled,
+                Err(e) => St::Failed(e),
+            };
+            ctx.request_repaint();
+        })
+        .expect("auto edit thread");
         a
     }
 
