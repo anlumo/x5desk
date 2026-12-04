@@ -51,7 +51,12 @@
 //! the calibration of `$X5_SAMPLES/v635.insv` and `/CONF` from `conf=<file>` or `$X5_CONF`, and an album of a fake
 //! card (`replay::album`: recordings, a photo, an AEB shot) whose thumbnails are `$X5_SAMPLES`' clips'; `battery=<%>`:
 //! the level it reports; `chold`: it never answers, so the Camera place shows the connection waiting, then failing, and
-//! the screenshot waits for neither), `webcam[=1920|<file.mjpg>]`
+//! the screenshot waits for neither; `cdrop=<s>[/<off>]`: it stalls s seconds after its session began, each packet to
+//! it failing after 5 s as a USB OUT transfer it does not take, leaves the bus off seconds later (default 6) and is back
+//! as a disk 3 s after that; `drate=<MB/s>`: its download rate per connection, default 50; `dgap=<s>/<ms>`: every s
+//! seconds its file server sends nothing for ms milliseconds), `snaps=<dir>` (a screenshot
+//! a second into dir), `dlrows` (the download rows as Activity shows them, every 500 ms on stderr),
+//! `webcam[=1920|<file.mjpg>]`
 //! (the Webcam Mode instead, 2880 × 1440, 1920 × 1080 or a capture replayed), `cstats=<s>` (print the preview's
 //! statistics after s seconds of pictures, exit), `view=`, `lens=`, `dewarp=` / `yaw=<deg>` (its view, as the Viewer's;
 //! default Linear with Dewarp), `level=off`, `pace=off` (the viewer shows the newest
@@ -216,6 +221,15 @@ pub struct Test {
     pub battery: Option<u32>,
     /// the simulated camera never answers
     pub hold: bool,
+    /// the simulated camera stalls this many seconds after its session began, then leaves the bus that many seconds
+    /// later (`replay::cdrop`)
+    pub drop: Option<(f64, f64)>,
+    /// a screenshot a second into this dir; the download rows on stderr every 500 ms ([`Snaps`])
+    pub snaps: Option<PathBuf>,
+    pub dlrows: bool,
+    /// the simulated camera's download rate, bytes/s and connection; how often and how long its file server pauses
+    pub drate: Option<u64>,
+    pub dgap: Option<(f64, f64)>,
     pub export: Vec<String>,
     pub frame: Vec<bool>,
     /// the player's (or photo's) view: yaw, pitch, field of view (°)
@@ -317,6 +331,17 @@ impl Test {
                 "conf" => t.conf = Some(v.into()),
                 "battery" => t.battery = v.parse().ok(),
                 "chold" => t.hold = true,
+                "cdrop" => {
+                    let (a, b) = v.split_once('/').unwrap_or((v, "6"));
+                    t.drop = a.parse().ok().zip(b.parse().ok())
+                }
+                "snaps" => t.snaps = Some(v.into()),
+                "dlrows" => t.dlrows = true,
+                "drate" => t.drate = v.parse::<f64>().ok().map(|r| (r * 1e6) as u64),
+                "dgap" => {
+                    let (a, b) = v.split_once('/').unwrap_or((v, ""));
+                    t.dgap = a.parse().ok().zip(b.parse::<f64>().ok().map(|b| b / 1e3))
+                }
                 "src" => {
                     t.out.pick = match v {
                         "preview" => live::Pick::Preview,
@@ -824,7 +849,54 @@ struct App {
     hold: bool,
     /// the test hook's loss: when, the device
     lose: Option<(Duration, wgpu::Device)>,
+    snap: Option<Snaps>,
     t0: Instant,
+}
+
+/// Test hooks `snaps=<dir>` (a screenshot a second into `<dir>`, `<ms since the start>.png`, written on a thread of its
+/// own) and `dlrows` (every 500 ms the download rows as Activity shows them, on stderr).
+struct Snaps {
+    dir: Option<PathBuf>,
+    rows: bool,
+    t0: Instant,
+    /// the next screenshot's second, the next rows' half second
+    shot: u64,
+    told: u64,
+}
+
+impl Snaps {
+    fn tick(&mut self, ctx: &egui::Context, cam: &camera::Cam) {
+        let t = self.t0.elapsed();
+        if let Some(d) = self.dir.as_ref().filter(|_| t.as_secs() >= self.shot) {
+            self.shot = t.as_secs() + 1;
+            let p = d.join(format!("{:06}.png", t.as_millis()));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(
+                egui::ScreenshotCallback::new(move |img| {
+                    let px: Vec<u8> = img.pixels.iter().flat_map(|c| c.to_array()).collect();
+                    let (w, h) = (img.size[0] as u32, img.size[1] as u32);
+                    std::thread::spawn(move || {
+                        if let Err(e) = png::write(&p, w, h, &px) {
+                            eprintln!("x5desk: {}: {e}", p.display())
+                        }
+                    });
+                }),
+            ))
+        }
+        let half = t.as_millis() as u64 / 500;
+        if self.rows && half >= self.told {
+            self.told = half + 1;
+            for r in cam.rows() {
+                eprintln!(
+                    "x5desk: dlrows: {:.1} s: {} · {} · {}",
+                    t.as_secs_f64(),
+                    r.name,
+                    r.s1,
+                    r.s2
+                )
+            }
+        }
+        ctx.request_repaint_after(Duration::from_millis(100))
+    }
 }
 
 impl App {
@@ -908,7 +980,7 @@ impl App {
             .map_or((None, vec![]), |t| (t.camera, t.dl.clone()));
         // a test-hook run reaches a real camera only with `realcam`, and of another screen leaves the camera alone
         let (usb, real) = reach(test.as_ref());
-        let sim = test.as_ref().and_then(|t| t.replay.as_ref()).and_then(|r| {
+        let rep = test.as_ref().and_then(|t| t.replay.as_ref()).and_then(|r| {
             let s = std::env::var_os("X5_SAMPLES").map(PathBuf::from)?;
             let c = test
                 .as_ref()
@@ -918,8 +990,9 @@ impl App {
                 Ok(mut x) => {
                     x.battery = test.as_ref().and_then(|t| t.battery).unwrap_or(x.battery);
                     x.mute = test.as_ref().is_some_and(|t| t.hold);
+                    x.rate = test.as_ref().and_then(|t| t.drate).unwrap_or(x.rate);
                     x.card = Some((replay::album(), replay::pics(&s)));
-                    Some(replay::connect(Arc::new(x)))
+                    Some(Arc::new(x))
                 }
                 Err(e) => {
                     eprintln!("x5desk: replay: {e}");
@@ -927,6 +1000,7 @@ impl App {
                 }
             }
         });
+        let sim = rep.clone().map(replay::connect);
         for m in test.iter().flat_map(|t| t.unreal(sim.is_some())) {
             eprintln!("x5desk: {}: {m}", camera::NOREAL)
         }
@@ -976,6 +1050,13 @@ impl App {
             cam.import = t.import;
             if let Some(d) = &t.dest {
                 cam.set_dest(d.clone(), false)
+            }
+            let s = Duration::from_secs_f64;
+            if let (Some(r), Some((a, b))) = (&rep, t.dgap) {
+                replay::dgap(r.clone(), s(a), s(b))
+            }
+            if let (Some(r), Some((a, b))) = (rep, t.drop) {
+                replay::cdrop(r, s(a), s(b), cam.cmds())
             }
         }
         let mut cap = capture::Capture::new(&g, &cx, &cc.egui_ctx, cam.tap.clone(), ch.clone());
@@ -1032,6 +1113,16 @@ impl App {
         let act = activity::Activity::new(agents, show);
         let thumbs = prefs.thumbs();
         let hold = test.as_ref().is_some_and(|t| t.hold);
+        let snap = test
+            .as_ref()
+            .filter(|t| t.snaps.is_some() || t.dlrows)
+            .map(|t| Snaps {
+                dir: t.snaps.clone(),
+                rows: t.dlrows,
+                t0: Instant::now(),
+                shot: 0,
+                told: 0,
+            });
         let lose = (test.as_ref().and_then(|t| t.lose))
             .map(|s| (Duration::from_secs_f64(s), g.device.clone()));
         let (grab, min, max) = test.as_ref().map_or((None, None, None), |t| {
@@ -1094,6 +1185,7 @@ impl App {
             max,
             hold,
             lose,
+            snap,
             t0: Instant::now(),
         }
     }
@@ -1109,6 +1201,9 @@ impl eframe::App for App {
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        if let Some(w) = &mut self.snap {
+            w.tick(&ctx, &self.cam)
+        }
         // the test hook's loss before this frame draws: invalid, then the callback, as wgpu loses a device it sees
         // lost (`Device::destroy` alone runs it in a later poll, and egui's renderer panics on the next frame first)
         let now = self.t0.elapsed();

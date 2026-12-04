@@ -16,6 +16,13 @@ use std::{
 
 pub const CONNS: usize = 4;
 
+/// A running download's reason once the link went away under it: queued for the next session.
+pub const GONE: &str = "the camera disconnected";
+
+/// Time constant of the running download's rate, s: its 500 ms samples swing with the camera's delivery (a time left
+/// that jumped between 2 and 50 minutes), the mean over a few seconds follows a real change of speed.
+const SMOOTH: f64 = 3.0;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum St {
     Queued,
@@ -37,7 +44,7 @@ pub struct Dl {
     pub dst: PathBuf,
     pub st: St,
     pub prog: Arc<Prog>,
-    /// bytes per second over the last half second while running
+    /// bytes per second while running, its half-second samples smoothed over [`SMOOTH`]
     pub rate: f64,
     mark: Option<(Instant, u64)>,
     pub err: String,
@@ -261,7 +268,10 @@ pub fn end(g: &mut Queue, cur: &mut Cur) -> Option<PathBuf> {
                 {
                     d.st = St::Paused
                 }
-                // the link went away: on with the next session
+                // the link went away under it: on with the next session, saying why it waits
+                Err(Error::Closed | Error::NoDevice | Error::Timeout) if d.st == St::Running => {
+                    (d.st, d.err) = (St::Queued, GONE.into())
+                }
                 Err(Error::Closed | Error::NoDevice | Error::Timeout) => d.st = St::Queued,
                 // the card went away: on once it is back
                 Err(_) if local(&d.uri).is_some_and(|s| !s.exists()) => d.st = St::Queued,
@@ -276,6 +286,16 @@ pub fn end(g: &mut Queue, cur: &mut Cur) -> Option<PathBuf> {
         g.save();
     }
     fin
+}
+
+/// The rate `r` (0: none yet) after `n` bytes in `dt` s: an exponential mean with time constant [`SMOOTH`], weighted
+/// by the sample's length; the first sample as it is.
+fn smooth(r: f64, n: u64, dt: f64) -> f64 {
+    let x = n as f64 / dt;
+    match r > 0.0 {
+        true => r + (x - r) * (1.0 - (-dt / SMOOTH).exp()),
+        false => x,
+    }
 }
 
 /// One turn of the runner: [`end`], then starts the next queued one when `cam` is up or its file is there, fails an
@@ -318,6 +338,9 @@ pub fn step(
             .or_else(|| cam.map(|c| c.download(&d.uri, &d.dst, CONNS)))
         {
             (d.prog, d.st, d.rate, d.mark) = (dl.prog, St::Running, 0.0, None);
+            if d.err == GONE {
+                d.err.clear()
+            }
             *cur = Some((d.dst.clone(), dl.done, crate::awake::hold()));
         }
     }
@@ -331,7 +354,7 @@ pub fn step(
         match d.mark {
             None if t > 0 && n > 0 => d.mark = Some((now, n)),
             Some((m, k)) if now - m >= Duration::from_millis(500) => {
-                d.rate = (n - k.min(n)) as f64 / (now - m).as_secs_f64();
+                d.rate = smooth(d.rate, n - k.min(n), (now - m).as_secs_f64());
                 d.mark = Some((now, n))
             }
             _ => {}
@@ -402,6 +425,32 @@ mod tests {
         assert_ne!(file().metadata().unwrap().modified().unwrap(), old);
         assert_eq!(Queue::load(Some(f)).v[0].st, St::Paused);
         std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// The running download's rate from its 500 ms samples: a camera delivering 40 MB/s with every fourth sample
+    /// next to nothing (1.6 MB/s, the time left of that sample 25 times the others': 2 against 50 minutes) moves it by
+    /// under a third, peak to trough; a real change of speed, 40 to 20 MB/s, is followed within 5 s.
+    #[test]
+    fn rate() {
+        let mut r = 0.0;
+        let (mut lo, mut hi) = (f64::MAX, 0.0f64);
+        for i in 0..40 {
+            r = smooth(r, if i % 4 == 3 { 800_000 } else { 20_000_000 }, 0.5);
+            if i >= 20 {
+                (lo, hi) = (lo.min(r), hi.max(r));
+            }
+        }
+        assert!(hi / lo < 1.3 && lo > 25e6, "{lo} {hi}");
+        let mut r = 40e6;
+        for _ in 0..10 {
+            r = smooth(r, 10_000_000, 0.5);
+        }
+        assert!(r < 25e6 && r > 20e6, "{r}");
+        assert_eq!(
+            smooth(0.0, 5_000_000, 0.5),
+            10e6,
+            "the first sample as it is"
+        );
     }
 
     /// The camera capturing holds its downloads only: a running card import goes on.

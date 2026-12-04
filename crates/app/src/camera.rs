@@ -411,6 +411,11 @@ impl Cam {
         &self.set.dest
     }
 
+    /// The camera worker's commands (the `cdrop=` hook's bus).
+    pub fn cmds(&self) -> mpsc::Sender<Cmd> {
+        self.w.tx.clone()
+    }
+
     /// `save`: also in the camera settings file (not for the test hook's folder).
     pub fn set_dest(&mut self, d: PathBuf, save: bool) {
         self.set.dest = d;

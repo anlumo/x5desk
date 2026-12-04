@@ -6,12 +6,12 @@ use crate::{Camera, Error, Event, Link, Msg, Result, start, wire};
 use std::{
     io,
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering::Relaxed},
         mpsc::{self, Receiver, Sender},
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 /// Request handler: method and body in, status and body out; status 0 sends no answer (a camera silent on it).
@@ -21,7 +21,33 @@ pub type Files = Arc<dyn Fn(&str) -> Option<Arc<Vec<u8>>> + Send + Sync>;
 
 /// Control of a running simulation.
 #[derive(Clone)]
-pub struct Sim(Sender<Msg>);
+pub struct Sim(Sender<Msg>, Arc<Hang>);
+
+/// A camera that stopped answering, then left the bus; until when its file server pauses.
+#[derive(Default)]
+struct Hang {
+    on: AtomicBool,
+    gone: AtomicBool,
+    pause: Mutex<Option<Instant>>,
+}
+
+impl Hang {
+    /// A packet out to a stalled camera fails as a USB OUT transfer it does not take: after the 5 s the USB link
+    /// waits, timed out; at once once the camera left the bus.
+    fn send(&self) -> io::Result<()> {
+        if !self.on.load(Relaxed) {
+            return Ok(());
+        }
+        let end = Instant::now() + Duration::from_secs(5);
+        while !self.gone.load(Relaxed) {
+            if Instant::now() >= end {
+                return Err(io::ErrorKind::TimedOut.into());
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        Err(io::ErrorKind::NotConnected.into())
+    }
+}
 
 impl Sim {
     /// Sends notification `code`.
@@ -33,7 +59,7 @@ impl Sim {
         // end | camera→phone
         h[3..7].copy_from_slice(&(3u32 << 30).to_le_bytes());
         wire::put(&mut v, 4, &h, body);
-        let _ = self.0.send(Msg::Rx(v));
+        self.rx(v)
     }
 
     /// Sends stream packet `kind` (a live-preview packet, [`crate::stream`]) stamped `ts` (camera ms).
@@ -43,17 +69,37 @@ impl Sim {
         h[0] = kind;
         h[1..].copy_from_slice(&ts.to_le_bytes());
         wire::put(&mut v, 1, &h, data);
-        let _ = self.0.send(Msg::Rx(v));
+        self.rx(v)
+    }
+
+    fn rx(&self, v: Vec<u8>) {
+        if !self.1.on.load(Relaxed) {
+            let _ = self.0.send(Msg::Rx(v));
+        }
+    }
+
+    /// The camera stops answering, as an X5 did before it left app mode: nothing comes from it any more, and each
+    /// packet sent to it waits as a USB OUT transfer it does not take.
+    pub fn stall(&self) {
+        self.1.on.store(true, Relaxed)
+    }
+
+    /// The camera's file server sends nothing for `d`, then goes on at its rate: a camera whose delivery stops for a
+    /// while.
+    pub fn pause(&self, d: Duration) {
+        *self.1.pause.lock().unwrap() = Some(Instant::now() + d)
     }
 
     /// The camera is unplugged: the session ends with [`Error::NoDevice`].
     pub fn unplug(&self) {
+        self.1.gone.store(true, Relaxed);
         let _ = self.0.send(Msg::Gone(Error::NoDevice));
     }
 }
 
 struct Cam {
     tx: Sender<Msg>,
+    hang: Arc<Hang>,
     req: Req,
     files: Files,
     /// bytes per second and connection
@@ -63,6 +109,7 @@ struct Cam {
 
 impl Link for Cam {
     fn send(&mut self, p: &[u8]) -> io::Result<()> {
+        self.hang.send()?;
         let mut v = vec![];
         if p == wire::SYNC {
             v.extend(wire::HB);
@@ -80,6 +127,7 @@ impl Link for Cam {
     }
 
     fn http_open(&mut self, c: u32, q: &[u8]) -> io::Result<()> {
+        self.hang.send()?;
         let q = String::from_utf8_lossy(q);
         let uri = q.split(' ').nth(1).unwrap_or("").to_owned();
         let a: usize = q
@@ -90,11 +138,12 @@ impl Link for Cam {
         let stop = Arc::new(AtomicBool::new(false));
         self.open.push((c, stop.clone()));
         let (tx, f, rate) = (self.tx.clone(), (self.files)(&uri), self.rate.max(1));
+        let hang = self.hang.clone();
         thread::spawn(move || {
             let send = |d: &[u8]| {
                 let mut v = vec![];
                 wire::tunnel(&mut v, c, 0x04, 0, d);
-                tx.send(Msg::Rx(v)).is_ok()
+                !hang.on.load(Relaxed) && tx.send(Msg::Rx(v)).is_ok()
             };
             let Some(f) = f.filter(|f| a < f.len()) else {
                 send(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n");
@@ -114,6 +163,14 @@ impl Link for Cam {
             let gap = Duration::from_secs_f64(CHUNK as f64 / rate as f64);
             for d in f[a..].chunks(CHUNK) {
                 thread::sleep(gap);
+                while hang
+                    .pause
+                    .lock()
+                    .unwrap()
+                    .is_some_and(|t| Instant::now() < t)
+                {
+                    thread::sleep(Duration::from_millis(5))
+                }
                 if stop.load(Relaxed) || !send(d) {
                     return;
                 }
@@ -123,14 +180,14 @@ impl Link for Cam {
     }
 
     fn http_ack(&mut self, _: u32, _: u64) -> io::Result<()> {
-        Ok(())
+        self.hang.send()
     }
 
     fn http_close(&mut self, c: u32) -> io::Result<()> {
         if let Some(i) = self.open.iter().position(|o| o.0 == c) {
             self.open.swap_remove(i).1.store(true, Relaxed);
         }
-        Ok(())
+        self.hang.send()
     }
 
     fn busy(&self) -> bool {
@@ -196,11 +253,14 @@ impl Camera {
         let (stx, srx) = mpsc::sync_channel(1);
         let files: Files = Arc::new(files);
         let req: Req = Box::new(req);
+        let hang = Arc::new(Hang::default());
+        let h = hang.clone();
         let (c, ev) = start(
             move |tx: Sender<Msg>, _| {
                 let _ = stx.send(tx.clone());
                 Ok(Cam {
                     tx,
+                    hang: h,
                     req,
                     files,
                     rate,
@@ -211,6 +271,6 @@ impl Camera {
         )
         .wait()?;
         let s = srx.recv().map_err(|_| Error::Closed)?;
-        Ok((c, ev, Sim(s)))
+        Ok((c, ev, Sim(s, hang)))
     }
 }

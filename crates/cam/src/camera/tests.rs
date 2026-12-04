@@ -483,6 +483,60 @@ fn download_resume() {
     std::fs::remove_dir_all(&d).unwrap();
 }
 
+/// A camera that stops taking data during a download over four connections (an X5 that then left app mode): the
+/// session ends once the heartbeat's packet out times out (5 s), not after a 5 s timeout per connection's close too;
+/// the note says the camera disconnected and why, the download waits in the queue saying so and resumes on the next
+/// connect, which clears that; byte-identical at the end.
+#[test]
+fn stalled_camera() {
+    let d = dir("stall");
+    let name = "VID_20260116_152935_00_603.insv";
+    let f = card(&[name]);
+    let big: Arc<Vec<u8>> = Arc::new((0..9_000_011u32).map(|i| (i ^ i >> 7) as u8).collect());
+    let uri = format!("/DCIM/Camera01/{name}");
+    f.lock().unwrap().data.insert(uri.clone(), big.clone());
+    let dst = d.join("out").join(name);
+    let mut q = dl::Queue::load(None);
+    q.add(&uri, dst.clone());
+    let q = Arc::new(Mutex::new(q));
+    // 4 × 300 kB/s: 7.5 s for the whole file
+    let (w, sim) = spawn(&f, 300_000, q.clone(), Cache::at(None));
+    w.tx.send(Cmd::Connect { clock: true }).unwrap();
+    until(&q, &|p| p.0 == St::Running && p.1 >= 1_000_000);
+    let t = Instant::now();
+    sim.lock().unwrap().as_ref().unwrap().stall();
+    let note = wait(&w, 15.0, |u| match u {
+        Up::Note(s, true) if s.starts_with("link lost") => Some(s),
+        _ => None,
+    });
+    let lost = t.elapsed();
+    assert_eq!(
+        note,
+        "link lost: the camera disconnected, it stopped taking data (timed out)"
+    );
+    // the download's own thread sees the link go after the note, in the worker's next step
+    let (st, had, _) = until(&q, &|p| p.0 != St::Running);
+    assert_eq!(
+        (st, &q.lock().unwrap().v[0].err[..]),
+        (St::Queued, dl::GONE)
+    );
+    w.tx.send(Cmd::Connect { clock: true }).unwrap();
+    until(&q, &|p| p.0 == St::Running && p.1 >= had);
+    assert!(q.lock().unwrap().v[0].err.is_empty());
+    let p = wait(&w, 15.0, |u| match u {
+        Up::Done(p) => Some(p),
+        _ => None,
+    });
+    assert!(p == dst && std::fs::read(&dst).unwrap() == *big);
+    println!(
+        "stalled camera: link lost {:.1} s after the stall, the download resumed at {had} B",
+        lost.as_secs_f64()
+    );
+    assert!(lost < Duration::from_secs(7), "{lost:?}");
+    drop(w);
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
 /// A video capture puts the files off limits: the running download goes back to the queue with what it has, nothing
 /// starts while the capture runs, the download resumes once it stops; byte-identical at the end.
 #[test]

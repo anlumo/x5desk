@@ -41,6 +41,8 @@ pub(crate) struct Io<L> {
     live: bool,
     auth: Option<i32>,
     closing: Vec<SyncSender<Result<()>>>,
+    /// the transport failed, or a close did: nothing more goes out
+    dead: bool,
 }
 
 pub(crate) fn run<L: Link>(
@@ -76,6 +78,7 @@ pub(crate) fn run<L: Link>(
         live: false,
         auth: None,
         closing: vec![],
+        dead: false,
     };
     match s
         .sync()
@@ -454,7 +457,8 @@ impl<L: Link> Io<L> {
     fn fail(&mut self, xi: usize, e: Error) {
         let mut x = self.xs.swap_remove(xi);
         for k in &x.cs {
-            let _ = self.l.http_close(k.c);
+            // one close that failed is the transport gone or stalled: the others would wait as long
+            self.dead = self.dead || self.l.http_close(k.c).is_err();
         }
         if matches!(e, Error::Changed) {
             x.discard()
@@ -468,12 +472,16 @@ impl<L: Link> Io<L> {
     /// request: STOP_PREVIEW if the preview runs, else a capture status. Over USB the camera hands whatever it
     /// already queued for the IN pipe to the next client: up to 2.2 MB of tunnel data after a 4-connection
     /// download, and a client that sends only SYNC then missed the marker for 30 s. The camera answers after all
-    /// of it. Then fails what is pending and stops the transport.
+    /// of it. Then fails what is pending and stops the transport. Nothing goes out once the transport failed, or once
+    /// a close did: to a camera that stopped taking data each packet waits out the transport's timeout (5 s over
+    /// USB), and the closes of a 4-connection download held the session's end back 20 s (the next session's first
+    /// connection resets the camera's connections anyway).
     fn shut(mut self, e: Option<Error>) {
+        self.dead = matches!(e, Some(Error::Io(_) | Error::NoDevice));
         while !self.xs.is_empty() {
             self.fail(0, Error::Closed)
         }
-        if matches!(e, Some(Error::Closed)) {
+        if matches!(e, Some(Error::Closed)) && !self.dead {
             let (tx, rx) = sync_channel(1);
             let code = if self.live {
                 crate::code::STOP_PREVIEW

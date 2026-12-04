@@ -114,6 +114,9 @@ pub const LATE: u64 = 66_666_667;
 /// A consumer that has not taken for this long (ns) is gone: a hidden window, the outputs stopped.
 pub const IDLE: u64 = 100_000_000;
 
+/// Seconds without a video packet after which the preview says its picture is held ([`Feed::stale`]).
+pub const STALE: u64 = 2;
+
 /// Which of the queued pictures, due at `due` (oldest first), a consumer takes at `now`: the oldest one due less than
 /// [`LATE`] ago, so a clock at the camera's rate takes each one in turn; else the newest one due (after a stall;
 /// unpaced, all due at 0: always the newest). The window is two frames wide: a picture due just after a tick waits
@@ -151,9 +154,11 @@ struct Hold {
     pace: bool,
     late: [i64; 32],
     nl: usize,
-    /// when a consumer that can draw last took, when the outputs did (CLOCK_MONOTONIC ns)
+    /// when a consumer that can draw last took, when the outputs did, when the last video packet came
+    /// (CLOCK_MONOTONIC ns)
     took: u64,
     out: u64,
+    last: u64,
     err: Option<String>,
 }
 
@@ -370,7 +375,7 @@ fn run(
                 let got = mono() - fr.at.elapsed().as_nanos() as u64;
                 {
                     let mut h = lock();
-                    h.c.got += 1;
+                    (h.c.got, h.last) = (h.c.got + 1, got);
                     if prev > 0 {
                         h.iv.push((got - prev) as f32 * 1e-6);
                     }
@@ -704,6 +709,14 @@ impl Feed {
 
     pub fn ready(&self) -> bool {
         self.cal.is_some() && self.h.lock().unwrap().held.is_some()
+    }
+
+    /// Whole seconds since the last video packet came, from [`STALE`] on (none came yet: none). The X5 streams at
+    /// 30 fps: a picture held this long is no live one.
+    pub fn stale(&self) -> Option<u64> {
+        let l = self.h.lock().unwrap().last;
+        let s = mono().saturating_sub(l) / 1_000_000_000;
+        (l > 0 && s >= STALE).then_some(s)
     }
 
     /// Makes the preview and the lens bind groups once the calibration and the decoder's ring are there.

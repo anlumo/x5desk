@@ -9,9 +9,9 @@
 //! hook's [`album`]): cam's fake card answers the album's requests and serves its files, the thumbnails are the sample
 //! clips' trailer pictures.
 
-use crate::camera::Connect;
+use crate::camera::{Cmd, Connect};
 use cam::sim::{self, Fake};
-use link::{Camera, Sim, code, pb, stream};
+use link::{Camera, Plug, Sim, code, pb, stream};
 use prost::Message;
 use std::{
     ops::Range,
@@ -19,6 +19,7 @@ use std::{
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering::Relaxed},
+        mpsc::Sender,
     },
     thread,
     time::{Duration, Instant},
@@ -80,6 +81,10 @@ pub struct Replay {
     /// answers nothing: a camera in app mode that never answers (the `chold` hook: the Camera screen connecting, then
     /// its error)
     pub mute: bool,
+    /// the running session's control (the `cdrop=` and `dgap=` hooks')
+    pub sim: Mutex<Option<Sim>>,
+    /// its download rate, bytes/s and connection
+    pub rate: u64,
 }
 
 /// The `replay=` hook's album: recordings over two days (each with its proxy), a photo, an AEB shot of three brackets
@@ -174,8 +179,38 @@ impl Replay {
             battery: 80,
             card: None,
             mute: false,
+            sim: Mutex::new(None),
+            rate: 50_000_000,
         })
     }
+}
+
+/// The `cdrop=` hook: `after` its first session began the camera stalls ([`Sim::stall`]), `off` later it leaves the bus
+/// ([`Sim::unplug`]) and 3 s after that it is back as a disk (`070a:4027`), as an X5 that left app mode did; the
+/// camera worker hears of the bus on `bus` as from its hotplug watch. Each step is said on stderr.
+pub fn cdrop(r: Arc<Replay>, after: Duration, off: Duration, bus: Sender<Cmd>) {
+    thread::spawn(move || {
+        let t0 = Instant::now();
+        let s = loop {
+            if let Some(s) = r.sim.lock().unwrap().clone() {
+                break s;
+            }
+            if t0.elapsed() > Duration::from_secs(120) {
+                return eprintln!("x5desk: cdrop: no session in 120 s");
+            }
+            thread::sleep(Duration::from_millis(20));
+        };
+        thread::sleep(after);
+        eprintln!("x5desk: cdrop: the camera stalls");
+        s.stall();
+        thread::sleep(off);
+        eprintln!("x5desk: cdrop: the camera leaves the bus");
+        s.unplug();
+        let _ = bus.send(Cmd::Plug(Plug::None));
+        thread::sleep(Duration::from_secs(3));
+        eprintln!("x5desk: cdrop: the camera is back as a disk");
+        let _ = bus.send(Cmd::Plug(Plug::Disk));
+    });
 }
 
 /// The simulated camera's clock: ms since it booted 278 s before the session (a real one's clock is its uptime).
@@ -407,6 +442,18 @@ fn handler(
     }
 }
 
+/// The `dgap=` hook: every `every` the running session's file server pauses for `d` ([`Sim::pause`]).
+pub fn dgap(r: Arc<Replay>, every: Duration, d: Duration) {
+    thread::spawn(move || {
+        loop {
+            thread::sleep(every);
+            if let Some(s) = r.sim.lock().unwrap().as_ref() {
+                s.pause(d)
+            }
+        }
+    });
+}
+
 /// The camera worker's connection to the simulated camera.
 pub fn connect(r: Arc<Replay>) -> Connect {
     Box::new(move || {
@@ -416,8 +463,9 @@ pub fn connect(r: Arc<Replay>) -> Connect {
             "/CONF" => rr.conf.clone().map(Arc::new),
             _ => rr.card.as_ref()?.0.lock().unwrap().data.get(u).cloned(),
         };
-        match Camera::sim(handler(r.clone(), s.clone()), files, 50_000_000) {
+        match Camera::sim(handler(r.clone(), s.clone()), files, r.rate) {
             Ok((c, ev, sim)) => {
+                *r.sim.lock().unwrap() = Some(sim.clone());
                 *s.lock().unwrap() = Some(sim);
                 Ok((c, ev)).into()
             }
@@ -452,6 +500,8 @@ mod tests {
             battery: 80,
             card: None,
             mute: false,
+            sim: Mutex::new(None),
+            rate: 50_000_000,
         };
         let (c, ev) = connect(Arc::new(r))().wait().unwrap();
         c.live_start().wait().unwrap();
@@ -486,6 +536,8 @@ mod tests {
             battery: 80,
             card: None,
             mute: false,
+            sim: Mutex::new(None),
+            rate: 50_000_000,
         };
         let (c, ev) = connect(Arc::new(r))().wait().unwrap();
         use pb::{CaptureState as C, Setting::*};

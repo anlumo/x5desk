@@ -387,6 +387,20 @@ fn zone() -> (i32, i32) {
     }
 }
 
+/// The note of a lost link: the camera disconnected, and why as far as the link can tell.
+fn lost(e: &Error) -> String {
+    let why = match e {
+        // a packet out it did not take (5 s over USB), as an X5 did before it left app mode
+        Error::Io(x) if x.kind() == std::io::ErrorKind::TimedOut => {
+            "it stopped taking data (timed out)".into()
+        }
+        Error::Timeout => "nothing came from it for 30 s".into(),
+        Error::NoDevice => "it left USB".into(),
+        e => e.to_string(),
+    };
+    format!("link lost: the camera disconnected, {why}")
+}
+
 /// Level in % (the X5 reports 0..100 with scale 0) and whether it charges.
 pub fn level(b: &pb::Battery) -> (u32, bool) {
     let l = match b.scale {
@@ -998,7 +1012,7 @@ impl W {
             Event::Closed(e) => {
                 self.reset();
                 self.lost = true;
-                self.note(format!("link lost: {e}"), true);
+                self.note(lost(&e), true);
                 if self.info.plug == Some(Plug::App) && self.auto.load(Relaxed) {
                     self.retry = Some(Instant::now() + Duration::from_secs(2))
                 }

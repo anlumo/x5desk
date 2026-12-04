@@ -449,6 +449,7 @@ impl Capture {
         };
         let size = [r.width(), r.height()].map(|x| ((x * ppp).round() as u32).max(1));
         let (mut lines, stats) = (vec![], self.stats);
+        let mut held = false;
         let (id, rep, err, ready) = match self.src {
             Src::Preview => {
                 let mut f = self.feed.as_ref().unwrap().lock().unwrap();
@@ -458,6 +459,13 @@ impl Capture {
                         None => t("Waiting for the camera's calibration…").into(),
                         Some(_) => t("Waiting for the camera's picture…").into(),
                     });
+                } else if let Some(s) = f.stale() {
+                    // the camera stopped streaming: its last picture, said so until the link gives up on it
+                    held = true;
+                    lines.push(tr!(
+                        "No picture from the camera for {s} s: this is its last one",
+                        s
+                    ));
                 }
                 (id, stats.then(|| f.report()), f.err(), f.ready())
             }
@@ -481,7 +489,7 @@ impl Capture {
         let mut chips: Vec<(Option<Color32>, String)> = vec![];
         match self.src {
             Src::Preview => {
-                chips.push((ready.then_some(GREEN), t("Live").into()));
+                chips.push(((ready && !held).then_some(GREEN), t("Live").into()));
                 if let Some(x) = &self.st.params {
                     chips.push((
                         None,

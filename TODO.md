@@ -1177,6 +1177,19 @@ cuts on the music's beats), seam flow on exports and paused frames (RAFT-small),
 Tests on the real X5 send only request types the camera is known to take (unknown codes once rebooted it); never
 format the SD card.
 
+- [ ] **Live preview and downloads at once.** On 2026-12-04 the user's X5 left Android App mode "due to an error"
+  (its own screen) during a download with the live view open, and came back as a USB disk. The Insta360 app never
+  does both: opening its capture screen pauses all downloads, the album closes the preview, and it fetches one file at
+  a time over one tunnel connection; x5desk runs both, 4 connections a file (the preview ~1 MB/s, the download
+  29–42 MB/s, ~3 % of the bytes; whether the camera's sender struggles with both is a guess). Decide: pause the queue
+  while the preview runs, or one connection a file (~18 MB/s). Fixed the same day (`target/stall-scratch`): the end
+  of a dead link (26 s → ~6 s: `link::io` sent each connection's close through the dead transport), the live view
+  saying after 2 s without a picture that it shows the camera's last one, the note and the cut download saying the
+  camera disconnected, and the download's time left (a 3 s exponential mean of the rate instead of the last 500 ms).
+- [ ] **Link idle timeout 30 s against the app's 10 s USB watchdog:** a camera that takes data but sends nothing is
+  given up after 30 s (`IDLE`).
+- [ ] **The header says Wi-Fi** for the few seconds between the bus reporting the camera gone and its session's end.
+
 - [x] **Hook runs and the real X5** (the user, 2026-12-01: build it). An app run under `X5DESK_TEST` with `camera=` and
   no `replay=` used to follow the real USB bus and auto-connect (the stage-1 screenshots of 2026-11-29 connected to the
   plugged-in X5 and set its clock). Now a hook run reaches a real camera only with the token `realcam`: without it the
