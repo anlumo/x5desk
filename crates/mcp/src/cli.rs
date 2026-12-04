@@ -12,7 +12,8 @@
 //! - `x5desk mcp enable --tiers read,local[,camera][,delete][,untested]` writes `<config>/x5desk/mcp` (the set
 //!   replaced) and prints what is enabled; `x5desk mcp disable` turns every tier off.
 //! - `x5desk mcp --print-config` prints the Claude Code command and Claude Desktop's `mcpServers` entry for this
-//!   executable; refused from a disk image (`/Volumes/`) or a translocated copy (`/AppTranslocation/`), gone later.
+//!   executable, under an AppImage the AppImage (`$APPIMAGE`); refused from a disk image (`/Volumes/`), a translocated
+//!   copy (`/AppTranslocation/`) or an AppImage's mount (`/.mount_`, `/appimage_extracted_`), gone later.
 //! - `x5desk mcp gpu-check [--skip=<adapter>]…` (not in the usage): the GPU self-test child a host's backend runs
 //!   before it opens the device itself, passing over the adapters the host skips (`render::Adapter` as JSON): a
 //!   [`trying`] line on stdout before it touches each adapter, then [`gpu_check`]'s line. It ends at stdin's EOF (its
@@ -198,6 +199,11 @@ fn refused(exe: &Path) -> Option<String> {
             "{s}: x5desk runs from a disk image or another volume: copy x5desk.app to /Applications, then run \
              /Applications/x5desk.app/Contents/MacOS/x5desk mcp --print-config"
         ))
+    } else if s.contains("/.mount_") || s.contains("/appimage_extracted_") {
+        Some(format!(
+            "{s}: x5desk runs from its AppImage's mount, which goes when it ends: run the AppImage file itself with \
+             mcp --print-config"
+        ))
     } else {
         None
     }
@@ -236,10 +242,24 @@ fn configs(exe: &str) -> String {
     )
 }
 
-/// This executable as a client config names it. Err: why it can't (gone once the disk image is ejected or the app
-/// moved; not UTF-8; not found).
+/// The executable a client config names for `exe`: inside an AppImage's mount (`dir`, the runtime's `$APPDIR`) the
+/// AppImage file (`img`, `$APPIMAGE`), which outlives it.
+fn named(exe: PathBuf, img: Option<OsString>, dir: Option<OsString>) -> PathBuf {
+    match (img.map(PathBuf::from), dir.map(PathBuf::from)) {
+        (Some(i), Some(d)) if i.is_absolute() && d.is_absolute() && exe.starts_with(&d) => i,
+        _ => exe,
+    }
+}
+
+/// This executable as a client config names it. Err: why it can't (gone once the disk image is ejected, the app
+/// moved or the AppImage ended; not UTF-8; not found).
 pub fn exe_path() -> Result<String, String> {
     let exe = std::env::current_exe().map_err(|e| format!("where is this executable? {e}"))?;
+    let exe = named(
+        exe,
+        std::env::var_os("APPIMAGE"),
+        std::env::var_os("APPDIR"),
+    );
     if let Some(why) = refused(&exe) {
         return Err(why);
     }
@@ -824,6 +844,23 @@ mod tests {
             refused(Path::new("/Applications/x5desk.app/Contents/MacOS/x5desk")),
             None
         );
+        // an AppImage: the file, never its mount; without the runtime's variables the mount is refused
+        let (m, img) = ("/tmp/.mount_x5deskAbC12", "/home/a/x5desk.AppImage");
+        let bin = PathBuf::from(m).join("usr/bin/x5desk");
+        let os = |s: &str| Some(OsString::from(s));
+        assert_eq!(named(bin.clone(), os(img), os(m)), PathBuf::from(img));
+        assert_eq!(named(bin.clone(), None, None), bin);
+        assert_eq!(named(bin.clone(), os("x5desk.AppImage"), os(m)), bin);
+        assert!(refused(&bin).unwrap().contains("AppImage"));
+        let x = PathBuf::from("/tmp/appimage_extracted_0520453c/usr/bin/x5desk");
+        assert!(refused(&x).is_some());
+        assert_eq!(
+            named(x, os(img), os("/tmp/appimage_extracted_0520453c")),
+            PathBuf::from(img)
+        );
+        let usr = PathBuf::from("/usr/bin/x5desk");
+        assert_eq!(named(usr.clone(), os(img), os(m)), usr);
+        assert_eq!(refused(&usr), None);
         let exe = "/Users/a b/it's/x5desk";
         let c = configs(exe);
         // Claude Desktop on Linux writes its config over while it runs: an entry added then is dropped

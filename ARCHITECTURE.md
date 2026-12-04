@@ -734,8 +734,10 @@ code uses them.
     neither) and prints what is enabled; `disable` turns every tier off. Hosts follow within 2 s.
   - `x5desk mcp --print-config` (through `cli::exe_path` and `cli::claude_code`, which Settings shows too) prints
     `claude mcp add --transport stdio x5desk -- <exe> mcp` and Claude Desktop's `mcpServers` entry for `current_exe()`,
-    to be added while Claude Desktop is quit (on Linux it writes the file over while it runs); exit 1 from a disk image
-    (`/Volumes/…`) or a translocated copy (`/AppTranslocation/`), paths that are gone later.
+    to be added while Claude Desktop is quit (on Linux it writes the file over while it runs), under an AppImage (that
+    inside the runtime's `$APPDIR`) for the AppImage file (`$APPIMAGE`); exit 1 from a disk image (`/Volumes/…`), a
+    translocated copy (`/AppTranslocation/`) or an AppImage's mount (`/.mount_…`, `/appimage_extracted_…`), paths that
+    are gone later.
   - `x5desk mcp gpu-check [--skip=<adapter JSON>]…` (not in the usage): the GPU self-test child (The GPU, below). Its
     stdout guarded as a server's: a `{"v":1,"trying":{"name","vendor","device","driver"}}` line before it touches each
     adapter (those in `--skip` passed over untouched, matched by vendor, device and driver; `testing <name>` on stderr

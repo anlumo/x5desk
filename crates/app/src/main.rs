@@ -130,7 +130,8 @@
 //! `X5DESK_TEST=mcp-sim-dir` keeps them, its agent folder `<dir>/agent`, its endpoint `X5DESK_MCP_ENDPOINT`; Settings'
 //! AI agents read and write the tiers in `<dir>/mcp`, as `x5desk mcp enable` writes `<config>/x5desk/mcp`; without it
 //! a hook run reads no agents' jobs and no tiers file), `acancel` (Cancel on the first agent's job running once the
-//! host's reading shows it; the screenshot waits until it ended).
+//! host's reading shows it; the screenshot waits until it ended), `reveal=<file>` (Show in folder on it at the start,
+//! as Activity's button does: the program the app starts, e.g. `xdg-open`, as it gets it).
 
 #[macro_use]
 mod l10n;
@@ -261,6 +262,8 @@ pub struct Test {
     pub act: Option<Option<activity::Kind>>,
     pub agents: Option<PathBuf>,
     pub acancel: bool,
+    /// Show in folder on this file at the start (`reveal=`)
+    pub reveal: Option<PathBuf>,
     /// the window's device destroyed after this many seconds (`gpu-lose`); the lost GPU alert's choice (`lost=`)
     pub lose: Option<f64>,
     pub lost: Option<settings::Choice>,
@@ -432,6 +435,7 @@ impl Test {
                 "activity" => t.act = Some(activity::Kind::parse(v)),
                 "agents" => t.agents = Some(v.into()),
                 "acancel" => t.acancel = true,
+                "reveal" => t.reveal = Some(v.into()),
                 "gpu-lose" => t.lose = Some(v.parse().unwrap_or(3.0)),
                 "lost" => t.lost = settings::Choice::parse(v),
                 // main's, before the MCP dispatch
@@ -1593,6 +1597,11 @@ fn main() -> eframe::Result {
     #[cfg(target_os = "macos")]
     let file = file.filter(|f| !f.as_os_str().as_encoded_bytes().starts_with(b"-psn_"));
     let test = std::env::var("X5DESK_TEST").ok().map(|s| Test::parse(&s));
+    if let Some(p) = test.as_ref().and_then(|t| t.reveal.as_deref())
+        && let Err(e) = export::reveal(p)
+    {
+        eprintln!("x5desk: {e}")
+    }
     // the window's GPU: `--gpu`'s, else the one picked in Settings (the test hook's in `prefs=`'s file). An MCP host's
     // is `--gpu`'s alone: the pick lists the adapters, which loads the drivers, and a host loads none before its
     // child's self-test

@@ -2,6 +2,50 @@ use super::*;
 pub(super) use crate::ai::tests::no_cf_home;
 use crate::gpu::Engine;
 
+/// A host program the app starts under the AppImage's AppRun gets the host's environment back: the values AppRun saved,
+/// none of AppRun's where the host had none, no markers; without AppRun its environment is the app's, untouched.
+#[cfg(all(unix, not(target_os = "macos")))]
+#[test]
+fn host_env() {
+    use std::{collections::HashMap, ffi::OsStr, process::Command};
+    let run = [
+        ("X5DESK_APPRUN", "1"),
+        ("LD_LIBRARY_PATH", "/m/usr/lib:/opt/a b"),
+        ("X5DESK_HOST_LD_LIBRARY_PATH", "/opt/a b"),
+        ("SPA_PLUGIN_DIR", "/m/usr/lib/spa-0.2"),
+        ("PIPEWIRE_MODULE_DIR", "/m/usr/lib/pipewire-0.3"),
+        ("PIPEWIRE_CONFIG_DIR", "/m/usr/share/pipewire"),
+        ("X5DESK_HOST_PIPEWIRE_CONFIG_DIR", "/etc/pw"),
+        ("PATH", "/usr/bin"),
+    ];
+    let envs = |vars: &[(&str, &str)]| {
+        let m: HashMap<_, _> = vars.iter().copied().collect();
+        let mut c = Command::new("xdg-open");
+        activity::host(&mut c, |k| m.get(k).map(Into::into));
+        (c.get_envs())
+            .map(|(k, v)| (k.to_owned(), v.map(OsStr::to_owned)))
+            .collect::<HashMap<_, _>>()
+    };
+    let got = envs(&run);
+    let is = |k: &str, v: Option<&str>| assert_eq!(got[OsStr::new(k)], v.map(Into::into), "{k}");
+    is("LD_LIBRARY_PATH", Some("/opt/a b"));
+    is("PIPEWIRE_CONFIG_DIR", Some("/etc/pw"));
+    for k in [
+        "SPA_PLUGIN_DIR",
+        "PIPEWIRE_MODULE_DIR",
+        "X5DESK_APPRUN",
+        "X5DESK_HOST_LD_LIBRARY_PATH",
+        "X5DESK_HOST_PIPEWIRE_CONFIG_DIR",
+        "X5DESK_HOST_SPA_PLUGIN_DIR",
+        "X5DESK_HOST_PIPEWIRE_MODULE_DIR",
+    ] {
+        is(k, None)
+    }
+    assert!(!got.contains_key(OsStr::new("PATH")));
+    // the tarball's binary, the AUR package's: a host LD_LIBRARY_PATH is the user's own
+    assert!(envs(&run[1..]).is_empty());
+}
+
 /// `px` inverts the preview's ray in every projection (perspective, Panini, planet, equirect) within 0.05 px, and the
 /// view matrix is the preview's: the view's forward direction lands on the centre.
 #[test]

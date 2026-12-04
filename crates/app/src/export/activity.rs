@@ -57,13 +57,42 @@ pub(crate) fn reveal(p: &Path) -> Result<(), String> {
         .arg(format!("/select,{}", p.display()))
         .spawn();
     #[cfg(all(unix, not(target_os = "macos")))]
-    let c = Command::new("xdg-open")
-        .arg(p.parent().unwrap_or(p))
-        .spawn();
+    let c = host(Command::new("xdg-open").arg(p.parent().unwrap_or(p)), |k| {
+        std::env::var_os(k)
+    })
+    .spawn();
     let mut c = c.map_err(|e| tr!("Show in folder: {e}", e))?;
     // reaped off the UI thread
     thread::spawn(move || c.wait());
     Ok(())
+}
+
+/// `c`, a host program, with the host's environment where the AppImage's AppRun (`X5DESK_APPRUN`, `packaging/AppRun`)
+/// changed it (`var`: this process's): the values AppRun saved (`X5DESK_HOST_<name>`), none where the host had none, so
+/// it loads no library or PipeWire module from the app's mount, which goes with the app. The app's own children (the
+/// GPU check, a restart) keep AppRun's: they load its libpipewire.
+#[cfg(all(unix, not(target_os = "macos")))]
+pub(super) fn host(
+    c: &mut std::process::Command,
+    var: impl Fn(&str) -> Option<std::ffi::OsString>,
+) -> &mut std::process::Command {
+    if var("X5DESK_APPRUN").is_some() {
+        c.env_remove("X5DESK_APPRUN");
+        for k in [
+            "LD_LIBRARY_PATH",
+            "SPA_PLUGIN_DIR",
+            "PIPEWIRE_MODULE_DIR",
+            "PIPEWIRE_CONFIG_DIR",
+        ] {
+            let h = format!("X5DESK_HOST_{k}");
+            match var(&h) {
+                Some(v) => c.env(k, v),
+                None => c.env_remove(k),
+            };
+            c.env_remove(h);
+        }
+    }
+    c
 }
 
 impl Exp {
