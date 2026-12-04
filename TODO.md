@@ -1189,6 +1189,11 @@ format the SD card.
 - [ ] **Link idle timeout 30 s against the app's 10 s USB watchdog:** a camera that takes data but sends nothing is
   given up after 30 s (`IDLE`).
 - [ ] **The header says Wi-Fi** for the few seconds between the bus reporting the camera gone and its session's end.
+- [x] **Library panic when the album emptied** (2026-12-04). A debug build on the user's other machine panicked (index
+  out of bounds in `Browse::key`) on switching from Settings to the Library after the camera's link was lost: the
+  details panel read the tiles, which index the album, before the grid made them again, and the camera's tick had
+  emptied the album since (also with the Library showing, or an album relisted shorter). The tiles are now made at the
+  top of `Library::browse`; `library::tests::album_gone` panicked before the fix.
 
 - [x] **Hook runs and the real X5** (the user, 2026-12-01: build it). An app run under `X5DESK_TEST` with `camera=` and
   no `replay=` used to follow the real USB bus and auto-connect (the stage-1 screenshots of 2026-11-29 connected to the

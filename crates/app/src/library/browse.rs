@@ -962,6 +962,10 @@ impl Library {
             (Src::Card, false) => b.src = Src::Album,
             _ => {}
         }
+        // the tiles index the album, which the camera's tick can have changed since they were made (also while the
+        // Library was not drawn): made again before the details read them; the grid's call follows what the head and
+        // the sources changed this frame
+        self.tiles(cam);
         self.head(ui, cam);
         let wide = ui.available_width() >= 1100.0;
         egui::Panel::left("lib src")

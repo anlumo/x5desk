@@ -789,6 +789,54 @@ mod tests {
         assert!(b.y0 >= 0.0 && b.y1 <= 800.0, "{b:?}");
     }
 
+    /// The camera goes while the Library is not drawn (Settings open): its album empties, and the Library's next frame
+    /// has no tiles of it. The details read the old tiles against the empty album before the grid made them again
+    /// (index out of bounds).
+    #[test]
+    fn album_gone() {
+        use crate::{
+            album::{Item, Kind},
+            camera::{Conn, Info, Up},
+        };
+        let (_g, rs, mut l, mut c, up) = rig();
+        let on = Info {
+            conn: Conn::On,
+            ..Default::default()
+        };
+        up.send(Up::Info(on)).unwrap();
+        let items = (0..3u64)
+            .map(|i| Item {
+                key: format!("k{i}"),
+                kind: Kind::Photo,
+                uris: vec![format!(
+                    "/DCIM/Camera01/IMG_20260118_1244{i:02}_00_{i:03}.jpg"
+                )],
+                date: 20260118124400 + i,
+                ..Default::default()
+            })
+            .collect();
+        up.send(Up::Album(items, Instant::now())).unwrap();
+        c.tick();
+        l.br.src = Src::Album;
+        let tile = |o: egui::FullOutput| {
+            let u = o.platform_output.accesskit_update.expect("AccessKit is on");
+            let n = "IMG_20260118_124402_00_002.jpg";
+            (u.nodes.iter()).any(|(_, x)| x.role() == egui::Role::Button && x.label() == Some(n))
+        };
+        frame(&mut l, &mut c, &rs, 0.0, vec![]);
+        assert!(
+            tile(frame(&mut l, &mut c, &rs, 0.05, vec![])),
+            "the tile drawn"
+        );
+        up.send(Up::Info(Info::default())).unwrap();
+        c.tick();
+        assert!(c.items().is_empty());
+        assert!(
+            !tile(frame(&mut l, &mut c, &rs, 0.1, vec![])),
+            "the tile gone"
+        );
+    }
+
     /// A card's tiles in the browser: a flat photo's thumbnail (square, or wider than 2:1) keeps its aspect centred in
     /// the 2:1 box, a 360 one fills it; a double click opens a photo from the card as it does a video, in place of the
     /// browser; the way back shows the browser again.
