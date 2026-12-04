@@ -848,7 +848,7 @@ impl Cam {
     fn head(&mut self, ui: &mut egui::Ui, cap: &mut Capture) {
         let (line, tip) = self.line();
         let i = &self.info;
-        let (on, st) = (i.conn == Conn::On, &cap.st);
+        let (on, web, st) = (i.conn == Conn::On, cap.web_ok(), &cap.st);
         let since = st.since.filter(|_| on && crate::capture::running(st.cap));
         let (state, c) = match i.conn {
             Conn::On => match since {
@@ -960,9 +960,10 @@ impl Cam {
             }
             // at the right: on this row, or right-aligned on the next one when it doesn't fit
             let items = ["Live preview", "Webcam Mode"];
+            let uvc = "The camera in Webcam Mode (UVC): its own 360° equirect or flat picture";
             let tips = [
                 "The camera in app mode (USB): its preview, stitched here",
-                "The camera in Webcam Mode (UVC): its own 360° equirect or flat picture",
+                if web { uvc } else { crate::webcam::ONLY },
             ];
             // Cancel here only over Webcam Mode: the not-connected state has its own
             let b = match i.conn {
@@ -992,6 +993,8 @@ impl Cam {
                 Some(cap.src as usize),
                 false,
                 &tips,
+                // Webcam Mode where it doesn't run: its tip says why, it isn't picked
+                &[true, web],
                 13.0,
             ) {
                 cap.src = [Src::Preview, Src::Webcam][k];

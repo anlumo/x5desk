@@ -1,14 +1,14 @@
 //! x5desk: desktop app for the Insta360 X5. One eframe window on the shared Vulkan device (`video::Gpu`), in the
 //! Darkroom look (`theme.rs`); a rail of places switches screens.
-//! `x5desk [file]` opens a file; on macOS so do Finder, the Dock and `open` (`finder.rs`), as a drop on the window
-//! would. `x5desk mcp …` is the MCP server instead (crate `mcp`), with no window; its GPU tools run on this app's
-//! engine (`export::agent`; `X5DESK_TEST=mcp-noattach` keeps burn off its device). One GPU setup for both (`gpu.rs`),
-//! on the adapter `--gpu <index or part of the name>` names anywhere in either's arguments (`video::PICK`), the window
-//! else on the one picked in Settings (`settings::pick`: its index, when it is here; `video::PREFER`: Automatic when
-//! its device doesn't open); `--gpu list` prints the adapters and exits. Without either, an adapter whose device
-//! doesn't open (an MCP host: or that fails its self-test) is passed over for the next (`video::Gpu::first`). The
-//! window remembers an adapter whose device it lost beside the settings file (`gpu::Lost`): a start without `--gpu`
-//! that would take it comes up on another adapter and asks (`settings::Settings::alert`).
+//! `x5desk [file]` opens a file; on macOS so do Finder, the Dock and `open` (`finder.rs`), in the Library whatever
+//! place shows ([`route`]). `x5desk mcp …` is the MCP server instead (crate `mcp`), with no window; its GPU tools run
+//! on this app's engine (`export::agent`; `X5DESK_TEST=mcp-noattach` keeps burn off its device). One GPU setup for
+//! both (`gpu.rs`), on the adapter `--gpu <index or part of the name>` names anywhere in either's arguments
+//! (`video::PICK`), the window else on the one picked in Settings (`settings::pick`: its index, when it is here;
+//! `video::PREFER`: Automatic when its device doesn't open); `--gpu list` prints the adapters and exits. Without
+//! either, an adapter whose device doesn't open (an MCP host: or that fails its self-test) is passed over for the next
+//! (`video::Gpu::first`). The window remembers an adapter whose device it lost beside the settings file (`gpu::Lost`):
+//! a start without `--gpu` that would take it comes up on another adapter and asks (`settings::Settings::alert`).
 //!
 //! Test hooks: `X5DESK_SHOT=<file.png>` (with `X5DESK_SHOT_AFTER=<s>`, default 1) saves a screenshot once that time has
 //! passed and the player has nothing pending, then exits. `X5DESK_TEST=<tokens>` (comma separated) sets up the first
@@ -44,9 +44,10 @@
 //! again later; asked again whenever it is not, 3 s in all, and the screenshot is taken while it is maximised, or at
 //! the size it got once the asks are spent). Under the hook the Stream place neither reads nor writes the user's live
 //! settings, and the live output thread prints its state every 5 s. Capture: `capture` (start on the Camera place
-//! with the live preview running), `cmode=<mode>` (once the camera's `/CONF` is read, switch to this mode of it, e.g.
-//! `PHOTO_SINGLE`, as a click on its card would; the shot waits for it), `crec` (then press the shutter of its
-//! recording or timelapse; the shot waits for the capture), `cmore` (More settings open),
+//! with the live preview running; with no camera to come the shot waits for none), `cmode=<mode>` (once the camera's
+//! `/CONF` is read, switch to this mode of it, e.g. `PHOTO_SINGLE`, as a click on its card would; the shot waits for
+//! it), `crec` (then press the shutter of its recording or timelapse; the shot waits for the capture), `cmore` (More
+//! settings open),
 //! `replay=<rec.h264>` (a simulated camera streaming that `x5 live` recording in real time instead of the X5, with
 //! the calibration of `$X5_SAMPLES/v635.insv` and `/CONF` from `conf=<file>` or `$X5_CONF`, and an album of a fake
 //! card (`replay::album`: recordings, a photo, an AEB shot) whose thumbnails are `$X5_SAMPLES`' clips'; `battery=<%>`:
@@ -74,7 +75,7 @@
 //! ends (or takes its screenshot) once the queue is done, or with `xover=<n>` once n jobs are over (done, failed or
 //! cancelled). `xsheet[=custom|end|bg]`: the Export sheet over the first file once it shows, or with the editor's
 //! tokens over its timeline once it is set up (Custom… open, or scrolled to the sheet's end, or to its Background row
-//! with the colour picker open); the screenshot waits for it.
+//! with the colour picker open); the screenshot waits for it, faded in.
 //! Over a file, `xsheet=cancel:<export= tokens>` and `xsheet=export:<export= tokens>` set those in the sheet as the
 //! user would, then Cancel or Export, and open the sheet again. `xgrab`: the Viewer's Grab still, as shown, once the
 //! screenshot is otherwise ready; the screenshot then waits for the still, its confirmation over the Viewer.
@@ -711,6 +712,20 @@ fn place(t: Tab) -> usize {
         .unwrap_or(0)
 }
 
+/// Where this frame's files go, the editor's and the Library's: those `dropped` on the Edit place onto its timeline,
+/// elsewhere the first into the Library. What Finder, the Dock or `open` `asked` to open is no drop: the Library opens
+/// it whatever place shows.
+fn route<'a>(
+    tab: Tab,
+    dropped: &'a [PathBuf],
+    asked: &'a [PathBuf],
+) -> (&'a [PathBuf], Option<&'a PathBuf>) {
+    match tab {
+        Tab::Editor => (dropped, asked.first()),
+        _ => (&[], dropped.first().or(asked.first())),
+    }
+}
+
 /// A place on the rail: its icon over its name, or the icon alone with the name as tooltip when the window is too low
 /// for names (`full` false); `n`: a count on its corner (0: none).
 fn spot(ui: &mut egui::Ui, (name, d, _): Place, on: bool, full: bool, n: usize) -> bool {
@@ -847,6 +862,8 @@ struct App {
     max: Option<(Duration, u8)>,
     /// the test hook's simulated camera never answers: the screenshot doesn't wait for its connection
     hold: bool,
+    /// the test hook's simulated camera (`replay=`) opened: the live preview waits for it
+    sim: bool,
     /// the test hook's loss: when, the device
     lose: Option<(Duration, wgpu::Device)>,
     snap: Option<Snaps>,
@@ -1034,6 +1051,7 @@ impl App {
         {
             t.lib = t.lib.or(Some(library::Src::Card))
         }
+        let replayed = sim.is_some();
         let mut cam = camera::Cam::new(
             &cc.egui_ctx,
             pane,
@@ -1184,6 +1202,7 @@ impl App {
             min,
             max,
             hold,
+            sim: replayed,
             lose,
             snap,
             t0: Instant::now(),
@@ -1223,21 +1242,18 @@ impl eframe::App for App {
                 .map(|f| f.path().to_path_buf())
                 .collect()
         });
-        // what Finder, the Dock or `open` asked to open counts as dropped
+        // what Finder, the Dock or `open` asked to open
         #[cfg(target_os = "macos")]
-        let dropped = [dropped, finder::take()].concat();
-        if let Some(p) = dropped.first() {
-            match self.tab {
-                Tab::Editor => {
-                    for p in &dropped {
-                        self.ed.dropped(p);
-                    }
-                }
-                _ => {
-                    self.tab = Tab::Library;
-                    self.lib.open(p);
-                }
-            }
+        let asked = finder::take();
+        #[cfg(not(target_os = "macos"))]
+        let asked = Vec::new();
+        let (ed, lib) = route(self.tab, &dropped, &asked);
+        for p in ed {
+            self.ed.dropped(p);
+        }
+        if let Some(p) = lib {
+            self.tab = Tab::Library;
+            self.lib.open(p);
         }
         self.lib.tick([self.cam.dest(), &self.exp.dest]);
         if self.cam.sink.is_none() {
@@ -1506,7 +1522,9 @@ impl eframe::App for App {
             && (!matches!(self.tab, Tab::Camera | Tab::Activity | Tab::Library)
                 || self.cam.idle()
                 || self.hold)
-            && self.cap.idle()
+            // the live preview asked for with no camera to come: the Camera place idle and no simulated camera (that
+            // looks idle until its worker's first report)
+            && self.cap.idle((self.cam.idle() && !self.sim) || self.hold)
             && self.live.idle()
             && (self.tab != Tab::Editor || self.ed.idle())
             && self.ed.ask.is_none()
@@ -1514,6 +1532,7 @@ impl eframe::App for App {
             && self.lab.idle()
             && self.lib.auto.is_none()
             && self.xsheet.is_none()
+            && !self.exp.fading(&ctx)
             && self.exp.over(self.xover)
             && self.act.agents.idle()
             && self.max.is_none_or(|_| maxed)
@@ -1893,6 +1912,21 @@ fn restart() {
 #[cfg(test)]
 mod tests {
     use wgpu::wgc::{error::ContextError, present::ConfigureSurfaceError};
+
+    /// Files dropped on the Edit place go onto its timeline, elsewhere the first opens in the Library; what Finder
+    /// asked to open always opens in the Library (it used to be a drop onto the timeline on the Edit place).
+    #[test]
+    fn route() {
+        use super::{Tab, route};
+        use std::path::PathBuf;
+        let (a, b) = (vec![PathBuf::from("a.insv")], vec![PathBuf::from("b.insp")]);
+        let none: Vec<PathBuf> = vec![];
+        assert_eq!(route(Tab::Editor, &a, &none), (&a[..], None));
+        assert_eq!(route(Tab::Library, &a, &none), (&[][..], a.first()));
+        assert_eq!(route(Tab::Editor, &none, &b), (&[][..], b.first()));
+        assert_eq!(route(Tab::Live, &none, &b), (&[][..], b.first()));
+        assert_eq!(route(Tab::Editor, &a, &b), (&a[..], b.first()));
+    }
 
     #[test]
     fn capture_tokens() {

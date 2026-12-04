@@ -753,6 +753,36 @@ pub fn driver(i: &wgpu::AdapterInfo) -> String {
     }
 }
 
+/// The header's line: where the settings are saved (`cfg`; none: not saved, as in a test hook's run) and the
+/// thumbnails and what the library search saw (`cache`; none: no cache).
+fn saved(cfg: Option<&Path>, cache: Option<&Path>) -> String {
+    let c = match cfg {
+        Some(d) => tr!(
+            "Saved as you change them, in {config}",
+            config = sheet::tilde(d)
+        ),
+        None => t("Not saved: they last until the app quits").into(),
+    };
+    let k = match cache {
+        Some(d) => tr!(
+            "thumbnails and what the library search saw: {cache}",
+            cache = sheet::tilde(d)
+        ),
+        None => t("no thumbnail cache").into(),
+    };
+    format!("{c} · {k}")
+}
+
+/// Graphics' Type row: the adapter's kind, backend and PCI vendor and device, those left out where both are 0 (Metal
+/// reports none).
+fn ty(i: &wgpu::AdapterInfo) -> String {
+    let k = format!("{} · {:?}", t(kind(i.device_type)), i.backend);
+    match (i.vendor, i.device) {
+        (0, 0) => k,
+        (v, d) => format!("{k} · {v:04x}:{d:04x}"),
+    }
+}
+
 /// An adapter's kind, as Settings names it.
 fn kind(d: wgpu::DeviceType) -> &'static str {
     use wgpu::DeviceType as D;
@@ -1190,12 +1220,14 @@ impl Settings {
             .frame(egui::Frame::new().inner_margin(Margin::symmetric(20, 14)))
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 2.0;
-                ui.label(RichText::new(t("Settings")).font(semibold(20.0)).color(TEXT));
-                let d = |d: Option<&Path>| d.map_or(t("none").to_string(), sheet::tilde);
-                let s = tr!(
-                    "Saved as you change them, in {config} · thumbnails and what the library search saw: {cache}",
-                    config = d(self.p.file.as_deref().and_then(Path::parent)),
-                    cache = d(self.cache.dir().and_then(Path::parent))
+                ui.label(
+                    RichText::new(t("Settings"))
+                        .font(semibold(20.0))
+                        .color(TEXT),
+                );
+                let s = saved(
+                    self.p.file.as_deref().and_then(Path::parent),
+                    self.cache.dir().and_then(Path::parent),
                 );
                 ui.add(Label::new(RichText::new(s).size(12.0).color(QUIET)).wrap());
             });
@@ -1435,16 +1467,9 @@ impl Settings {
                 );
             }
             let i = &self.run;
-            let ty = format!(
-                "{} · {:?} · {:04x}:{:04x}",
-                t(kind(i.device_type)),
-                i.backend,
-                i.vendor,
-                i.device
-            );
             let mut rows = vec![
                 (t("Adapter"), i.name.clone(), false),
-                (t("Type"), ty, false),
+                (t("Type"), ty(i), false),
             ];
             rows.extend((self.gpu.iter()).map(|(k, v)| (t(k), t(v).to_string(), false)));
             #[cfg(target_os = "linux")]
@@ -1537,10 +1562,19 @@ impl Settings {
             ),
         };
         ui.add(Label::new(RichText::new(s).size(12.0).color(TEXT)).wrap());
+        // --gpu's example: a part of a name this system's GPUs have
         note(
             ui,
-            "--gpu on the command line overrides this: x5desk --gpu radeon, or a GPU's number from x5desk --gpu \
-             list. x5desk mcp takes --gpu too.",
+            match cfg!(target_os = "macos") {
+                true => {
+                    "--gpu on the command line overrides this: x5desk --gpu apple, or a GPU's number from x5desk \
+                     --gpu list. x5desk mcp takes --gpu too."
+                }
+                false => {
+                    "--gpu on the command line overrides this: x5desk --gpu radeon, or a GPU's number from x5desk \
+                     --gpu list. x5desk mcp takes --gpu too."
+                }
+            },
         );
     }
 
@@ -1950,6 +1984,44 @@ mod tests {
         assert_eq!(Prefs::load(Some(f.clone())).gpu, None);
         assert_eq!(pick(None, Some(&f), names), None);
         std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// The header's line: where the settings and the thumbnails go; neither under the test hook, which said "in none".
+    #[test]
+    fn saved_in() {
+        let (c, k) = (Path::new("/n/x5desk"), Path::new("/n/cache/x5desk"));
+        assert_eq!(
+            saved(Some(c), Some(k)),
+            "Saved as you change them, in /n/x5desk · thumbnails and what the library search saw: /n/cache/x5desk"
+        );
+        assert_eq!(
+            saved(None, None),
+            "Not saved: they last until the app quits · no thumbnail cache"
+        );
+    }
+
+    /// Graphics' Type row: kind, backend, PCI ids; none where the backend reports 0 for both (Metal), not 0000:0000.
+    #[test]
+    fn gpu_type() {
+        let i = |vendor, device, t, b| wgpu::AdapterInfo {
+            name: "x".into(),
+            vendor,
+            device,
+            ..wgpu::AdapterInfo::new(t, b)
+        };
+        use wgpu::{Backend as B, DeviceType as D};
+        assert_eq!(
+            ty(&i(0x10de, 0x2684, D::DiscreteGpu, B::Vulkan)),
+            "Discrete · Vulkan · 10de:2684"
+        );
+        assert_eq!(
+            ty(&i(0x1002, 0, D::IntegratedGpu, B::Vulkan)),
+            "Integrated · Vulkan · 1002:0000"
+        );
+        assert_eq!(
+            ty(&i(0, 0, D::IntegratedGpu, B::Metal)),
+            "Integrated · Metal"
+        );
     }
 
     /// The lost GPU alert's choices: Keep changes nothing, the marker stays; Always makes the GPU running now the GPU

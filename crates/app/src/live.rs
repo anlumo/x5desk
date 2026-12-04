@@ -193,6 +193,9 @@ const FPS: [u32; 3] = [25, 30, 60];
 const OBS: [(u32, &str, u32, u32, bool); 2] =
     [(1, "360", 3840, 1920, true), (2, "view", 1920, 1080, false)];
 const CAM: &str = "X5 Camera (x5desk)";
+/// OBS and the PipeWire camera run here: Linux only (elsewhere `live`'s stub refuses them); their cards then say why.
+const LINUX: bool = cfg!(target_os = "linux");
+const ONLY: &str = "Linux only (DMA-BUF, OBS plugin, PipeWire)";
 const RING: wgpu::TextureUsages = wgpu::TextureUsages::RENDER_ATTACHMENT
     .union(wgpu::TextureUsages::TEXTURE_BINDING)
     .union(wgpu::TextureUsages::COPY_SRC);
@@ -257,7 +260,7 @@ impl Default for Set {
             fps: 30,
             kbps: 6000,
             rtmp: false,
-            obs: true,
+            obs: LINUX,
             cam: false,
             bg: Bg::Off,
             bgr: 1.5,
@@ -1288,7 +1291,7 @@ impl Live {
             s.st.clone()
         };
         let (was, live) = (self.set.clone(), self.live);
-        let ons = states(&self.set, self.live, &st, self.sock.is_some());
+        let ons = states(&self.set, self.live, &st, self.sock.is_some(), LINUX);
         egui::Panel::top("stream head")
             .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(20, 14)))
             .show(ui, |ui| self.head(ui, &ons));
@@ -1556,6 +1559,7 @@ impl Live {
         });
         card(ui, |ui| {
             let tip = match &self.sock {
+                _ if !LINUX => t(ONLY).into(),
                 Some(p) => tr!(
                     "Our OBS plugin (x5desk-obs.so) shows it: the 360° picture or the view, through {path}",
                     path = p.display()
@@ -1563,31 +1567,35 @@ impl Live {
                 None => t("No runtime folder for its socket (XDG_RUNTIME_DIR)").into(),
             };
             let sub = tr!("Add \"{name}\" in OBS; frames stay on the GPU", name = CAM);
-            if top(ui, "OBS source", &sub, self.set.obs, true, &tip) {
+            // elsewhere it can be switched off (a settings file from before), not on
+            let ok = LINUX || self.set.obs;
+            if top(ui, "OBS source", &sub, self.set.obs, ok, &tip) {
                 self.set.obs = !self.set.obs;
             }
             state(ui, &ons[1]);
             // the background behind the followed person, on the view source
-            label(ui, "Background behind the person");
-            let tips = [
-                "The view source as it is",
-                "The person alone: OBS shows what is below the source through the rest",
-                "The rest of the picture blurred behind the person",
-            ];
-            let cur = Bg::ALL.iter().position(|&b| b == self.set.bg);
-            let items = ["Off", "Transparent", "Blur"];
-            if let Some(i) = viewer::seg(ui, "obs bg", &items, cur, 3, 13.0, &tips) {
-                self.set.bg = Bg::ALL[i];
-            }
-            if self.set.bg == Bg::Blur {
-                let s = tr!("{r} %", r = format_args!("{:.2}", self.set.bgr));
-                let (lo, hi) = (BGR[0], BGR[1]);
-                crate::export::sheet::bar(ui, "obs bgr", "Radius", 64.0, &mut self.set.bgr, lo, hi, true, &s)
-                    .on_hover_text(t(
-                        "The blur's spread, as a share of the frame's height: the same look at every size",
-                    ));
-            }
-            if let Some((ok, l)) = bg_line(&self.set, self.live, st) {
+            ui.add_enabled_ui(LINUX, |ui| {
+                label(ui, "Background behind the person");
+                let tips = [
+                    "The view source as it is",
+                    "The person alone: OBS shows what is below the source through the rest",
+                    "The rest of the picture blurred behind the person",
+                ];
+                let cur = Bg::ALL.iter().position(|&b| b == self.set.bg);
+                let items = ["Off", "Transparent", "Blur"];
+                if let Some(i) = viewer::seg(ui, "obs bg", &items, cur, 3, 13.0, &tips) {
+                    self.set.bg = Bg::ALL[i];
+                }
+                if self.set.bg == Bg::Blur {
+                    let s = tr!("{r} %", r = format_args!("{:.2}", self.set.bgr));
+                    let (lo, hi) = (BGR[0], BGR[1]);
+                    crate::export::sheet::bar(ui, "obs bgr", "Radius", 64.0, &mut self.set.bgr, lo, hi, true, &s)
+                        .on_hover_text(t(
+                            "The blur's spread, as a share of the frame's height: the same look at every size",
+                        ));
+                }
+            });
+            if LINUX && let Some((ok, l)) = bg_line(&self.set, self.live, st) {
                 note(ui, &l, if ok { SECOND } else { QUIET });
             }
             if let Some(os) = &st.obs {
@@ -1620,7 +1628,8 @@ impl Live {
         card(ui, |ui| {
             let sub = tr!("Video calls see \"{name}\" as a webcam", name = CAM);
             let tip = "A PipeWire video source: the view at 1920 × 1080, or the 3840 × 1920 equirect, as the app asks";
-            if top(ui, "PipeWire camera", &sub, self.set.cam, true, tip) {
+            let (tip, ok) = (if LINUX { tip } else { ONLY }, LINUX || self.set.cam);
+            if top(ui, "PipeWire camera", &sub, self.set.cam, ok, tip) {
                 self.set.cam = !self.set.cam;
             }
             state(ui, &ons[2]);
@@ -1681,6 +1690,7 @@ impl Live {
                 ),
                 _ => None,
             }),
+            uvc: cap.web_ok(),
         };
         // the source cards
         {
@@ -1706,16 +1716,19 @@ impl Live {
                     r.min + egui::vec2(i as f32 * (cw + gap), 0.0),
                     egui::vec2(cw, h),
                 );
-                let res = ui.interact(
-                    c,
-                    ui.make_persistent_id(("source", i)),
-                    egui::Sense::click(),
-                );
+                // Webcam Mode where it doesn't run: its line says why, it isn't picked
+                let can = p != Pick::Webcam || have.uvc;
+                let sense = if can {
+                    egui::Sense::click()
+                } else {
+                    egui::Sense::hover()
+                };
+                let res = ui.interact(c, ui.make_persistent_id(("source", i)), sense);
                 let on = self.pick == p;
                 res.widget_info(|| {
-                    egui::WidgetInfo::selected(egui::Role::RadioButton, true, on, t(NAME[i]))
+                    egui::WidgetInfo::selected(egui::Role::RadioButton, can, on, t(NAME[i]))
                 });
-                let hot = res.hovered() || res.has_focus();
+                let hot = can && (res.hovered() || res.has_focus());
                 let (fill, line) = match (on, hot) {
                     (true, _) => (AMBER.gamma_multiply(0.10), AMBER),
                     (_, true) => (RAISED, QUIET),
@@ -1727,9 +1740,10 @@ impl Live {
                 let ah = a.size().y;
                 pt.galley(egui::pos2(c.left() + 14.0, y), a, TEXT);
                 pt.galley(egui::pos2(c.left() + 14.0, y + ah + 4.0), b, TEXT);
-                if res
-                    .on_hover_cursor(egui::CursorIcon::PointingHand)
-                    .clicked()
+                if can
+                    && res
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                        .clicked()
                 {
                     self.pick = p;
                 }
@@ -1978,7 +1992,7 @@ impl Live {
             let lw = pills_w(ui, &names, 12.0);
             let lr = egui::Rect::from_min_size(egui::pos2(x, b - 34.0), egui::vec2(lw, 34.0));
             let cur = (!e.sphere).then_some(e.lens as usize);
-            if let Some(i) = pills(ui, lr, "stream lens", &names, cur, true, &[], 12.0) {
+            if let Some(i) = pills(ui, lr, "stream lens", &names, cur, true, &[], &[], 12.0) {
                 self.turn(
                     src,
                     Eye {
@@ -2072,6 +2086,7 @@ impl Live {
                 "Connect the X5 in the Camera place, then start its live preview.",
                 "Open the Camera place",
             ),
+            (Pick::Webcam, _) if !have.uvc => ("Webcam Mode off", crate::webcam::ONLY, ""),
             (Pick::Webcam, _) => (
                 "Webcam Mode off",
                 "Start Webcam Mode in the Camera place.",
@@ -2096,6 +2111,9 @@ impl Live {
             egui::FontId::proportional(12.0),
             QUIET,
         );
+        if b.is_empty() {
+            return;
+        }
         let w = p.layout_no_wrap(t(b).into(), medium(13.0), TEXT).size().x + 28.0;
         let r = egui::Rect::from_center_size(
             rect.center() + egui::vec2(0.0, 22.0),
@@ -2321,8 +2339,8 @@ fn outs(s: &Set, live: bool) -> [bool; 3] {
 }
 
 /// The outputs' states (RTMP, OBS, the camera) from the settings, Go live and the output thread's last state; `sock`:
-/// the OBS socket has a path.
-fn states(s: &Set, live: bool, st: &Stat, sock: bool) -> [On; 3] {
+/// the OBS socket has a path; `here`: OBS and the camera run on this system (else they say why, on or off).
+fn states(s: &Set, live: bool, st: &Stat, sock: bool, here: bool) -> [On; 3] {
     let rtmp = match (&st.rtmp, &st.err[0]) {
         _ if !s.rtmp => On::Off,
         (None, Some(e)) if live => On::Failed(e.clone()),
@@ -2354,6 +2372,7 @@ fn states(s: &Set, live: bool, st: &Stat, sock: bool) -> [On; 3] {
         },
     };
     let obs = match (&st.err[1], &st.obs) {
+        _ if !here => On::Needs(ONLY),
         _ if !s.obs => On::Off,
         _ if !sock => On::Needs("No runtime folder for its socket (XDG_RUNTIME_DIR)"),
         _ if !live => On::Ready,
@@ -2370,6 +2389,7 @@ fn states(s: &Set, live: bool, st: &Stat, sock: bool) -> [On; 3] {
         ),
     };
     let cam = match (&st.err[2], &st.cam) {
+        _ if !here => On::Needs(ONLY),
         _ if !s.cam => On::Off,
         _ if !live => On::Ready,
         (Some(e), _) => On::Failed(e.clone()),
@@ -2399,13 +2419,15 @@ fn line(up: Option<u64>, ready: usize, run: &[&str]) -> String {
 }
 
 /// What the Stream place knows of the sources: the file the Viewer plays, a camera connected, the live preview
-/// running (its size and rate once known), Webcam Mode running (the capture it replays, if one).
+/// running (its size and rate once known), Webcam Mode running (the capture it replays, if one), Webcam Mode able to
+/// run here (`Capture::web_ok`).
 #[derive(Clone, Debug, Default)]
 struct Have {
     file: Option<String>,
     cam: bool,
     preview: Option<Option<[u32; 3]>>,
     webcam: Option<Option<String>>,
+    uvc: bool,
 }
 
 /// A source's card: usable now, and its line (what it gives; else why not and where to start it).
@@ -2433,6 +2455,7 @@ fn usable(p: Pick, h: &Have) -> (bool, String) {
                 true,
                 t("The X5 as a USB webcam, with its microphone").into(),
             ),
+            None if !h.uvc => (false, t(crate::webcam::ONLY).into()),
             None => (false, t("Off: start it in the Camera place").into()),
         },
     }
@@ -2527,6 +2550,7 @@ fn audio(
 ) -> String {
     let mut s = match (p, rate) {
         _ if !ok => t("Audio: none until the source runs.").into(),
+        (Pick::Preview, _) if !h.uvc => t("Audio: silent for this source.").into(),
         (Pick::Preview, _) => {
             t("Audio: silent for this source. The X5's microphone comes with Webcam Mode.").into()
         }
@@ -4322,6 +4346,7 @@ mod tests {
     /// 30 fps grid, the duration, the publisher's and the source's counts; the microphone's sound in it from the first
     /// picture on, far above silence, and heard as long after it came as the pictures are shown after theirs, within a
     /// frame 1 s in and 1 s before the end.
+    #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
     #[test]
     fn rtmp_webcam() {
         use crate::webcam::{CAM, Input, Webcam};
@@ -4857,7 +4882,7 @@ mod tests {
         };
         assert_eq!(outs(&s, true), [true, false, true]);
         assert_eq!(outs(&s, false), [false; 3]);
-        assert_eq!(outs(&Set::default(), true), [false, true, false]);
+        assert_eq!(outs(&Set::default(), true), [false, LINUX, false]);
     }
 
     /// The outputs' states and the header's line: switched off, ready, RTMP without a URL, starting, live, reconnecting
@@ -4872,7 +4897,7 @@ mod tests {
             ..Set::default()
         };
         let st = Stat::default();
-        let o = states(&set, false, &st, true);
+        let o = states(&set, false, &st, true, true);
         assert_eq!(o, [On::Ready, On::Ready, On::Off]);
         assert_eq!(line(None, 2, &[]), "Not live · 2 outputs ready");
         assert_eq!(line(None, 1, &[]), "Not live · 1 output ready");
@@ -4882,10 +4907,10 @@ mod tests {
             url: " ".into(),
             ..set.clone()
         };
-        let o = states(&bare, false, &st, false);
+        let o = states(&bare, false, &st, false, true);
         assert!(matches!(o[0], On::Needs(_)) && matches!(o[1], On::Needs(_)));
         // live: RTMP waits for the source's first picture, OBS starts, the camera is off
-        let o = states(&set, true, &st, true);
+        let o = states(&set, true, &st, true, true);
         assert!(matches!(o[0], On::Starting(_)) && matches!(o[1], On::Starting(_)));
         let rs = |state, reconnects| Rs {
             st: rtmp::Stats {
@@ -4912,7 +4937,7 @@ mod tests {
             ]),
             ..Default::default()
         };
-        let o = states(&set, true, &st, true);
+        let o = states(&set, true, &st, true, true);
         assert_eq!(
             o[0],
             On::Live("12:34 · 5980 kbit/s · 2 frames dropped".into())
@@ -4929,11 +4954,11 @@ mod tests {
         assert_eq!(line(Some(5), 0, &[]), "Live for 0:05 · no output running");
         for (state, n) in [(State::Retrying, 3), (State::Connecting, 3)] {
             st.rtmp = Some(rs(state, n));
-            assert_eq!(states(&set, true, &st, true)[0], On::Retry(3));
+            assert_eq!(states(&set, true, &st, true, true)[0], On::Retry(3));
         }
         st.rtmp = Some(rs(State::Connecting, 0));
         assert_eq!(
-            states(&set, true, &st, true)[0],
+            states(&set, true, &st, true, true)[0],
             On::Starting("Connecting…".into())
         );
         // a start that failed, an OBS socket in use
@@ -4943,10 +4968,37 @@ mod tests {
             Some("OBS socket: in use".into()),
             None,
         ];
-        let o = states(&set, true, &st, true);
+        let o = states(&set, true, &st, true, true);
         assert_eq!(o[0], On::Failed("no RTMP URL".into()));
         assert_eq!(o[1], On::Failed("OBS socket: in use".into()));
         assert!(!o[0].runs() && !o[1].runs());
+    }
+
+    /// Where OBS and the PipeWire camera don't run (not Linux): their cards say why, switched on or off, live or not,
+    /// and neither counts as ready nor runs; OBS is off by default there, and RTMP goes on as before.
+    #[test]
+    fn elsewhere() {
+        let set = Set {
+            url: "rtmp://a.example/live/k".into(),
+            rtmp: true,
+            obs: true,
+            cam: true,
+            ..Set::default()
+        };
+        let off = Set {
+            obs: false,
+            cam: false,
+            ..set.clone()
+        };
+        let no = On::Needs(ONLY);
+        for (s, live) in [(&set, false), (&set, true), (&off, false)] {
+            let o = states(s, live, &Stat::default(), false, false);
+            assert_eq!(o[1..], [no.clone(), no.clone()], "{live}");
+            assert!(!o[1].runs() && !o[2].runs());
+            assert_eq!(o[0] == On::Ready, !live);
+        }
+        assert_eq!(Set::default().obs, LINUX);
+        assert_eq!(Set::parse("url=x\n").obs, LINUX);
     }
 
     /// The OBS card's background line in each state: off (none), the OBS source off, not live, starting, nobody
@@ -4956,6 +5008,7 @@ mod tests {
     fn background() {
         let set = Set {
             bg: Bg::Clear,
+            obs: true,
             ..Set::default()
         };
         let os = |a, b| {
@@ -5103,17 +5156,36 @@ mod tests {
         );
         let cam = Have {
             cam: true,
+            uvc: true,
             ..Have::default()
         };
         assert_eq!(
             usable(Pick::Preview, &cam),
             (false, "Off: start it in the Camera place".into())
         );
+        assert_eq!(
+            usable(Pick::Webcam, &cam).1,
+            "Off: start it in the Camera place"
+        );
+        // where Webcam Mode doesn't run: why, and no microphone to point to
+        let elsewhere = Have {
+            preview: Some(None),
+            ..Have::default()
+        };
+        assert_eq!(
+            usable(Pick::Webcam, &elsewhere),
+            (false, crate::webcam::ONLY.into())
+        );
+        assert_eq!(
+            audio(Pick::Preview, &elsewhere, true, None, None, None),
+            "Audio: silent for this source."
+        );
         let h = Have {
             file: Some("v627.insv".into()),
             cam: true,
             preview: Some(Some([2656, 1328, 30])),
             webcam: Some(None),
+            uvc: true,
         };
         assert_eq!(
             usable(Pick::Player, &h),
@@ -5151,5 +5223,58 @@ mod tests {
             audio(Pick::Player, &none, false, None, None, None),
             "Audio: none until the source runs."
         );
+    }
+
+    /// The Webcam Mode card where its UVC capture doesn't run ([`crate::webcam::UVC`]: V4L2) is shown disabled, and a
+    /// click on it leaves the Player picked; on Linux the click picks it.
+    #[test]
+    fn webcam_card() {
+        let g = Arc::new(Gpu::new().unwrap());
+        let cx = stitch::Ctx::new(&g.device, &g.queue);
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let rs = crate::capture::tests::render(&g);
+        let mut l = Live::new(&g, &cx, &ctx, Some(Hook::default()));
+        let mut cap = Capture::new(&g, &cx, &ctx, Default::default(), None);
+        let mut t = 0.0;
+        // a frame of the Stream place: the card's centre and whether it takes clicks
+        let mut frame = |l: &mut Live, cap: &mut Capture, ev| {
+            t += 1.0 / 60.0;
+            let raw = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1280.0, 800.0),
+                )),
+                time: Some(t),
+                events: ev,
+                ..Default::default()
+            };
+            let mut o = ctx.run_ui(raw, |ui| l.ui(ui, &rs, Srcs { player: None, cap }));
+            o.textures_delta.clear();
+            let u = o.platform_output.accesskit_update.expect("AccessKit is on");
+            let (_, x) = (u.nodes.iter())
+                .find(|(_, x)| x.role() == egui::Role::RadioButton && x.label() == Some(NAME[2]))
+                .expect("no Webcam Mode card");
+            let b = x.bounds().unwrap();
+            let m = egui::pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32);
+            (m, !x.is_disabled())
+        };
+        let (m, can) = frame(&mut l, &mut cap, vec![]);
+        assert_eq!(can, crate::webcam::UVC);
+        let b = |pressed| egui::Event::PointerButton {
+            pos: m,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        for ev in [egui::Event::PointerMoved(m), b(true), b(false)] {
+            frame(&mut l, &mut cap, vec![ev]);
+        }
+        let want = if crate::webcam::UVC {
+            Pick::Webcam
+        } else {
+            Pick::Player
+        };
+        assert_eq!(l.pick, want);
     }
 }

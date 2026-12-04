@@ -29,7 +29,10 @@ code uses them.
   the software decoder, with a note, where ffmpeg can't open it.
 - Tests on numbered clips (`clip::tests::numbered`, made with the ffmpeg CLI: the B-frame, open-GOP and 10-bit tests of
   the app's `clip.rs`, movie's B-frame test) skip with a note when ffmpeg is missing or cannot make the clip (an encoder
-  or filter it lacks, drawtext without fontconfig).
+  or filter it lacks, drawtext without fontconfig). Where ffmpeg has no drawtext (Homebrew's) the clip carries its
+  number in binary only, all the tests read.
+- Music tests skip their Vorbis cases with a note where ffmpeg has no libvorbis (Homebrew's); the editor's `count`
+  makes its Ogg with FFmpeg's own Vorbis encoder there.
 - `link`'s `holes_fs` checks that a download on FAT or exFAT runs one connection in a dir on one named by
   `X5_NOHOLES` (on macOS a mounted `hdiutil create -fs ExFAT` image will do), without it only the temp dir's four.
 - `media::part`'s `finish_cases` runs in a dir named by `X5_FAT_DIR` too (on FAT or exFAT, where macOS renumbers a
@@ -290,12 +293,15 @@ code uses them.
   (fn+delete is Delete): the editor's clip delete takes both. wgpu's Metal adapter reports no driver: Settings' Driver
   row and About's Graphics line show the backend then (`settings::driver`).
 - Elsewhere in the app: Webcam Mode (V4L2 UVC), OBS, the PipeWire camera and the BLE wake advertisement (BlueZ) are
-  Linux only. Mounted cards come from the kernel's mount table (`getfsstat`, `MNT_NOWAIT`: no file system is asked,
-  so a share whose server went away holds nothing up): block devices under `/Volumes` that Finder shows (not
-  `nobrowse`) with a `DCIM` tree, only then looked at. The camera's is the one whose USB device (the first IOKit
-  registry entry up from its IOMedia with `idVendor` and a product string) calls itself `Insta360 …`, as Linux's
-  sysfs test (registry only, no I/O on the disk). Config and cache default to `~/Library/Application Support` and
-  `~/Library/Caches` (the XDG variables still win), downloads and exports to `~/Movies`.
+  Linux only. The screens say so and start none of them: Stream's OBS and PipeWire camera cards (the switches turn off,
+  not on; OBS off by default; never an output ready), the Camera place's Webcam Mode pill and panel, and Stream's Webcam
+  Mode source card (the pill and the card dimmed, not picked; the hook's `webcam=<file>` replay still runs). Mounted
+  cards come from the kernel's mount table (`getfsstat`, `MNT_NOWAIT`: no file system is asked, so a share whose server
+  went away holds nothing up): block devices under `/Volumes` that Finder shows (not `nobrowse`) with a `DCIM` tree,
+  only then looked at. The camera's is the one whose USB device (the first IOKit registry entry up from its IOMedia with
+  `idVendor` and a product string) calls itself `Insta360 …`, as Linux's sysfs test (registry only, no I/O on the disk).
+  Config and cache default to `~/Library/Application Support` and `~/Library/Caches` (the XDG variables still win),
+  downloads and exports to `~/Movies`.
 - Bundle: `cargo packager --release` (cargo-packager 0.11, `[package.metadata.packager]` in `crates/app/Cargo.toml`)
   builds the release binary and makes `target/release/x5desk.app` and `x5desk_<version>_aarch64.dmg`. Info.plist:
   cargo-packager's keys (identifier `io.github.anlumo.x5desk`, versions, a UTC time stamp as the build number,
@@ -320,7 +326,8 @@ code uses them.
   `open` send them as `kAEOpenDocuments` Apple events, which winit 0.30 leaves to AppKit, and AppKit has nobody to give
   them to. `finder.rs` replaces that one handler from NSApplicationWillFinishLaunchingNotification, the only point that
   gets the launch's files too (AppKit installs its own handlers just before, and dispatches the launch's event just
-  after), queues the paths and wakes the UI, which takes them each frame as it does dropped files, un-minimising the
+  after), queues the paths and wakes the UI, which takes them each frame and opens the first in the Library whatever
+  place shows (`main::route`: a drop on the Edit place goes onto its timeline, these never do), un-minimising the
   window.
 - Tests: `video`'s `tests/mac.rs` round-trips synthetic pictures through encode and decode (H.264, H.265, Main 10,
   RTMP's low-latency settings) with key requests, checked with `ffprobe`; `cbr` checks the rate within 10 % at 100 ms
@@ -473,7 +480,7 @@ code uses them.
   start), after the MCP dispatch: an MCP host's GPU is its `--gpu` alone, since listing the adapters loads the drivers.
   `video::list` gives Settings each adapter's info and codecs without a device; `--gpu list` prints it.
 - GPU setup (`gpu::open`, once per process): the device (`video::Gpu::first` over the adapters `take` accepts: the
-  window's all, an MCP host's only the one its child passed, by vendor, device and driver), burn's cache dir
+  window's all, an MCP host's only the one its child passed, by name, vendor, device and driver), burn's cache dir
   (`stitch::cache`, before burn attaches: else cubecl keeps it under its Target root, an MCP client's project's
   `target/`), burn attached (`stitch::attach`, first, as cubecl installs its own error handler then), the error policy
   (`gpu::Policy`), then `export::locks(&GATE, &BURN)`. The window's policy is `Panic(marker)` (`errors`, below; a panic
@@ -612,7 +619,8 @@ code uses them.
   kernel compile).
 - burn's cache: burn keeps its device measurements and autotune results (burn feature `persistence`) in a slot of
   `<cache>/x5desk/cubecl/<vendor>-<device>` (`stitch::cache(Option<&Path>, &Adapter)`, which `gpu::open` calls before
-  `stitch::attach`; the first call wins). Apart per GPU model (PCI ids, e.g. `10de-2684`): cubecl 0.11 files autotune
+  `stitch::attach`; the first call wins). Apart per GPU model (PCI ids, e.g. `10de-2684`; where both are 0, as Metal
+  reports them for every adapter, the name after them, e.g. `0000-0000-Apple-M4`): cubecl 0.11 files autotune
   picks under the device's index in the process (`device-101-0-wgpu<spirv>` on every GPU), so a shared dir ran the
   Radeon's picks on the RTX 4090, where its pick for RAFT's f16 convolutions (`simple_sync_cmma`, 90112 bytes of
   workgroup memory, the 4090 has 49152) panics instead of being tuned away. A real MCP host's in
@@ -676,17 +684,17 @@ code uses them.
   - library: `lib=folder|exports|recent|album|new|card` (the browser's source at start; follows no USB bus: with
     `replay=` the simulated camera's), `pick=<text>` (select the first tile with a file whose name holds it),
     `find=<words>` (the picture search), `tag=<name>`;
-  - capture: `capture`, `replay=<rec.h264>` (its album: `replay::album`, a fake card), `conf=<file>`,
-    `webcam[=1920|<file.mjpg>]`, `cstats=<s>`, `view=`, `lens=`, `dewarp=` (the preview's lens preset, as the Viewer's),
-    `yaw=<deg>`, `level=off`, `pace=off` (viewer only), `src=preview|webcam`, `cmode=<mode>` (switch to that `/CONF`
-    mode, as a card click would), `crec` (then press its shutter; the shot waits for the capture), `cmore` (More
-    settings open), `chold` (the `replay=` camera answers nothing: connecting, then the error), `cdrop=<s>[/<off>]` (it
-    stalls s seconds after its session began: answers nothing, sends nothing, each packet to it fails after 5 s as an
-    untaken USB OUT transfer; off seconds later, 6 by default, it leaves the bus, and 3 s after that it is back as a
-    disk, `070a:4027`), `drate=<MB/s>` (its download rate per connection, 50 by default), `dgap=<s>/<ms>` (every s
-    seconds its file server sends nothing for ms milliseconds), `snaps=<dir>` (a screenshot a
-    second into dir, `<ms since the start>.png`), `dlrows` (the download rows as Activity shows them, every 500 ms on
-    stderr);
+  - capture: `capture` (no camera to come: the shot waits for no preview), `replay=<rec.h264>` (its album:
+    `replay::album`, a fake card), `conf=<file>`, `webcam[=1920|<file.mjpg>]`, `cstats=<s>`, `view=`, `lens=`, `dewarp=`
+    (the preview's lens preset, as the Viewer's), `yaw=<deg>`, `level=off`, `pace=off` (viewer only),
+    `src=preview|webcam`, `cmode=<mode>` (switch to that `/CONF` mode, as a card click would), `crec` (then press its
+    shutter; the shot waits for the capture), `cmore` (More settings open), `chold` (the `replay=` camera answers
+    nothing: connecting, then the error), `cdrop=<s>[/<off>]` (it stalls s seconds after its session began: answers
+    nothing, sends nothing, each packet to it fails after 5 s as an untaken USB OUT transfer; off seconds later, 6 by
+    default, it leaves the bus, and 3 s after that it is back as a disk, `070a:4027`), `drate=<MB/s>` (its download rate
+    per connection, 50 by default), `dgap=<s>/<ms>` (every s seconds its file server sends nothing for ms milliseconds),
+    `snaps=<dir>` (a screenshot a second into dir, `<ms since the start>.png`), `dlrows` (the download rows as Activity
+    shows them, every 500 ms on stderr);
   - activity: `activity[=downloads|exports|agents]` (start on Activity with that filter), `agents=<dir>` (the MCP host's
     files in that directory, its agent folder `<dir>/agent`; a hook run without it reads no agents' jobs; its endpoint
     `X5DESK_MCP_ENDPOINT` only), `acancel` (Cancel on the first running agent's job; the shot waits until it ended);
@@ -699,9 +707,9 @@ code uses them.
   - export: `export=<preset>[:faces][:plates][:mbps=<n>][:name=<text>]` (`name=`, last: its Save as name), `frame=`,
     `dest=`, `xsheet[=custom|end]` (the Export sheet over the first file, or over the editor's timeline with its tokens;
     Custom… open, or scrolled to its end; `xsheet=cancel|export:<export= tokens>` over a file: those set, then Cancel or
-    Export, the sheet opened again), `lang=en-GB|en-US` (the text's locale; a hook run never takes the system's),
-    `xgrab` (the Viewer's Grab still once the shot is otherwise ready; it waits for the confirmation), `xover=<n>` (the
-    run is ready once n jobs are over, not the whole queue);
+    Export, the sheet opened again; the shot waits for it faded in), `lang=en-GB|en-US` (the text's locale; a hook run
+    never takes the system's), `xgrab` (the Viewer's Grab still once the shot is otherwise ready; it waits for the
+    confirmation), `xover=<n>` (the run is ready once n jobs are over, not the whole queue);
   - editor: `editor`, `project=<file>`, `clip=<file>` (repeatable), `undo=<n>`, `redo=<n>`, `at=<s>`, `sel=<k>`,
     `etab=clip|reframe|colour|audio|effects|overlays` (or a tab's label, e.g. `color`; overlays: the Effects tab's),
     `e360`, `epreset=<preset>`, `esave=<file>`, `tlexport=<preset>[:noraft][:qp=<n>]` (queued at once, no sheet),
@@ -753,10 +761,11 @@ code uses them.
     are gone later.
   - `x5desk mcp gpu-check [--skip=<adapter JSON>]…` (not in the usage): the GPU self-test child (The GPU, below). Its
     stdout guarded as a server's: a `{"v":1,"trying":{"name","vendor","device","driver"}}` line before it touches each
-    adapter (those in `--skip` passed over untouched, matched by vendor, device and driver; `testing <name>` on stderr
-    too), then one JSON line, `{"v":1,"ok":true,"info":…}` or `{"v":1,"ok":false,"step":…,"why":…}` (`cli::gpu_check`,
-    read back by `gpu_checked`; a panic in the test a failure without a step); it `_exit`s once the line is out, at
-    stdin's EOF (its parent gone) or after 25 s.
+    adapter (those in `--skip` passed over untouched, matched by name, vendor, device and driver, as Metal reports
+    vendor 0, device 0 and no driver for every adapter; `testing <name>` on stderr too), then one JSON line,
+    `{"v":1,"ok":true,"info":…}` or `{"v":1,"ok":false,"step":…,"why":…}` (`cli::gpu_check`, read back by
+    `gpu_checked`; a panic in the test a failure without a step); it `_exit`s once the line is out, at stdin's EOF (its
+    parent gone) or after 25 s.
   - Wrong arguments: the usage on stderr, exit 2. A server exits 0 when its client goes (stdin's end; SIGTERM,
     SIGINT and SIGHUP unless it started with them ignored, as under `nohup`, which stays so; Windows: Ctrl-C,
     Ctrl-Break, its console closed, logoff, shutdown) and 1 when it could not start. Started with SIGCHLD ignored, a
@@ -953,10 +962,11 @@ code uses them.
   host's skip list (`Agent::skip`, for the process; not with `--gpu`), and the host runs the child again at once with it
   skipped (`Agent::kid`); the skipped adapters lead `passed_over` (`<name>: the GPU check crashed (signal: …)` /
   `hung (no answer in 20 s)`) and a failed start's why; a child that named none (every adapter skipped) fails the start
-  and empties the list, so the schedule's next start tries them all; a crash before any adapter is named fails the start
-  as before. Then in process: `gpu::open` with the host's policy (burn attached in it; failed or turned off: RAFT off),
-  the pipelines, the caps (the child's when its adapter's vendor, device and driver are the host's, else steps 3 and 5
-  again) and the lanes; one log line names the adapter, backend, driver and which of `DRI_PRIME`,
+  with their crashes and hangs, no step (one adapter, as on Apple silicon: its crash; the child's `no GPU to try` only
+  logged), and empties the list, so the schedule's next start tries them all; a crash before any adapter is named fails
+  the start as before. Then in process: `gpu::open` with the host's policy (burn attached in it; failed or turned off:
+  RAFT off), the pipelines, the caps (the child's when its adapter's name, vendor, device and driver are the host's,
+  else steps 3 and 5 again) and the lanes; one log line names the adapter, backend, driver and which of `DRI_PRIME`,
   `__NV_PRIME_RENDER_OFFLOAD`, `VK_ICD_FILENAMES` and `WGPU_*` are set. A start that failed before the process had a
   device is tried again at the next GPU call after 60 s, then 10 min; three crashed or hung children (immediate re-runs
   included) turn GPU tools off for the process at once, as does any failure once it has a device (a second device and

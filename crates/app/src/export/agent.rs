@@ -334,19 +334,14 @@ impl Agent {
         }
         let p = gpu::Policy::Log(self.w.clone());
         // the adapter the child passed, never one it passed over
-        let take = |a: &wgpu::AdapterInfo| {
-            (kid.as_ref())
-                .is_none_or(|k| (k.vendor, k.device, &k.driver) == (a.vendor, a.device, &drv(a)))
-        };
+        let take = |a: &wgpu::AdapterInfo| kid.as_ref().is_none_or(|k| named(k) == adapter(a));
         let (g, a) = gpu::open(s.cubecl.as_deref(), p, !self.noattach, take)
             .map_err(|e| Fail::at(Some(1), hint(e)))?;
         opened.store(true, Relaxed);
         let cx = ::export::scoped(&g.device, || Ok(stitch::Ctx::new(&g.device, &g.queue)))
             .map_err(|e| Fail::at(Some(2), e))?;
         let mut info = base(&g);
-        let same = |k: &GpuInfo| {
-            (k.vendor, k.device, &k.driver) == (info.vendor, info.device, &info.driver)
-        };
+        let same = |k: &GpuInfo| named(k) == named(&info);
         (info.decode, info.encode) = match kid.filter(same) {
             Some(k) => {
                 // the child's passing over, which this open (on its adapter alone) didn't see
@@ -382,8 +377,9 @@ impl Agent {
     /// The self-test child ([`child`]) with the skip list. One that crashed or hung on an adapter it named (unless
     /// `strict`: `--gpu`'s one adapter) puts it on the list and runs again at once without it, as an adapter that fails
     /// with an error is passed over inside the child, until [`CRASHES`] children crashed; the skipped ones lead its
-    /// passing over, and a failure's why. A child that named none found every adapter skipped: the list is emptied,
-    /// so the schedule's next start ([`RETRY`]) tries them all again.
+    /// passing over, and a failure's why. A child that named none found every adapter skipped: the start fails with
+    /// their crashes and hangs (no step), and the list is emptied, so the schedule's next start ([`RETRY`]) tries them
+    /// all again.
     fn kid(&self, exe: &Path, s: &Start, strict: bool) -> Result<GpuInfo, Fail> {
         loop {
             let (ids, over): (Vec<_>, Vec<_>) = (lock(&self.skip).iter())
@@ -414,8 +410,21 @@ impl Agent {
                     crash,
                     on,
                 }) => {
-                    if !crash && on.is_none() {
+                    let every = !crash && on.is_none();
+                    if every {
                         lock(&self.skip).clear()
+                    }
+                    // every adapter skipped (one alone: it crashed or hung): their crashes, not the child's
+                    // "no GPU to try" at a step that didn't run; counted already
+                    if every && !over.is_empty() {
+                        let n: Vec<_> = ids.iter().map(|a| a.name.as_str()).collect();
+                        (s.log)(format!("the GPU check without {}: {why}", n.join(", ")));
+                        return Err(Fail::At {
+                            step: None,
+                            why: over.join("; "),
+                            crash,
+                            on,
+                        });
                     }
                     let why = match over.is_empty() {
                         true => why,
@@ -498,6 +507,27 @@ impl std::fmt::Display for Step {
 /// An adapter's driver as [`GpuInfo`] has it.
 fn drv(a: &wgpu::AdapterInfo) -> String {
     format!("{} {}", a.driver, a.driver_info).trim().into()
+}
+
+/// An adapter as the child names it and the host tells adapters apart: by name too, as Metal reports vendor 0, device 0
+/// and no driver for every adapter.
+fn adapter(a: &wgpu::AdapterInfo) -> r::Adapter {
+    r::Adapter {
+        name: a.name.clone(),
+        vendor: a.vendor,
+        device: a.device,
+        driver: drv(a),
+    }
+}
+
+/// The adapter `i` ran on, as [`adapter`] has it.
+fn named(i: &GpuInfo) -> r::Adapter {
+    r::Adapter {
+        name: i.adapter.clone(),
+        vendor: i.vendor,
+        device: i.device,
+        driver: i.driver.clone(),
+    }
 }
 
 /// What the device is, before its caps: the adapter, the driver, the texture limit, the variables that choose it,
@@ -961,15 +991,8 @@ impl Render for Agent {
         // steps 2-5 on each adapter whose device opens (step 1) until one passes
         let (g, (dec, enc)) = Gpu::first(
             |k, a| {
-                let a = r::Adapter {
-                    name: a.name.clone(),
-                    vendor: a.vendor,
-                    device: a.device,
-                    driver: drv(a),
-                };
-                if (skip.iter())
-                    .any(|s| (s.vendor, s.device, &s.driver) == (a.vendor, a.device, &a.driver))
-                {
+                let a = adapter(a);
+                if skip.contains(&a) {
                     return false;
                 }
                 on(&a);

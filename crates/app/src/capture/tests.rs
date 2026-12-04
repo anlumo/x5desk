@@ -165,7 +165,7 @@ fn idle_without_conf() {
     until(&mut c, 20.0, |c| c.st.on);
     assert_eq!(c.st.mode.as_deref(), Some("VIDEO_NORMAL"));
     assert!(
-        c.st.conf.is_none() && c.idle(),
+        c.st.conf.is_none() && c.idle(false),
         "waits for a /CONF that is not there"
     );
 }
@@ -183,8 +183,43 @@ fn idle_webcam_error() {
         ..Default::default()
     };
     let mut c = Capture::new(&g, &cx, &egui::Context::default(), Taps::default(), Some(h));
-    until(&mut c, 10.0, |c| c.idle());
+    until(&mut c, 10.0, |c| c.idle(false));
     assert!(c.done && c.web.as_ref().unwrap().lock().unwrap().err().is_some());
+}
+
+/// `capture` with no camera: the live preview asked for waits while a camera may come, and is ready once the Camera
+/// place has none to come (it used to wait for the 120 s late path).
+#[test]
+fn idle_no_camera() {
+    let g = Arc::new(Gpu::new().unwrap());
+    let cx = Ctx::new(&g.device, &g.queue);
+    let h = Hook {
+        on: true,
+        ..Default::default()
+    };
+    let mut c = Capture::new(&g, &cx, &egui::Context::default(), Taps::default(), Some(h));
+    c.tick();
+    assert!(c.feed.is_none() && !c.idle(false) && c.idle(true));
+}
+
+/// Webcam Mode's UVC capture where it doesn't run (V4L2: 64-bit Linux) is neither started nor waited for; on Linux it
+/// starts (and fails: a hook run without `realcam` opens no device). A capture replayed runs anywhere.
+#[test]
+fn webcam_here() {
+    let g = Arc::new(Gpu::new().unwrap());
+    let cx = Ctx::new(&g.device, &g.queue);
+    let h = Hook {
+        on: true,
+        webcam: Some(webcam::Input::Uvc(2880, 1440)),
+        ..Default::default()
+    };
+    let mut c = Capture::new(&g, &cx, &egui::Context::default(), Taps::default(), Some(h));
+    c.real = false;
+    c.tick();
+    assert_eq!((c.web_ok(), c.web.is_some()), (webcam::UVC, webcam::UVC));
+    until(&mut c, 10.0, |c| c.idle(false));
+    c.web_in = webcam::Input::File("/nonexistent/x5.mjpg".into());
+    assert!(c.web_ok());
 }
 
 /// The replayed preview (sent in pairs, as the X5 does) as a live source: 10 s of a 30 fps output clock taking and
@@ -552,7 +587,7 @@ fn stale_report() {
     let (b, _eb, _sb) = sim(0);
     set(&b, 2);
     c.tick();
-    let (on, note, idle) = (c.st.on, c.st.note.clone(), c.idle());
+    let (on, note, idle) = (c.st.on, c.st.note.clone(), c.idle(false));
     // the new session's requests end with its session, so the screen's worker can quit
     b.close().wait().unwrap();
     assert!(!on && note.is_none() && !idle, "{on} {note:?} {idle}");
@@ -1595,7 +1630,7 @@ fn real_ilog() {
 }
 
 /// A RenderState on `g` for one frame of a screen without a window.
-fn render(g: &Gpu) -> RenderState {
+pub(crate) fn render(g: &Gpu) -> RenderState {
     let f = wgpu::TextureFormat::Bgra8Unorm;
     RenderState {
         adapter: g.adapter.clone(),
@@ -1682,6 +1717,7 @@ fn webcam_looks() {
 /// screen's stream at 2880 × 1440 with the views of the 360 picture on offer, its size switched to 1920 × 1080 while
 /// the Live screen's output holds the source (as during one of its passes) with none on offer, stopped and started,
 /// and the device free for a new stream the moment the screen is gone.
+#[cfg(all(target_os = "linux", target_pointer_width = "64"))]
 #[test]
 fn real_webcam() {
     let Ok(dev) = media::uvc::Uvc::find() else {

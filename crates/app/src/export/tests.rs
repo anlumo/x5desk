@@ -532,6 +532,36 @@ fn sheet_click(e: &mut Exp, ctx: &egui::Context, t: &mut f64, n: &str) {
     }
 }
 
+/// Not shown in full until it faded in, over the style's animation time from its first frame: the test hook's
+/// screenshot waits for it (it used to show the sheet see-through, its backdrop not dimmed yet); closed, none fades.
+#[test]
+fn sheet_fades() {
+    let (_l, g, cx) = gpu();
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    let mut e = Exp::new(&g, &cx, &ctx, Some(fixture("fades")), false);
+    assert!(!e.fading(&ctx));
+    e.open(Spec {
+        files: vec!["v.insv".into()],
+        photo: false,
+        dur: 5.0,
+        t: 1.0,
+        view: View::default(),
+        eye: Eye::default(),
+        stab: None,
+        smooth: 0.5,
+        follow: None,
+        faces: false,
+        plates: false,
+    });
+    assert!(e.fading(&ctx), "not drawn yet");
+    let fade = ctx.global_style().animation_time as f64;
+    for (t, f) in [(1.0, true), (1.0 + fade / 2.0, true), (1.0 + fade, false)] {
+        sheet_frame(&mut e, &ctx, t, vec![]);
+        assert_eq!(e.fading(&ctx), f, "{t}");
+    }
+}
+
 /// What the user sets in the sheet and exports is kept (`Exp::kept`, which persists), through egui's input: a click
 /// on Wind filter keeps the settings as shown but for the face blur the source brought (the player previewing it),
 /// which stays that clip's; the next sheet has the wind filter, and the blur the user switches on is on for the one

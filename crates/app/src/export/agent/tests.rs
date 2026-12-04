@@ -839,10 +839,11 @@ fn kid_hang() {
 }
 
 /// Children crashing on every adapter: the first start passes over each in turn, the child that finds none left fails
-/// it (its why names them all) and empties the skip list, so the schedule's next start tries them again; the third
-/// crashed child turns GPU tools off for the process, as three crashes did before, and no later call runs one. A
-/// crash, then an error on the next adapter: the start fails with that error and the passing over, the skip list kept,
-/// so the next start's child passes over the crashed one again.
+/// it with their crashes (no step: not the child's "no GPU to try" at step 1, which goes to the log) and empties the
+/// skip list, so the schedule's next start tries them again; the third crashed child turns GPU tools off for the
+/// process, as three crashes did before, and no later call runs one. A crash, then an error on the next adapter: the
+/// start fails with that error and the passing over, the skip list kept, so the next start's child passes over the
+/// crashed one again.
 #[cfg(unix)]
 #[test]
 fn kid_every() {
@@ -850,15 +851,27 @@ fn kid_every() {
     let (s, said) = kid("every", body);
     let e = Agent::new(true);
     let w = e.start(&s).unwrap_err();
-    assert!(w.starts_with("GPU setup: no GPU to try; passed over RTX A: the GPU check crashed (signal: 11 (SIGSEGV)"), "{w}");
+    assert!(
+        w.starts_with("RTX A: the GPU check crashed (signal: 11 (SIGSEGV)"),
+        "{w}"
+    );
     assert!(
         w.contains("; Radeon B: the GPU check crashed (signal: 6 (SIGABRT)"),
         "{w}"
     );
+    assert!(!w.contains("no GPU to try"), "{w}");
+    let l = said.lock().unwrap().join("\n");
+    assert!(
+        l.contains("the GPU check without RTX A, Radeon B: GPU setup: no GPU to try"),
+        "{l}"
+    );
     assert_eq!(e.crashes.load(Relaxed), 2);
     assert!(lock(&e.skip).is_empty());
     let retry = |e: &Agent| match e.gpu() {
-        GpuSt::Failed { retry_in, .. } => retry_in,
+        GpuSt::Failed { retry_in, step, .. } => {
+            assert_eq!(step, None);
+            retry_in
+        }
         st => panic!("{st:?}"),
     };
     assert!(retry(&e).is_some_and(|d| d > Duration::from_secs(55)));
@@ -893,6 +906,72 @@ fn kid_every() {
             "{n}"
         );
     }
+}
+
+/// The only adapter (every Apple-silicon Mac's): a child that crashes on it puts it on the skip list, and the child run
+/// again at once finds none left; the start fails with that crash, no step (the self-test step 1 that child reports
+/// never ran), counted once, the list emptied for the next start.
+#[cfg(unix)]
+#[test]
+fn kid_only() {
+    let body = "case \"$*\" in\n*'\"name\":\"RTX A\"'*) echo '{\"v\":1,\"ok\":false,\"step\":1,\"why\":\"GPU setup: no GPU to try\"}'; exit 1 ;;\n*) echo '@A'; kill -SEGV $$ ;;\nesac";
+    let (s, _) = kid("only", body);
+    let e = Agent::new(true);
+    let w = e.start(&s).unwrap_err();
+    assert!(
+        w.starts_with("RTX A: the GPU check crashed (signal: 11 (SIGSEGV)"),
+        "{w}"
+    );
+    assert!(!w.contains("no GPU to try"), "{w}");
+    match e.gpu() {
+        GpuSt::Failed { step, why, .. } => assert_eq!((step, why), (None, w)),
+        st => panic!("{st:?}"),
+    }
+    assert_eq!(e.crashes.load(Relaxed), 1);
+    assert!(lock(&e.skip).is_empty());
+}
+
+/// Adapters told apart by name too: Metal reports vendor 0, device 0 and no driver for every one, so a skip of one
+/// Mac GPU passes over that one alone, and the host takes only the adapter its child named.
+#[test]
+fn adapter_names() {
+    let i = |name: &str| wgpu::AdapterInfo {
+        name: name.into(),
+        ..wgpu::AdapterInfo::new(wgpu::DeviceType::DiscreteGpu, wgpu::Backend::Metal)
+    };
+    let (amd, intel) = (i("AMD Radeon Pro 5500M"), i("Intel(R) UHD Graphics 630"));
+    assert_ne!(adapter(&amd), adapter(&intel));
+    assert!(![adapter(&amd)].contains(&adapter(&intel)));
+    let k = GpuInfo {
+        adapter: amd.name.clone(),
+        ..Default::default()
+    };
+    assert_eq!(named(&k), adapter(&amd));
+    assert_ne!(named(&k), adapter(&intel));
+}
+
+/// The host opens only the adapter its child passed: one that passed on an adapter named otherwise, with this GPU's
+/// vendor, device and driver (two Metal GPUs: all the same), leaves none to open here. On this machine's GPU.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn open_named() {
+    let (x, _) = (video::infos().into_iter()).find(|x| x.1).unwrap();
+    let ok = json!({ "v": 1, "ok": true, "info": GpuInfo {
+        adapter: format!("not {}", x.name),
+        vendor: x.vendor,
+        device: x.device,
+        driver: drv(&x),
+        ..Default::default()
+    }});
+    let (s, _) = kid("other-name", &format!("echo '{ok}'"));
+    let e = Agent::new(true);
+    let f = fail(
+        e.open(&s, &AtomicBool::new(false))
+            .map(|rd| rd.info.clone()),
+    )
+    .unwrap_err();
+    assert_eq!(f.0, Some(1), "{}", f.1);
+    assert!(f.1.contains("no GPU to try"), "{}", f.1);
 }
 
 fn req(kind: Kind, files: &[PathBuf], want: Want) -> Req {

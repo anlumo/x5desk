@@ -875,6 +875,40 @@ fn gpu_flag() {
     assert!(why.contains("no GPU") && why.contains(&names[0]), "{why}");
 }
 
+/// `gpu-check --skip`: an adapter is skipped by name, vendor, device and driver, so the default one with another name
+/// (Metal reports vendor 0, device 0 and no driver for every adapter: another Mac GPU) is still tried and passes, and
+/// the default itself is passed over untouched (one GPU: none left, step 1, none named).
+#[test]
+fn gpu_skip() {
+    let _g = gpu();
+    let t = Tmp::new("gpuskip");
+    let check = |skip: &Value| {
+        let mut k = spawn_args(&t, &["mcp", "gpu-check", &format!("--skip={skip}")], &[]);
+        let s = k.wait();
+        std::thread::sleep(Duration::from_millis(200));
+        let all = k.all.lock().unwrap().clone();
+        assert!(!all.is_empty(), "stderr:\n{}", k.stderr());
+        let v: Value = serde_json::from_str(all.last().unwrap()).unwrap();
+        (s, v, tried(&all), all)
+    };
+    let mut k = spawn_args(&t, &["mcp", "gpu-check"], &[]);
+    assert!(k.wait().success(), "stderr:\n{}", k.stderr());
+    std::thread::sleep(Duration::from_millis(200));
+    let all = k.all.lock().unwrap().clone();
+    let first: Value = serde_json::from_str(&all[0]).unwrap();
+    let mut a = first["trying"].clone();
+    let name = a["name"].as_str().unwrap().to_string();
+    a["name"] = format!("not {name}").into();
+    let (s, v, on, _) = check(&a);
+    assert!(s.success() && v["ok"] == true, "{s}: {v}");
+    assert_eq!(on.first(), Some(&name), "{on:?}");
+    let (s, v, on, all) = check(&first["trying"]);
+    assert!(!on.contains(&name), "{all:?}");
+    if on.is_empty() {
+        assert!(!s.success() && v["step"] == 1, "{s}: {v}");
+    }
+}
+
 /// A tool call's error text, which it must be.
 fn refused(k: &mut Kid, name: &str, args: Value) -> String {
     let r = k.call(name, args);

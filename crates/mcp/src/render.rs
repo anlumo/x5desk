@@ -56,8 +56,8 @@ pub trait Render: Send + Sync + 'static {
     /// A snapshot cloned under a short lock; never waits for a start.
     fn gpu(&self) -> GpuSt;
     /// What `x5desk mcp gpu-check` runs in the child (the self-test's steps 1-5); never attaches burn. Passes over the
-    /// adapters in `skip` (matched by vendor, device and driver) and calls `on` with each other one before it touches
-    /// it. Err: the step that failed and why.
+    /// adapters in `skip` (matched by name, vendor, device and driver: Metal reports vendor 0, device 0 and no driver
+    /// for every adapter) and calls `on` with each other one before it touches it. Err: the step that failed and why.
     fn selftest(&self, skip: &[Adapter], on: &dyn Fn(&Adapter)) -> Result<GpuInfo, (u8, String)>;
     /// `poll(Poll)` (errors once lost), then a scoped 4 × 4 clear and readback whose wait is bounded (5 s). Err: the
     /// device is lost, and `gpu` reads `Dead` from then on (mcp's poller stops this host's runs either way).

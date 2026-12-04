@@ -790,12 +790,15 @@ fn local_clock() {
         let m = z.get(1..3)?.parse::<i64>().ok()? * 3600 + z.get(3..5)?.parse::<i64>().ok()? * 60;
         Some(if z.starts_with('-') { -m } else { m })
     };
-    let d = |m: &str| format!("{}-{m}-15", &s[..4]);
-    let (Some(n), Some(a), Some(b)) = (
-        z(&["+%z"]),
-        z(&["-d", &d("01"), "+%z"]),
-        z(&["-d", &d("07"), "+%z"]),
-    ) else {
+    // the 15th of month m: macOS's date has no -d
+    let d = |m: &str| {
+        let d = format!("{}-{m}-15", &s[..4]);
+        match cfg!(target_os = "macos") {
+            true => z(&["-j", "-f", "%Y-%m-%d", &d, "+%z"]),
+            false => z(&["-d", &d, "+%z"]),
+        }
+    };
+    let (Some(n), Some(a), Some(b)) = (z(&["+%z"]), d("01"), d("07")) else {
         return eprintln!("no date tool: skipping the comparison");
     };
     println!("{tz}: now {n:+} s, January {a:+} s, July {b:+} s");

@@ -1271,4 +1271,9 @@ format the SD card.
   error; DeviceLost errors reach no handler; after a loss the window ends on egui-wgpu's renderer panic, not on the
   policy. Not covered: a child that exits with a code after naming an adapter still counts as an error, not a crash
   (about 3 lines); the window runs no self-test, so a 4090 that opens but decodes wrongly is still taken (the host's
-  child at every start would find it, +0.15–1.2 s a start). Not compiled for macOS here.
+  child at every start would find it, +0.15–1.2 s a start). On macOS (2026-12-04) wgpu's Metal backend reports vendor 0,
+  device 0 and no driver for every adapter, so one skipped adapter skipped them all and the host could open one its
+  child passed over: the host now tells adapters apart by name too, and burn's cache dir adds the name where both ids
+  are 0 (`0000-0000-Apple-M4`); a start whose every adapter crashed or hung (one alone: every Apple-silicon Mac) fails
+  with those crashes and no step, not step 1's "no GPU to try" (`gpu-check-crash` on the M4). A Mac with two GPUs not
+  tried.

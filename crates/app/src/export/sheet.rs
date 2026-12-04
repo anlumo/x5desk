@@ -54,6 +54,8 @@ pub struct Sheet {
     /// test hook: scrolled to the end; to the Background row, its colour picker open
     end: bool,
     row: bool,
+    /// when it was first drawn (egui's time): it fades in from then ([`Exp::fading`])
+    at: Option<f64>,
 }
 
 impl Sheet {
@@ -410,6 +412,13 @@ impl Exp {
         self.sheet.is_some()
     }
 
+    /// The sheet is open and not shown in full yet: egui fades a new area in over the style's animation time from its
+    /// first frame (test hook: the screenshot waits for it).
+    pub fn fading(&self, ctx: &egui::Context) -> bool {
+        let (now, fade) = (ctx.input(|i| i.time), ctx.global_style().animation_time);
+        (self.sheet.as_ref()).is_some_and(|s| s.at.is_none_or(|t| now - t < fade as f64))
+    }
+
     /// Test hook: `custom` opens Custom…, `end` shows the sheet's end, `bg` its Background row (the colour picker
     /// open); over a file, `cancel:<tokens>` and `export:<tokens>` set [`parse`]'s tokens in it as the user would, then
     /// Cancel or Export, and open it again.
@@ -530,6 +539,7 @@ impl Exp {
         let Some(mut sh) = self.sheet.take() else {
             return;
         };
+        sh.at.get_or_insert(ctx.input(|i| i.time));
         let scr = ctx.content_rect();
         let w = (scr.width() - 2.0 * EDGE).clamp(320.0, W);
         let body = (scr.height() - 2.0 * EDGE - HEAD - FOOT).max(120.0);

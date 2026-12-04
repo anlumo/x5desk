@@ -6,7 +6,8 @@
 //! dispatches the launch's event (`oapp`, or `odoc` with the files) and only then sends `applicationDidFinishLaunching:`,
 //! where winit starts and eframe calls the app creator. One installed before is replaced by AppKit's, one installed in
 //! the app creator misses the launch's files (both tried). The handler queues the paths and wakes the UI, which takes
-//! them each frame with the dropped files ([`take`]); the launch's wait for its first frame.
+//! them each frame ([`take`]) and opens them in the Library, never as a drop onto the Edit place's timeline; the
+//! launch's wait for its first frame.
 //!
 //! Safe: Apple events arrive on the main thread from the event loop, between winit's callbacks, not inside an egui
 //! pass; the handler takes the queue's lock only to push, then asks egui's context (thread safe) for a repaint, and

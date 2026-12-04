@@ -425,7 +425,7 @@ mod tests {
     use crate::{
         aacenc::Enc,
         mux::Mux,
-        tests::{out, tool},
+        tests::{encoder, out, tool},
     };
     use std::f64::consts::TAU;
 
@@ -511,6 +511,9 @@ mod tests {
                 25.0,
             ),
         ] {
+            if name.ends_with(".ogg") && !encoder("libvorbis") {
+                continue;
+            }
             let f = d.join(name);
             let o = if name == "dash.m4a" {
                 d.join("dash.mpd")
@@ -615,6 +618,9 @@ mod tests {
                 0.02,
             ),
         ] {
+            if name.ends_with(".ogg") && !encoder("libvorbis") {
+                continue;
+            }
             let f = d.join(name);
             // by name: join would match the mono inputs (FC) to the centre first
             let fc = format!(
@@ -678,6 +684,9 @@ mod tests {
             ("seek.mp3", &["-c:a", "libmp3lame", "-b:a", "160k"][..], 4.0),
             ("seek.ogg", &["-c:a", "libvorbis", "-q:a", "5"][..], 4.0),
         ] {
+            if name.ends_with(".ogg") && !encoder("libvorbis") {
+                continue;
+            }
             let f = d.join(name);
             let mut a = vec![
                 "-v",

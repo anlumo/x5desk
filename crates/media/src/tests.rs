@@ -40,6 +40,17 @@ pub fn tool(cmd: &str, args: &[&str]) -> String {
     String::from_utf8(o.stdout).unwrap()
 }
 
+/// Whether the ffmpeg CLI has encoder `name` (Homebrew's has no libvorbis), with a note when it has not.
+pub fn encoder(name: &str) -> bool {
+    let has = tool("ffmpeg", &["-hide_banner", "-encoders"])
+        .lines()
+        .any(|l| l.split_whitespace().nth(1) == Some(name));
+    if !has {
+        eprintln!("ffmpeg has no {name}: skipping its cases");
+    }
+    has
+}
+
 pub type Pkt = (i64, i64, u32, u32, u64, bool);
 
 /// ffprobe's packets per stream: (pts, dts, duration, size, pos, key).

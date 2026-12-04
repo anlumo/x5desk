@@ -212,7 +212,9 @@ impl Activity {
                         let w = capture::pills_w(ui, &SHOW, 13.0);
                         let (r, _) = ui.allocate_exact_size(vec2(w, 34.0), Sense::hover());
                         let cur = Some(self.show.map_or(0, |k| 1 + k as usize));
-                        if let Some(i) = capture::pills(ui, r, "activity show", &SHOW, cur, false, &[], 13.0) {
+                        if let Some(i) =
+                            capture::pills(ui, r, "activity show", &SHOW, cur, false, &[], &[], 13.0)
+                        {
                             self.show = i.checked_sub(1).map(|i| KINDS[i])
                         }
                     });

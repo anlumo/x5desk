@@ -117,6 +117,63 @@ fn wifi_real() {
     }
 }
 
+/// The header's Webcam Mode pill where its UVC capture doesn't run ([`crate::webcam::UVC`]: V4L2) is shown disabled,
+/// and a click on it leaves the live preview picked (it stopped a running one); on Linux the click picks it. A capture
+/// replayed (the hook's `webcam=<file>`) is picked anywhere.
+#[test]
+fn webcam_pill() {
+    let g = Arc::new(video::Gpu::new().unwrap());
+    let cx = stitch::Ctx::new(&g.device, &g.queue);
+    let q = Arc::new(Mutex::new(dl::Queue::load(None)));
+    let (mut c, _up, _cmd) = headless(std::env::temp_dir().join("x5desk-none"), q);
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    let mut t = 0.0;
+    // a frame of the header: the pill's centre and whether it takes clicks
+    let mut head = |c: &mut Cam, cap: &mut Capture, ev| {
+        t += 1.0 / 60.0;
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1280.0, 800.0),
+            )),
+            time: Some(t),
+            events: ev,
+            ..Default::default()
+        };
+        let mut o = ctx.run_ui(raw, |ui| c.head(ui, cap));
+        o.textures_delta.clear();
+        let u = o.platform_output.accesskit_update.expect("AccessKit is on");
+        let (_, x) = (u.nodes.iter())
+            .find(|(_, x)| x.role() == egui::Role::RadioButton && x.label() == Some("Webcam Mode"))
+            .expect("no Webcam Mode pill");
+        let b = x.bounds().unwrap();
+        let m = egui::pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32);
+        (m, !x.is_disabled())
+    };
+    let file = crate::webcam::Input::File("/nonexistent/x5.mjpg".into());
+    let replay = crate::capture::Hook {
+        webcam: Some(file),
+        ..Default::default()
+    };
+    for (hook, ok) in [(None, crate::webcam::UVC), (Some(replay), true)] {
+        let mut cap = Capture::new(&g, &cx, &ctx, Taps::default(), hook);
+        cap.src = Src::Preview;
+        let (m, can) = head(&mut c, &mut cap, vec![]);
+        assert_eq!(can, ok);
+        let b = |pressed| egui::Event::PointerButton {
+            pos: m,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        for ev in [egui::Event::PointerMoved(m), b(true), b(false)] {
+            head(&mut c, &mut cap, vec![ev]);
+        }
+        assert_eq!(cap.src, if ok { Src::Webcam } else { Src::Preview }, "{ok}");
+    }
+}
+
 /// The album keeps [`TEX`] thumbnail textures: past that, ones not asked for are not kept and come again when they are
 /// shown; the least recently drawn go first, never the ones on screen. A frame as the Library draws the album: the
 /// newest first, the thumbnails it lacks asked for.

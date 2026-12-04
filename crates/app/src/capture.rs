@@ -279,7 +279,8 @@ impl Capture {
             }
             _ => {}
         }
-        match (&self.web, self.want && self.src == Src::Webcam) {
+        let web = self.want && self.src == Src::Webcam && self.web_ok();
+        match (&self.web, web) {
             (None, true) => {
                 let c = self.ctx.clone();
                 let mut w = Webcam::new(
@@ -326,21 +327,26 @@ impl Capture {
     }
 
     /// The test hook's statistics are printed (and the run may end); ready for a screenshot: a second of pictures (or
-    /// the Webcam Mode's error: none come after it) and, with a camera session, the worker's first report on it (it
-    /// sends one only after reading the mode, its values and `/CONF`, which may fail or be absent: a replayed camera
-    /// without `conf=`).
-    pub fn idle(&self) -> bool {
+    /// the Webcam Mode's error: none come after it; nothing where it doesn't run) and, with a camera session, the
+    /// worker's first report on it (it sends one only after reading the mode, its values and `/CONF`, which may fail or
+    /// be absent: a replayed camera without `conf=`). `none`: the Camera place has no camera to come (its connection
+    /// tried, the bus looked at), so the live preview waits for none.
+    pub fn idle(&self, none: bool) -> bool {
+        let cam = self.tap.lock().unwrap().cam.is_some();
         let shown = match self.src {
+            Src::Preview if !cam && none => true,
             Src::Preview => {
                 (self.feed.as_ref()).is_some_and(|f| f.lock().unwrap().counts().dec > 30)
             }
-            Src::Webcam => (self.web.as_ref()).is_some_and(|w| {
-                let w = w.lock().unwrap();
-                w.taken() > 30 || w.err().is_some()
-            }),
+            Src::Webcam => {
+                !self.web_ok()
+                    || (self.web.as_ref()).is_some_and(|w| {
+                        let w = w.lock().unwrap();
+                        w.taken() > 30 || w.err().is_some()
+                    })
+            }
         };
         let stats = self.hook.as_ref().is_none_or(|h| h.stats.is_none()) || self.done;
-        let cam = self.tap.lock().unwrap().cam.is_some();
         // the hook's mode and capture reached
         let s = &self.st;
         let hk = self.hook.as_ref().is_none_or(|h| {
@@ -423,6 +429,11 @@ impl Capture {
     /// What the Webcam Mode streams from: the camera at a size, or a capture replayed.
     pub fn web_in(&self) -> &webcam::Input {
         &self.web_in
+    }
+
+    /// Webcam Mode runs here: UVC capture ([`webcam::UVC`]), or a capture replayed.
+    pub fn web_ok(&self) -> bool {
+        webcam::UVC || matches!(self.web_in, webcam::Input::File(_))
     }
 
     /// A camera session to capture on (the camera connected in app mode).
@@ -573,7 +584,7 @@ impl Capture {
             let w = pills_w(ui, &names, 12.0);
             let r = Rect::from_min_size(pos2(x, b - 34.0), vec2(w, 34.0));
             let cur = (!e.sphere).then_some(e.lens as usize);
-            if let Some(i) = pills(ui, r, "lens", &names, cur, true, &[], 12.0) {
+            if let Some(i) = pills(ui, r, "lens", &names, cur, true, &[], &[], 12.0) {
                 (to.lens, to.sphere) = (Lens::ALL[i], false);
             }
             let s = "Whole sphere";
@@ -668,6 +679,7 @@ impl Capture {
     /// The picture off: what starts it, amber (the view's one main action then).
     fn off(&mut self, ui: &mut Ui, rect: Rect) {
         let (s, b) = match (self.src, self.want) {
+            (Src::Webcam, _) if !self.web_ok() => ("Webcam Mode off", ""),
             // asked for: the camera's session not read yet
             (_, true) => ("Starting the live preview…", ""),
             (Src::Preview, _) => ("Live preview off", "Start live preview"),
@@ -682,6 +694,11 @@ impl Capture {
             semibold(15.0),
             SECOND,
         );
+        // where Webcam Mode doesn't run: why, in place of its button
+        if self.src == Src::Webcam && !self.web_ok() {
+            let (c, f) = (rect.center() - vec2(0.0, 8.0), FontId::proportional(12.0));
+            p.text(c, Align2::CENTER_CENTER, t(webcam::ONLY), f, QUIET);
+        }
         if b.is_empty() {
             return;
         }
@@ -714,6 +731,9 @@ impl Capture {
                     12.0,
                     SECOND,
                 ),
+                webcam::Input::Uvc(..) if !webcam::UVC => {
+                    viewer::text(ui, webcam::ONLY, 12.0, SECOND)
+                }
                 webcam::Input::Uvc(..) => {
                     viewer::text(
                         ui,
@@ -1071,7 +1091,7 @@ impl Capture {
                         let items: Vec<&str> = items.iter().map(String::as_str).collect();
                         let cur = c.and_then(|c| r.al.iter().position(|v| v == c));
                         let (pr, res) = ui.allocate_exact_size(vec2(w, 32.0), Sense::hover());
-                        if let Some(i) = pills(ui, pr, &r.k, &items, cur, false, &[], 12.0) {
+                        if let Some(i) = pills(ui, pr, &r.k, &items, cur, false, &[], &[], 12.0) {
                             pick = Some(r.al[i].clone());
                         }
                         res
@@ -1261,7 +1281,7 @@ pub fn pills_w(ui: &Ui, items: &[&str], f: f32) -> f32 {
 
 /// Choices in one pill in `r` (at least as wide as [`pills_w`]), each as wide as its name and an even share of the
 /// rest, the picked one (`cur`) raised: on the footage (`over`) on its scrim, else on the surface with a line;
-/// `tips[i]` on hover. The one clicked.
+/// `tips[i]` on hover; `can[i]` false: dimmed, not clicked (none given: all can be). The one clicked.
 #[allow(clippy::too_many_arguments)]
 pub fn pills(
     ui: &mut Ui,
@@ -1271,6 +1291,7 @@ pub fn pills(
     cur: Option<usize>,
     over: bool,
     tips: &[&str],
+    can: &[bool],
     f: f32,
 ) -> Option<usize> {
     match over {
@@ -1285,15 +1306,17 @@ pub fn pills(
         let w = pill_w(ui, s, f) + more;
         let c = Rect::from_min_size(pos2(x, r.top() + 3.0), vec2(w, r.height() - 6.0));
         x += w + 2.0;
-        let on = cur == Some(i);
-        let mut res = ui.interact(c, ui.make_persistent_id((id, i)), Sense::click());
-        res.widget_info(|| WidgetInfo::selected(Role::RadioButton, true, on, s));
-        let hot = res.hovered() || res.has_focus();
+        let (on, ok) = (cur == Some(i), can.get(i).copied().unwrap_or(true));
+        let sense = if ok { Sense::click() } else { Sense::hover() };
+        let mut res = ui.interact(c, ui.make_persistent_id((id, i)), sense);
+        res.widget_info(|| WidgetInfo::selected(Role::RadioButton, ok, on, s));
+        let hot = ok && (res.hovered() || res.has_focus());
         let p = ui.painter();
         if on || hot {
             p.rect_filled(c, 6.0, if on { LINE } else { RAISED });
         }
         let fg = match (on || hot, over) {
+            _ if !ok => QUIET,
             (true, _) => TEXT,
             (_, true) => Color32::from_rgb(0xC4, 0xC9, 0xD0),
             _ => SECOND,
@@ -1302,9 +1325,10 @@ pub fn pills(
         if let Some(tip) = tips.get(i).filter(|t| !t.is_empty()) {
             res = res.on_hover_text(t(tip));
         }
-        if res
-            .on_hover_cursor(egui::CursorIcon::PointingHand)
-            .clicked()
+        if ok
+            && res
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .clicked()
         {
             hit = Some(i);
         }

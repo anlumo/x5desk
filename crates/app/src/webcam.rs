@@ -16,9 +16,11 @@ use crate::{
     player::{Eye, FMT, Tgt},
 };
 use eframe::{egui, egui_wgpu::RenderState};
+use media::mjpeg::{self, Mjpeg};
+// V4L2 and the X5's microphone through ALSA: Linux only
+#[cfg(all(target_os = "linux", target_pointer_width = "64"))]
 use media::{
     aacenc,
-    mjpeg::{self, Mjpeg},
     uvc::mic::{self, Mic},
 };
 use std::{
@@ -42,6 +44,10 @@ pub enum Input {
     Uvc(u32, u32),
     File(PathBuf),
 }
+
+/// [`Input::Uvc`] opens here: V4L2 (64-bit Linux). Elsewhere the screens say so and don't start it.
+pub const UVC: bool = cfg!(all(target_os = "linux", target_pointer_width = "64"));
+pub const ONLY: &str = "Linux only: Webcam Mode's UVC capture goes through V4L2.";
 
 /// A decoded picture: RGBA, size, its number, when its JPEG arrived (CLOCK_MONOTONIC ns).
 struct Dec {
@@ -81,7 +87,7 @@ struct Sh {
     made: u64,
     lost: u64,
     /// every period it gave: when its first frame came, the samples
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "linux", target_pointer_width = "64"))]
     raw: Vec<(u64, Vec<f32>)>,
 }
 
@@ -98,10 +104,12 @@ fn slack(s: &Sh) -> u64 {
 }
 
 /// AAC-LC of the microphone, kbit/s (stereo): the live outputs encode it again at their own rate.
+#[cfg(all(target_os = "linux", target_pointer_width = "64"))]
 const MKBPS: u32 = 256;
 
 /// The camera's microphone into `sh` as AAC-LC (its own thread encodes), for as long as the handle lives; None, and a
 /// note in `sh`, when it is missing or fails.
+#[cfg(all(target_os = "linux", target_pointer_width = "64"))]
 fn mic(sh: &Arc<Mutex<Sh>>) -> Option<Mic> {
     let (s2, s3) = (sh.clone(), sh.clone());
     let new = || aacenc::Enc::new(mic::RATE, 2, MKBPS * 1000);
@@ -643,7 +651,7 @@ impl Webcam {
     }
 
     /// Every period the microphone gave so far: when its first frame came, its samples (taken out).
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "linux", target_pointer_width = "64"))]
     pub fn raw(&self) -> Vec<(u64, Vec<f32>)> {
         std::mem::take(&mut lock(&self.sh).raw)
     }
@@ -727,6 +735,15 @@ impl crate::live::Source for Webcam {
     }
 }
 
+/// Whether an X5 in Webcam Mode is on the bus (V4L2: never elsewhere).
+#[cfg(test)]
+fn present() -> bool {
+    #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+    return media::uvc::Uvc::find().is_ok();
+    #[cfg(not(all(target_os = "linux", target_pointer_width = "64")))]
+    false
+}
+
 /// The camera is one device: the tests that stream from it take turns.
 #[cfg(test)]
 pub static CAM: Mutex<()> = Mutex::new(());
@@ -775,6 +792,7 @@ pub(crate) mod tests {
     /// The X5 in Webcam Mode with its microphone held by another stream (skipped without it; nothing of what it shows
     /// or hears is kept): the pictures come, the sound does not. No AudioSpecificConfig (the outputs send silence), a
     /// note for the Capture screen, its report and the Live screen's name of the source.
+    #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
     #[test]
     fn mic_busy() {
         if media::uvc::Uvc::find().is_err() {
@@ -809,7 +827,7 @@ pub(crate) mod tests {
     #[test]
     fn captures() {
         let d = std::env::var_os("X5_WEBCAM").map(PathBuf::from);
-        let cam = media::uvc::Uvc::find().is_ok();
+        let cam = present();
         if d.is_none() && !cam {
             eprintln!("X5_WEBCAM not set, no X5 in Webcam Mode: skipping");
             return;
