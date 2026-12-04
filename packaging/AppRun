@@ -1,0 +1,13 @@
+#!/bin/sh
+# The AppImage's entry. PipeWire's client library, its plugins, modules and client.conf come from the AppImage, never
+# the host's: an older host library lacks `pw_stream_return_buffer` (Ubuntu 24.04's 1.0), and the host's plugins and
+# modules belong to the host's library. The host's own values stay in X5DESK_HOST_<name> (none where it had none) for
+# the programs the app starts (`export::activity::host`): they must not load these from a mount that goes with the app.
+d=$(dirname "$(readlink -f "$0")")
+for v in LD_LIBRARY_PATH SPA_PLUGIN_DIR PIPEWIRE_MODULE_DIR PIPEWIRE_CONFIG_DIR; do
+  eval "[ -z \"\${$v+x}\" ] || export X5DESK_HOST_$v=\"\$$v\""
+done
+export X5DESK_APPRUN=1 LD_LIBRARY_PATH="$d/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
+  SPA_PLUGIN_DIR="$d/usr/lib/spa-0.2" PIPEWIRE_MODULE_DIR="$d/usr/lib/pipewire-0.3" \
+  PIPEWIRE_CONFIG_DIR="$d/usr/share/pipewire"
+exec "$d/usr/bin/x5desk" "$@"

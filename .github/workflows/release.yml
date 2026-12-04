@@ -1,6 +1,7 @@
-# The Linux binary for a release: x5desk-<version>-x86_64-linux.tar.gz with the app, README, LICENSE and the licence
-# texts of what it bundles. A tag v<version> builds it and attaches it to a draft release of that tag (publish it on
-# the Releases page); a manual run only builds it and keeps it as the run's artifact.
+# The Linux binary for a release: x5desk-<version>-x86_64.AppImage, and x5desk-<version>-x86_64-linux.tar.gz with the
+# app, its desktop entry, icon and udev rule, README, LICENSE and the licence texts of what it bundles. A tag
+# v<version> builds them and attaches them to a draft release of that tag (publish it on the Releases page); a manual
+# run only builds them and keeps them as the run's artifact.
 name: release
 
 on:
@@ -35,6 +36,7 @@ jobs:
             v=$v-$(git rev-parse --short HEAD)
           fi
           echo "DIR=x5desk-$v-x86_64-linux" >> "$GITHUB_ENV"
+          echo "IMG=x5desk-$v-x86_64.AppImage" >> "$GITHUB_ENV"
 
       # crate track's two TinyCLIP towers are in Git LFS; kept in a cache so that a run costs no LFS bandwidth
       - name: LFS objects
@@ -57,17 +59,19 @@ jobs:
             ${{ runner.temp }}/cargo/git/db
           key: cargo-${{ hashFiles('Cargo.lock') }}
 
-      # in Debian 13, for its glibc and PipeWire (release-linux.sh)
+      # in Debian 12, for its glibc (release-linux.sh)
       - name: Build
         run: |
           docker run --rm -v "$PWD:/src" -v "$RUNNER_TEMP/cargo:/cargo" -e CARGO_HOME=/cargo \
-            -e RUST -e DIR -e CARGO_TERM_COLOR -e CARGO_PROFILE_RELEASE_DEBUG -e CARGO_PROFILE_RELEASE_STRIP \
-            debian:13 /src/.github/release-linux.sh
+            -e RUST -e DIR -e IMG -e CARGO_TERM_COLOR -e CARGO_PROFILE_RELEASE_DEBUG -e CARGO_PROFILE_RELEASE_STRIP \
+            debian:12 /src/.github/release-linux.sh
 
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ env.DIR }}
           path: |
+            ${{ env.IMG }}
+            ${{ env.IMG }}.sha256
             ${{ env.DIR }}.tar.gz
             ${{ env.DIR }}.tar.gz.sha256
           compression-level: 0
@@ -78,9 +82,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" "$DIR.tar.gz" "$DIR.tar.gz.sha256" --clobber
+            gh release upload "$GITHUB_REF_NAME" "$IMG" "$IMG.sha256" "$DIR.tar.gz" "$DIR.tar.gz.sha256" --clobber
           else
-            gh release create "$GITHUB_REF_NAME" "$DIR.tar.gz" "$DIR.tar.gz.sha256" --draft --verify-tag \
+            gh release create "$GITHUB_REF_NAME" "$IMG" "$IMG.sha256" "$DIR.tar.gz" "$DIR.tar.gz.sha256" --draft \
+              --verify-tag \
               --title "x5desk $GITHUB_REF_NAME" \
-              --notes "Linux x86-64 binary, built in Debian 13: it needs glibc 2.41 and PipeWire 1.2 or newer. Unpack it and run \`x5desk\`; requirements, the licence and the bundled models are in the README."
+              --notes "Linux x86-64, built in Debian 12. The AppImage brings its own PipeWire client library: \`chmod +x\` it and run it; it needs glibc 2.36 or newer (Ubuntu 24.04, Debian 12 and later). The archive takes the system's PipeWire: unpack it and run \`x5desk\`; it needs glibc 2.36 and PipeWire 1.2 or newer. Requirements, the udev rule, the licence and the bundled models are in the README."
           fi

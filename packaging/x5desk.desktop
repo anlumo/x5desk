@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=x5desk
+GenericName=360° Video Editor
+Comment=Play, edit and export Insta360 X5 recordings and control the camera
+Exec=x5desk %f
+Icon=x5desk
+Terminal=false
+Categories=AudioVideo;Video;AudioVideoEditing;
+Keywords=Insta360;X5;360;camera;
+StartupWMClass=x5desk

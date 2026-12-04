@@ -81,8 +81,8 @@ untested in the app. `ARCHITECTURE.md` describes the code, `TODO.md` what is ope
 
 ## Requirements
 
-- Linux on x86-64 with Wayland or X11, PipeWire 1.2 or newer, ALSA and D-Bus (BlueZ for Bluetooth); file dialogs
-  come from xdg-desktop-portal.
+- Linux on x86-64 with Wayland or X11, PipeWire (1.2 or newer for the archive, see Install), ALSA and D-Bus (BlueZ
+  for Bluetooth); file dialogs come from xdg-desktop-portal.
 - A GPU whose Vulkan driver decodes and encodes H.265 and H.264 (Vulkan Video). x5desk is developed on AMD graphics with
   Mesa's RADV (Mesa 26). On NVIDIA it has been run on one card, an RTX 4090 with driver 620.73, without a display
   attached: playback, stills and exports work there. That driver now and then leaves a picture half decoded; x5desk
@@ -97,12 +97,33 @@ untested in the app. `ARCHITECTURE.md` describes the code, `TODO.md` what is ope
 
 ## Install
 
-Download `x5desk-<version>-x86_64-linux.tar.gz` from the Releases page, unpack it and run `x5desk`. The binary is
-built in Debian 13, so it needs glibc 2.41 or newer (Debian 13, Ubuntu 25.04, Fedora 42, Arch and later). The archive
-also holds this README, the license and the license texts of everything bundled (`licenses/`).
+Download `x5desk-<version>-x86_64.AppImage` from the Releases page, make it executable and run it:
+
+```bash
+chmod +x x5desk-<version>-x86_64.AppImage
+```
+
+```bash
+./x5desk-<version>-x86_64.AppImage
+```
+
+The AppImage is built in Debian 12, so it needs glibc 2.36 or newer (Debian 12, Ubuntu 24.04, Fedora, Arch and later),
+and brings PipeWire's client library, so the system's PipeWire may be older than 1.2. It mounts itself with FUSE
+(`fusermount3` from fuse3, or `fusermount`); without FUSE, `--appimage-extract-and-run` runs it unpacked.
+`--appimage-extract` unpacks it into `squashfs-root`, with this README, the license and the license texts of everything
+bundled (`licenses/`).
+
+On Arch, the AUR package `x5desk-bin` installs the same binary with its desktop entry and the udev rule below:
+`yay -S x5desk-bin`, or with any AUR helper.
+
+`x5desk-<version>-x86_64-linux.tar.gz` holds the binary on its own: unpack it and run `x5desk`. It takes the system's
+PipeWire library and so needs PipeWire 1.2 or newer as well as glibc 2.36 (Debian 13, Ubuntu 25.04, Fedora 42, Arch and
+later). The archive also holds the desktop entry (`x5desk.desktop`), the icon, the udev rule (`70-x5desk.rules`), this
+README, the license and the license texts of everything bundled (`licenses/`).
 
 To use the camera over USB, choose **Android App** on the camera's USB menu. x5desk talks to the camera directly, so
-your user needs access to the USB device. If the camera is not found, add a udev rule and plug the camera in again:
+your user needs access to the USB device. The AUR package installs a udev rule for that; with the AppImage or the
+archive, if the camera is not found, add the rule (the archive's `70-x5desk.rules`) and plug the camera in again:
 
 ```
 # /etc/udev/rules.d/70-x5desk.rules
@@ -147,12 +168,19 @@ The app is `target/release/x5desk`. The workspace's release profile keeps line t
 1.1 GB; `CARGO_PROFILE_RELEASE_DEBUG=0 CARGO_PROFILE_RELEASE_STRIP=debuginfo cargo build --release --locked -p app`
 builds it without them.
 
-The release archive is built by `.github/release-linux.sh` in a Debian 13 container, on a GitHub runner for every
-`v<version>` tag (`.github/workflows/release.yml`) or by hand:
+The release archive and the AppImage are built by `.github/release-linux.sh` in a Debian 12 container, on a GitHub
+runner for every `v<version>` tag (`.github/workflows/release.yml`) or by hand:
 
 ```bash
-docker run --rm -v "$PWD:/src" -e CARGO_HOME=/src/target/cargo -e RUST=1.98.1 -e DIR=x5desk-local-x86_64-linux -e CARGO_PROFILE_RELEASE_DEBUG=0 -e CARGO_PROFILE_RELEASE_STRIP=debuginfo debian:13 /src/.github/release-linux.sh
+docker run --rm -v "$PWD:/src" -e CARGO_HOME=/src/target/cargo -e RUST=1.98.1 -e DIR=x5desk-local-x86_64-linux -e IMG=x5desk-local-x86_64.AppImage -e CARGO_PROFILE_RELEASE_DEBUG=0 -e CARGO_PROFILE_RELEASE_STRIP=debuginfo debian:12 /src/.github/release-linux.sh
 ```
+
+It links PipeWire 1.4 from bookworm-backports. The AppImage is the AppImage project's runtime
+([type2-runtime](https://github.com/AppImage/type2-runtime) 20251108, downloaded into `target/` once and checked against
+its SHA-256) followed by a squashfs of an AppDir: `AppRun`, the app, PipeWire's client library with the plugins, modules
+and `client.conf` it loads (and libselinux, which one of the modules links), the desktop entry and icon, and the
+archive's README and license texts plus those of the runtime, PipeWire and libselinux. `AppRun`, the desktop entry and
+the udev rule are in `packaging/`, the AUR package's `PKGBUILD` in `packaging/aur`.
 
 The OBS source plugin is built separately and is not part of the release archive. It is licensed under the GPL,
 version 2 or later (`crates/obs/LICENSE`), as OBS requires of its plugins: `cargo build --release --locked -p
