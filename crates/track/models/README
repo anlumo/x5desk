@@ -73,8 +73,10 @@ plates-yolox-nano-256.onnx
   What: YOLOX-nano licence plate detector (one class), 1x3x256x256 BGR 0..255 without normalisation -> 1x1344x6 (x, y
         offsets and log width, height in grid cells, objectness and plate probability after sigmoid; anchors of strides
         8 / 16 / 32, row-major; decoded and suppressed in src/plates.rs). Plates are searched on square crops around
-        YOLOX's vehicles (src/plates.rs `plate_crops`). Exported with torch.onnx.export (dynamo=False, opset 11, static,
-        no decode), slimmed by onnxslim.
+        YOLOX's vehicles (src/plates.rs `plate_crops`) and, on a clip's frames, on a ring of 22° crops along the horizon
+        (`plate_ring`), which adds only plates no vehicle crop holds, at most 4.5° wide, in tracks of their own
+        (`Hide::ring`); a photo's are the vehicle crops' alone. Exported with torch.onnx.export (dynamo=False, opset 11,
+        static, no decode), slimmed by onnxslim.
   Source: trained for this project, nothing to download. YOLOX 6ddff48 (Megvii-BaseDetection/YOLOX; patched: NMS without
           torchvision, torch.load weights_only=False, the export above) on torch 2.15, from Megvii's COCO checkpoint
           yolox_nano.pth: 150 epochs on the public crops with random down/up-scaling, blur and JPEG like the X5's; 40

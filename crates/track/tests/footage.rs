@@ -1534,6 +1534,16 @@ fn plate(v: &[&str], q: usize) -> Region {
     }
 }
 
+/// The ring's half (`track::plate_ring`) `Ai::plates` searches beside the vehicle crops on a clip's `i`-th searched
+/// frame, as an export does (every 3rd frame from the first: `i` is the frame / 3); none with `X5_RING=off` (the
+/// search before the ring, to compare with).
+fn ring(i: usize) -> Vec<Cam> {
+    match std::env::var("X5_RING").is_ok_and(|v| v == "off") {
+        true => vec![],
+        false => track::plate_ring(Some(i)),
+    }
+}
+
 /// Plates of a clip labelled by eye (`<clip>_plates.txt` in `X5_FIXTURES`: `f <k>` for each labelled frame, every plate
 /// on it as `p <k> <x> <y> <z> <w> <h> <qx> <qy> <qz> <qw>`, `plate`'s); None without the file.
 fn labels(name: &str) -> Option<Labels> {
@@ -1617,10 +1627,11 @@ fn plates() {
             rig.stitch(&g, &c.poses[k]);
             let _ = g.dev.poll(wgpu::PollType::wait_indefinitely());
             let t = Instant::now();
-            let r = ai.plates(&pano, pmin).unwrap();
+            let [r, o] = ai.plates(&pano, pmin, &ring(k / 3)).unwrap();
             tp.push(t.elapsed().as_secs_f64() * 1e3);
-            found += r.len();
+            found += r.len() + o.len();
             h.push(k, r);
+            h.ring(k, o);
             let t = Instant::now();
             ai.faces(&pano, &ft, 0.5).unwrap();
             tf.push(t.elapsed().as_secs_f64() * 1e3);
@@ -1739,7 +1750,9 @@ fn plates_rides() {
             rig.upload(&g, &dec.buf);
             rig.stitch(&g, &c.poses[k]);
             let _ = g.dev.poll(wgpu::PollType::wait_indefinitely());
-            h.push(k, ai.plates(&pano, pmin).unwrap());
+            let [r, o] = ai.plates(&pano, pmin, &ring(k / 3)).unwrap();
+            h.push(k, r);
+            h.ring(k, o);
         }
         drop(dec);
         let reg: Vec<Vec<Region>> = (h.regions(c.n, c.fps).into_iter().enumerate())
@@ -1844,9 +1857,10 @@ fn plates_flags() {
             rig.upload(&g, &dec.buf);
             rig.stitch(&g, &c.poses[k]);
             let _ = g.dev.poll(wgpu::PollType::wait_indefinitely());
-            let r = ai.plates(&pano, pmin).unwrap();
-            n = [n[0] + 1, n[1] + r.len()];
+            let [r, o] = ai.plates(&pano, pmin, &ring(k / 3)).unwrap();
+            n = [n[0] + 1, n[1] + r.len() + o.len()];
             h.push(k, r);
+            h.ring(k, o);
         }
         drop(dec);
         eprintln!("{name}: {} frames searched, {} plates", n[0], n[1]);
@@ -1888,7 +1902,7 @@ fn plates_flags() {
 /// size, and as outline points 0..1 of the view (y down), with the pose of the frame's equirect (`q`, `Pose::q` x y z
 /// w, which a flag's fixture line carries: `plates_flags`). Views already there are kept. For telling the wrong regions
 /// from the right ones: `dets.txt`, a line per plate detection (clip, frame rate, frame, direction, width and height in
-/// degrees, score), and `vehicles.jsonl`, the vehicles of each searched frame (direction, size, class, score).
+/// degrees, score; the ones only the ring found with the clip as `<clip>#r`), and `vehicles.jsonl`, the vehicles of each searched frame (direction, size, class, score).
 #[test]
 fn plate_views() {
     let (Some(out), Some(list)) = (
@@ -1954,17 +1968,21 @@ fn plate_views() {
                     vs.join(",")
                 )
                 .unwrap();
-                let r = ai.plates_on(&pano, &plate_crops(&v), 0.1).unwrap();
-                for x in &r {
+                let [r, o] = ai
+                    .plates_on(&pano, &plate_crops(&v), &ring(k / 3), 0.1)
+                    .unwrap();
+                // the ring's own as `<clip>#r`: linked apart (`Hide::ring`)
+                for (x, t) in (r.iter().map(|x| (x, ""))).chain(o.iter().map(|x| (x, "#r"))) {
                     let (p, s) = x.on();
                     writeln!(
                         det,
-                        "{name} {:.5} {k} {:.5} {:.5} {:.5} {:.3} {:.3} {:.3}",
+                        "{name}{t} {:.5} {k} {:.5} {:.5} {:.5} {:.3} {:.3} {:.3}",
                         c.fps, p.x, p.y, p.z, s.x, s.y, x.score
                     )
                     .unwrap();
                 }
                 h.push(k, r);
+                h.ring(k, o);
             }
             if show {
                 for yaw in yaws.clone() {
@@ -2038,7 +2056,10 @@ fn plate_views() {
 /// score ≥ 0.05 in `crops.jsonl` (crop pixels, the crop's direction and tangent extent, the pose of the equirect it was
 /// cut from: `Pose::q` x y z w, which a label made from it carries, `plate`). With `X5_DUMP_LIST` (`plate_views`' list)
 /// instead: the frames that test searches around the listed ones (within `X5_DUMP_NEAR` frames, default half a
-/// second). Every 3rd frame is stitched as the export's search stitches it, dumped or not.
+/// second). Every 3rd frame is stitched as the export's search stitches it, dumped or not. With `X5_DUMP_RING` set
+/// (mining the ring's hits) the ring's half (`ring`) is searched too, last on each frame (`"ring":true`), and of the
+/// images only those of ring crops holding a box ≥ 0.1 (the export's) are written, and of every `X5_DUMP_EMPTY`th one holding none ≥ 0.05 (default 20): the
+/// boxes of every crop go into `crops.jsonl` (`"img"`: whether its image was written).
 #[test]
 fn plate_dump() {
     let Some(out) = std::env::var_os("X5_PLATE_DUMP").map(PathBuf::from) else {
@@ -2046,6 +2067,8 @@ fn plate_dump() {
     };
     std::fs::create_dir_all(&out).unwrap();
     let every: usize = std::env::var("X5_DUMP_EVERY").map_or(60, |v| v.parse().unwrap());
+    let empty: usize = std::env::var("X5_DUMP_EMPTY").map_or(20, |v| v.parse().unwrap());
+    let mine = std::env::var_os("X5_DUMP_RING").is_some();
     let names = std::env::var("X5_DUMP_CLIPS").unwrap_or_default();
     let list = std::env::var_os("X5_DUMP_LIST").map(|l| std::fs::read_to_string(l).unwrap());
     // the frames listed of each clip: none = every `every`th
@@ -2076,7 +2099,7 @@ fn plate_dump() {
         let rig = Rig::sized(&g, &c, 3840, 7680);
         let pano = ai.pano(&rig.st.out.create_view(&Default::default()));
         let mut dec = Dec::sized(&g, &c, last + 1, 3840);
-        let mut n = 0;
+        let (mut n, mut e) = (0, 0);
         for k in 0..=last {
             assert!(dec.next());
             let want = match ks.is_empty() {
@@ -2094,17 +2117,27 @@ fn plate_dump() {
             if !want {
                 continue;
             }
-            for (i, (cam, bgr, b)) in ai
-                .plate_inputs(&pano, 0.05)
-                .unwrap()
-                .into_iter()
-                .enumerate()
-            {
+            let rc = match mine {
+                true => ring(k / 3),
+                false => vec![],
+            };
+            let pi = ai.plate_inputs(&pano, 0.05, &rc).unwrap();
+            let v = pi.len() - rc.len();
+            for (i, (cam, bgr, b)) in pi.into_iter().enumerate() {
                 let file = format!("{name}_{k:05}_{i:02}.ppm");
-                let s = ((bgr.len() / 3) as f64).sqrt() as usize;
-                let mut ppm = format!("P6\n{s} {s}\n255\n").into_bytes();
-                ppm.extend(bgr.chunks(3).flat_map(|p| [p[2], p[1], p[0]]));
-                std::fs::write(out.join(&file), ppm).unwrap();
+                let r = i >= v;
+                let img = rc.is_empty()
+                    || r && (b.iter().any(|x| x.1 >= 0.1)
+                        || b.is_empty() && {
+                            e += 1;
+                            e % empty == 0
+                        });
+                if img {
+                    let s = ((bgr.len() / 3) as f64).sqrt() as usize;
+                    let mut ppm = format!("P6\n{s} {s}\n255\n").into_bytes();
+                    ppm.extend(bgr.chunks(3).flat_map(|p| [p[2], p[1], p[0]]));
+                    std::fs::write(out.join(&file), ppm).unwrap();
+                }
                 let boxes: Vec<String> = (b.iter())
                     .map(|(b, sc)| {
                         format!("[{:.1},{:.1},{:.1},{:.1},{sc:.3}]", b[0], b[1], b[2], b[3])
@@ -2114,7 +2147,7 @@ fn plate_dump() {
                 writeln!(
                     log,
                     "{{\"file\":\"{file}\",\"clip\":\"{name}\",\"frame\":{k},\"dir\":[{:.5},{:.5},{:.5}],\"ext\":[{:.5},{:.5}],\
-                     \"boxes\":[{}],\"q\":[{},{},{},{}]}}",
+                     \"boxes\":[{}],\"q\":[{},{},{},{}],\"ring\":{r},\"img\":{img}}}",
                     cam.f.x,
                     cam.f.y,
                     cam.f.z,
@@ -2127,7 +2160,7 @@ fn plate_dump() {
                     q.w
                 )
                 .unwrap();
-                n += 1;
+                n += img as usize;
             }
         }
         eprintln!("{name}: {n} crops");
@@ -2139,9 +2172,10 @@ fn plate_dump() {
 /// `X5_FRAMES` only) stitched as `plates` does, plates (≥ 0.1) and faces (≥ 0.5) as the export finds them on its
 /// 7680 equirect (`X5_STAB=off`: level, as an export's pass with stabilisation off searches); of faces, every one of
 /// the first pass, the ones the second look drops too. `<clip>.txt`: the frame rate and count, then a line a
-/// detection: `p` or `f`, frame, the equirect's pose (`Pose::q` x y z w), direction, width and height (degrees), score,
+/// detection: `p` (`r`: only the ring found it) or `f`, frame, the equirect's pose (`Pose::q` x y z w), direction, width and height (degrees), score,
 /// for faces the score the second look found it again with (-1: not, `Ai::faces` keeps the others); last `Hide`'s
-/// plate and face tracks (faces: `Hide::looked`). Written at the end: a clip with one is done.
+/// plate and face tracks (faces: `Hide::looked`). Written at the end: a clip with one is done. Logged per clip: the
+/// time `Ai::plates` takes a searched frame (vehicle detection and plate search; the first clip of a process warms up).
 #[test]
 fn det_dump() {
     let Some(out) = std::env::var_os("X5_DET_DUMP").map(PathBuf::from) else {
@@ -2167,10 +2201,11 @@ fn det_dump() {
         let rig = Rig::sized(&g, &c, 3840, W);
         let pano = ai.pano(&rig.st.out.create_view(&Default::default()));
         let mut dec = Dec::sized(&g, &c, n, 3840);
-        let (mut s, mut h, mut m, t) = (
+        let (mut s, mut h, mut m, mut tp, t) = (
             vec![],
             [Hide::plates(W), Hide::new()],
             [0; 2],
+            vec![],
             Instant::now(),
         );
         writeln!(s, "{} {n}", c.fps).unwrap();
@@ -2183,12 +2218,16 @@ fn det_dump() {
             rig.stitch(&g, &c.poses[k]);
             let _ = g.dev.poll(wgpu::PollType::wait_indefinitely());
             let q = c.poses[k].q;
-            let pl = ai.plates(&pano, 0.1).unwrap();
+            let tk = Instant::now();
+            let [pl, po] = ai.plates(&pano, 0.1, &ring(k / 3)).unwrap();
+            tp.push(tk.elapsed().as_secs_f64() * 1e3);
             let fl = ai.looked(&pano, &ft, 0.5).unwrap();
-            let all = (pl.iter().map(|x| ("p", x, String::new()))).chain(
-                fl.iter()
-                    .map(|(x, a)| ("f", x, format!(" {:.4}", a.unwrap_or(-1.0)))),
-            );
+            let all = (pl.iter().map(|x| ("p", x, String::new())))
+                .chain(po.iter().map(|x| ("r", x, String::new())))
+                .chain(
+                    fl.iter()
+                        .map(|(x, a)| ("f", x, format!(" {:.4}", a.unwrap_or(-1.0)))),
+                );
             for (t, x, a) in all {
                 writeln!(
                     s,
@@ -2197,8 +2236,9 @@ fn det_dump() {
                 )
                 .unwrap();
             }
-            m = [m[0] + pl.len(), m[1] + fl.len()];
+            m = [m[0] + pl.len() + po.len(), m[1] + fl.len()];
             h[0].push(k, pl);
+            h[0].ring(k, po);
             h[1].looked(k, fl);
         }
         drop(dec);
@@ -2206,8 +2246,10 @@ fn det_dump() {
         writeln!(s, "tracks {} {}", tr[0], tr[1]).unwrap();
         std::fs::write(out.join(format!("{name}.part")), s).unwrap();
         std::fs::rename(out.join(format!("{name}.part")), f).unwrap();
+        let (p50, p95, _) = pct(&mut tp);
         eprintln!(
-            "{name}: {} frames searched, {} plates ({} tracks hidden), {} faces ({} tracks), {:.0} s",
+            "{name}: {} frames searched, {} plates ({} tracks hidden), {} faces ({} tracks), {:.0} s; vehicles and \
+             plates {p50:.1} ms a searched frame (median, p95 {p95:.1})",
             n.div_ceil(3),
             m[0],
             tr[0],
@@ -2346,7 +2388,7 @@ fn det_cards() {
             let Some(cs) = ks.get(&k) else { continue };
             let e = stitch::read_texture(&g.dev, &g.q, &rig.st.out);
             let pi = match cs.iter().any(|x| x.1) {
-                true => ai.plate_inputs(&pano, 0.1).unwrap(),
+                true => ai.plate_inputs(&pano, 0.1, &ring(k / 3)).unwrap(),
                 false => vec![],
             };
             let fs: Vec<Vec<Region>> = match cs.iter().any(|x| !x.1) {

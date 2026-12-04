@@ -370,11 +370,11 @@ fn guide(p: Page) -> Guide {
                     "The sheet's options",
                     "360 exports carry spherical metadata; flat ones follow the view. Options: a look and \
                      adjustments, optical-flow seams (RAFT), color matching between the lenses, stabilization, \
-                     privacy blur of faces and license plates (plates are found on the vehicles the detector sees), \
-                     and a wind filter and voice denoise of the audio. Still of this frame sets Grab still's JPEG \
-                     quality and noise reduction (as strong as the frame is noisy: night footage gets cleaner, \
-                     daylight stays as it is) and grabs the 360 frame or the view. Save as names the file and its \
-                     folder; a name in use gets a number, nothing is replaced.",
+                     privacy blur of faces and license plates (plates are found on the vehicles the detector sees \
+                     and, in videos, along the horizon), and a wind filter and voice denoise of the audio. Still of \
+                     this frame sets Grab still's JPEG quality and noise reduction (as strong as the frame is noisy: \
+                     night footage gets cleaner, daylight stays as it is) and grabs the 360 frame or the view. Save \
+                     as names the file and its folder; a name in use gets a number, nothing is replaced.",
                 ),
                 (
                     "Background behind the subject",

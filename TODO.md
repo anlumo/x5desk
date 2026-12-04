@@ -147,7 +147,7 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
 - [x] **`flags_fx.py` and the fixtures.** Regions are labelled by the views that show them whole (wrong in all of
   them: 741; plate in none flagged: 572, of which 216 are 30 px or wider; the rest, 462, left out), with both
   galleries' flags and the 8 marks (`eval-fx/flags_regions.txt`, `flags_marks.txt`; the old set in `eval-fx/flags1`).
-- [ ] **Plates no vehicle crop holds are never searched.** The van plate of 717 frame 2638 (about 50 px) is one: the
+- [x] **Plates no vehicle crop holds are never searched.** The van plate of 717 frame 2638 (about 50 px) is one: the
   van's front sits between the rider's legs and the vehicle model never scores it above 0.2, while the plate model
   finds the plate at 0.79–0.91 on any crop of 20° or less centred on it (0.42–0.85 at 24°, nothing from 48°). The
   vehicle detector also misses close-ups (in the downloaded stills: 1080 of 1747 greenpack, 455 of 915 Tgmt) and cars
@@ -222,8 +222,15 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
     covers 717/2638, and v606's no-plate area is back to 0.11 deg². Regions on no labelled spot 29 → 35: by eye the
     717/2638 mark, probably a car's plate between the rider's legs (690/3214), and 4 false (a bus bumper's shadow, a
     parked scooter's rack, a wall plaque, a high-vis vest), none separable by width. Cost +7.3 / +7.1 ms a searched
-    frame (quiet / busy clip, Radeon). Not shipped: it misses the gate by those 4 false regions. Left for the user: ship
-    it with the cap anyway or park the ring.
+    frame (quiet / busy clip, Radeon). It missed the gate by those 4 false regions; the user: "Ship it. Tiny false
+    blurs are ok."
+  - Shipped (2026-12-04): video exports (the app's clip and editor-timeline exports, the MCP's) search half the ring on
+    every searched frame beside the vehicle crops (`track::plate_ring`, `export::detect`); the ring's boxes count only
+    where no vehicle box is, none wider than 4.5°, in tracks of their own (`Hide::ring`). Photos, frame grabs, stills
+    and the player's preview (one frame, judged as a photo's) stay without it, so the preview doesn't show what only the
+    ring finds (717/2638) though the export blurs it. An 8K MCP export of 717 at 43–46 s blurs the van's plate and the
+    7 plates today's search covers at frame 2638 (`target/ring-scratch/e2e`). `track`'s plate tests search the ring by
+    default (`X5_RING=off` without it; `plate_dump` mines it with `X5_DUMP_RING`).
   - Done: unlevelled exports (stabilisation off or free; 2026-11-23, `target/level-scratch/unlevel`). With
     stabilisation off the rides' horizon tilts by 47–82° (the median of each clip's labelled frames, 61–66° on most;
     the IMU's, and plain on the stitched frames of the sheets), the walks' by 8–12°, and the search there saw vehicles,

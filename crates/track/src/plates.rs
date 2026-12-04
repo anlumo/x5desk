@@ -58,6 +58,33 @@ pub(crate) fn sure(d: &Region, w: u32) -> bool {
     d.score >= SURE && d.size.x * w as f32 / 360.0 >= WIDE
 }
 
+/// A ring of crops along the horizon for the plates no vehicle crop holds: a van's front between the rider's legs that
+/// the vehicle detector never scores above 0.2 (its plate scores 0.58 to 0.84 in the ring), cars passing within metres.
+/// `RING` crops of `RF`° side centred at pitch `RP`°, the median of the sure plates on the reviewed frames (95 % of them
+/// lie within its ±11°; only 1.4 % of the ring's crops are 90 % inside a vehicle crop of comparable scale, so none is
+/// skipped). A clip searches every other crop, the two halves on alternate frames: half the cost, and a plate seen by
+/// the ring alone still gets a detection every 0.1 to 0.2 s. On a levelled pano only: unlevelled, the camera's mount tilts
+/// the horizon by 60° on the rides.
+const RING: usize = 18;
+const RF: f32 = 22.0;
+const RP: f32 = -3.0;
+/// The widest plate the ring alone may add, degrees (`plates_on`): what it finds that no vehicle crop does is mostly
+/// lettering, signs and a van's side. In the user's review of those hits on the rides that may train (2026-12-02),
+/// `Hide` hid the ring-only tracks of 11 of the 28 plates and 117 of the 277 no-plates; without the detections wider
+/// than this, still all 11 plates and 60 no-plates (4.25°: 10 and 51; a score of 0.8 or more: 4 and 12).
+const RW: f32 = 4.5;
+
+/// The ring's crops for a clip's `i`-th searched frame (one half), all of them for a frame by itself (None).
+pub fn plate_ring(i: Option<usize>) -> Vec<Cam> {
+    (0..RING)
+        .filter(|j| i.is_none_or(|i| j % 2 == i % 2))
+        .map(|j| {
+            let d = crate::dir(360.0 * j as f32 / RING as f32, RP);
+            Cam::new(d, Vec3::Z, Vec2::splat((RF / 2.0).to_radians().tan()))
+        })
+        .collect()
+}
+
 /// The crops around vehicles `v` (YOLOX detections; other classes left out): square, upright, centred on each, one per
 /// object (a van found as car and truck is one) but where a part of it gets a `FINER` one.
 pub fn plate_crops(v: &[Det]) -> Vec<Cam> {
@@ -121,14 +148,25 @@ impl Ai {
         }))
     }
 
-    /// Plates with score ≥ `min` on `crops` (`plate_crops`; square), `MAX` crops per run: per crop non-maximum
-    /// suppression (IoU 0.45, YOLOX's own), then across crops as `faces`.
-    pub fn plates_on(&mut self, p: &Pano, crops: &[Cam], min: f32) -> Result<Vec<Region>, String> {
+    /// Plates with score ≥ `min` on `crops` (`plate_crops`; square) and on the `ring`'s crops, `MAX` crops per run: per
+    /// crop non-maximum suppression (IoU 0.45, YOLOX's own), then across crops as `faces`, the vehicle crops' first: a
+    /// ring box only adds a spot no vehicle crop found. Returned apart, the vehicle crops' and the ring's own (for
+    /// `Hide::ring`). Merged together, a ring box took a vehicle crop's place on the same plate (a higher score, or the
+    /// vehicle box touching its crop's edge) and with its other width or score left the plate's track short of `Hide`'s
+    /// rule: 2026-04-16 `_743` frame 0 (its second sure detection 27 px instead of 35), walk clip 604 frame 8401 (17 px,
+    /// 0.83 to 0.87 replaced by 0.78 to 0.81).
+    pub fn plates_on(
+        &mut self,
+        p: &Pano,
+        crops: &[Cam],
+        ring: &[Cam],
+        min: f32,
+    ) -> Result<[Vec<Region>; 2], String> {
         let n = self.plate_nets()?;
         let s = PS as usize;
         let a = (s / 8).pow(2) + (s / 16).pow(2) + (s / 32).pow(2);
-        let mut all = vec![];
-        for ch in crops.chunks(MAX) {
+        let mut all = [vec![], vec![]];
+        for (c, ch) in [crops, ring].concat().chunks(MAX).enumerate() {
             let jobs: Vec<Job> = ch
                 .iter()
                 .enumerate()
@@ -139,7 +177,7 @@ impl Ai {
             let t = Instant::now();
             let v = read(n.net.forward(n.pi.t.clone().narrow(0, 0, ch.len())));
             for (i, cam) in ch.iter().enumerate() {
-                all.extend(
+                all[(c * MAX + i >= crops.len()) as usize].extend(
                     nms(boxes(&v[i * 6 * a..][..6 * a], s, min), 0.45)
                         .into_iter()
                         .map(|(b, score)| place(cam, b, s as f32, score)),
@@ -148,31 +186,37 @@ impl Ai {
             self.spent(2, t.elapsed());
         }
         self.pl = Some(n);
-        Ok(merge(all))
+        let [v, mut r] = all.map(merge);
+        r.retain(|d| d.size.x <= RW && v.iter().all(|k| iou(k.on(), d.on(), true) <= 0.5));
+        Ok([v, r])
     }
 
-    /// Plates with score ≥ `min` on the vehicles (YOLOX score ≥ `VMIN`) over `sphere()`.
-    pub fn plates(&mut self, p: &Pano, min: f32) -> Result<Vec<Region>, String> {
+    /// Plates with score ≥ `min` on the vehicles (YOLOX score ≥ `VMIN`) over `sphere()`, and those only `ring` adds
+    /// (`plates_on`).
+    pub fn plates(&mut self, p: &Pano, min: f32, ring: &[Cam]) -> Result<[Vec<Region>; 2], String> {
         let v = self.detect(p, &sphere(), VMIN);
-        self.plates_on(p, &plate_crops(&v), min)
+        self.plates_on(p, &plate_crops(&v), ring, min)
     }
 
     /// The plates to hide on a frame by itself (a photo): the `sure` ones. A clip's go through `Hide::plates`, where
     /// weaker ones carry a track on.
     pub fn plates_still(&mut self, p: &Pano) -> Result<Vec<Region>, String> {
-        let mut r = self.plates(p, SURE)?;
+        let [mut r, _] = self.plates(p, SURE, &[])?;
         r.retain(|d| sure(d, p.w));
         Ok(r)
     }
 
-    /// The crops `plates` searches on `p` as the detector sees them (`PS`² pixels, BGR, row-major), each with its
-    /// boxes of score ≥ `min` in crop pixels after per-crop suppression. Tooling: training crops from the footage.
+    /// The crops `plates` searches on `p` with `ring` (last) as the detector sees them (`PS`² pixels, BGR, row-major),
+    /// each with its boxes of score ≥ `min` in crop pixels after per-crop suppression. Tooling: training crops from the
+    /// footage.
     pub fn plate_inputs(
         &mut self,
         p: &Pano,
         min: f32,
+        ring: &[Cam],
     ) -> Result<Vec<(Cam, Vec<u8>, Vec<([f32; 4], f32)>)>, String> {
-        let crops = plate_crops(&self.detect(p, &sphere(), VMIN));
+        let mut crops = plate_crops(&self.detect(p, &sphere(), VMIN));
+        crops.extend_from_slice(ring);
         let n = self.plate_nets()?;
         let s = PS as usize;
         let a = (s / 8).pow(2) + (s / 16).pow(2) + (s / 32).pow(2);

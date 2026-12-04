@@ -31,7 +31,7 @@ pub use blur::Blur;
 pub use det::{CLASSES, Det, SIDE, alive, at, ring, sphere};
 pub use frame::{Framer, LOW, Pass, Shot};
 pub use high::{BIN, Highlight, Scorer, Sig, fit, timeline};
-pub use plates::{VEHICLES, plate_crops};
+pub use plates::{VEHICLES, plate_crops, plate_ring};
 pub use privacy::{Hide, Region, face_tiles};
 pub use reid::{DIM, Emb, Gallery, sim};
 pub use vit::{Sample, Seen, State, Subject, Tracker, smooth};

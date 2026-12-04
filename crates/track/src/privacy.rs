@@ -364,6 +364,11 @@ const BRIDGE: f32 = 0.5;
 pub struct Hide {
     /// Per searched frame its detections, each with whether it stands (`looked`: found again).
     keys: Vec<(usize, Vec<(Region, bool)>)>,
+    /// Plates only the ring found (`ring`), linked apart: such a detection beside a plate took the plate's track over
+    /// (2026-03-04 `_670` frame 1905: a weaker box at the track's start left 7 sure ones in its second, under `MANY`;
+    /// 2026-04-29 `_690` frame 264: a box 2.4° off took the track on and left the plate's own detections a track
+    /// too weak to hide).
+    ring: Vec<(usize, Vec<(Region, bool)>)>,
     /// Plates: the width of the pano they were found on (faces: 0).
     w: u32,
 }
@@ -375,13 +380,22 @@ impl Hide {
 
     /// For plates found on a pano `w` pixels wide (`REACH`, `TWICE`, `MANY`).
     pub fn plates(w: u32) -> Self {
-        Self { keys: vec![], w }
+        Self {
+            w,
+            ..Self::default()
+        }
     }
 
     /// The plates (or faces, each standing) of frame `k`, in frame order.
     pub fn push(&mut self, k: usize, d: Vec<Region>) {
         let d = d.into_iter().map(|r| (r, true)).collect();
         self.keys.push((k, d));
+    }
+
+    /// The plates only the ring found on frame `k` (`Ai::plates`' second list), in frame order: tracks of their own.
+    pub fn ring(&mut self, k: usize, d: Vec<Region>) {
+        self.ring
+            .push((k, d.into_iter().map(|r| (r, true)).collect()));
     }
 
     /// The faces of frame `k` as `Ai::looked` gives them, in frame order: every one of the first pass, None where the
@@ -396,8 +410,14 @@ impl Hide {
     /// since; plates: `SWEEP` more from a track of one detection, within `SOON` s), the best scores first; those with a
     /// detection that stands (`looked`: one found again; `push`: every one), every detection of them; of faces, all
     /// but the tracks `BIG` or wider throughout the shot (the keys' span); of plates, those with `TWICE` sure
-    /// detections or `MANY` very sure ones within a second.
+    /// detections or `MANY` very sure ones within a second. The ring's detections (`ring`) link among themselves.
     pub fn tracks(&self, fps: f32) -> Vec<Vec<(usize, Region)>> {
+        let mut tl = self.link(&self.keys, fps);
+        tl.extend(self.link(&self.ring, fps));
+        tl
+    }
+
+    fn link(&self, keys: &[(usize, Vec<(Region, bool)>)], fps: f32) -> Vec<Vec<(usize, Region)>> {
         let (reach, sweep) = if self.w > 0 {
             (REACH, SWEEP)
         } else {
@@ -405,7 +425,7 @@ impl Hide {
         };
         // per track: whether a detection of it stands
         let (mut tl, mut ok): (Vec<Vec<(usize, Region)>>, Vec<bool>) = (vec![], vec![]);
-        for (k, ds) in &self.keys {
+        for (k, ds) in keys {
             let mut ds = ds.clone();
             ds.sort_by(|a, b| b.0.score.total_cmp(&a.0.score));
             let mut used = vec![false; tl.len()];

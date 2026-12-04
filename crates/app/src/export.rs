@@ -1685,17 +1685,20 @@ pub(crate) fn keys(times: &[f64], [a, b]: [f64; 2]) -> (usize, usize, Vec<usize>
     (k0, k1, (k0..=k1).step_by(STEP).collect())
 }
 
-/// A searched frame's faces as `Ai::looked` gives them (for `Hide::looked`) and its plates.
-type Found = (Vec<(track::Region, Option<f32>)>, Vec<track::Region>);
+/// A searched frame's faces as `Ai::looked` gives them (for `Hide::looked`) and its plates: the vehicle crops' and
+/// those only the horizon ring found (for `Hide::ring`).
+type Found = (Vec<(track::Region, Option<f32>)>, [Vec<track::Region>; 2]);
 
 /// One searched frame's faces and plates on equirect `p` (as `[fa, pl]` asks; none of a kind not asked), under BURN
-/// (burn submits throughout). `still`: the pass's only frame, so its plates are a photo's (no track to judge them by).
+/// (burn submits throughout). `ring`: the frame's index among those searched, for its half of the ring
+/// (`track::plate_ring`); None for the pass's only frame, whose plates are a photo's (no track to judge them by, and
+/// so none of the ring's: what it adds alone is mostly lettering that only `Hide`'s rule keeps out).
 fn detect(
     ai: &mut track::Ai,
     p: &track::Pano,
     tiles: &[track::Cam],
     [fa, pl]: [bool; 2],
-    still: bool,
+    ring: Option<usize>,
 ) -> Result<Found, String> {
     let _b = crate::BURN.lock();
     let f = if fa {
@@ -1703,10 +1706,10 @@ fn detect(
     } else {
         Ok(vec![])
     };
-    let q = match (pl, still) {
-        (false, _) => Ok(vec![]),
-        (true, false) => ai.plates(p, PMIN),
-        (true, true) => ai.plates_still(p),
+    let q = match (pl, ring) {
+        (false, _) => Ok([vec![], vec![]]),
+        (true, Some(i)) => ai.plates(p, PMIN, &track::plate_ring(Some(i))),
+        (true, None) => ai.plates_still(p).map(|r| [r, vec![]]),
     };
     f.and_then(|f| Ok((f, q?)))
 }
@@ -1748,12 +1751,15 @@ pub(crate) fn privacy_pass(
         false => track::Hide::plates(PLATES_W),
     };
     let (mut hide, mut i, mut found) = ([track::Hide::new(), plates], 0, [0; 2]);
+    // searched frame `k`'s index among the searched (`detect`'s `ring`)
+    let ring = |k: usize| (!still).then_some((k - k0) / STEP);
     say(0, n);
     // a searched frame's regions
-    let mut keep = |k, (f, q): Found| {
-        found = [found[0] + f.len(), found[1] + q.len()];
+    let mut keep = |k, (f, [q, o]): Found| {
+        found = [found[0] + f.len(), found[1] + q.len() + o.len()];
         hide[0].looked(k, f);
         hide[1].push(k, q);
+        hide[1].ring(k, o);
         i += 1;
         say(i, n);
     };
@@ -1771,7 +1777,7 @@ pub(crate) fn privacy_pass(
                 }
                 let p = pano.get_or_insert_with(|| ai.pano(&tex.create_view(&Default::default())));
                 gate.take();
-                let r = detect(ai, p, &tiles, [fa, pl], still);
+                let r = detect(ai, p, &tiles, [fa, pl], ring(k));
                 gate = Some(crate::GATE.read());
                 keep(k, r?);
                 Ok(())
@@ -1787,7 +1793,7 @@ pub(crate) fn privacy_pass(
                 // the frame bound afresh: the models may have been loaded again since the last
                 let r = crate::ai::MODELS.with_stop(g, stop, ctx, |ai| {
                     let p = ai.pano(&tex.create_view(&Default::default()));
-                    detect(ai, &p, &tiles, [fa, pl], still)
+                    detect(ai, &p, &tiles, [fa, pl], ring(k))
                 });
                 gate = Some(crate::GATE.read());
                 keep(k, r?);
