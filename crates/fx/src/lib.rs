@@ -18,6 +18,8 @@
 //!    clarity → underwater and auto corrections → exposure and white balance → highlights / shadows → contrast /
 //!    whites / blacks → brightness → saturation / vibrance → look (1D and / or 3D LUT, tetrahedral) mixed by
 //!    intensity → the overlay layer over it in linear light. Formulas: `Params`.
+// wgpu's types nest deeper than 128 when checked for Send / Sync (rust-lang/rust#159228)
+#![recursion_limit = "256"]
 
 mod cube;
 mod nlm;

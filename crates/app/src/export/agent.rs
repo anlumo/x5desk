@@ -276,6 +276,8 @@ impl Agent {
 
     /// `f`, driver work outside the lanes, counted by [`Agent::busy`]; None once the process ends. A panic in it
     /// leaves it counted (`_exit`).
+    // fetch_update is try_update from Rust 1.102 on; the release's pinned toolchain has no try_update yet
+    #[allow(deprecated)]
     fn driver<T>(&self, f: impl FnOnce() -> T) -> Option<T> {
         let up = |n| (n != ENDED).then(|| n + 1);
         self.drv.fetch_update(Relaxed, Relaxed, up).ok()?;

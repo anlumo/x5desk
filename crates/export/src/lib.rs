@@ -16,6 +16,8 @@
 //! are caught (error scopes, `catch_unwind`) and fail the job instead of reaching the device's handler or hanging the
 //! other threads. A host that reconfigures a surface on the device hands the job's threads its locks around their GPU
 //! work (`locks`).
+// wgpu's types nest deeper than 128 when checked for Send / Sync (rust-lang/rust#159228)
+#![recursion_limit = "256"]
 
 // the photo encoder lives in media, beside the decoder
 pub use media::jpeg;

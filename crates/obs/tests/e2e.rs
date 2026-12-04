@@ -9,6 +9,8 @@
 //! app, and reads the audio meters. Then it publishes crate live's PipeWire camera node and reads the camera
 //! portal's `IsCameraPresent`; with `X5_OBS_PW` set it also asks OBS's own PipeWire camera source for its devices.
 #![cfg(target_os = "linux")]
+// wgpu's types nest deeper than 128 when checked for Send / Sync (rust-lang/rust#159228)
+#![recursion_limit = "256"]
 
 use live::{
     dmabuf::{Fmt, Ring},

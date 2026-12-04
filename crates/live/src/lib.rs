@@ -1,5 +1,7 @@
 //! Live output: FLV and an RTMP publisher, the frame protocol for our OBS plugin, DMA-BUF export of render
 //! targets and the PipeWire camera node.
+// wgpu's types nest deeper than 128 when checked for Send / Sync (rust-lang/rust#159228)
+#![recursion_limit = "256"]
 
 mod amf;
 #[cfg(target_os = "linux")]
