@@ -1,8 +1,8 @@
 //! Help, by the rail's places: Keyboard and mouse (every place's keys, [`KEYS`]), a page per place ([`guide`]: headed
 //! paragraphs, the place's keys beside them) and About: versions, the licences of every bundled model and table with
 //! what is known about their training data (texts from `crates/*/models/`), of the fonts (`fonts/`) and, on macOS, of
-//! the libraries x5desk.app carries (Syphon.framework). The texts here are source text, looked up where they show
-//! (`l10n`); a text's `{cmd}` is the shortcuts' modifier.
+//! what x5desk.app carries besides (Syphon.framework, our OBS plugin). The texts here are source text, looked up where
+//! they show (`l10n`); a text's `{cmd}` is the shortcuts' modifier.
 
 use crate::{l10n::t, theme::*};
 use eframe::egui::{
@@ -556,8 +556,8 @@ fn guide(p: Page) -> Guide {
                     "Outputs",
                     "Switch the outputs on, then Go live: RTMP (server URL, stream key, size, rate, bitrate), the \
                      OBS source (add \"X5 Camera (x5desk)\" in OBS, plugin x5desk-obs.so; frames arrive without \
-                     copies) and the PipeWire camera (other apps see it as a camera). Stop ends them all. OBS and \
-                     the PipeWire camera are Linux only. On the OBS card, Background behind the person makes the view \
+                     copies) and the PipeWire camera (other apps see it as a camera). Stop ends them all. The \
+                     PipeWire camera is Linux only. On the OBS card, Background behind the person makes the view \
                      source transparent around the person the view follows, or blurs the rest; put your own \
                      background under it in OBS. It works while live and following someone; the preview then shows \
                      the view source as OBS gets it (Transparent over a checkerboard), unless RTMP is on: then it \
@@ -566,18 +566,17 @@ fn guide(p: Page) -> Guide {
                 #[cfg(target_os = "macos")]
                 (
                     "Outputs",
-                    "Switch the outputs on, then Go live: RTMP (server URL, stream key, size, rate, bitrate), \
-                     Syphon (OBS) and the PipeWire camera, which is Linux only. For Syphon (OBS) add a Syphon Client \
-                     source in OBS and pick [x5desk] view (the 1920 × 1080 view) or [x5desk] 360 (the equirect); \
-                     frames stay on the GPU, each rendered while an OBS source on it exists. Set the same frame rate \
-                     as OBS, and keep OBS on its OpenGL renderer. Sound doesn't go through Syphon: add macOS Audio \
-                     Capture in OBS, Application x5desk. Stop ends them all; OBS's source then shows nothing, and \
-                     takes the picture again at Go live. On the Syphon (OBS) card, Background behind the person makes \
-                     the view source transparent around the person the view follows (turn on Allow Transparency on \
-                     the Syphon Client source), or blurs the rest; put your own background under it in OBS. It works \
-                     while live and following someone; the preview then shows the view source as OBS gets it \
-                     (Transparent over a checkerboard), unless RTMP is on: then it shows RTMP's picture. Its label \
-                     says which.",
+                    "Switch the outputs on, then Go live: RTMP (server URL, stream key, size, rate, bitrate), the \
+                     OBS source (add \"X5 Camera (x5desk)\" in OBS, our plugin x5desk-obs.plugin, which Install in \
+                     OBS on its card puts into OBS; restart OBS then. Frames arrive without copies, with the \
+                     Player's sound in sync), Syphon (for OBS's Syphon Client and other Syphon apps: pick [x5desk] \
+                     view or [x5desk] 360; no sound; keep OBS on its OpenGL renderer for it) and the PipeWire camera, \
+                     which is Linux only. Stop ends them all. On the OBS card, Background behind the person makes the \
+                     view transparent around the person the view follows, or blurs the rest, on the OBS source and \
+                     on Syphon alike (on a Syphon Client source turn on Allow Transparency); put your own background \
+                     under it in OBS. It works while live and following someone; the preview then shows the view as \
+                     OBS gets it (Transparent over a checkerboard), unless RTMP is on: then it shows RTMP's picture. \
+                     Its label says which.",
                 ),
                 (
                     "Preview and following",
@@ -863,18 +862,28 @@ const FONTS: [(&str, &str, &str, &str); 2] = [
     ),
 ];
 
-/// The libraries x5desk.app carries (macOS): name, what it serves, licence, version, source and copyright; licence
-/// text (packaging/macos/syphon.sh checks it against the source's).
+/// What x5desk.app carries besides (macOS): name, what it serves, licence, version, source and copyright; licence
+/// text (packaging/macos/syphon.sh checks Syphon's against the source's; the plugin's is crate obs's own).
 #[cfg(target_os = "macos")]
-const LIBS: [(&str, &str, &str, &str, &str); 1] = [(
-    "Syphon",
-    "the Syphon output to OBS (live)",
-    "BSD-3-Clause AND BSD-2-Clause",
-    "Syphon.framework built from Syphon/Syphon-Framework at f476167; Copyright 2010 bangnoise (Tom Butterworth) & \
-     vade (Anton Marini), its Metal parts 2020-2023 Maxime Touroute & Philippe Chaurand (millumin.com), bangnoise & \
-     vade",
-    include_str!("../../live/LICENSE-syphon"),
-)];
+const LIBS: [(&str, &str, &str, &str, &str); 2] = [
+    (
+        "Syphon",
+        "the Syphon output (live)",
+        "BSD-3-Clause AND BSD-2-Clause",
+        "Syphon.framework built from Syphon/Syphon-Framework at f476167; Copyright 2010 bangnoise (Tom Butterworth) & \
+         vade (Anton Marini), its Metal parts 2020-2023 Maxime Touroute & Philippe Chaurand (millumin.com), bangnoise \
+         & vade",
+        include_str!("../../live/LICENSE-syphon"),
+    ),
+    (
+        "x5desk-obs.plugin",
+        "the OBS source plugin, inside x5desk.app: Install in OBS copies it into OBS (obs)",
+        "GPL-2.0-or-later",
+        "built from this x5desk's source, crate crates/obs (with crate live's obs.rs, obs_mach.rs and obs_unix.rs), \
+         public at github.com/anlumo/x5desk; Copyright 2026 Andreas Monitzer",
+        include_str!("../../obs/LICENSE"),
+    ),
+];
 
 /// The design's icons: a warning, a chevron down and up.
 const WARN: &str = "M12 3.5l9.5 16.5h-19z M12 10v4.5 M12 17.2v.3";
@@ -1565,27 +1574,50 @@ mod tests {
         }
         #[cfg(target_os = "macos")]
         assert_eq!(LIBS[0].2, "BSD-3-Clause AND BSD-2-Clause");
-        // the Stream page as this system has it: on macOS Syphon for OBS, no Linux plugin, only the camera Linux only
+        // the OBS plugin x5desk.app carries: built from crate obs (the column names the crate), the GPL, its full
+        // text, where its source is
+        #[cfg(target_os = "macos")]
+        {
+            let p = &LIBS[1];
+            assert_eq!((p.0, p.2), ("x5desk-obs.plugin", "GPL-2.0-or-later"));
+            assert!(p.1.ends_with(" (obs)"), "{}", p.1);
+            assert!(
+                p.3.contains("github.com/anlumo/x5desk") && p.3.contains("crates/obs"),
+                "{}",
+                p.3
+            );
+            assert!(
+                p.4.contains("GNU GENERAL PUBLIC LICENSE") && p.4.contains("Version 2, June 1991")
+            );
+            assert!(p.4.contains("END OF TERMS AND CONDITIONS") && p.4.len() > 17000);
+        }
+        // the Stream page as this system has it: on macOS our plugin and Syphon, no Linux plugin, only the camera
+        // Linux only
         let stream = guide(Page::Stream)
             .2
             .iter()
             .map(|p| p.1)
             .collect::<String>();
+        assert!(stream.contains("X5 Camera (x5desk)"));
         let mac = [
+            "x5desk-obs.plugin",
+            "Install in OBS",
             "Syphon Client",
             "[x5desk] view",
             "Allow Transparency",
-            "macOS Audio Capture",
             "the PipeWire camera, which is Linux only",
         ];
         for k in mac {
             assert_eq!(stream.contains(k), cfg!(target_os = "macos"), "{k}");
         }
+        for k in ["x5desk-obs.so", "The PipeWire camera is Linux only."] {
+            assert_eq!(stream.contains(k), !cfg!(target_os = "macos"), "{k}");
+        }
         for k in [
-            "x5desk-obs.so",
+            "macOS Audio Capture",
             "OBS and the PipeWire camera are Linux only",
         ] {
-            assert_eq!(stream.contains(k), !cfg!(target_os = "macos"), "{k}");
+            assert!(!stream.contains(k), "{k}");
         }
         assert!(env!("X5_DEPS").contains("eframe 0.37"));
     }
@@ -1630,6 +1662,11 @@ mod tests {
         assert_eq!(
             hook("about:syphon"),
             (Page::About, Some(MODELS.len() + FONTS.len()))
+        );
+        #[cfg(target_os = "macos")]
+        assert_eq!(
+            hook("about:x5desk-obs"),
+            (Page::About, Some(MODELS.len() + FONTS.len() + 1))
         );
         assert_eq!(hook("viewer"), (Page::Viewer, None));
         assert_eq!(hook("lab"), (Page::Edit, None));

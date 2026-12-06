@@ -29,9 +29,11 @@
 //! (queue a download, repeatable),
 //! `live` (start on the Stream place), `end` (show the Stream place's columns scrolled to their ends), `rtmp=<url>`
 //! (stream there once the file shows a picture; the key is the URL's last segment), `res=1080|1440|360`, `fps=<n>`,
-//! `kbps=<n>`, `obs` (serve the OBS source; on macOS the Syphon servers), `syname=<suffix>` (macOS: the Syphon servers'
-//! names and their lock end in it, so runs side by side don't meet), `lcycle=<s>/<s>[/<s>]` (Stop, Go live again,
-//! then the OBS card switched off, these many seconds after the start), `pwcam` (publish the PipeWire camera); these
+//! `kbps=<n>`, `obs` (serve the OBS source; on macOS under `io.github.anlumo.x5desk.test.hook.<pid>` unless
+//! `obsaddr=`), `syphon` (macOS: the Syphon servers), `obsaddr=<socket path|service name>` (where the OBS source is
+//! served: a plugin under test connects there), `syname=<suffix>` (macOS: the Syphon servers' names and their lock end
+//! in it, so runs side by side don't meet), `lcycle=<s>/<s>[/<s>]` (Stop, Go live again, then the OBS and Syphon cards
+//! switched off, these many seconds after the start), `pwcam` (publish the PipeWire camera); these
 //! outputs are switched on and live (Go live pressed) unless `notlive` (they wait for Go live), `lstats` (the Stream
 //! place's statistics shown),
 //! `lfollow=arm|first|lost|wait` (following on the live preview or Webcam Mode: Pick someone once it shows; then the
@@ -390,6 +392,8 @@ impl Test {
                 "fps" => t.out.fps = v.parse().ok(),
                 "kbps" => t.out.kbps = v.parse().ok(),
                 "obs" => t.out.obs = true,
+                "syphon" => t.out.sy = true,
+                "obsaddr" => t.out.sock = Some(v.into()),
                 "syname" => t.out.syname = Some(v.into()),
                 "lcycle" => {
                     let s: Option<Vec<f64>> = v.split('/').map(|s| s.parse().ok()).collect();
@@ -1967,10 +1971,14 @@ mod tests {
         );
         assert_eq!(super::Test::parse("stab=off").stab, Some(None));
         assert_eq!(super::Test::parse("play").stab, None);
-        // the Syphon names' suffix (macOS)
-        let o = super::Test::parse("live,obs,syname=7").out;
-        assert!(o.obs && o.syname.as_deref() == Some("7"));
-        assert_eq!(super::Test::parse("live,obs").out.syname, None);
+        // Syphon and its names' suffix (macOS); where the OBS source is served (macOS: a hook run's own name unless
+        // `obsaddr=`, `live::obs_sock`)
+        let o = super::Test::parse("live,syphon,syname=7").out;
+        assert!(o.sy && !o.obs && o.syname.as_deref() == Some("7"));
+        let o = super::Test::parse("live,obs").out;
+        assert!(o.obs && !o.sy && o.syname.is_none() && o.sock.is_none());
+        let o = super::Test::parse("live,obs,obsaddr=x").out;
+        assert_eq!(o.sock.as_deref(), Some(std::path::Path::new("x")));
         let cycle = |v| super::Test::parse(v).out.cycle;
         assert_eq!(
             cycle("live,lcycle=20/30.5"),

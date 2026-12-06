@@ -597,7 +597,7 @@ mod mac {
             let run = "quit";
             let t1 = now();
             // past both marks (the shot also waits for the paused frame's RAFT stitch)
-            let mut k = t.app(run, "live,obs,seek=60", Some(16.0));
+            let mut k = t.app(run, "live,syphon,seek=60", Some(16.0));
             let ds = self.watch(t, run, &mut k);
             let s = self.exit(&mut k, 120.0);
             assert!(s.success(), "{run}: {s}\n{}", k.tail());
@@ -637,11 +637,11 @@ mod mac {
         /// the models take those made again at the second mark. The second time at the first mark.
         fn kill(&mut self, t: &Tmp) {
             let run = "kill";
-            let mut a = t.app(run, "live,obs,seek=60", None);
+            let mut a = t.app(run, "live,syphon,seek=60", None);
             self.watch(t, run, &mut a);
             self.killed(t, run, a);
             let again = t.d.join("again");
-            let tokens = format!("live,obs,seek=60,grab={}", again.display());
+            let tokens = format!("live,syphon,seek=60,grab={}", again.display());
             let (mut b, s) = self.relaunch(t, run, &tokens, None);
             assert!(
                 s < 20.0,
@@ -650,7 +650,7 @@ mod mac {
             self.grabs(t, run, "again", &mut b);
             self.killed(t, run, b);
             // past the 7 s mark
-            let (mut c, s) = self.relaunch(t, run, "live,obs,seek=60", Some(12.0));
+            let (mut c, s) = self.relaunch(t, run, "live,syphon,seek=60", Some(12.0));
             assert!(
                 s < 12.0,
                 "{run}: the models took the new servers {s:.1} s after the relaunch"
