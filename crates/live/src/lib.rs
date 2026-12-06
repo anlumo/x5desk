@@ -1,10 +1,13 @@
 //! Live output: FLV and an RTMP publisher, the frame protocol for our OBS plugin (Linux and macOS), DMA-BUF export of
-//! render targets and the PipeWire camera node; on macOS Syphon servers, which OBS's Syphon Client source shows.
+//! render targets and the PipeWire camera node; on macOS the plugin's IOSurface ring and Syphon servers, which OBS's
+//! Syphon Client source shows.
 
 mod amf;
 #[cfg(target_os = "linux")]
 pub mod dmabuf;
 pub mod flv;
+#[cfg(target_os = "macos")]
+pub mod iosurf;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub mod obs;
 #[cfg(target_os = "linux")]
