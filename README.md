@@ -134,7 +134,7 @@ SUBSYSTEM=="usb", ATTR{idVendor}=="2e1a", TAG+="uaccess"
 
 You need:
 
-- Rust 1.98.1 (what x5desk is developed with) or newer, from [rustup](https://rustup.rs).
+- Rust 1.100.1 (what x5desk is developed with) or newer, from [rustup](https://rustup.rs).
 - Git LFS. Two model files are stored in LFS; without it the checkout holds pointer files and the build fails while
   importing the models.
 - A C toolchain, pkg-config, clang (for bindgen) and the development files of ALSA, D-Bus and PipeWire 1.2 or newer
@@ -172,7 +172,7 @@ The release archive and the AppImage are built by `.github/release-linux.sh` in 
 runner for every `v<version>` tag (`.github/workflows/release.yml`) or by hand:
 
 ```bash
-docker run --rm -v "$PWD:/src" -e CARGO_HOME=/src/target/cargo -e RUST=1.98.1 -e DIR=x5desk-local-x86_64-linux -e IMG=x5desk-local-x86_64.AppImage -e CARGO_PROFILE_RELEASE_DEBUG=0 -e CARGO_PROFILE_RELEASE_STRIP=debuginfo debian:12 /src/.github/release-linux.sh
+docker run --rm -v "$PWD:/src" -e CARGO_HOME=/src/target/cargo -e RUST=1.100.1 -e DIR=x5desk-local-x86_64-linux -e IMG=x5desk-local-x86_64.AppImage -e CARGO_PROFILE_RELEASE_DEBUG=0 -e CARGO_PROFILE_RELEASE_STRIP=debuginfo debian:12 /src/.github/release-linux.sh
 ```
 
 It links PipeWire 1.4 from bookworm-backports. The AppImage is the AppImage project's runtime

@@ -15,7 +15,7 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   # what the app is developed with
-  RUST: 1.98.1
+  RUST: 1.100.1
   # the workspace's release profile keeps line tables (a 1.1 GB binary); a download carries no debug info
   CARGO_PROFILE_RELEASE_DEBUG: 0
   CARGO_PROFILE_RELEASE_STRIP: debuginfo
