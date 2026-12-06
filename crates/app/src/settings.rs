@@ -1119,10 +1119,7 @@ impl Settings {
             vec![
                 ("Video decode", "VideoToolbox: H.264, H.265".into()),
                 ("Video encode", "VideoToolbox: H.264, H.265".into()),
-                (
-                    "DMA-BUF export",
-                    "no (OBS, PipeWire camera: Linux only)".into(),
-                ),
+                ("DMA-BUF export", "no (PipeWire camera: Linux only)".into()),
             ],
         ]
         .concat();

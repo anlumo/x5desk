@@ -6370,7 +6370,8 @@ mod tests {
         ] {
             assert!(has(&x, s), "no {s:?} in {x:#?}");
         }
-        assert!(!has(&x, "Syphon (OBS)") && !x.iter().any(|v| v.contains("x5desk-obs.so")));
+        // the card's old name had OBS in brackets after Syphon
+        assert!(!has(&x, "Syphon (") && !x.iter().any(|v| v.contains("x5desk-obs.so")));
         // the PipeWire camera's card: Linux only
         assert!(has(&x, "Linux only (PipeWire)"));
         let quiet = |x: &[String]| {

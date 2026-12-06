@@ -62,10 +62,10 @@ x5desk is a personal project. It is not affiliated with, endorsed by or supporte
   modes and settings, the shutter with timelapse, self-timer and highlight marks, its details and clock; the album in
   the Library with thumbnails and resumable downloads (listed in Activity), import from the card. The X5's Webcam Mode
   works as a source as well.
-- **Stream.** Send the player, the live preview or the webcam picture to an RTMP server, to OBS (a source plugin, whose
-  view source can leave out or blur the background behind the person it follows; on macOS OBS's own Syphon Client
-  source) or to other apps as a PipeWire camera, with one Go live; the view can follow a person, in a recording or on
-  the live camera.
+- **Stream.** Send the player, the live preview or the webcam picture to an RTMP server, to OBS (a source plugin, on
+  Linux and on macOS, whose view source can leave out or blur the background behind the person it follows; on macOS
+  also a Syphon output for OBS's Syphon Client source and VJ apps) or to other apps as a PipeWire camera, with one Go
+  live; the view can follow a person, in a recording or on the live camera.
 - **Export.** H.265 (8 or 10 bit) and H.264, as 360 video with spherical metadata or flat along the view, with the
   options above. Every Export… opens a sheet over what you're looking at: presets or your own size, codec and rate,
   the range, a look, the seam, stabilization, blur and audio filters, and where the file goes, with its size estimated;
@@ -187,45 +187,116 @@ the udev rule are in `packaging/`, the AUR package's `PKGBUILD` in `packaging/au
 The OBS source plugin is built separately and is not part of the release archive. It is licensed under the GPL,
 version 2 or later (`crates/obs/LICENSE`), as OBS requires of its plugins: `cargo build --release --locked -p
 obs` makes `target/release/libx5desk_obs.so`, which OBS loads as
-`~/.config/obs-studio/plugins/x5desk-obs/bin/64bit/x5desk-obs.so`.
+`~/.config/obs-studio/plugins/x5desk-obs/bin/64bit/x5desk-obs.so`. On macOS it is a bundle, `x5desk-obs.plugin`,
+which x5desk.app carries and copies into OBS (macOS, below).
 
 `cargo test --workspace` runs the tests. Those that need footage read X5 recordings of your own from the folder named
-by `X5_SAMPLES` and skip without it; the repository contains no footage.
+by `X5_SAMPLES` and skip without it; the repository contains no footage. On macOS crate obs's `layout` test, which
+checks the plugin's FFI against libobs's headers, needs `X5_OBS_SRC`: the `libobs` directory of obs-studio 33.0.3's
+source (OBS.app ships no headers; they are all it reads, so a shallow clone of tag 33.0.3 will do); without it the test
+prints a note and passes.
 
 ## macOS
 
 There is no macOS download yet: build it from source as above (the Linux packages aside), on Apple silicon with Xcode
 and its Metal Toolchain (`xcodebuild -downloadComponent MetalToolchain`, once). Then build Syphon.framework, which
-the OBS output needs (from source, at a pinned commit, into `target/syphon`; `cargo run` and the tests load it from
-there, and the Syphon tests fail without it):
+the Syphon output needs (from source, at a pinned commit, into `target/syphon`; `cargo run` and the tests load it from
+there, and the Syphon tests fail without it), and the OBS plugin:
 
 ```bash
 packaging/macos/syphon.sh
 ```
 
-`cargo packager --release` (`cargo install cargo-packager --locked`) runs it too, then makes `target/release/x5desk.app`
-with the framework inside, and a disk image. It signs both with `signing-identity` in `crates/app/Cargo.toml`, the
-maintainer's Developer ID: put your own there, one with a Team ID (Apple Development or Developer ID Application). An
-ad hoc identity (`-`) packages too, but the app, signed with the hardened runtime, then refuses the ad hoc framework,
-and the Syphon (OBS) card shows the load error. Apple credentials in the environment (listed in that file's comment)
-notarize the app as well; that has not been tried yet.
+```bash
+packaging/macos/obs-plugin.sh --sign -
+```
 
-OBS gets x5desk's picture through Syphon on macOS; the OBS plugin above is Linux only. On the Stream place switch on
-**Syphon (OBS)** and Go live; in OBS add a **Syphon Client** source and pick `[x5desk] view` (the 1920 × 1080 view) or
-`[x5desk] 360` (the 3840 × 1920 equirect). Frames stay on the GPU; each renders while an OBS source on it exists,
-shown or hidden, and Stop clears it in OBS. The servers stay while the card is on, so OBS keeps them across Stop and Go
-live; switching the card off or quitting x5desk retires them. Set x5desk's frame rate to OBS's. With the background
-behind a followed person set to Transparent, check **Allow Transparency** on the Syphon Client source. Keep OBS on its
-default OpenGL renderer: OBS 33's Metal renderer shows a Syphon source as a single color. Sound doesn't go through
-Syphon: add a **macOS Audio Capture** source in OBS with Application x5desk (OBS needs the Screen Recording permission,
-and x5desk must play the sound).
+`obs-plugin.sh` builds crate obs for release (arm64, macOS 13 as OBS 33 needs, in `target/obs-plugin/build`) and lays
+out `target/obs-plugin/x5desk-obs.plugin` (`--out <dir>` puts it elsewhere): the binary, its Info.plist
+(`packaging/macos/obs-plugin.plist`; its CFBundleVersion is the build's UTC time, so x5desk tells a new build from the
+copy in OBS), the GPL text, the commit it was built from and the notices of the crates compiled into it. It checks the
+binary (arm64 only, system libraries only, every libobs symbol it imports present in `/Applications/OBS.app`'s libobs
+(or `X5_OBS_APP_DIR`'s; without an OBS.app only a note), no build paths, a notice for every crate) and signs the bundle
+with the hardened runtime: `--sign -` ad hoc, which a development build's Install in OBS copies as it is; without
+`--sign` with `signing-identity` in `crates/app/Cargo.toml`, the maintainer's Developer ID, which needs the login
+keychain. `--install` copies it into `~/Library/Application Support/obs-studio/plugins/` itself (with OBS closed; start
+OBS again).
+
+`cargo packager --release` (`cargo install cargo-packager --locked`) runs both scripts too, then makes
+`target/release/x5desk.app` with the framework and the plugin inside, and a disk image. It signs them with
+`signing-identity`: put your own there, one with a Team ID (Apple Development or Developer ID Application). The plugin
+goes into Contents/Resources (cargo-packager 0.11.8 fills no Contents/PlugIns), and the packager signs it again, as a
+bundle, with the app's identity, the hardened runtime and a timestamp: that signature ships. An ad hoc identity (`-`)
+packages too, but the app, signed with the hardened runtime, then refuses the ad hoc framework, and the Syphon card
+shows the load error. Apple credentials in the environment (listed in that file's comment) notarize the app as well;
+that has not been tried yet.
+
+OBS gets x5desk's picture through our plugin, as on Linux, in OBS 33 or later (its Apple silicon build) on both of its
+renderers, OpenGL and Metal. On the Stream place the **OBS source** card says whether OBS has the plugin x5desk
+carries; **Install in OBS** (**Update in OBS** when OBS has another build) copies it into OBS's plugin folder, and OBS
+loads it at its next start: restart OBS if it was running. Switch the card on and Go live; in OBS add **X5 Camera
+(x5desk)** and pick `360` (the 3840 × 1920 equirect) or `view` (the 1920 × 1080 view) in its properties. Frames reach
+OBS as IOSurfaces without a copy, with the Player's sound in sync; the background behind a followed person set to
+Transparent needs nothing checked in OBS. For heavy OBS scenes keep OBS on its OpenGL renderer: there the plugin hands
+a replaced frame back to x5desk once OBS's GPU is done with it, while on Metal nothing tells it when, so it hands it
+back two OBS frames later, and a scene that keeps OBS's GPU further behind may then show a frame x5desk is already
+drawing over. A scene that heavy (30 sharpened 4K items on an M4) also slows the source itself to about 8 to 11 fps
+on OpenGL, while OBS keeps its own rate.
+
+Syphon is the other way, for OBS's Syphon Client source and other Syphon apps; it is off by default. On the Stream place
+switch on **Syphon** and Go live; in OBS add a **Syphon Client** source and pick `[x5desk] view` or `[x5desk] 360`.
+Frames stay on the GPU; each renders while a Syphon client on it exists, shown or hidden, and Stop clears it in OBS. The
+servers stay while the card is on, so OBS keeps them across Stop and Go live; switching the card off or quitting x5desk
+retires them. Set x5desk's frame rate to OBS's. With the background behind a followed person set to Transparent, check
+**Allow Transparency** on the Syphon Client source. Syphon works only on OBS's default OpenGL renderer: OBS 33's Metal
+renderer shows a Syphon source as a single color. Sound doesn't go through Syphon: the OBS source carries it (with
+Syphon alone, add a **macOS Audio Capture** source in OBS with Application x5desk; OBS needs the Screen Recording
+permission, and x5desk must play the sound).
+
+The plugin's end-to-end test (`crates/obs/tests/e2e.rs`) runs OBS.app with the plugin, once per renderer, and drives
+it over obs-websocket: a test sender's sources compared pixel for pixel, straight alpha, a restart of the sender, the
+sound, and x5desk itself serving OBS (`app`). It runs only with `X5_OBS` set, `app` on any x5desk binary (here a debug
+build):
+
+```bash
+cargo build -p app
+```
+
+```bash
+X5_OBS=<scratch>/obs X5_OBS_APP=<scratch>/obs-app X5_APP=$PWD/target/debug/x5desk X5_SAMPLES=<samples> cargo test -p obs --test e2e -- --test-threads=1
+```
+
+- `X5_OBS`: a fresh dir the test owns (it deletes only trees it marked as its own). OBS runs on a throwaway home in it
+  (`HOME`, `CFFIXED_USER_HOME` and `TMPDIR` there), never on your settings; the dir may not be your home, above it, or
+  in its Library or Movies.
+- `X5_OBS_APP` (another fresh dir), `X5_APP` (an absolute path) and `X5_SAMPLES` (a folder with `v635.insv`) are for
+  `app`. With `X5_OBS` set a missing one fails the test; `X5_OBS_NO_APP=1` skips `app`, saying the app-to-OBS path was
+  not checked.
+- `X5_OBS_RENDERER`: `OpenGL`, `Metal` or `both` (the default).
+- `X5_OBS_BUNDLE`: a bundle to install as it is, such as the script's, instead of one made from the test build. The
+  shipped pieces: `X5_OBS_BUNDLE=$PWD/target/release/x5desk.app/Contents/Resources/x5desk-obs.plugin` with
+  `X5_APP=$PWD/target/release/x5desk.app/Contents/MacOS/x5desk`.
+- `X5_OBS_LOAD`: the scene items of the load phases at the end of `obs` on OpenGL, rising (default `12,30`); the
+  heaviest must put OBS's GPU behind. The test sets `X5_OBS_PROBE=1` in OBS's environment: on OpenGL a debug build of
+  the plugin then checks that it handed no frame back before OBS's GPU was done with it (a release bundle has no such
+  probe).
+
+OBS starts only from a GUI login and while no other OBS runs: quit yours first. Before each start the test notes your
+own OBS files (settings, preferences, saved state, caches) and fails if they changed; once per run it copies them, if
+there are any, to `<X5_OBS>.user-obs-backup-<pid>`. The test's OBS runs in a process group of its own, which a
+terminal's Ctrl-C doesn't reach: the test passes a Ctrl-C (or SIGTERM) on to it, so that OBS quits too.
 
 ## License
 
 x5desk is licensed under the [PolyForm Noncommercial License 1.0.0](LICENSE): you may use, change and share it for any
 non-commercial purpose. The OBS source plugin (`crates/obs`) is the exception: it is licensed under the
-GPL, version 2 or later, and the one file it shares with the app (`crates/live/src/obs.rs`, the frame protocol
-between them) is available under either license.
+GPL, version 2 or later, and the files it shares with the app (`crates/live/src/obs.rs` with its transports
+`obs_unix.rs` and `obs_mach.rs`, the frame protocol between them) and those that build the macOS plugin
+(`packaging/macos/obs-plugin.sh` and `obs-plugin.plist`) are available under either license. The macOS bundle,
+`x5desk-obs.plugin`, carries in its Contents/Resources the GPL's text (`LICENSE`), `SOURCE` (this repository and the
+commit it was built from, whose source is the plugin's), `THIRD-PARTY.txt` (the notices of libc and mach2, and of
+addr2line and object, which Rust's standard library compiles in) and `RUST-STD-COPYRIGHT.html` (rustc's notice for the
+standard library); x5desk's About page shows its license text too.
 
 That covers what you do with the app, not only its code: making videos for a commercial purpose with x5desk (paid
 work, footage for sale, a monetized channel) is a commercial use and not permitted. The license makes no claim on what
@@ -257,7 +328,7 @@ The interface's fonts, Inter (4.001) and JetBrains Mono (2.304), are compiled in
 licensed under the SIL Open Font License 1.1. The About page and the release archive (`licenses/fonts`) carry their
 license texts; `crates/app/fonts/README` records where they came from.
 
-On macOS, x5desk.app carries Syphon.framework for the Syphon output to OBS, built unmodified from
+On macOS, x5desk.app carries Syphon.framework for the Syphon output, built unmodified from
 [Syphon-Framework](https://github.com/Syphon/Syphon-Framework) at commit f476167 by `packaging/macos/syphon.sh`. It is
 under a BSD license (3-clause; its Metal files 2-clause), whose text the About page shows
 (`crates/live/LICENSE-syphon`).

@@ -748,7 +748,8 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
      preview shows the view as OBS gets it (a checkerboard behind the person, or blurred) since `readme-shots`. Left:
      Webcam Mode not run; the real X5; OBS scaling the transparent source (a possible fringe with straight alpha); the
      live preview's edges coarser than an export's. macOS: through Syphon since 2026-12-04 (Other platforms), the
-     Transparent view byte for byte in OBS 33 on OpenGL.
+     Transparent view byte for byte in OBS 33 on OpenGL; through our plugin since 2026-12-06 on OpenGL and Metal
+     (straight alpha byte for byte, the e2e's `alpha`; the app's `obs_bg`).
   3. README screenshots (the user, 2026-11-30: "When you're done with the UI updates, add some (simulated) action
      screenshots to the readme file, so a user discovering this project on github knows what it looks like before
      downloading it"), once the redesign's stages are built: the places in use, the camera's on the simulated X5
@@ -776,7 +777,7 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
 
 ## Other platforms
 
-- [ ] **OBS on macOS.** Our plugin is Linux only (DMA-BUF); the user chose a Syphon server first, then the plugin's
+- [ ] **OBS on macOS.** Our plugin was Linux only (DMA-BUF); the user chose a Syphon server first, then the plugin's
   macOS port (2026-12-04). Syphon: done 2026-12-04 (branch `syphon`; ARCHITECTURE.md, macOS, Syphon output). The card
   "Syphon (OBS)", servers `[x5desk] 360` and `[x5desk] view` for OBS's own Syphon Client source, each rendered while
   live and a client is connected, kept across Stop while the card is on (Stop clears their pictures; the user's call,
@@ -792,13 +793,65 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
   process, OBS 33's source modelled, a kill and relaunch), also against the signed bundle. OBS 33.0.3 with a throwaway
   config: on OpenGL the view byte for byte, the right way up (the surface bottom row first, as OBS draws it),
   transparency, cleared at quit; its Metal renderer draws a Syphon source as one texel (OBS's bug, no fix on our side).
+  The plugin: done 2026-12-06 (branch `obs-macos` on `syphon`, pushed: 770c29e the clock, 3762971 the Mach transport,
+  1b0b447 the IOSurface ring, 1e29d64 the app and Install in OBS, 1ed12d3 the plugin and
+  `packaging/macos/obs-plugin.sh`, 527ee11 the e2e; ARCHITECTURE.md, macOS, OBS plugin). `cam::mono` on CLOCK_UPTIME_RAW
+  (OBS's `os_gettime_ns`); the frame protocol over Mach messages (`obs_mach.rs`, a service checked in as
+  `io.github.anlumo.x5desk.obs`, tests and hook runs on names of their own); frames as BGRA IOSurfaces sent once their
+  GPU work is done; the OBS card is our plugin's on macOS too, Syphon a fourth card ("Syphon", off by default) sharing
+  each size's draw; x5desk.app carries the plugin (the user's choice, Q1) and its card installs it into OBS (a copy
+  without quarantine swapped in by renames; restart OBS), telling OBS's copy by CFBundleVersion, the build's time; About
+  lists it with its GPL text; libobs 33.0.3's headers fetched into a build dir for the `layout` test (Q2, `X5_OBS_SRC`).
+  The release, decided by the e2e's probe: a frame back one OBS tick after it was replaced (the spec's R1) held at 12
+  sharpened 4K items but not at 30, where OBS still rendered 59 fps (357 of 394 still in use), so OpenGL hands a frame
+  back once a GL fence behind OBS's draws signalled (looked up in the loaded OpenGL.framework, nothing linked) and
+  Metal, which no fence reaches, two ticks on; a queue of 1 on Metal cost frames, so the queue is 2 on both and HOLD 5
+  on macOS (Linux 4), the app's rings 6. The RAFT seams back off while a live output is short of GPU time, debounced per
+  second (the user kept it, Q8); a playing player repaints on a timer while all windows are covered. OBS 33.0.3 isolated
+  (a throwaway home, the user's OBS closed and its files compared after each launch), all of the e2e on OpenGL and on
+  Metal in one run: three BGRA sources and straight alpha byte for byte (max error 0), the properties, a sender restart
+  reconnected in about 0.95 s, the sound, x5desk itself (the grabs byte for byte, hidden stops it, paused 30.0 fps,
+  playing 28.6-29.6 then 30.0 against 27); the script's ad hoc release bundle passes `obs` on both; the probe found no
+  frame handed back early at 12 and 30 items. Developer ID signing of the script's bundle checked (TeamIdentifier
+  G96388C3P5, a timestamp); 2026-12-06 `cargo packager --release` with the Developer ID: the plugin in
+  Contents/Resources signed again (TeamIdentifier G96388C3P5, the hardened runtime, a timestamp; its own `--verify
+  --strict`), the app `--verify --strict --deep`, spctl accepting the app and rejecting the disk image as unnotarised;
+  the e2e with `X5_OBS_BUNDLE` that plugin and `X5_APP` the packaged binary 4 of 4 on OpenGL and Metal, twice.
   Left:
-  - Notarisation: the maintainer's notarytool profile or `APPLE_*` credentials, then `cargo packager --release`;
-    whether it wants the hardened runtime on the framework, which cargo-packager 0.11.8 signs without.
-  - The checklist with the X5 (ARCHITECTURE.md, macOS): the live preview over Wi-Fi, fast pans, sleep and wake, sound
-    and its offset through macOS Audio Capture, Stop / Cmd-Q / force quit by hand.
-  - Next: our OBS plugin on macOS (IOSurfaces over Mach ports; sound and timestamps with the frames), signed with the
-    same Developer ID.
+  - Notarisation: waits for the user's notarytool keychain profile "x5desk" (or `APPLE_*` credentials), then `cargo
+    packager --release` from a clean, pushed commit (the plugin's `SOURCE` without `-dirty`: the GPL source offer must
+    name a commit that exists; the script allows a dirty tree, Q6); whether it wants the hardened runtime on the
+    framework, which cargo-packager 0.11.8 signs without; whether it takes the plugin's code in Contents/Resources
+    (Apple discourages code there; else `embedded-apps`, which keeps the script's signature, in Contents/MacOS, where
+    `live::plugin::find` would have to look too: today PlugIns and Resources only, and on the build machine the
+    checkout's `target/obs-plugin` would hide the miss). Then the plugin inside the app: `codesign -dvvv` and `codesign
+    --verify --strict` (ARCHITECTURE.md, macOS, Bundle) and the notary log on
+    `x5desk-obs.plugin/Contents/MacOS/x5desk-obs`. A plugin shipped apart from the app: notarised as a zip
+    (`obs-plugin.sh --notarize <profile>`, not written).
+  - The user's Linux run before the merge (the spec's runs A-C in one: live `--test obs --test obs_stall` and `--lib`,
+    obs `--lib` and `guard`, `cargo test -p cam`, the app's `live::tests`, the help test, the e2e with `X5_OBS_APP`,
+    `X5_APP` and `X5_SAMPLES` on fresh dirs). Changed for Linux in stage 6 and untried there: the plugin's shutdown
+    audio gate (`free_type_data`) is registered on Linux too, and the e2e finds the built `.so` with `built::dylib()`
+    (cargo's newer build-dir layout). Until then only the cross-check ran. The Linux agent's instructions:
+    `target/syphon-wt/target/om/linux-handoff.md` in the main checkout, untracked (`/target` is ignored), so the user
+    copies it over.
+  - Metal's release is a heuristic: two OBS ticks after the replacement, as nothing tells when OBS's Metal GPU is done.
+    OpenGL forced to tick + 2 at 30 sharpened 4K items (OBS still 58 fps) handed back 389 of 454 replaced frames
+    (86 %) while OBS's GPU still read them; so heavy scenes belong on OpenGL (README says so). An idea: raise `LAG`
+    while `obs_get_average_frame_time_ns` nears the frame interval (HOLD would have to grow with it).
+  - A heavy OBS scene starves our source: 30 sharpened 4K items on OpenGL keep OBS at 58 fps but the source at about
+    8-11 fps (nearly every replaced frame still unread a tick on, so the app's ring waits for OBS's GPU).
+  - The e2e's `app` margin: its first playing window reads 27.5-29.6 fps (stage 7's four runs on the packaged app; the
+    window before it, not checked, 25.4-27.6) against 27, as RAFT's back-off still settles there (about 5-6 s after
+    playback starts; the second window is 30.0). A window's shift, a slower GPU or a heavier clip could fail it; an
+    option: `strain` turning RAFT off at once when a third of a second's ticks are strained.
+  - Linux has the same RAFT starvation of the outputs but no back-off.
+  - If cargo-packager learns to fill Contents/PlugIns, the plugin moves there from Contents/Resources (the app looks in
+    PlugIns first).
+  - The checklists with the X5 (ARCHITECTURE.md, macOS: OBS plugin, then Syphon output): Install in OBS from the dmg's
+    app, the user's own OBS on both renderers with the plugin, Syphon on OpenGL; the live preview over Wi-Fi, fast pans,
+    sleep and wake, the sound and its offset (the plugin's; macOS Audio Capture with Syphon), Stop / Cmd-Q / force quit
+    by hand, a heavy scene on Metal against OpenGL.
 - [ ] **macOS virtual camera.** The macOS build signs with a Developer ID (notarisation open: OBS on macOS, above); the
   camera extension isn't written (plan §3.2).
 - [ ] **Windows port.** Type-checked only so far. Needs the WinUSB install, Vulkan Video per GPU vendor, the virtual
