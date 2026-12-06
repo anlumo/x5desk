@@ -20,8 +20,13 @@ harness = false
 # app with the hardened runtime (cargo-packager 0.11.8 gives the framework none): its library validation loads only a
 # framework of the app's team. Someone else puts their own there, one with a Team ID (Apple Development or Developer ID
 # Application): with an ad hoc one, "-", the bundle packages, but the app refuses the ad hoc framework and the Syphon
-# (OBS) card shows the load error. Apple credentials in the environment (APPLE_ID, APPLE_PASSWORD, APPLE_TEAM_ID, or
-# APPLE_API_KEY, APPLE_API_ISSUER, APPLE_API_KEY_PATH) notarize it, so it runs on any Mac.
+# card shows the load error. The OBS plugin x5desk-obs.plugin (packaging/macos/obs-plugin.sh, which signs it with the
+# same identity) goes into Contents/Resources, where "Install in OBS" copies it from: cargo-packager 0.11.8 fills no
+# Contents/PlugIns, and it signs every Mach-O it finds in the bundle again, so the plugin ends up signed as a whole
+# bundle with the app's identity, hardened runtime and timestamp (and the app's entitlements, should it get any): that
+# signature, not the script's, ships (`codesign -dvvv` and `codesign --verify --strict` on the plugin in the app).
+# Apple credentials in the environment (APPLE_ID, APPLE_PASSWORD, APPLE_TEAM_ID, or APPLE_API_KEY, APPLE_API_ISSUER,
+# APPLE_API_KEY_PATH) notarize it, so it runs on any Mac.
 [package.metadata.packager]
 product-name = "x5desk"
 identifier = "io.github.anlumo.x5desk"
@@ -30,9 +35,13 @@ category = "Video"
 binaries = [{ path = "x5desk", main = true }]
 # rendered by icon/icon.swift: the catalog (Info.plist's CFBundleIconName), and an icns for what reads none
 icons = ["icon/AppIcon.icns"]
-resources = ["icon/Assets.car"]
-# run in this directory: Syphon.framework (a second run of the script does nothing), then the binary
-before-packaging-command = "../../packaging/macos/syphon.sh && cargo build --release --locked -p app"
+resources = [
+    "icon/Assets.car",
+    # the OBS plugin, from the before-packaging-command
+    { src = "../../target/obs-plugin/x5desk-obs.plugin", target = "x5desk-obs.plugin" },
+]
+# run in this directory: Syphon.framework (a second run of the script does nothing), the OBS plugin, then the binary
+before-packaging-command = "../../packaging/macos/syphon.sh && ../../packaging/macos/obs-plugin.sh && cargo build --release --locked -p app"
 formats = ["app", "dmg"]
 
 [package.metadata.packager.macos]

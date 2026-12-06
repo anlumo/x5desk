@@ -6226,6 +6226,9 @@ version = "0.1.0"
 dependencies = [
  "libc",
  "live",
+ "mach2 0.6.0",
+ "objc2-core-foundation",
+ "objc2-io-surface",
  "serde_json",
  "video",
  "wgpu",
