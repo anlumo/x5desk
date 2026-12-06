@@ -4,7 +4,7 @@
 //!
 //! The outputs run on a thread of their own ([`Outs::step`]) on one frame clock at the output rate: at each tick the
 //! source takes the picture due ([`Source::tick`]) and draws it into each output's target at that output's size
-//! (`Rgba8Unorm`), timestamped with the tick's scheduled CLOCK_MONOTONIC time. The thread owns the outputs; it shares
+//! (`Rgba8Unorm`), timestamped with the tick's scheduled mono time. The thread owns the outputs; it shares
 //! with the UI only the settings and a copy of their state, and the source, which it locks just to draw (targets
 //! made ready before, the rest after). So neither waits for the other's work: a window the compositor throttles
 //! (hidden, minimised, display off) stalls no output, and an output waiting for the GPU or PipeWire stalls no UI.
@@ -74,7 +74,7 @@ mod follow;
 pub trait Source {
     /// For the UI: what is playing.
     fn name(&self) -> &str;
-    /// Takes the picture due at `at`, the tick's scheduled CLOCK_MONOTONIC ns. The output thread calls it before each
+    /// Takes the picture due at `at`, the tick's scheduled mono ns. The output thread calls it before each
     /// frame: the UI may not run.
     fn tick(&mut self, at: u64);
     /// Has a picture to draw.
@@ -84,7 +84,7 @@ pub trait Source {
     fn draw(&mut self, t: &wgpu::TextureView, size: [u32; 2], pano: bool);
     /// The AudioSpecificConfig of its AAC audio.
     fn asc(&mut self) -> Option<&[u8]>;
-    /// The AAC packets heard since the last call, each with the CLOCK_MONOTONIC ns it started playing at.
+    /// The AAC packets heard since the last call, each with the mono ns it started playing at.
     fn audio(&mut self, f: &mut dyn FnMut(u64, &[u8]));
     /// A live 360° source's own view (what the flat outputs show), the number of the picture it holds (each new one a
     /// new number, 0 before the first) and the picture's size: following a person draws that picture as an equirect
@@ -111,7 +111,8 @@ pub trait Source {
 /// A source shared with the output thread.
 pub type Src = Arc<Mutex<dyn Source + Send>>;
 
-/// CLOCK_MONOTONIC in ns (`cam`'s, the capture worker's camera clock offset goes by it too).
+/// The live clock in ns, CLOCK_MONOTONIC on Linux and CLOCK_UPTIME_RAW on macOS (`cam`'s; the capture worker's camera
+/// clock offset goes by it too).
 pub use cam::mono;
 
 /// A file's AAC track handed out packet by packet as the audio clock passes them.
@@ -121,7 +122,7 @@ pub struct Tap {
     pub asc: Vec<u8>,
     next: usize,
     last: f64,
-    /// CLOCK_MONOTONIC ns − clock, smoothed: the clock moves in steps of the device's buffers. NaN after a jump
+    /// mono ns − clock, smoothed: the clock moves in steps of the device's buffers. NaN after a jump
     /// until the clock moves past `c0`, where it jumped to.
     off: f64,
     c0: f64,
@@ -151,7 +152,7 @@ impl Tap {
     }
 
     /// Hands `f` every packet that started playing since the last call, by `clock` (seconds of the track heard, as
-    /// `media::audio::Clock`) read at `now` (CLOCK_MONOTONIC ns), with the time it started. A jump (seek, loop, a
+    /// `media::audio::Clock`) read at `now` (mono ns), with the time it started. A jump (seek, loop, a
     /// stall over 0.5 s) restarts at the clock once it moves again: a seek holds it until its frame shows, for less
     /// time than the smoothing would take to follow.
     pub fn take(&mut self, clock: f64, now: u64, f: &mut dyn FnMut(u64, &[u8])) {
@@ -503,7 +504,7 @@ struct Tx {
     done: Arc<AtomicU64>,
     skip: u64,
     rep: u64,
-    /// CLOCK_MONOTONIC ns of ms 0 and of audio sample 0
+    /// mono ns of ms 0 and of audio sample 0
     t0: u64,
     /// the audio: encoder (stereo at `rate`), samples fed, the last timestamp (ms), stereo scratch; whether the
     /// timeline ends in the source's audio (else silence, or nothing yet)
@@ -531,7 +532,7 @@ impl Drop for Tx {
 }
 
 impl Tx {
-    /// CLOCK_MONOTONIC ns of the next audio sample.
+    /// mono ns of the next audio sample.
     fn next(&self) -> u64 {
         self.t0 + self.fed * 1_000_000_000 / self.rate as u64
     }
@@ -669,7 +670,7 @@ struct Out {
 }
 
 /// What the Syphon servers share (macOS): the lock on their names, when they started or the last mark of `REMAKE`
-/// passed (CLOCK_MONOTONIC ns), the marks passed.
+/// passed (mono ns), the marks passed.
 #[cfg(target_os = "macos")]
 struct Sy {
     _lock: Lock,
@@ -1152,7 +1153,7 @@ fn masks(g: &Gpu, sh: &Bsh, win: &wgpu::Texture) -> Result<(), String> {
 }
 
 /// An RTMP stream: the publisher's state, kbit/s, frames handed to the encoder, left out (encoder behind), ticks
-/// that repeated the last frame, when it started (CLOCK_MONOTONIC ns), the audio rate, the encoder's error.
+/// that repeated the last frame, when it started (mono ns), the audio rate, the encoder's error.
 #[derive(Clone)]
 struct Rs {
     st: rtmp::Stats,
@@ -1218,7 +1219,7 @@ pub struct Live {
     th: Option<thread::JoinHandle<()>>,
     g: Arc<Gpu>,
     set: Set,
-    /// Go live pressed: the outputs switched on run; since when (CLOCK_MONOTONIC ns)
+    /// Go live pressed: the outputs switched on run; since when (mono ns)
     live: bool,
     since: u64,
     /// where settings go; None under the test hook
@@ -3000,7 +3001,7 @@ struct Outs {
     /// decoders take GATE around their copies (macOS)
     held: Option<Arc<Mutex<dyn Source + Send>>>,
     asc: Option<Vec<u8>>,
-    /// the frame clock: the next tick (CLOCK_MONOTONIC ns), 0 = stopped
+    /// the frame clock: the next tick (mono ns), 0 = stopped
     next: u64,
     tx: Option<Tx>,
     #[cfg(not(target_os = "macos"))]
@@ -4282,7 +4283,7 @@ mod tests {
     }
 
     /// Frame n is the flat colour `col(n)`; audio is a file's AAC on a wall clock from `back` ns before the first
-    /// call (`t0`, and its CLOCK_MONOTONIC ns): what it heard before comes at once with that call. `subj`: the
+    /// call (`t0`, and its mono ns): what it heard before comes at once with that call. `subj`: the
     /// followed subject's box it reports.
     struct Pat {
         g: Arc<Gpu>,

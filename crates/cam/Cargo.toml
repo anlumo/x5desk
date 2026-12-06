@@ -14,7 +14,8 @@ link.workspace = true
 media.workspace = true
 prost.workspace = true
 
-# the local clock (`camera::clock`), CLOCK_MONOTONIC (`mono`), owner-only dirs (`dirs`), macOS's mount table (`disk`)
+# the local clock (`camera::clock`), CLOCK_MONOTONIC or (macOS) CLOCK_UPTIME_RAW (`mono`), owner-only dirs (`dirs`),
+# macOS's mount table (`disk`)
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
 

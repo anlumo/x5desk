@@ -98,7 +98,7 @@ pub struct St {
     /// calibration string and the option it came from
     pub cal: Option<(String, &'static str)>,
     pub params: Option<pb::LiveNote>,
-    /// CLOCK_MONOTONIC ns − camera ns, and the round trip it was measured with, ms
+    /// mono ns − camera ns, and the round trip it was measured with, ms
     pub off: Option<(i64, f64)>,
     pub live: bool,
     pub note: Option<(String, bool)>,
