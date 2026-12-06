@@ -63,8 +63,9 @@ x5desk is a personal project. It is not affiliated with, endorsed by or supporte
   the Library with thumbnails and resumable downloads (listed in Activity), import from the card. The X5's Webcam Mode
   works as a source as well.
 - **Stream.** Send the player, the live preview or the webcam picture to an RTMP server, to OBS (a source plugin, whose
-  view source can leave out or blur the background behind the person it follows) or to other apps as a PipeWire camera,
-  with one Go live; the view can follow a person, in a recording or on the live camera.
+  view source can leave out or blur the background behind the person it follows; on macOS OBS's own Syphon Client
+  source) or to other apps as a PipeWire camera, with one Go live; the view can follow a person, in a recording or on
+  the live camera.
 - **Export.** H.265 (8 or 10 bit) and H.264, as 360 video with spherical metadata or flat along the view, with the
   options above. Every Export… opens a sheet over what you're looking at: presets or your own size, codec and rate,
   the range, a look, the seam, stabilization, blur and audio filters, and where the file goes, with its size estimated;
@@ -93,7 +94,8 @@ untested in the app. `ARCHITECTURE.md` describes the code, `TODO.md` what is ope
   `x5desk --gpu <number or part of the name>` (e.g. `--gpu radeon`) overrides it for one start, and `x5desk --gpu list`
   lists the GPUs with what they decode and encode; `x5desk mcp` takes `--gpu` too.
 - An Insta360 X5. Other Insta360 cameras have not been tried.
-- macOS 15 or later also works (Metal, VideoToolbox); see "macOS" in `ARCHITECTURE.md`. There is no Windows version.
+- macOS 15 or later on Apple silicon also works (Metal, VideoToolbox); see "macOS" below and in `ARCHITECTURE.md`.
+  There is no Windows version.
 
 ## Install
 
@@ -190,6 +192,34 @@ obs` makes `target/release/libx5desk_obs.so`, which OBS loads as
 `cargo test --workspace` runs the tests. Those that need footage read X5 recordings of your own from the folder named
 by `X5_SAMPLES` and skip without it; the repository contains no footage.
 
+## macOS
+
+There is no macOS download yet: build it from source as above (the Linux packages aside), on Apple silicon with Xcode
+and its Metal Toolchain (`xcodebuild -downloadComponent MetalToolchain`, once). Then build Syphon.framework, which
+the OBS output needs (from source, at a pinned commit, into `target/syphon`; `cargo run` and the tests load it from
+there, and the Syphon tests fail without it):
+
+```bash
+packaging/macos/syphon.sh
+```
+
+`cargo packager --release` (`cargo install cargo-packager --locked`) runs it too, then makes `target/release/x5desk.app`
+with the framework inside, and a disk image. It signs both with `signing-identity` in `crates/app/Cargo.toml`, the
+maintainer's Developer ID: put your own there, one with a Team ID (Apple Development or Developer ID Application). An
+ad hoc identity (`-`) packages too, but the app, signed with the hardened runtime, then refuses the ad hoc framework,
+and the Syphon (OBS) card shows the load error. Apple credentials in the environment (listed in that file's comment)
+notarize the app as well; that has not been tried yet.
+
+OBS gets x5desk's picture through Syphon on macOS; the OBS plugin above is Linux only. On the Stream place switch on
+**Syphon (OBS)** and Go live; in OBS add a **Syphon Client** source and pick `[x5desk] view` (the 1920 × 1080 view) or
+`[x5desk] 360` (the 3840 × 1920 equirect). Frames stay on the GPU; each renders while an OBS source on it exists,
+shown or hidden, and Stop clears it in OBS. The servers stay while the card is on, so OBS keeps them across Stop and Go
+live; switching the card off or quitting x5desk retires them. Set x5desk's frame rate to OBS's. With the background
+behind a followed person set to Transparent, check **Allow Transparency** on the Syphon Client source. Keep OBS on its
+default OpenGL renderer: OBS 33's Metal renderer shows a Syphon source as a single color. Sound doesn't go through
+Syphon: add a **macOS Audio Capture** source in OBS with Application x5desk (OBS needs the Screen Recording permission,
+and x5desk must play the sound).
+
 ## License
 
 x5desk is licensed under the [PolyForm Noncommercial License 1.0.0](LICENSE): you may use, change and share it for any
@@ -226,6 +256,11 @@ converted. No Insta360 model is used.
 The interface's fonts, Inter (4.001) and JetBrains Mono (2.304), are compiled into the app unmodified; both are
 licensed under the SIL Open Font License 1.1. The About page and the release archive (`licenses/fonts`) carry their
 license texts; `crates/app/fonts/README` records where they came from.
+
+On macOS, x5desk.app carries Syphon.framework for the Syphon output to OBS, built unmodified from
+[Syphon-Framework](https://github.com/Syphon/Syphon-Framework) at commit f476167 by `packaging/macos/syphon.sh`. It is
+under a BSD license (3-clause; its Metal files 2-clause), whose text the About page shows
+(`crates/live/LICENSE-syphon`).
 
 The Rust crates the app is built from are under permissive licenses (MIT, Apache-2.0, BSD, ISC, Zlib, Unicode-3.0),
 a few under MPL-2.0 (Symphonia and three small crates, used unmodified from crates.io). The release archive carries

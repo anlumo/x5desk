@@ -29,8 +29,11 @@
 //! (queue a download, repeatable),
 //! `live` (start on the Stream place), `end` (show the Stream place's columns scrolled to their ends), `rtmp=<url>`
 //! (stream there once the file shows a picture; the key is the URL's last segment), `res=1080|1440|360`, `fps=<n>`,
-//! `kbps=<n>`, `obs` (serve the OBS source), `pwcam` (publish the PipeWire camera); these outputs are switched on and
-//! live (Go live pressed) unless `notlive` (they wait for Go live), `lstats` (the Stream place's statistics shown),
+//! `kbps=<n>`, `obs` (serve the OBS source; on macOS the Syphon servers), `syname=<suffix>` (macOS: the Syphon servers'
+//! names and their lock end in it, so runs side by side don't meet), `lcycle=<s>/<s>[/<s>]` (Stop, Go live again,
+//! then the OBS card switched off, these many seconds after the start), `pwcam` (publish the PipeWire camera); these
+//! outputs are switched on and live (Go live pressed) unless `notlive` (they wait for Go live), `lstats` (the Stream
+//! place's statistics shown),
 //! `lfollow=arm|first|lost|wait` (following on the live preview or Webcam Mode: Pick someone once it shows; then the
 //! most confident person found followed; `lost`: until they are lost; `wait`: then a subject tracking run on
 //! `$X5_SAMPLES/v627.insv` holding the models; the shot waits for the people boxed, 1.5 s followed, lost, waiting),
@@ -387,6 +390,15 @@ impl Test {
                 "fps" => t.out.fps = v.parse().ok(),
                 "kbps" => t.out.kbps = v.parse().ok(),
                 "obs" => t.out.obs = true,
+                "syname" => t.out.syname = Some(v.into()),
+                "lcycle" => {
+                    let s: Option<Vec<f64>> = v.split('/').map(|s| s.parse().ok()).collect();
+                    t.out.cycle = s.and_then(|s| match s[..] {
+                        [a, b] => Some([a, b, f64::INFINITY]),
+                        [a, b, c] => Some([a, b, c]),
+                        _ => None,
+                    });
+                }
                 "pwcam" => t.out.cam = true,
                 "notlive" => t.out.wait = true,
                 "lstats" => t.out.stats = true,
@@ -1955,6 +1967,19 @@ mod tests {
         );
         assert_eq!(super::Test::parse("stab=off").stab, Some(None));
         assert_eq!(super::Test::parse("play").stab, None);
+        // the Syphon names' suffix (macOS)
+        let o = super::Test::parse("live,obs,syname=7").out;
+        assert!(o.obs && o.syname.as_deref() == Some("7"));
+        assert_eq!(super::Test::parse("live,obs").out.syname, None);
+        let cycle = |v| super::Test::parse(v).out.cycle;
+        assert_eq!(
+            cycle("live,lcycle=20/30.5"),
+            Some([20.0, 30.5, f64::INFINITY])
+        );
+        assert_eq!(cycle("live,lcycle=20/30.5/40"), Some([20.0, 30.5, 40.0]));
+        assert_eq!(cycle("live,lcycle=20"), None);
+        assert_eq!(cycle("live,lcycle=20/x"), None);
+        assert_eq!(cycle("live,lcycle=1/2/3/4"), None);
         let ble = |v| super::Test::parse(v).ble;
         assert_eq!(
             (ble("ble=sim"), ble("ble=sta"), ble("ble=x")),

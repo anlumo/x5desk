@@ -8,12 +8,20 @@ license.workspace = true
 name = "x5desk"
 path = "src/main.rs"
 
+# the Syphon servers end to end (macOS): its own main, which pumps the main run loop the Syphon directory hears on
+[[test]]
+name = "syphon"
+harness = false
+
 # macOS: x5desk.app and a disk image with it in target/release, `cargo packager --release` (cargo-packager 0.11:
-# `cargo install cargo-packager --locked`; ARCHITECTURE.md, macOS). `macos.signing-identity` is the maintainer's Apple
-# Development certificate, which runs on Macs of that team and keeps macOS's privacy grants across rebuilds (an ad hoc
-# signature, "-", changes with every build); someone else puts their own there, or "-". A Developer ID Application
-# identity plus Apple credentials in the environment (APPLE_ID, APPLE_PASSWORD, APPLE_TEAM_ID, or APPLE_API_KEY,
-# APPLE_API_ISSUER, APPLE_API_KEY_PATH) sign it for anyone and notarize it.
+# `cargo install cargo-packager --locked`; ARCHITECTURE.md, macOS). `macos.signing-identity` is the maintainer's
+# Developer ID Application certificate, which keeps macOS's privacy grants across rebuilds (an ad hoc signature, "-",
+# changes with every build). It signs the embedded Syphon.framework first, then the app, both with a timestamp, the
+# app with the hardened runtime (cargo-packager 0.11.8 gives the framework none): its library validation loads only a
+# framework of the app's team. Someone else puts their own there, one with a Team ID (Apple Development or Developer ID
+# Application): with an ad hoc one, "-", the bundle packages, but the app refuses the ad hoc framework and the Syphon
+# (OBS) card shows the load error. Apple credentials in the environment (APPLE_ID, APPLE_PASSWORD, APPLE_TEAM_ID, or
+# APPLE_API_KEY, APPLE_API_ISSUER, APPLE_API_KEY_PATH) notarize it, so it runs on any Mac.
 [package.metadata.packager]
 product-name = "x5desk"
 identifier = "io.github.anlumo.x5desk"
@@ -23,14 +31,17 @@ binaries = [{ path = "x5desk", main = true }]
 # rendered by icon/icon.swift: the catalog (Info.plist's CFBundleIconName), and an icns for what reads none
 icons = ["icon/AppIcon.icns"]
 resources = ["icon/Assets.car"]
-before-packaging-command = "cargo build --release --locked -p app"
+# run in this directory: Syphon.framework (a second run of the script does nothing), then the binary
+before-packaging-command = "../../packaging/macos/syphon.sh && cargo build --release --locked -p app"
 formats = ["app", "dmg"]
 
 [package.metadata.packager.macos]
 # the face detector's Core ML package (crate track) targets macOS 15
 minimum-system-version = "15.0"
 info-plist-path = "macos/Info.plist"
-signing-identity = "Apple Development: Andreas Monitzer (SEVVD2J45G)"
+signing-identity = "Developer ID Application: Andreas Monitzer (G96388C3P5)"
+# the Syphon output's (crate live's `syphon` opens it from Contents/Frameworks), symlinks kept
+frameworks = ["../../target/syphon/Syphon.framework"]
 
 [dependencies]
 proto.workspace = true

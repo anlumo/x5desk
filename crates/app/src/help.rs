@@ -1,7 +1,8 @@
 //! Help, by the rail's places: Keyboard and mouse (every place's keys, [`KEYS`]), a page per place ([`guide`]: headed
 //! paragraphs, the place's keys beside them) and About: versions, the licences of every bundled model and table with
-//! what is known about their training data (texts from `crates/*/models/`), and of the fonts (`fonts/`). The texts
-//! here are source text, looked up where they show (`l10n`); a text's `{cmd}` is the shortcuts' modifier.
+//! what is known about their training data (texts from `crates/*/models/`), of the fonts (`fonts/`) and, on macOS, of
+//! the libraries x5desk.app carries (Syphon.framework). The texts here are source text, looked up where they show
+//! (`l10n`); a text's `{cmd}` is the shortcuts' modifier.
 
 use crate::{l10n::t, theme::*};
 use eframe::egui::{
@@ -117,10 +118,13 @@ impl Page {
 }
 
 /// The test hook's `help=<page>[:<row>]`: the page by its hook name (today's or one of [`OLD`]) or title, else Keys;
-/// the first of About's rows (models, then fonts) whose name holds `row`, any case.
+/// the first of About's rows (models, then fonts, then the libraries on macOS) whose name holds `row`, any case.
 fn hook(h: &str) -> (Page, Option<usize>) {
     let (p, r) = h.split_once(':').map_or((h, None), |(p, r)| (p, Some(r)));
-    let mut names = MODELS.iter().map(|m| m.0).chain(FONTS.iter().map(|f| f.0));
+    let names = MODELS.iter().map(|m| m.0).chain(FONTS.iter().map(|f| f.0));
+    #[cfg(target_os = "macos")]
+    let names = names.chain(LIBS.iter().map(|l| l.0));
+    let mut names = names;
     let r = r.and_then(|r| names.position(|n| n.to_lowercase().contains(&r.to_lowercase())));
     (Page::parse(p).unwrap_or(Page::Keys), r)
 }
@@ -547,6 +551,7 @@ fn guide(p: Page) -> Guide {
                      preview, or its Webcam Mode with its microphone. A source that isn't running says where to \
                      start it.",
                 ),
+                #[cfg(not(target_os = "macos"))]
                 (
                     "Outputs",
                     "Switch the outputs on, then Go live: RTMP (server URL, stream key, size, rate, bitrate), the \
@@ -557,6 +562,22 @@ fn guide(p: Page) -> Guide {
                      background under it in OBS. It works while live and following someone; the preview then shows \
                      the view source as OBS gets it (Transparent over a checkerboard), unless RTMP is on: then it \
                      shows RTMP's picture. Its label says which.",
+                ),
+                #[cfg(target_os = "macos")]
+                (
+                    "Outputs",
+                    "Switch the outputs on, then Go live: RTMP (server URL, stream key, size, rate, bitrate), \
+                     Syphon (OBS) and the PipeWire camera, which is Linux only. For Syphon (OBS) add a Syphon Client \
+                     source in OBS and pick [x5desk] view (the 1920 × 1080 view) or [x5desk] 360 (the equirect); \
+                     frames stay on the GPU, each rendered while an OBS source on it exists. Set the same frame rate \
+                     as OBS, and keep OBS on its OpenGL renderer. Sound doesn't go through Syphon: add macOS Audio \
+                     Capture in OBS, Application x5desk. Stop ends them all; OBS's source then shows nothing, and \
+                     takes the picture again at Go live. On the Syphon (OBS) card, Background behind the person makes \
+                     the view source transparent around the person the view follows (turn on Allow Transparency on \
+                     the Syphon Client source), or blurs the rest; put your own background under it in OBS. It works \
+                     while live and following someone; the preview then shows the view source as OBS gets it \
+                     (Transparent over a checkerboard), unless RTMP is on: then it shows RTMP's picture. Its label \
+                     says which.",
                 ),
                 (
                     "Preview and following",
@@ -841,6 +862,19 @@ const FONTS: [(&str, &str, &str, &str); 2] = [
         include_str!("../fonts/LICENSE-jetbrains-mono"),
     ),
 ];
+
+/// The libraries x5desk.app carries (macOS): name, what it serves, licence, version, source and copyright; licence
+/// text (packaging/macos/syphon.sh checks it against the source's).
+#[cfg(target_os = "macos")]
+const LIBS: [(&str, &str, &str, &str, &str); 1] = [(
+    "Syphon",
+    "the Syphon output to OBS (live)",
+    "BSD-3-Clause AND BSD-2-Clause",
+    "Syphon.framework built from Syphon/Syphon-Framework at f476167; Copyright 2010 bangnoise (Tom Butterworth) & \
+     vade (Anton Marini), its Metal parts 2020-2023 Maxime Touroute & Philippe Chaurand (millumin.com), bangnoise & \
+     vade",
+    include_str!("../../live/LICENSE-syphon"),
+)];
 
 /// The design's icons: a warning, a chevron down and up.
 const WARN: &str = "M12 3.5l9.5 16.5h-19z M12 10v4.5 M12 17.2v.3";
@@ -1191,6 +1225,21 @@ impl Help {
             let head = ["Font", "Used for", "License", "Version and source"];
             self.table(ui, head, &rows, MODELS.len());
         });
+        #[cfg(target_os = "macos")]
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 6.0;
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new(t("Bundled libraries"))
+                    .font(semibold(15.0))
+                    .color(TEXT),
+            );
+            let rows: Vec<Row> = (LIBS.iter())
+                .map(|l| Row(l.0, t(l.1), l.2, t(l.3), false, None, "", l.4))
+                .collect();
+            let head = ["Library", "Used for", "License", "Version and source"];
+            self.table(ui, head, &rows, MODELS.len() + FONTS.len());
+        });
     }
 
     /// The design's table of About: a row each, opened by a click (one at a time) for its source, data and licence text
@@ -1442,8 +1491,8 @@ fn small(ui: &mut Ui, s: &str, on: bool) -> egui::Response {
 mod tests {
     use super::*;
 
-    /// Every place of the rail has its page, every page its text, every hook name of before its page, every model its
-    /// licence text.
+    /// Every place of the rail has its page, every page its text, every hook name of before its page, every model, font
+    /// and library its licence text.
     #[test]
     fn pages() {
         assert_eq!(Page::parse("about"), Some(Page::About));
@@ -1505,6 +1554,39 @@ mod tests {
         for f in &FONTS {
             assert!(f.3.contains("SIL OPEN FONT LICENSE Version 1.1"), "{}", f.0);
         }
+        // Syphon's notice: its License.txt (3-clause) and the Metal files' header (2-clause), as the column says
+        #[cfg(target_os = "macos")]
+        for k in [
+            "Copyright 2010 bangnoise",
+            "Copyright 2020-2023 Maxime Touroute",
+            "in binary form",
+        ] {
+            assert!(LIBS[0].4.contains(k), "{k}");
+        }
+        #[cfg(target_os = "macos")]
+        assert_eq!(LIBS[0].2, "BSD-3-Clause AND BSD-2-Clause");
+        // the Stream page as this system has it: on macOS Syphon for OBS, no Linux plugin, only the camera Linux only
+        let stream = guide(Page::Stream)
+            .2
+            .iter()
+            .map(|p| p.1)
+            .collect::<String>();
+        let mac = [
+            "Syphon Client",
+            "[x5desk] view",
+            "Allow Transparency",
+            "macOS Audio Capture",
+            "the PipeWire camera, which is Linux only",
+        ];
+        for k in mac {
+            assert_eq!(stream.contains(k), cfg!(target_os = "macos"), "{k}");
+        }
+        for k in [
+            "x5desk-obs.so",
+            "OBS and the PipeWire camera are Linux only",
+        ] {
+            assert_eq!(stream.contains(k), !cfg!(target_os = "macos"), "{k}");
+        }
         assert!(env!("X5_DEPS").contains("eframe 0.37"));
     }
 
@@ -1544,6 +1626,11 @@ mod tests {
     fn hooks() {
         assert_eq!(hook("about:TinyCLIP"), (Page::About, Some(7)));
         assert_eq!(hook("about:inter"), (Page::About, Some(MODELS.len())));
+        #[cfg(target_os = "macos")]
+        assert_eq!(
+            hook("about:syphon"),
+            (Page::About, Some(MODELS.len() + FONTS.len()))
+        );
         assert_eq!(hook("viewer"), (Page::Viewer, None));
         assert_eq!(hook("lab"), (Page::Edit, None));
         assert_eq!(hook(""), (Page::Keys, None));

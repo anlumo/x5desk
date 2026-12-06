@@ -747,7 +747,8 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
      first mask and the last box held while lost (the export blanks lost stretches over 1 s), 2026-12-01; Stream's
      preview shows the view as OBS gets it (a checkerboard behind the person, or blurred) since `readme-shots`. Left:
      Webcam Mode not run; the real X5; OBS scaling the transparent source (a possible fringe with straight alpha); the
-     live preview's edges coarser than an export's; macOS (no OBS source there).
+     live preview's edges coarser than an export's. macOS: through Syphon since 2026-12-04 (Other platforms), the
+     Transparent view byte for byte in OBS 33 on OpenGL.
   3. README screenshots (the user, 2026-11-30: "When you're done with the UI updates, add some (simulated) action
      screenshots to the readme file, so a user discovering this project on github knows what it looks like before
      downloading it"), once the redesign's stages are built: the places in use, the camera's on the simulated X5
@@ -775,8 +776,31 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
 
 ## Other platforms
 
-- [ ] **macOS virtual camera.** The macOS build signs and notarizes with a Developer ID; the camera extension isn't
-  written (plan §3.2).
+- [ ] **OBS on macOS.** Our plugin is Linux only (DMA-BUF); the user chose a Syphon server first, then the plugin's
+  macOS port (2026-12-04). Syphon: done 2026-12-04 (branch `syphon`; ARCHITECTURE.md, macOS, Syphon output). The card
+  "Syphon (OBS)", servers `[x5desk] 360` and `[x5desk] view` for OBS's own Syphon Client source, each rendered while
+  live and a client is connected, kept across Stop while the card is on (Stop clears their pictures; the user's call,
+  2026-12-05; OBS 33.0.3 started while x5desk was live, a stale UUID saved, back after Stop and Go live, also when Stop
+  retired them, 2026-12-06), retired, cleared first, when it is switched off or at quit, those without a client made
+  again 7 s after the start and 7 s after that (a relaunch after a crash: OBS back in 7.1 s, 14.2 s), one x5desk per
+  user (a lock in the user's own temp dir), App Nap held while live, no sound (the card points to OBS's macOS Audio
+  Capture). Review fixes 2026-12-05: a stop waits for the last frame's command buffer (Syphon's completion handler used
+  the freed connection manager), the framework looked for where the script builds it, its stamp hashing the script and
+  the framework, the e2e reading libtest's arguments. Syphon.framework built from source at f476167, unpatched
+  (`packaging/macos/syphon.sh`, Xcode's Metal Toolchain), carried in x5desk.app and signed with the Developer ID as the
+  app is. Tests: live's `syphon`, the app's `syphon`, `syphon_bg`, `syphon_card` and `tests/syphon.rs` (a second
+  process, OBS 33's source modelled, a kill and relaunch), also against the signed bundle. OBS 33.0.3 with a throwaway
+  config: on OpenGL the view byte for byte, the right way up (the surface bottom row first, as OBS draws it),
+  transparency, cleared at quit; its Metal renderer draws a Syphon source as one texel (OBS's bug, no fix on our side).
+  Left:
+  - Notarisation: the maintainer's notarytool profile or `APPLE_*` credentials, then `cargo packager --release`;
+    whether it wants the hardened runtime on the framework, which cargo-packager 0.11.8 signs without.
+  - The checklist with the X5 (ARCHITECTURE.md, macOS): the live preview over Wi-Fi, fast pans, sleep and wake, sound
+    and its offset through macOS Audio Capture, Stop / Cmd-Q / force quit by hand.
+  - Next: our OBS plugin on macOS (IOSurfaces over Mach ports; sound and timestamps with the frames), signed with the
+    same Developer ID.
+- [ ] **macOS virtual camera.** The macOS build signs with a Developer ID (notarisation open: OBS on macOS, above); the
+  camera extension isn't written (plan §3.2).
 - [ ] **Windows port.** Type-checked only so far. Needs the WinUSB install, Vulkan Video per GPU vendor, the virtual
   camera (its frames cross into the Frame Server's LocalService account) and the MCP server's tests.
 

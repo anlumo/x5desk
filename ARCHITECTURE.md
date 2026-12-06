@@ -37,6 +37,8 @@ code uses them.
   `X5_NOHOLES` (on macOS a mounted `hdiutil create -fs ExFAT` image will do), without it only the temp dir's four.
 - `media::part`'s `finish_cases` runs in a dir named by `X5_FAT_DIR` too (on FAT or exFAT, where macOS renumbers a
   file as it is written; such an image will do), and mcp's `tests/render.rs` `fat_refused` only there.
+- On macOS the Syphon tests (crate live's `syphon`, the app's `syphon`, `syphon_bg` and `tests/syphon.rs`) need
+  `target/syphon/Syphon.framework` (`packaging/macos/syphon.sh`) and fail without it, naming the script: never a skip.
 - Tests that make paths in `$XDG_RUNTIME_DIR` name them `<name>-<pid>` and remove them through a drop guard, also
   when they fail. The test hook's burn cache is the exception: `x5desk-cubecl/<vendor>-<device>/<n>`, shared by
   every hook run on purpose, one process to a slot (`flock`), kept.
@@ -68,8 +70,8 @@ code uses them.
 | `export` | Render jobs: decode → stitch → stabilise → effects → encode → mux, 360 and flat, queue; the forward view's analysis (`flow`: every 15th of a second stitched 1024 wide with the gyro's rotation out and its corners tracked by `stab::vis`; `travel`: the direction of travel per pair, kept for the process per file, which a job with `Lock::Forward` runs in its plan unless the player, an app export or auto edit ran it first); editor timelines (`Cut::Edit`: speed ramps, freeze frames, views, each clip's adjustments and look via `fx`, audio mixed with music, wind-filtered (`Edit::wind`) and RNNoise-denoised (`Edit::denoise`) after the time-stretch, in that order, and AAC-encoded, or copied for plain 1× cuts without denoise); photo frame grabs (JPEG with GPano, their noise reduced first at `Enc::Jpeg`'s strength by `fx::Nlm` right after the stitch; the encoder is `media::jpeg`, also reachable as `export::jpeg`). `export::locks(gate, burn)` hands it the app's GATE / BURN; `Job::flat` keeps a flat 2:1 picture from a 360 hook untagged. Output: `<path>.part` made new at the job's start (`media::part::create`; one there fails it, "being written by another export") or reserved by the caller (`run_into`'s `Dest`), written through the open file, published only if nothing is at `path` and `stop` is still clear after the last write, every error removing it and only it (`media::part::finish`; the job's closures dropped first, one that panics as it drops failing the job). `Dest::strict`: the MP4's frame count or the still's JPEG decode and size checked before the publish, and a concealed picture (`Progress::concealed`, from `Decoder::failed`) fails the job (`CONCEALED`) unless `frozen_ok`. `stop` reaches the decode pass (its catch-up from the sync sample too), the renderer (a 100 ms `recv_timeout`: a stalled decode), the encoder's drain and the faststart shift. `Queue`: `with(name)` (queues on one device run side by side), `push_into` (a reserved `.part`; Err: the thread gone, the `.part` removed), a queued job's cancel final at once (its `.part` removed), a panic failing its job alone (`catch_unwind` per job), a device poll after each job (`lost`), `busy`, `alive`, `trim` (its RAFT model dropped), `forget`, `detach` (no join; `Drop` joins). `source` reads a recording as a job would, without the GPU (`Src`: rate, frames, length, each lens's codec, depth and size, IMU, AAC); `scoped` is public (a host's GPU work). `Job::pre`: what a job's frames need first (an agent's blur pass), run once on its render thread in an error scope of its own, after the plan and before RAFT loads, with the job's stop (looked at again after it); a hook it hands back runs on each frame before `Job::fx`. Feature `synth`: a synthetic X5 recording for the tests of this crate and those above it (`synth::insv`, `damaged`: both lenses as H.264 High tracks of `video::check`'s I_PCM pictures, an IDR every 30 frames, 29.97 fps, a V3 trailer with a synthetic calibration, no IMU, no audio) |
 | `track` | AI with open models (burn on the shared device; macOS: the face detector through Core ML, `coreml.rs`): subject tracker on the sphere with re-identification (LOMO colour and texture histograms with Fisher weights learnt per session, no model), detector, auto framing, face and licence plate privacy blur regions (plates: our fine-tune of YOLOX-nano, `models/README`, on square crops around the vehicles YOLOX finds at score 0.1 or more: `Ai::plates`, `plate_crops`; on a clip's searched frames also on half of a ring of 18 crops of 22° along the horizon, the halves alternating (`plate_ring`), which adds only plates no vehicle crop holds and none wider than 4.5°, linked into tracks of their own (`Hide::ring`); a photo's and a one-frame pass's plates without it; regions through the same `Hide` and `Blur` as faces; a region is upright along its `up`, Z where found, and `Region::turn` takes it into another frame), highlights → `edit::Timeline` (highlight marks first, each kept: `Scorer::marks`; `fit`: their cuts onto a music track's beats, within each one's scored span, a marked one's end at least 0.5 s past its last mark). Library search (`search`: TinyCLIP ViT-39M/16, MIT, `models/README`, both towers embedded with int8 weights; pictures cut from the equirect by the crop pass, which also takes equirect windows; CLIP's byte-level BPE in Rust from OpenAI's merges, no tokenizer crate). The tracker finds a lost subject again only within its reach (`Seen::prior`, `Seen::speed`: the speed, in its own heights a second, it needs to be a candidate since it was last seen for sure, its heading carried on for up to a second; beyond what it reaches setting off at a walk and speeding up by 3 heights/s² to a sprint's 3, it is someone else; within it, its similarity loses 0.1 × (speed / 1 height a second)²), and a person only with the pick's template's box on it (`vit::hit`: never on the detector's box alone); a person at least as like one `find` took and the tracker lost again before VitTrack was sure of them as like the subject (`vit::Tried`, the last 8; not added to the gallery, as the subject can be one) needs VitTrack 0.5, not 0.25 (`Tried::need`, also for whoever the tracker takes on its own after a gap). `Tracker::fps` is the clip's frame rate (30 until set) |
 | `ble` | Camera BLE: scan, wake, pairing, Wi-Fi credentials (btleplug). The X5's wake-up brings up its radios and session, never its screen. Feature `sim`: `Ble::sim`, a simulated adapter and camera on the real session code ; macOS: `Error::Off` / `Error::Denied` and `Event::Adapter` (Bluetooth off, not allowed, back) |
-| `live` | FLV and RTMP client, OBS frame protocol (Unix socket + DMA-BUF fds), PipeWire camera node (the last three Linux only: elsewhere `stub.rs` keeps their API and refuses to start) |
-| `obs` | OBS source plugin (`cdylib`) that imports our frames |
+| `live` | FLV and RTMP client, OBS frame protocol (Unix socket + DMA-BUF fds), PipeWire camera node (the last three Linux only: elsewhere `stub.rs` keeps their API and refuses to start); macOS: Syphon servers for OBS's Syphon Client source (`syphon`: Syphon.framework opened at run time, macOS below) |
+| `obs` | OBS source plugin (`cdylib`, Linux) that imports our frames |
 | `cam` | The app's camera code without its UI, so the app and a headless host run the same session code: the camera worker (`camera`: session, clock, album and thumbnails, download queue, commands, mounted cards; at its end a running download, a card import too, goes back to the queue stopped, `dl::Queue::quit`, one whose cancel it had yet to see paused, and kept so whatever ends its transfer; the queue file leaves out an entry its lines cannot hold: a line break in a URI or path, a tab in a URI, a path that is no UTF-8) and the capture worker (`capture`: mode, settings and shutter from `/CONF`; a command sent as `Cmd::Ask` gets its outcome, `capture::Out`, in the report after it under the caller's number, kept across sessions, refused unless the camera is as the caller checked it: mode, lens block, a sub-mode the protocol knows, `capture::Seen`; a start whose capture state cannot be read first, or that the camera answers with an error, sent or began nothing, `Out::No`, a failure after it went out may have begun, `Out::Failed`; `St::vals` names the mode whose values the last load read, and a setting is written, a photo taken, only with them, read once more first when a load failed; the 10 s status poll reads the capture state too, and loads again while a load failed, at most once a minute; a `/CONF` that did not parse is not fetched again in the session; a reload the session's close cuts short notes nothing), with `album` (an AEB shot's brackets one item: listing metadata group kind 4, one identify, one directory, in bracket order, the first bracket's key, metadata and thumbnail, `Item::brackets`; `Up::Album` says when its listing began), `dl`, `disk`, `conf`, `work` (a recording's files), `dirs` (config, cache and video folders; on Windows the profile's), `awake` (App Nap's `hold`; `keep`, for an agent's renders: an activity of its own that keeps idle system sleep off too; both nothing elsewhere), `mono`. The workers guard what any host sends: no delete while the camera records or captures (`Info::busy`, and the capture status read before the delete), a setting only to a value `/CONF` allows now (`St::allowed`), no mode or setting change while the camera captures (its capture state read first), no exposure write without the camera's exposure values (a default one would reset the program and shutter), no start of a recording or timelapse at 5 % battery or less unless charging (`camera::empty`), an explicit `Start` / `Stop` (the camera's capture state read first, nothing sent when it already is so); a connect sets the camera clock only when asked to (`Cmd::Connect { clock }`, the app's own always; its retries and its reconnects after a lost link, by the 2 s timer or the camera back on the bus, the same). The camera's listing leaves out files whose names are no safe file names (`album::safe`: a separator, `:`, `..`, a control character, a trailing dot or space, a Windows device name), in a note, so no host joins them to a folder. Outside Linux and macOS: no card found (a card source given still lists, its URIs `/`-separated); not unix: the camera clock never set (no IANA zone known; said once), the favourite timestamp from the system's zone rules (Windows: `GetTimeZoneInformation`). `conf` also holds what ran on an X5 (360, fw v1.13.21): the settings `CHECKED`, the mode switches `SWITCHED`, the shutters `SHOT`; `conf::known`: sub-mode values the protocol knows (one it does not reads as VIDEO_NORMAL or PHOTO_SINGLE); `conf::show`: a value as people read it. Feature `sim`: a simulated X5 with a fake card for the tests above it, capture on request (`sim::capture`: a `/CONF` of tested and untested modes and settings, sub-modes as raw values, params per profile, photos (AEB in PHOTO_SINGLE's params: an `.insp` and a `.dng` a bracket, the answer naming the last) and clips added with their notifications). No egui, wgpu or video |
 | `mcp` | x5desk as an MCP server (rmcp 3.8, stdio framing; clients on 2025-11-25 and 2026-07-28). `host`: the headless host, cam's camera worker following USB but never connecting on its own or setting the camera clock, its capture worker kept on the same session (a thread of its own, recording every asked command's outcome by number; a report of the connection come or gone moves the state's session on at once, so a gone session's capture state is never read as the camera's, while that session's late reports still end a recording this host started), the download queue, the jobs and the render jobs (kept in `<config>/x5desk` for the next host, see Agents), cards watched, a pump thread turning the worker's reports into the state the tools wait on, a poller following this host's renders (their records, the watchdog, a suspect GPU's probe, the idle trim, idle sleep kept off); the camera is released after 5 min without a call (not while a call runs, a download runs or can start: a card import whose card went does not count, or the camera captures; renders don't hold it) and by `Host::shutdown`, which first cancels this host's renders (waited for up to `RENDERS`, 8 s, then settled by identity) and stops a recording this host started; a stopped download keeps its `.part`, which downloading the item again resumes, in a later host too. One `Host` per process, one rmcp service per connection over it (`Host::serve` on any reader and writer, narrowed by that client's own `--tiers` if any). `server`: the tools, a table by tier (`read`, `local`, `camera`, `delete`; `untested` has none, it widens `camera`) that `tools/list` and `tools/call` both filter by the enabled tiers, the GPU tools only with a backend (`server::listed`), the capture tools and the camera's file writes in `server::capture`, the GPU tools and the render jobs in `server::render`; results are JSON built field by field (never the access point's password or the Wi-Fi client id), thumbnails JPEG; a Wi-Fi connect goes only to a private or link-local address. `config`: the tiers in `<config>/x5desk/mcp` (0600), `--tiers` only narrowing, re-read every 2 s, a change sent as `tools/list_changed` (2026-07-28: on `subscriptions/listen`); its writers (`enable`, `disable`, a host keeping its Wi-Fi id) take turns under an `flock` on `mcp.lock` (0600), each through a temp name of its own. `job`: downloads and renders followed by `<host id>-<n>` handles, of the host that made the job, numbered over both kinds (`Jobs::which`; downloads kept with the queue as a JSON object a line, so they work in later hosts; one that ended and is not kept, an ended host's or one this host pruned, says so); jobs of one item share a file's download while it waits or runs; one that stopped, failed, or finished and went is the job's alone that starts it again (the older jobs show it as it was then); a cancel stops only the job's own downloads that no other uncancelled job shares, and downloading an item again resumes its stopped files under their names, the finished ones kept. The jobs are locked before the queue. `paths`: writes only into `<videos>/x5desk/agent` (subfolders without `..`, `:` or control characters, made only where no link leads out of it: the part that exists is checked first; names in use, a dangling link too, or being written numbered alike per item, camera names checked again), reads only of X5 files under the canonicalised read roots (the agent folder, the app's `dest=` and `<videos>/x5desk` looked up at each use, cards, `--allow-dir`s), a path outside them answered alike whether it exists or not; on Windows paths shown without `\\?\`. `scrub`: every line written to a client and to the log with each secret, raw and JSON-escaped, masked (none under 4 bytes); a client's line stays JSON, only its strings and keys masked (a result's text, JSON in a string, as JSON too), numbers as they are, one that does not parse masked as bytes. `log`: `<cache>/x5desk/mcp.log`, a line per call, 1 MB then `.1`. `sim`: `--sim`, cam's simulated X5 (an access-point password the host learns only from it, and a marker it knows from its start, both looked for by the scrub tests) and a fake card in temp dirs. `render`: the seam to the GPU, plain data (`Render`, `Run`, `Catalog`, `Plan`, `GpuInfo`, `Found`; `Backend`, which the app hands `mcp::main`: no GPU dependency here, no GPU tools without one). `renders`: the render records in `mcp-renders`, their crash cleanup by identity. The process side (Agents, below): `cli` (`x5desk mcp …`, its `gpu-check` child), `out` (the stdout guard), `endpoint` (the per-user socket or pipe, the election), `front` (stdio's lines to the host of this process or another's, the handshake replayed, re-election, `--tiers` for its own client only, its own host told of stdin's end first, `Host::closing`, the answers passed on after it) |
 | `app` | egui (eframe 0.37) UI, binary `x5desk` (`x5desk mcp …` hands over to `mcp::main` first thing in `main`, the app's engine, `export::agent`, as its GPU backend; `_exit` after it while a GPU thread may be in the driver) |
@@ -282,37 +284,161 @@ code uses them.
   other platforms run. The plate pass stays on burn's GPU (YOLOX, the plate detector).
 - App Nap: long work holds an `awake::Hold` (one ref-counted NSProcessInfo activity, user initiated, idle system sleep
   allowed; a no-op elsewhere): each job on the export thread (exports, frame grabs, Effects exports), subject tracking
-  and auto edit, Effects previews, the live outputs while one runs (RTMP, a watched OBS output, the PipeWire camera; not
-  the Stream place's preview alone), and the running download or card import (`dl::Cur`). An MCP host's renders hold
-  an `awake::Keep` instead (its poller, while a render job of the host is unfinished): an activity of its own, user
-  initiated, that keeps idle system sleep off too (the display may sleep), as nobody may be at the keyboard and
-  a sleep invalidates VideoToolbox's sessions (pictures concealed until the next random access point); no hold's end
-  weakens it.
+  and auto edit, Effects previews, the live outputs while one runs (RTMP, a watched OBS output, the PipeWire camera;
+  here also the Syphon servers while live, watched or not; not the Stream place's preview alone), and the running
+  download or card import (`dl::Cur`). An MCP host's renders hold an `awake::Keep` instead (its poller, while a render
+  job of the host is unfinished): an activity of its own, user initiated, that keeps idle system sleep off too (the
+  display may sleep), as nobody may be at the keyboard and a sleep invalidates VideoToolbox's sessions (pictures
+  concealed until the next random access point); no hold's end weakens it.
 - Keys: egui's `command` is Cmd here (egui-winit), so Help and the editor's tooltips name Cmd for the shortcuts, Ctrl
   elsewhere (`help.rs` `cmd!`); Ctrl-click is a plain click. The key Mac keyboards label delete is Backspace to winit
   (fn+delete is Delete): the editor's clip delete takes both. wgpu's Metal adapter reports no driver: Settings' Driver
   row and About's Graphics line show the backend then (`settings::driver`).
-- Elsewhere in the app: Webcam Mode (V4L2 UVC), OBS, the PipeWire camera and the BLE wake advertisement (BlueZ) are
-  Linux only. The screens say so and start none of them: Stream's OBS and PipeWire camera cards (the switches turn off,
-  not on; OBS off by default; never an output ready), the Camera place's Webcam Mode pill and panel, and Stream's Webcam
-  Mode source card (the pill and the card dimmed, not picked; the hook's `webcam=<file>` replay still runs). Mounted
-  cards come from the kernel's mount table (`getfsstat`, `MNT_NOWAIT`: no file system is asked, so a share whose server
-  went away holds nothing up): block devices under `/Volumes` that Finder shows (not `nobrowse`) with a `DCIM` tree,
-  only then looked at. The camera's is the one whose USB device (the first IOKit registry entry up from its IOMedia with
-  `idVendor` and a product string) calls itself `Insta360 …`, as Linux's sysfs test (registry only, no I/O on the disk).
-  Config and cache default to `~/Library/Application Support` and `~/Library/Caches` (the XDG variables still win),
-  downloads and exports to `~/Movies`.
+- Elsewhere in the app: Webcam Mode (V4L2 UVC), the PipeWire camera, our OBS plugin and the BLE wake advertisement
+  (BlueZ) are Linux only; OBS gets x5desk's sources through Syphon here (below). The screens say so and start none of
+  them: Stream's PipeWire camera card (the switch turns off, not on; never an output ready), the Camera place's Webcam
+  Mode pill and panel, and Stream's Webcam Mode source card (the pill and the card dimmed, not picked; the hook's
+  `webcam=<file>` replay still runs). Mounted cards come from the kernel's mount table (`getfsstat`, `MNT_NOWAIT`: no
+  file system is asked, so a share whose server went away holds nothing up): block devices under `/Volumes` that Finder
+  shows (not `nobrowse`) with a `DCIM` tree, only then looked at. The camera's is the one whose USB device (the first
+  IOKit registry entry up from its IOMedia with `idVendor` and a product string) calls itself `Insta360 …`, as Linux's
+  sysfs test (registry only, no I/O on the disk). Config and cache default to `~/Library/Application Support` and
+  `~/Library/Caches` (the XDG variables still win), downloads and exports to `~/Movies`.
+- Syphon output (`live::syphon`; the OBS card is "Syphon (OBS)" here): OBS's built-in Syphon Client source shows
+  x5desk's `360` and `view` sources, no plugin. Syphon.framework (Syphon-Framework at f476167, BSD, unpatched; built by
+  `packaging/macos/syphon.sh`, below) is opened at run time (`dlopen`, `RTLD_LOCAL`, never closed) and called through
+  objc2's `msg_send!`, so nothing links it: builds, checks, the Linux and Windows cross-checks and the other tests never
+  need it. `syphon::lib` looks in x5desk.app's Contents/Frameworks, then at `$X5DESK_SYPHON` (a .framework), then in
+  this checkout's `target/syphon`, where the script builds it (`syphon::dev`, fixed at build time: dev builds and
+  tests, wherever cargo's target dir is; the tests print the one they loaded); a hardened build loads only a framework
+  of its own team, whichever it finds. `Live::new` opens it; missing, the card is Needs ("Syphon.framework missing:
+  packaging/macos/syphon.sh builds it") and the switch's tip lists the paths tried. Every call runs in an autorelease
+  pool (the app's threads have none).
+  - Servers: a `SyphonMetalServer` per source on `Gpu.mtl`, made on the output thread when Go live starts the output
+    (`Outs::obs`), named `360` and `view` (the hook's `syname=<suffix>` appends ` <suffix>`), which OBS lists as
+    `[x5desk] 360` and `[x5desk] view` (CFBundleName; a bare binary's name is x5desk too). Never translated: OBS finds
+    a saved source again by app and name, the UUID being new with every start. A texture of another device remakes
+    the server.
+  - Watched: `Server::clients` (`hasClients`, read each pass) holds from a client's connection until the last one
+    leaves or dies; in OBS while a Syphon Client source on the server exists, shown or hidden (Syphon can't tell), so
+    the card says "a client takes the view", not "OBS shows". A source renders only then, while live, into a target of
+    its own (`Rgba8Unorm` at its size, dropped once no client is left or at Stop); its clients all read the one surface.
+  - Frames: drawn as on Linux (the view's background, `Bgo`, too), then `Server::publish` on a command buffer of wgpu's
+    own MTLCommandQueue, committed right after the submits that drew it, in the same pass (under GATE): the queue runs
+    them in that order because wgpu-hal 30's Metal textures are hazard-tracked (live's `syphon` test, whose pattern
+    changes every frame, catches a change). Syphon's render pass copies the texture into the server's one global
+    32BGRA IOSurface, bytes as they are: straight alpha, sRGB-encoded BT.709 untagged (as the Linux plugin's AB24), and
+    bottom row first (`flipped:YES`), as OpenGL servers leave theirs: OBS 33's source shows a top row first surface
+    upside down. RGBA in costs nothing against BGRA (3840 × 1920: 340 against 351 µs, p50). The clients hear of the
+    frame once the GPU is done. No timestamps and no queue: OBS shows what the surface holds at its tick (at most one of
+    its frames plus about 1 ms late); equal nominal rates drift, so the card's tip says to set OBS's rate. Syphon
+    overwrites the surface while OBS may sample it: tearing is possible (none seen in 1500 reads).
+  - Kept across Stop (the user's call, 2026-12-05): made at Go live with the card on, the servers stay while it is on.
+    Stop clears their pictures (`Server::clear`: each that published since its last clear publishes a transparent frame,
+    0, 0, 0, 0 of the last one's size, waited for) instead of retiring them: OBS keeps drawing the surface, so it shows
+    nothing (black without Allow Transparency) rather than a frozen picture, as the Linux plugin draws nothing after
+    Bye, and a client connecting meanwhile reads the cleared one. Nothing renders while stopped (no target, no App Nap
+    hold); Go live publishes on the same servers, which an OBS source never left. (Meant for an OBS started while x5desk
+    was live, which the e2e's model of OBS's source keeps on its scene's saved UUID; OBS 33.0.3 itself took the new
+    servers at Go live after a Stop that retired them, below.) The card switched off (live or not) and the app's end
+    (`Drop for Outs` under GATE; eframe 0.37 drops the app on Cmd-Q too) retire them: each with a client clears first,
+    then stops (Syphon posts its Retire); then the lock goes. A stop waits for the server's last command buffer:
+    Syphon's completion handler on it messages the connection manager that -stop frees (a use after free on Metal's
+    completion thread otherwise; live's `stop_in_flight` crashed 6 of 6 runs without the wait). A crash or a kill
+    retires nothing (Syphon's exit destructor doesn't run): OBS keeps the last frame.
+  - `REMAKE`: 7 s after the servers start and 7 s after that mark (not 14 s after the start: a first mark late by a busy
+    start, 1.3 s once in the e2e, brought the second before the round it began ended), each without a client is made
+    again under a new UUID, and at the first `syphon::announce_request` asks every Syphon server to announce itself.
+    OBS's source heeds no announce while it holds a server (`active`, false only after a Retire), and a directory posts
+    an announce only for a server it doesn't know; after a death every directory retires the dead servers at the end of
+    a ping round (6 s) begun after it, and a round already running swallows the next request (the framework's load asks
+    for one). So a relaunched x5desk gets OBS back 7.1 s after its start, about 14 s when its load's request was
+    swallowed (soon after the dead one's launch; e2e `kill`). Watched servers are never remade.
+  - One x5desk of the user's publishes the names: an `flock` on `syphon[-<suffix>].lock` (0600, `O_NOFOLLOW`) in
+    `x5desk` of the user's own temp dir (`confstr`'s `_CS_DARWIN_USER_TEMP_DIR`, 0700, so no other user can make the
+    dir first as one could `/tmp/x5desk-<uid>`; not `$TMPDIR`, so a hook run with a temp dir of its own meets the app;
+    `cam::dirs::mine`), taken as the servers start, held while they exist (across Stop), given back as they retire; a
+    second gets Failed ("another x5desk publishes the Syphon sources"), as Linux's socket's AddrInUse: OBS would take
+    either of two `[x5desk] view` (`servers[0]`). The app's lock file stays; a suffixed one's (the hook's `syname`, test
+    runs) goes with the lock.
+  - Threads: the servers are made, polled, published and retired on the output thread; Syphon messages its clients on
+    its own queues. Announce requests of clients that start later (OBS's launch) are answered on the main run loop,
+    which eframe's NSApplication runs (GUI and hook runs); a busy main thread or a modal loop only delays them. The
+    headless MCP host has no run loop and no live outputs; one that runs them must pump it.
+  - Alpha: Transparent needs Allow Transparency on OBS's source (off by default; without it OBS draws the colour kept
+    under alpha 0, the whole picture), which the card's Transparent line says; Blur needs nothing.
+  - Sound: none over Syphon. OBS's macOS Audio Capture (OBS 30 and later, ScreenCaptureKit), Application, x5desk: it
+    needs x5desk.app (OBS picks apps by bundle id, `io.github.anlumo.x5desk`), Screen Recording permission for OBS,
+    and the Player actually playing (volume up, not muted); no shared clock, so a manual Sync Offset; per-app capture
+    is said to stop when the app restarts (pick it again). The card's note says so while the Player is the source.
+  - OBS's Metal renderer (OBS 33) draws a Syphon source in one texel's colour: its `syphon.m` hands pixel UVs to a
+    texture sampled in normalised ones, so nearly all of it samples the corner, transparent with Allow Transparency,
+    and the source shows nothing. No server can mend that: OpenGL, OBS's default, is the renderer to use. The clear at
+    Stop works on both.
+  - Settings saved on macOS before Syphon hold `obs=0`: it stays off until switched on once.
+  - OBS 33.0.3, checked 2026-12-04 by a script outside the repository (OBS on a throwaway profile and scene collection
+    under a scratch `HOME` and `CFFIXED_USER_HOME`, never the user's settings, driven over obs-websocket): on OpenGL
+    the packaged app's `[x5desk] view` in a Syphon Client source with Allow Transparency is byte for byte what x5desk
+    published, the right way up, the first frame 0.7 s after connecting, 30 fps with none skipped, the person over the
+    scene's colour source; after x5desk's quit the source is all zero, the scene its backdrop. Metal: one texel, above.
+    2026-12-06, the same way with the debug build on the synthetic recording and the hook's `lcycle=45/60`: OBS
+    started 3 s after x5desk went live, its scene's source holding a stale UUID; 3 s after Stop the source all zero,
+    the servers kept (the same UUID); after Go live the picture back within 0.7 s; after the quit all zero. With Stop
+    retiring the servers (before 2026-12-05) OBS took the new ones at Go live too, the saved UUID stale or empty: OBS
+    33.0.3 takes a server it found by name as its own (`uuid_changed`), which the e2e's model doesn't. Later that day
+    the packaged app again: the person over transparency as on 2026-12-04, and with `lcycle=45/60/75` as above, the
+    card switched off at 75 s: the source all zero within 3 s, no server left (OBS's source untouched throughout).
+    By hand with the X5 before a release (OBS on OpenGL):
+    - [ ] Signed x5desk.app, Syphon (OBS) on, Go live; in OBS + → Syphon Client → `[x5desk] view`, then
+      `[x5desk] 360`.
+    - [ ] The card says "a client takes the view"; the source hidden, still; removed, "waiting for a Syphon client".
+    - [ ] The X5's live preview over Wi-Fi, following a person, Transparent: the whole picture until Allow
+      Transparency, then the person over a colour source; then Blur.
+    - [ ] Fast pans at 30/30 and 60/30: judder, tearing, OBS's render lag.
+    - [ ] Stop: OBS transparent (black without Allow Transparency), not frozen; Go live: back by itself; Cmd-Q and a
+      relaunch, the same.
+    - [ ] Force quit, relaunch, Go live at once: the source back within about 7 s (14 s soon after the dead one's
+      start).
+    - [ ] The Mac asleep and awake again while live.
+    - [ ] macOS Audio Capture → x5desk with the Player: sound; its offset measured.
+    - [ ] OBS started while x5desk is live, then Stop and Go live: back by itself; then x5desk's quit and a relaunch.
+- Syphon.framework (`packaging/macos/syphon.sh`; idempotent: `target/syphon/stamp` holds the commit, a hash of the
+  script, which carries the build's flags, and one of the framework's files and links, so a framework replaced by hand
+  or built by another version of the script is built again): Syphon-Framework fetched by its full commit (`f4761677…`,
+  `git fetch --depth 1` into `target/syphon/src` unless it holds the commit already; git verifies the content,
+  GitHub's archives aren't byte-stable), HEAD and a clean checkout checked, built as it is (`xcodebuild -target Syphon`,
+  Release, arm64, macOS 15.0, unsigned: the linker's ad hoc signature, which an unhardened dev build loads), checked
+  for `default.metallib` (the servers' render pass loads its shaders from it: without it every `SyphonMetalServer` is
+  nil at run time) and an arm64 binary, its License.txt with the Metal files' header diffed against
+  `crates/live/LICENSE-syphon` (the text of About's macOS "Bundled libraries" table, `help.rs` `LIBS`, the hook's
+  `help=about:syphon`), and copied with `ditto` (symlinks kept) to `target/syphon/Syphon.framework`, in about 11 s.
+  It needs Xcode and its Metal Toolchain (`xcodebuild -downloadComponent MetalToolchain`, once per Mac), and stops
+  with that command without it.
 - Bundle: `cargo packager --release` (cargo-packager 0.11, `[package.metadata.packager]` in `crates/app/Cargo.toml`)
-  builds the release binary and makes `target/release/x5desk.app` and `x5desk_<version>_aarch64.dmg`. Info.plist:
+  runs `syphon.sh` and builds the release binary (`before-packaging-command`, run in `crates/app`), then makes
+  `target/release/x5desk.app`, Syphon.framework in its Contents/Frameworks (`macos.frameworks`, copied with its
+  symlinks; no load command names it, `otool -L`), and `x5desk_<version>_aarch64.dmg`. Info.plist:
   cargo-packager's keys (identifier `io.github.anlumo.x5desk`, versions, a UTC time stamp as the build number,
   `LSMinimumSystemVersion` 15.0 for the Core ML package, the video category) with `crates/app/macos/Info.plist` merged
   over them: the usage strings for Bluetooth (without it macOS kills the app at its first scan), the local network (the
-  camera's Wi-Fi, RTMP on the LAN), removable volumes, Documents, Downloads and Desktop. Signed with the hardened
-  runtime and a timestamp by `macos.signing-identity`, the maintainer's Apple Development certificate: macOS's
-  privacy grants follow the signature, which an ad hoc one (`-`) changes with every build. A Developer ID identity and
-  Apple credentials in the environment sign it for anyone and notarize it. The disk image's window is laid out by
-  Finder through AppleScript, which asks for Automation permission once; `CI=true` skips that, as where nobody can
-  answer (a locked screen). Launched from Finder its stdout and stderr go nowhere.
+  camera's Wi-Fi, RTMP on the LAN), removable volumes, Documents, Downloads and Desktop. Signed inside out (the
+  framework's binary, the framework, `MacOS/x5desk`, the app, then the disk image) with a timestamp by
+  `macos.signing-identity`, the maintainer's Developer ID Application certificate (team G96388C3P5), the app with the
+  hardened runtime: its library validation loads only a framework signed by the app's team (an ad hoc one fails,
+  "different Team IDs"), and macOS's privacy grants follow the signature, which an ad hoc one (`-`) changes with every
+  build (the move from Apple Development asked for them again). cargo-packager 0.11.8 signs the framework without the
+  hardened runtime (CodeDirectory flags 0x0, the app's 0x10000), which acts on main executables only; whether
+  notarisation wants it on the framework too is unconfirmed. codesign needs the login keychain (a scratch `HOME` finds
+  no identity), so the maintainer packages. Apple credentials in the environment (`APPLE_ID`, `APPLE_PASSWORD`,
+  `APPLE_TEAM_ID`, or `APPLE_API_KEY`, `APPLE_API_ISSUER`, `APPLE_API_KEY_PATH`) notarize it; without them
+  `spctl -a -vv` accepts the app here ("source=Developer ID", which says nothing of a download on another Mac) and
+  rejects the disk image ("Unnotarized Developer ID"). Checks on the output: `codesign -dv --verbose=4` on the
+  framework (Team ID, timestamp), `codesign --verify --deep --strict` on the app and the disk image, and the packaged
+  app launched, as library validation acts at load (the e2e with `X5_SYPHON_APP=target/release/x5desk.app`, relative to
+  the workspace's root). An identity without a Team ID, ad hoc `-`, packages and verifies, but the hardened app then
+  refuses the ad hoc framework: the Syphon (OBS) card shows the dyld error (README, macOS). The disk
+  image's window is laid out by Finder through AppleScript, which asks for Automation permission once; `CI=true` skips
+  that, as where nobody can answer (a locked screen). Launched from Finder its stdout and stderr go nowhere.
 - Icon: `crates/app/icon/icon.swift` (CoreGraphics, run by hand; needs Xcode's actool) renders it and writes what is
   checked in beside it: `Assets.car`, the asset catalog Info.plist's `CFBundleIconName` names (macOS 27 shows an icon
   that only comes as an icns small on a grey plate at 16 and 32 px on a 1x screen), `AppIcon.icns` for what reads no
@@ -337,6 +463,27 @@ code uses them.
   with the one before, never the slot's old content or a pre-restart picture; the gate; scaling lists cut short or out
   of range rejected. Vulkan-only tests are `cfg(target_os = "linux")`. Test tools that read `/proc` (the RTMP
   listeners' readiness) use `lsof` elsewhere; `PR_SET_PDEATHSIG` is Linux only.
+- Syphon tests (each fails without the framework, naming `packaging/macos/syphon.sh`): live's `syphon` in process, on
+  a test thread with no run loop (Syphon's messaging needs none): a 1920 × 1080 pattern with a frame counter and a
+  moving bar, each of 35 frames read back exact, the right way up and the one just published, one frame notice a
+  publish (a client connecting to a server with a surface hears of it once first: waited for), a 'BGRA' surface,
+  `hasClients` false, true, false, two clients, `clear` zeroing the surface a client kept with server and client kept,
+  `retire` clearing it, a stop with a publish in flight; `stop_in_flight`: 300 servers each dropped 0 to 1.2 ms after
+  a publish, every core busy. The app's `syphon` (the hook's servers through a client in the process: nothing drawn
+  without one, the view's frames in order at the clock's rate, a second x5desk with the same names refused, Stop
+  clearing the kept surface and keeping the servers, Go live on the same ones, the card switched off retiring them
+  live or stopped, the lock's file gone), `syphon_bg` (Transparent and Blur as a client reads them), `syphon_card`
+  (the card's lines, with the framework or without, its notes only while it is on, the PipeWire camera's naming no
+  OBS plugin) and `sylock_dir` (the lock's dir the user's own). `tests/syphon.rs` (`harness = false`: its main
+  thread pumps the run loop the framework's directory hears on, `syphon::Dir`; models of OBS 33's source follow what
+  it posts; it reads libtest's arguments as one test named `syphon`: a filter it doesn't hold, `--skip syphon` and
+  `--ignored` skip it, `--list` lists it): `pattern` (the binary again as a publisher, 20 frames exact in lockstep,
+  cleared before the retire), `quit` (the hook app on a synthetic recording, found through its main run loop, the same
+  servers past both marks while watched, its quit clearing what the models keep, then retiring, its lock's file
+  removed) and `kill` (SIGKILLed: the models keep the frozen frame; relaunched, twice, they take the servers made again
+  at a mark, whose frames equal the app's grabs); about a minute, the app's window four times;
+  `X5_SYPHON_APP=<binary or .app>` (relative to the workspace's root) runs it on another build, the signed bundle too.
+  The synthetic picture is plain grey: channel order and orientation are the pattern's to prove.
 
 ## App (`crates/app`)
 
@@ -349,13 +496,14 @@ code uses them.
   x5desk folder, the export folder, the recent list, the camera's album and a mounted card; the open item in its place,
   with a way back), Edit (the editor, its inspector's tabs Clip, Reframe, Colour, Audio and Effects), Camera (one
   screen: the header, the live preview, the panel's faces shooting, the camera's details and connecting), Stream (the
-  source cards, the preview as sent, the output cards RTMP, OBS source and PipeWire camera, one Go live), Activity (one
-  list, `activity.rs`, of the camera worker's queue by item, `Cam::rows`, the exports, `Exp::rows`, and the agents'
-  jobs, `activity::Agents` in `activity/host.rs`: the MCP host's files, `mcp-jobs`, `mcp-renders`, `mcp-downloads`, read
-  with mcp's loaders whenever they change, its `mcp-downloads.lock` telling whether it runs, its `job_list` over a
-  non-electing endpoint connection once a second only while Activity shows an unfinished agent job, Cancel as its
-  `job_cancel`; All, Downloads, Exports, Agents; Running, Waiting, Finished today, Earlier; the side panel: the folders,
-  the disk's bar, the camera's downloads, agents; running and waiting jobs of all kinds counted on the rail), Settings
+  source cards, the preview as sent, the output cards RTMP, OBS source (macOS: Syphon (OBS)) and PipeWire camera, one
+  Go live), Activity (one list, `activity.rs`, of the camera worker's queue by item, `Cam::rows`, the exports,
+  `Exp::rows`, and the agents' jobs, `activity::Agents` in `activity/host.rs`: the MCP host's files, `mcp-jobs`,
+  `mcp-renders`, `mcp-downloads`, read with mcp's loaders whenever they change, its `mcp-downloads.lock` telling
+  whether it runs, its `job_list` over a non-electing endpoint connection once a second only while Activity shows an
+  unfinished agent job, Cancel as its `job_cancel`; All, Downloads, Exports, Agents; Running, Waiting, Finished today,
+  Earlier; the side panel: the folders, the disk's bar, the camera's downloads, agents; running and waiting jobs of
+  all kinds counted on the rail), Settings
   (language, download folder, default export preset, audio output of the player and the editor's preview, thumbnail
   cache, Graphics with GPU to use (`Prefs::gpu`), client id, AI agents (the tiers read with mcp's `config::Watch` and
   written with `config::enable_at`, as `x5desk mcp enable` does; the Claude Code line from `mcp::cli::claude_code`);
@@ -442,11 +590,12 @@ code uses them.
   (`Bg`, `Bgo`): `Source::subject` (the Player's tracking run's box at the frame drawn; a live follower's sample kept by
   the source, `Source::followed`), a `live background` worker running `effects::Matte::split` on a recent output frame
   under BURN and publishing the mask, each frame's `effects::Fit` on a copy of the ring image (transparent: straight
-  alpha in the AB24 frame; or blurred) drawn back by `Conv`'s RGBA pass before its release, never waited for, frames
-  before the first mask as drawn; while it applies, the Stream place's preview shows that frame (`Bgo.pic`: Transparent
-  over a checkerboard through `Conv`'s `chk` pass, or blurred) and its chip says which output it shows (`lead`: as sent
-  to OBS, to RTMP, or as sent); a follower waiting for the models draws its box and tag dimmed (`follow::DIM`); sources
-  `live::Pick {Player, Preview, Webcam}`; `live::Source::tick(at)` takes the tick's scheduled `CLOCK_MONOTONIC` time);
+  alpha in the AB24 frame, on macOS in the target Syphon copies; or blurred) drawn back by `Conv`'s RGBA pass before
+  its release (macOS: before the publish), never waited for, frames before the first mask as drawn; while it applies,
+  the Stream place's preview shows that frame (`Bgo.pic`: Transparent over a checkerboard through `Conv`'s `chk` pass,
+  or blurred) and its chip says which output it shows (`lead`: as sent to OBS, to RTMP, or as sent); a follower
+  waiting for the models draws its box and tag dimmed (`follow::DIM`); sources `live::Pick {Player, Preview, Webcam}`;
+  `live::Source::tick(at)` takes the tick's scheduled `CLOCK_MONOTONIC` time);
   `export.rs` (an output name is numbered past one on disk, a dangling link too, one whose `.part` a job in any process
   is writing, and one a queued job will write, `media::part::free`; a clip's job built by `span` and `clip_job` and
   named by `stem_tag`, which the agents' engine `export/agent.rs` shares, so both build the same job; `Keep::video` runs
@@ -699,11 +848,12 @@ code uses them.
     files in that directory, its agent folder `<dir>/agent`; a hook run without it reads no agents' jobs; its endpoint
     `X5DESK_MCP_ENDPOINT` only), `acancel` (Cancel on the first running agent's job; the shot waits until it ended);
   - live: `live` (the Stream place), `end` (its columns scrolled to their ends), `rtmp=<url>`, `res=`, `fps=`, `kbps=`,
-    `obs`, `pwcam` (switched on and live), `notlive` (they wait for Go live), `lfollow=arm|first|lost|wait` (Pick
-    someone on the live source; the most confident person clicked; until lost; a real AI job holding the models),
-    `lstats` (statistics shown), `lbg=clear|blur[/<%>]` (OBS's background while following; with `lfollow=first` the shot
-    waits for a frame sent with it), `grab=` (waits for `lfollow`'s state; saves the view as OBS gets it, alpha
-    included), `min=`;
+    `obs` (macOS: the Syphon servers), `pwcam` (switched on and live), `notlive` (they wait for Go live), `syname=<sfx>`
+    (macOS: the Syphon servers' names and their lock end in it, so runs side by side don't meet), `lcycle=<s>/<s>[/<s>]`
+    (Stop, Go live again, then the OBS card switched off, these many seconds after the start), `lfollow=arm|first|lost|wait` (Pick someone on the
+    live source; the most confident person clicked; until lost; a real AI job holding the models), `lstats` (statistics
+    shown), `lbg=clear|blur[/<%>]` (OBS's background while following; with `lfollow=first` the shot waits for a frame
+    sent with it), `grab=` (waits for `lfollow`'s state; saves the view as OBS gets it, alpha included), `min=`;
   - export: `export=<preset>[:faces][:plates][:mbps=<n>][:name=<text>]` (`name=`, last: its Save as name), `frame=`,
     `dest=`, `xsheet[=custom|end]` (the Export sheet over the first file, or over the editor's timeline with its tokens;
     Custom… open, or scrolled to its end; `xsheet=cancel|export:<export= tokens>` over a file: those set, then Cancel or
@@ -736,7 +886,8 @@ code uses them.
   Wayland sends no frame callbacks and windows stall: run tests under XWayland (`env -u WAYLAND_DISPLAY`).
 - OBS plugin (`crates/obs`, `libx5desk_obs.so`, installed as `x5desk-obs.so`; GPL-2.0-or-later, as OBS asks of its plugins, its only code from elsewhere crate live's `obs.rs`, dual-licensed for it): source `x5desk_source`, reads the
   app's socket (`$XDG_RUNTIME_DIR/x5desk/obs.sock`) with `live::obs::Client`; it announces the modifiers OBS imports and
-  sends `done` only after OBS's GPU fence for that buffer.
+  sends `done` only after OBS's GPU fence for that buffer. Linux only; on macOS OBS takes the Syphon servers (macOS,
+  above) until the plugin is ported there (TODO).
 
 ## Agents (`x5desk mcp`, crate `mcp`)
 
