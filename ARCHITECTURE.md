@@ -949,10 +949,11 @@ code uses them.
   left out: with none, stills only); it never attaches burn, so it takes no cubecl slot. Steps 2–5 are `Gpu::first`'s
   check: without `--gpu` an adapter that fails one (or whose device doesn't open) is passed over for the next; all
   failing, the only one's step and error, else step 1 with every one's; its info's `passed_over` goes into the host's
-  info and log. A child that crashes or hangs (killed after 20 s) on the adapter it named last puts that adapter on the
-  host's skip list (`Agent::skip`, for the process; not with `--gpu`), and the host runs the child again at once with it
-  skipped (`Agent::kid`); the skipped adapters lead `passed_over` (`<name>: the GPU check crashed (signal: …)` /
-  `hung (no answer in 20 s)`) and a failed start's why; a child that named none (every adapter skipped) fails the start
+  info and log. A child that crashes, hangs (killed after 20 s) or ends with a code and no answer after the adapter it
+  named last puts that adapter on the host's skip list (`Agent::skip`, for the process; not with `--gpu`), and the host
+  runs the child again at once with it skipped (`Agent::kid`); the skipped adapters lead `passed_over` (`<name>: the
+  GPU check crashed (signal: …)` / `hung (no answer in 20 s)` / `ended without an answer (exit status: …)`) and a failed
+  start's why; a child that named none (every adapter skipped) fails the start
   and empties the list, so the schedule's next start tries them all; a crash before any adapter is named fails the start
   as before. Then in process: `gpu::open` with the host's policy (burn attached in it; failed or turned off: RAFT off),
   the pipelines, the caps (the child's when its adapter's vendor, device and driver are the host's, else steps 3 and 5
@@ -1053,9 +1054,10 @@ code uses them.
   camera's dirs (agent folder, log, records) in `$TMPDIR/x5desk-mcp-<pid>`, for a process test to read after the end,
   and `mcp-noattach` keeps burn off the device, as a failed attach would (RAFT off); `gpu-open-fail` (`video::FAIL`: the
   first adapter's device doesn't open, in the window's process, the host and its child) `gpu-check-fail` (the child's
-  first adapter fails step 3; it opens that adapter's device first, so not with the 4090 listed), `gpu-check-crash` and
-  `gpu-check-hang` (the child aborts, or hangs past the host's 20 s, on its first adapter after naming it and before its
-  device opens) test the fallback. The app's `tests/mcp.rs` runs the real binary (`--sim`, endpoint, home, config, cache
+  first adapter fails step 3; it opens that adapter's device first, so not with the 4090 listed), `gpu-check-crash`,
+  `gpu-check-exit` and `gpu-check-hang` (the child aborts, exits with 3, or hangs past the host's 20 s, on its first
+  adapter after naming it and before its device opens) test the fallback. The app's `tests/mcp.rs` runs the real binary
+  (`--sim`, endpoint, home, config, cache
   and temp dirs in a temp dir of its own): every stdout line JSON-RPC and the forced print on stderr, stdin's end,
   SIGTERM and SIGHUP ending a host with exit 0 and its socket and temp dir gone (one started with SIGHUP and SIGINT
   ignored surviving them, answering and ending at stdin's end), a client that writes its requests and closes stdin at

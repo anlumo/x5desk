@@ -773,8 +773,8 @@ fn chip(ui: &mut egui::Ui, i: &camera::Info, b: Option<&link::pb::Battery>) {
     let p = ui.painter();
     p.rect(r, 10.0, SURFACE, (1.0, DIVIDER), egui::StrokeKind::Inside);
     let (dot, via) = match i.conn {
-        camera::Conn::On if i.plug == Some(link::Plug::App) => (GREEN, "USB"),
-        camera::Conn::On => (GREEN, "Wi-Fi"),
+        camera::Conn::On if i.net => (GREEN, "Wi-Fi"),
+        camera::Conn::On => (GREEN, "USB"),
         camera::Conn::Connecting => (QUIET, "connecting"),
         camera::Conn::Off => (OFF, "offline"),
     };

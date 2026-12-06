@@ -381,11 +381,11 @@ impl Agent {
         }))
     }
 
-    /// The self-test child ([`child`]) with the skip list. One that crashed or hung on an adapter it named (unless
-    /// `strict`: `--gpu`'s one adapter) puts it on the list and runs again at once without it, as an adapter that fails
-    /// with an error is passed over inside the child, until [`CRASHES`] children crashed; the skipped ones lead its
-    /// passing over, and a failure's why. A child that named none found every adapter skipped: the list is emptied,
-    /// so the schedule's next start ([`RETRY`]) tries them all again.
+    /// The self-test child ([`child`]) with the skip list. One that crashed, hung or ended without an answer on an
+    /// adapter it named (unless `strict`: `--gpu`'s one adapter) puts it on the list and runs again at once without it,
+    /// as an adapter that fails with an error is passed over inside the child, until [`CRASHES`] children crashed; the
+    /// skipped ones lead its passing over, and a failure's why. A child that named none found every adapter skipped:
+    /// the list is emptied, so the schedule's next start ([`RETRY`]) tries them all again.
     fn kid(&self, exe: &Path, s: &Start, strict: bool) -> Result<GpuInfo, Fail> {
         loop {
             let (ids, over): (Vec<_>, Vec<_>) = (lock(&self.skip).iter())
@@ -661,6 +661,7 @@ fn child(
     };
     let line = rx.recv_timeout(Duration::from_secs(2)).unwrap_or_default();
     let on = mcp::cli::gpu_trying(&line);
+    let last = line.lines().rfind(|l| !l.trim().is_empty()).unwrap_or("");
     let crash = |why: String| Fail::At {
         step: None,
         why,
@@ -673,8 +674,12 @@ fn child(
             CHILD.as_secs()
         ))),
         Some(s) if s.signal().is_some() => Err(crash(format!("the GPU check crashed ({s})"))),
+        // a code with no answer after the adapter it named: ended on it (a driver's exit(), an abort made a code), as a
+        // crash; its own failure answers first
+        Some(s) if !s.success() && mcp::cli::gpu_trying(last).is_some() => Err(crash(format!(
+            "the GPU check ended without an answer ({s})"
+        ))),
         Some(_) => {
-            let last = line.lines().rfind(|l| !l.trim().is_empty()).unwrap_or("");
             let i = mcp::cli::gpu_checked(last).map_err(|(step, why)| Fail::At {
                 step,
                 why,
@@ -951,13 +956,14 @@ impl Render for Agent {
     ) -> Result<GpuInfo, (u8, String)> {
         let t0 = Instant::now();
         let say = |l: String| eprintln!("x5desk mcp gpu-check: {l}");
-        // the test hooks' failed self-test, crash and hang on the first adapter tried (`Gpu::new`'s), the last two
-        // before its device opens
+        // the test hooks' failed self-test, crash, exit and hang on the first adapter tried (`Gpu::new`'s), the last
+        // three before its device opens
         let test = std::env::var("X5DESK_TEST").unwrap_or_default();
         let hook = |h: &str| test.split(',').any(|w| w.trim() == h);
-        let (fail, crash, hang) = (
+        let (fail, crash, exit, hang) = (
             hook("gpu-check-fail"),
             hook("gpu-check-crash"),
+            hook("gpu-check-exit"),
             hook("gpu-check-hang"),
         );
         // steps 2-5 on each adapter whose device opens (step 1) until one passes
@@ -982,6 +988,13 @@ impl Render for Agent {
                             a.name
                         ));
                         std::process::abort()
+                    }
+                    0 if exit => {
+                        say(format!(
+                            "X5DESK_TEST=gpu-check-exit: exits with 3 on {} before its device opens",
+                            a.name
+                        ));
+                        std::process::exit(3)
                     }
                     0 if hang => {
                         say(format!(

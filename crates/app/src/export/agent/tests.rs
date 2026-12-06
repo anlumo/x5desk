@@ -739,8 +739,17 @@ fn kid(name: &str, body: &str) -> (Start, Arc<Mutex<Vec<String>>>) {
     let d = std::env::temp_dir().join(format!("x5desk-kid-{}", std::process::id()));
     std::fs::create_dir_all(&d).unwrap();
     let f = d.join(name);
-    std::fs::write(&f, format!("#!/bin/sh\n{body}\n")).unwrap();
+    std::fs::write(
+        &f,
+        format!("#!/bin/sh\n[ \"$1\" = probe ] && exit 0\n{body}\n"),
+    )
+    .unwrap();
     std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // a child another thread forked while the file was open for writing holds it until its exec, and an exec of the
+    // file meanwhile fails (ETXTBSY); none forked after the write can, so once one exec passes every later one does
+    while let Err(e) = Command::new(&f).arg("probe").status() {
+        assert_eq!(e.kind(), std::io::ErrorKind::ExecutableFileBusy, "{e}")
+    }
     let said = Arc::new(Mutex::new(vec![]));
     let l = said.clone();
     let s = Start {
@@ -765,34 +774,36 @@ fn fail(r: Result<GpuInfo, Fail>) -> Result<GpuInfo, (Option<u8>, String, bool, 
     })
 }
 
-/// A self-test child that crashes on the first adapter (a signal, after naming it) or hangs there (no answer within
-/// `CHILD`): the host passes over that adapter and runs the child again at once without it (`--skip`), which takes the
-/// next; the passing over and the log say which and why, the crash counts, the skip list keeps it. With `--gpu`
-/// (`strict`) the crash is the start's failure, as before: no second child, nothing skipped. Fake children, no GPU.
+/// A self-test child that crashes on the first adapter (a signal, or a code without an answer, after naming it) or
+/// hangs there (no answer within `CHILD`): the host passes over that adapter and runs the child again at once without
+/// it (`--skip`), which takes the next; the passing over and the log say which and why, the crash counts, the skip list
+/// keeps it. With `--gpu` (`strict`) the crash is the start's failure, as before: no second child, nothing skipped.
+/// Fake children, no GPU.
 #[cfg(unix)]
 #[test]
 fn kid_crash() {
     let [a, _] = fakes();
-    for (sig, w) in [
-        ("SEGV", "signal: 11 (SIGSEGV)"),
-        ("ABRT", "signal: 6 (SIGABRT)"),
-    ] {
+    for (n, (end, w)) in [
+        ("kill -SEGV $$", "crashed (signal: 11 (SIGSEGV)"),
+        ("kill -ABRT $$", "crashed (signal: 6 (SIGABRT)"),
+        ("exit 3", "ended without an answer (exit status: 3)"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
         let body = format!(
-            "case \"$*\" in\n*'\"name\":\"RTX A\"'*) echo '@B'; echo '@OK' ;;\n*) echo '@A'; kill -{sig} $$ ;;\nesac"
+            "case \"$*\" in\n*'\"name\":\"RTX A\"'*) echo '@B'; echo '@OK' ;;\n*) echo '@A'; {end} ;;\nesac"
         );
-        let (s, said) = kid(&format!("crash-{sig}"), &body);
+        let (s, said) = kid(&format!("crash-{n}"), &body);
         let e = Agent::new(true);
         let i = fail(e.kid(s.child.as_ref().unwrap(), &s, false)).unwrap();
         assert_eq!(i.adapter, "Radeon B");
         let p = i.passed_over.unwrap();
-        assert!(
-            p.starts_with(&format!("RTX A: the GPU check crashed ({w}")),
-            "{p}"
-        );
+        assert!(p.starts_with(&format!("RTX A: the GPU check {w}")), "{p}");
         assert_eq!(e.crashes.load(Relaxed), 1);
         assert_eq!(lock(&e.skip).iter().map(|s| &s.0).collect::<Vec<_>>(), [&a]);
         let l = said.lock().unwrap().join("\n");
-        assert!(l.contains(&format!("the GPU check crashed ({w}")), "{l}");
+        assert!(l.contains(&format!("the GPU check {w}")), "{l}");
         assert!(
             l.contains("on RTX A: passed over, the check runs again without it"),
             "{l}"
@@ -807,11 +818,7 @@ fn kid_crash() {
             "{}",
             f.1
         );
-        assert!(
-            f.1.starts_with(&format!("the GPU check crashed ({w}")),
-            "{}",
-            f.1
-        );
+        assert!(f.1.starts_with(&format!("the GPU check {w}")), "{}", f.1);
         assert!(lock(&e.skip).is_empty());
         assert_eq!(e.crashes.load(Relaxed), 0, "counted by the start");
     }

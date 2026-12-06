@@ -395,7 +395,11 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
   the clips hold almost no plate an export hides either (a pass over all of v635: 5 detections, none hidden), so
   `privacy_parity` compares plate detections only; the M4 figures (1.6 times the span, 160 MB freed by the trim)
   predate our detector.
-- [ ] **Tests that fail on main.** Fixed: the app's MCP test `x5_samples` asked for 10–40 s, written against a
+- [ ] **Tests that fail on main.** Flaky: the app's `live::follow::tests::pick` (real time: "the view 7.9° off the
+  subject") failed in two full suites under load (2026-12-04, 2026-12-06) and passes alone (3 of 3). The fake GPU
+  check's "Text file busy" (`kid_every`, a script still open for writing in a process another test thread forked) is
+  fixed in the test helper (it runs the script until it no longer fails so; 100 of 100). Fixed: the app's MCP test
+  `x5_samples` asked for 10–40 s, written against a
   62.9 s clip (its proof run of 11-07 had no v635 and took the first `.insv`, v603); v635 is 5.84 s and the server
   refuses a range past the end by design, so the export cut short by stdin's end now takes the whole clip.
   `live::tests::rtmp` and `rtmp_backlog` named their file by the frame rate alone; now by both of `stream`'s
@@ -1188,7 +1192,12 @@ format the SD card.
   camera disconnected, and the download's time left (a 3 s exponential mean of the rate instead of the last 500 ms).
 - [ ] **Link idle timeout 30 s against the app's 10 s USB watchdog:** a camera that takes data but sends nothing is
   given up after 30 s (`IDLE`).
-- [ ] **The header says Wi-Fi** for the few seconds between the bus reporting the camera gone and its session's end.
+- [x] **The header said Wi-Fi** between the bus reporting the camera gone and its session's end (2026-12-06). The
+  header's line, the rail's chip and Activity's download rows took the link from the bus (app mode: USB, else Wi-Fi);
+  the camera worker now keeps the session's own link (`Info::net`, set when a connection starts) and the three read it
+  (`camera::tests::link_named`). Since the dead-link fix the simulated unplug ends the session 7 ms after the bus
+  report, so the plain `cdrop=` stall no longer shows it; a build with the bus reported 3 s early showed Wi-Fi before
+  and USB after (`target/small-scratch`).
 - [x] **Library panic when the album emptied** (2026-12-04). A debug build on the user's other machine panicked (index
   out of bounds in `Browse::key`) on switching from Settings to the Library after the camera's link was lost: the
   details panel read the tiles, which index the album, before the grid made them again, and the camera's tick had
@@ -1269,6 +1278,8 @@ format the SD card.
   Graphics notes it once (hooks `gpu-lose`, `lost=`; `target/lost-scratch`; simulated with `Device::destroy` on the
   Radeon, the 4090 only listed). Found: wgpu-core calls the callback synchronously when it first sees a loss, before any
   error; DeviceLost errors reach no handler; after a loss the window ends on egui-wgpu's renderer panic, not on the
-  policy. Not covered: a child that exits with a code after naming an adapter still counts as an error, not a crash
-  (about 3 lines); the window runs no self-test, so a 4090 that opens but decodes wrongly is still taken (the host's
+  policy. Since 2026-12-06 a child that ends with a non-zero code and no answer after naming an adapter (a driver's
+  `exit()`, an abort turned into a code) counts as a crash on it (hook `gpu-check-exit`, `target/small-scratch`; on
+  the Radeon alone and with both GPUs listed, the 4090 never opened); one that exits 0 that way still counts as an
+  error. Not covered: the window runs no self-test, so a 4090 that opens but decodes wrongly is still taken (the host's
   child at every start would find it, +0.15–1.2 s a start). Not compiled for macOS here.

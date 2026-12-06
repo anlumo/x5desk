@@ -72,6 +72,9 @@ pub struct Info {
     /// none before the first look at the bus
     pub plug: Option<Plug>,
     pub conn: Conn,
+    /// the session, or the connection opening, runs over Wi-Fi, not USB: the bus is no guide, a camera gone from it
+    /// keeps its session until the link ends
+    pub net: bool,
     pub id: Option<link::Ident>,
     pub battery: Option<pb::Battery>,
     pub storage: Option<pb::Storage>,
@@ -614,7 +617,8 @@ impl W {
                     return self.note("disconnect the camera first", true);
                 }
                 (self.retry, self.sync) = (None, clock);
-                (self.info.conn, self.info.since) = (Conn::Connecting, Some(Instant::now()));
+                let i = &mut self.info;
+                (i.conn, i.since, i.net) = (Conn::Connecting, Some(Instant::now()), true);
                 self.info();
                 self.note(format!("connecting over Wi-Fi to {ip}"), false);
                 self.opening = Some(Camera::wifi(ip, &id));
@@ -629,7 +633,8 @@ impl W {
             return;
         }
         (self.retry, self.sync) = (None, clock);
-        (self.info.conn, self.info.since) = (Conn::Connecting, Some(Instant::now()));
+        let i = &mut self.info;
+        (i.conn, i.since, i.net) = (Conn::Connecting, Some(Instant::now()), false);
         self.info();
         self.opening = Some((self.connect)());
     }
