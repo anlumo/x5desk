@@ -54,7 +54,11 @@ fn layout() {
         ("video_tick", offset_of!(I, video_tick)),
         ("video_render", offset_of!(I, video_render)),
         ("filter_video", offset_of!(I, _b)),
-        ("audio_mix", offset_of!(I, _b) + 19 * p),
+        ("filter_remove", offset_of!(I, _b) + 10 * p),
+        ("type_data", offset_of!(I, type_data)),
+        ("free_type_data", offset_of!(I, free_type_data)),
+        ("audio_render", offset_of!(I, _c)),
+        ("audio_mix", offset_of!(I, _c) + 6 * p),
         ("icon_type", offset_of!(I, icon_type)),
         // what obs_register_source_s copies ends where the next field starts
         ("media_play_pause", size_of::<I>()),
@@ -342,9 +346,11 @@ fn logged(level: c_int, m: &str) -> usize {
 }
 
 /// The receive thread `run()` on macOS, without OBS: against live's Mach server on a test service and an IOSurface
-/// ring, the test plays OBS (`update` and `show`, `video_tick`'s tick, `video_render`'s queue pops and releases).
-/// Queued frames carry the sender's surfaces; a replaced frame's `done` reaches the server only after OBS's next tick;
-/// a frame that is not one AR24 plane of a BGRA surface of its announced size goes back at once with one warning per
+/// ring, the test plays OBS (`update` and `show`, `video_tick`'s tick and fence reads, `video_render`'s queue pops and
+/// releases). Queued frames carry the sender's surfaces; a replaced frame's `done` reaches the server only once OBS's
+/// fence for it signalled (OpenGL), however many ticks pass first, or two ticks after its replacement (Metal:
+/// `Gfx::hold` without GL); of three frames not yet shown the oldest goes back at once and two stay queued; a
+/// frame that is not one AR24 plane of a BGRA surface of its announced size goes back at once with one warning per
 /// connection; each frame's port rights and surface references go again; audio reaches `obs_source_output_audio` (the
 /// test sink) with its timestamps, rate and channels; the server's BYE(0) ends the connection. The log and audio sinks
 /// keep libobs out of it.
@@ -362,7 +368,7 @@ fn mac_rx() {
     const H: u32 = 640;
     let g = video::Gpu::new().expect("GPU");
     let name = format!("io.github.anlumo.x5desk.test.mac-rx.{}", std::process::id());
-    let ring = Ring::new(&g, W, H, 3).unwrap();
+    let ring = Ring::new(&g, W, H, 4).unwrap();
     let serve = || {
         let mut s = lo::Server::bind(std::path::Path::new(&name)).unwrap();
         s.add(1, "view");
@@ -424,6 +430,7 @@ fn mac_rx() {
         tick: AtomicU64::new(0),
         src: ptr::null_mut(),
         fmts: vec![],
+        pend: AtomicBool::new(false),
     });
     {
         // as `update` and `show`
@@ -438,23 +445,33 @@ fn mac_rx() {
     until(&mut s, "the plugin selects the source", |s| {
         s.watched(1) && sh.st.lock().unwrap().fmt.is_some()
     });
-    // `video_render`: the next queued frame, the shown one before it released from the next tick on
+    // `video_render`: the next queued frame, the shown one before it replaced with release point `due`
     let mut cur = None;
-    let mut render = || {
+    let mut render = |due: u64| {
         let mut st = sh.st.lock().unwrap();
         let n = st.q.pop_front().expect("a queued frame");
         assert_eq!(n.epoch, st.epoch);
         let ep = st.epoch;
         if let Some(c) = cur.replace(n.f.buf) {
-            st.supersede(c, ep, sh.tick.load(Relaxed));
+            st.supersede(c, ep, due);
         }
         n
     };
     let queued = |_: &lo::Server| !sh.st.lock().unwrap().q.is_empty();
+    // `buf` stays held for `ms` (longer than the receive thread's idle wait, 100 ms)
+    let held = |s: &mut lo::Server, buf: u32, ms: u64, what: &str| {
+        let t = Instant::now();
+        while t.elapsed() < Duration::from_millis(ms) {
+            s.poll();
+            assert!(s.busy(1, buf), "{what}");
+            thread::sleep(Duration::from_millis(1));
+        }
+    };
+    // OpenGL: frame 0, replaced at tick 1 behind fence 1
     for i in 0..2 {
         frame(&mut s, i, ok, &[ring.imgs[i as usize].port.as_ref()]);
         until(&mut s, "a frame queued", queued);
-        let n = render();
+        let n = render(FENCED | 1);
         let id = ring.imgs[i as usize].surf.id();
         assert_eq!(
             (n.f.buf, n.ino, n.surf.id(), n.surf.size()),
@@ -465,16 +482,68 @@ fn mac_rx() {
             sh.tick.fetch_add(1, Relaxed);
         }
     }
-    // frame 0, replaced at tick 1, stays held through that tick (longer than the receive thread's idle wait, 100 ms)
-    let t = Instant::now();
-    while t.elapsed() < Duration::from_millis(300) {
-        s.poll();
-        assert!(s.busy(1, 0), "done before OBS's next tick");
-        thread::sleep(Duration::from_millis(1));
+    // held through ticks while its fence has not signalled (OBS's GPU behind), and another fence's signal
+    for _ in 0..3 {
+        held(&mut s, 0, 150, "done before OBS's fence signalled");
+        sh.tick.fetch_add(1, Relaxed);
     }
-    sh.tick.fetch_add(1, Relaxed);
-    until(&mut s, "done after the tick", |s| !s.busy(1, 0));
-    assert!(s.busy(1, 1), "the shown frame went back");
+    sh.st.lock().unwrap().signalled(2, 0);
+    held(&mut s, 0, 150, "done on another fence's signal");
+    sh.st.lock().unwrap().signalled(1, 0);
+    until(&mut s, "done once its fence signalled", |s| !s.busy(1, 0));
+    // Metal: frame 1, replaced by frame 0 again at tick t, goes back at tick t + 2 (what `video_render` gets from
+    // `Gfx::hold` without a GL fence), not before
+    frame(&mut s, 0, ok, &[ring.imgs[0].port.as_ref()]);
+    until(&mut s, "a frame queued", queued);
+    let t = sh.tick.load(Relaxed);
+    let mut metal = Gfx {
+        cache: vec![],
+        ep: 0,
+        cur: None,
+        dev: GS_DEVICE_METAL,
+        warned: false,
+        gl: None,
+        fences: VecDeque::new(),
+        seq: 0,
+        fwarn: [false; 2],
+        #[cfg(debug_assertions)]
+        probe: None,
+        failed: false,
+        tick: 0,
+        t0: 0,
+        shown: 0,
+        lat: (0, 0),
+        starved: 0,
+    };
+    let due = unsafe { metal.hold(t) };
+    assert_eq!(due, t + 2, "Metal: the release point");
+    assert!(!metal.pending(), "Metal: nothing for video_tick to read");
+    drop(render(due));
+    for _ in 0..2 {
+        held(&mut s, 1, 300, "done before tick + 2");
+        sh.tick.fetch_add(1, Relaxed);
+    }
+    until(&mut s, "done at tick + 2", |s| !s.busy(1, 1));
+    assert!(s.busy(1, 0), "the shown frame went back");
+    // the queue: of three frames not yet shown the oldest goes back at once, two stay
+    for b in 1..4 {
+        frame(&mut s, b, ok, &[ring.imgs[b as usize].port.as_ref()]);
+        until(&mut s, "a frame queued", |_| {
+            sh.st.lock().unwrap().q.back().is_some_and(|n| n.f.buf == b)
+        });
+    }
+    until(&mut s, "the dropped frame's done", |s| !s.busy(1, 1));
+    {
+        let st = sh.st.lock().unwrap();
+        let q: Vec<u32> = st.q.iter().map(|n| n.f.buf).collect();
+        assert_eq!((q, st.superseded), (vec![2, 3], 1), "a queue of two");
+    }
+    drop(render(0));
+    drop(render(0));
+    until(&mut s, "the replaced frames' done", |s| {
+        !s.busy(1, 0) && !s.busy(1, 2)
+    });
+    assert!(s.busy(1, 3), "the shown frame went back");
     // not BGRA, not the announced width or height, not AR24, two planes, no surface: each back at once, one warning
     let p2 = ring.imgs[2].port.as_ref();
     let ab24 = proto::fourcc(*b"AB24");
@@ -513,6 +582,17 @@ fn mac_rx() {
         .collect();
     want.push((6, 10, 44100, 1));
     assert_eq!(*AUDIO.lock().unwrap(), want);
+    // OBS shuts down (`free_type_data`): audio no more; a rejected frame after it shows the cast was read
+    unsafe { down(ptr::null_mut()) };
+    assert_eq!(s.audio(1, 7, 48000, 2, &[0.; 20]), 1);
+    frame(&mut s, 7, ok, &[rgba_port.as_ref()]);
+    until(&mut s, "the frame after the audio", |s| !s.busy(1, 7));
+    assert_eq!(
+        *AUDIO.lock().unwrap(),
+        want,
+        "audio after OBS's shutdown began"
+    );
+    *DOWN.write().unwrap() = false;
     // the server quits: BYE(0), the connection ends
     drop(s);
     let t = Instant::now();

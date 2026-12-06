@@ -565,6 +565,19 @@ pub static GATE: RwLock<()> = RwLock::new(());
 pub static BURN: Mutex<()> = Mutex::new(());
 /// a configure failed that way; the next frame retries it
 static RACE: AtomicBool = AtomicBool::new(false);
+/// macOS: none of the app's windows can be seen (all covered), as AppKit says at each UI frame. winit may not report it
+/// (a window covered from the start gets no occlusion event), so eframe paints on, and its presents then don't wait for
+/// vblank: a playing player repaints on a timer instead ([`hidden`]).
+#[cfg(target_os = "macos")]
+static HIDDEN: AtomicBool = AtomicBool::new(false);
+
+/// Whether the app's windows are all covered (macOS; elsewhere never).
+pub fn hidden() -> bool {
+    #[cfg(target_os = "macos")]
+    return HIDDEN.load(Relaxed);
+    #[cfg(not(target_os = "macos"))]
+    false
+}
 
 thread_local! {
     /// the UI thread's hold on [`BURN`] and [`GATE`] during a retry
@@ -1236,6 +1249,13 @@ impl eframe::App for App {
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        // off the main thread (the UI test) there is no NSApplication to ask
+        #[cfg(target_os = "macos")]
+        if let Some(m) = objc2::MainThreadMarker::new() {
+            use objc2_app_kit::{NSApplication, NSApplicationOcclusionState as O};
+            let o = NSApplication::sharedApplication(m).occlusionState();
+            HIDDEN.store(!o.contains(O::Visible), Relaxed);
+        }
         if let Some(w) = &mut self.snap {
             w.tick(&ctx, &self.cam)
         }

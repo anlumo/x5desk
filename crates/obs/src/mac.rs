@@ -1,5 +1,6 @@
 //! The IOSurfaces of the frames (macOS): looked up from the port that came with a frame, checked, and handed to OBS's
-//! texture import. Hand-declared, so the plugin needs no crate beyond libc and mach2.
+//! texture import; and OpenGL's fences, which hold back a replaced frame's release. Hand-declared, so the plugin needs
+//! no crate beyond libc and mach2.
 #[cfg(test)]
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::{ffi::c_void, ptr::NonNull};
@@ -67,6 +68,54 @@ impl Drop for Surf {
         #[cfg(test)]
         LIVE.fetch_sub(1, Relaxed);
         unsafe { CFRelease(self.raw()) }
+    }
+}
+
+pub type GLsync = *const c_void;
+pub const GL_SYNC_GPU_COMMANDS_COMPLETE: u32 = 0x9117;
+pub const GL_TIMEOUT_EXPIRED: u32 = 0x911B;
+pub const GL_WAIT_FAILED: u32 = 0x911D;
+
+pub type FenceSync = unsafe extern "C" fn(u32, u32) -> GLsync;
+pub type ClientWaitSync = unsafe extern "C" fn(GLsync, u32, u64) -> u32;
+pub type DeleteSync = unsafe extern "C" fn(GLsync);
+
+/// OpenGL's fences (core in the 3.2 core context OBS makes on macOS), from the OpenGL.framework OBS's OpenGL renderer
+/// loaded: looked up, not linked, so the plugin links no OpenGL and a Metal OBS loads none. By that path, not by name
+/// alone: OBS.app also carries Chromium's ANGLE, which exports the same names.
+#[derive(Clone, Copy)]
+pub struct Gl {
+    pub fence: FenceSync,
+    pub wait: ClientWaitSync,
+    pub delete: DeleteSync,
+}
+
+impl Gl {
+    /// None unless OpenGL.framework is loaded and has all three.
+    pub fn load() -> Option<Gl> {
+        let h = unsafe {
+            libc::dlopen(
+                c"/System/Library/Frameworks/OpenGL.framework/OpenGL".as_ptr(),
+                libc::RTLD_LAZY | libc::RTLD_NOLOAD,
+            )
+        };
+        if h.is_null() {
+            return None;
+        }
+        let f = |n: &std::ffi::CStr| NonNull::new(unsafe { libc::dlsym(h, n.as_ptr()) });
+        let (a, b, c) = (
+            f(c"glFenceSync")?,
+            f(c"glClientWaitSync")?,
+            f(c"glDeleteSync")?,
+        );
+        // the C signatures of these three
+        unsafe {
+            Some(Gl {
+                fence: std::mem::transmute::<*mut c_void, FenceSync>(a.as_ptr()),
+                wait: std::mem::transmute::<*mut c_void, ClientWaitSync>(b.as_ptr()),
+                delete: std::mem::transmute::<*mut c_void, DeleteSync>(c.as_ptr()),
+            })
+        }
     }
 }
 

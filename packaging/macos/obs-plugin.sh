@@ -225,6 +225,13 @@ if ((install)); then
   mkdir -p "$dest"
   rm -rf "$dest/x5desk-obs.plugin"
   ditto "$b" "$dest/x5desk-obs.plugin"
+  # ditto keeps a downloaded bundle's quarantine on APFS (clones keep extended attributes), as x5desk's install knows
+  xattr -r -d com.apple.quarantine "$dest/x5desk-obs.plugin" 2> /dev/null || true
+  # not `xattr | grep -q`: under pipefail grep's early exit (xattr's SIGPIPE) or xattr's failure would skip `fail`
+  q=$(xattr -r -l "$dest/x5desk-obs.plugin" 2>&1 || true)
+  if grep -q 'com\.apple\.quarantine' <<< "$q"; then
+    fail "com.apple.quarantine left on $dest/x5desk-obs.plugin"
+  fi
   echo "installed into $dest; start OBS again"
 fi
 

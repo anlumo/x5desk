@@ -38,8 +38,13 @@ pub struct SourceInfo {
     pub hide: Option<Cb>,
     pub video_tick: Option<unsafe extern "C" fn(*mut c_void, f32)>,
     pub video_render: Option<unsafe extern "C" fn(*mut c_void, *mut gs_effect_t)>,
-    /// filter_video … audio_mix
-    pub _b: [Option<Cb>; 20],
+    /// filter_video … filter_remove
+    pub _b: [Option<Cb>; 11],
+    /// passed to `get_name`; `obs_shutdown` calls `free_type_data(type_data)` first, when both are set
+    pub type_data: *mut c_void,
+    pub free_type_data: Option<Cb>,
+    /// audio_render … audio_mix
+    pub _c: [Option<Cb>; 7],
     pub icon_type: c_int,
 }
 

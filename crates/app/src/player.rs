@@ -767,6 +767,18 @@ impl Seam {
     }
 }
 
+/// macOS: a strained tick at `now` counted in `w` (the second since the first strained tick in it, and their count);
+/// true at the tick that makes them a tenth of a second's frames at `fps`, once per such second.
+#[cfg(target_os = "macos")]
+fn strain(w: &mut Option<(Instant, u32)>, now: Instant, fps: f64) -> bool {
+    let (t0, n) = w.get_or_insert((now, 0));
+    if now - *t0 >= Duration::from_secs(1) {
+        (*t0, *n) = (now, 0);
+    }
+    *n += 1;
+    *n == (fps / 10.0).ceil().max(1.0) as u32
+}
+
 /// Lens picture copies for a RAFT job: luma and chroma per lens, through one staging buffer.
 pub(crate) struct Snap {
     y: [wgpu::Texture; 2],
@@ -1064,6 +1076,9 @@ pub struct Player {
     /// the RAFT seam option: RAFT on played frames too; its state for the source playing
     pub flow: bool,
     seam: Option<Seam>,
+    /// macOS: the outputs' strained ticks ([`crate::live::Source::strained`]) in the second since the first of them
+    #[cfg(target_os = "macos")]
+    strain: Option<(Instant, u32)>,
     stats: Stats,
     show_stats: bool,
     /// test hook: measure for this long once playing, then report; repaint period instead of vblank; no
@@ -1190,6 +1205,8 @@ impl Player {
             pano: None,
             flow: true,
             seam: None,
+            #[cfg(target_os = "macos")]
+            strain: None,
             stats: Stats::new(),
             show_stats: false,
             measure: None,
@@ -1481,7 +1498,14 @@ impl Player {
             .flatten()
             .map(|l| (now_i - l).as_secs_f32() * 1e3);
         if self.playing {
-            match self.tick {
+            // all covered (macOS), the window presents without waiting for vblank: a timer, as with `novsync`, at twice
+            // the clip's rate (60 Hz at least), so no frame is skipped for want of a repaint
+            let hid = crate::hidden().then(|| {
+                let s = self.s();
+                let fps = s.v.times.len() as f64 / s.v.end.max(1e-3);
+                Duration::from_secs_f64(1.0 / (2.0 * fps).max(60.0))
+            });
+            match self.tick.or(hid) {
                 Some(d) => self.ctx.request_repaint_after(d),
                 None => self.ctx.request_repaint(),
             }
@@ -2504,6 +2528,21 @@ impl crate::live::Source for Player {
         }
     }
 
+    /// RAFT seams back off as for a late frame (in time they give up), once per second in which a tenth of the ticks
+    /// or more were strained: the outputs need the GPU they take. A short burst (a catch-up, going live) costs one
+    /// step, which frames on time undo.
+    #[cfg(target_os = "macos")]
+    fn strained(&mut self) {
+        let s = self.src[self.cur].as_ref().unwrap();
+        let (id, fps) = (s.id, s.v.times.len() as f64 / s.v.end.max(1e-3));
+        if strain(&mut self.strain, Instant::now(), fps)
+            && let Some(f) = self.seam.as_mut().filter(|f| self.playing && f.id == id)
+            && f.pace(true, fps)
+        {
+            self.note = Some(t("RAFT seam: the GPU can't keep up while playing").into());
+        }
+    }
+
     /// The tracked subject's box as the Viewer boxes it (missing or lost, their last one), while the view follows them
     /// (the run over); none for the whole sphere, which is drawn letterboxed.
     fn subject(&mut self, size: [u32; 2]) -> Option<Option<[f32; 4]>> {
@@ -2539,6 +2578,30 @@ mod verify;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// macOS: the outputs' strained ticks step RAFT back once per second with a tenth of its ticks strained: a burst of
+    /// 5 (going live, a catch-up) one step, not the 5 that turned RAFT off at 29.97 fps; 3 a second for 5 s, 5 steps.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn strain_steps() {
+        let (t0, fps) = (Instant::now(), 30000.0 / 1001.0);
+        let ms = |m: u64| t0 + Duration::from_millis(m);
+        let mut w = None;
+        let burst = (0..5).filter(|&i| strain(&mut w, ms(i * 34), fps)).count();
+        assert_eq!(burst, 1);
+        let mut w = None;
+        let steady = (0..5)
+            .flat_map(|s| (0..3).map(move |i| 2000 + s * 1000 + i * 100))
+            .filter(|&m| strain(&mut w, ms(m), fps))
+            .count();
+        assert_eq!(steady, 5);
+        // 2 a second: no step
+        let mut w = None;
+        let few = (0..10)
+            .filter(|&i| strain(&mut w, ms(i * 500), fps))
+            .count();
+        assert_eq!(few, 0);
+    }
 
     /// Shift+← / → go a second from the frame shown, to the frame showing then: at 30 fps 30 frames, from a frame
     /// between the start and a second the first, near the end the last.

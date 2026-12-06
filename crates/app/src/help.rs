@@ -569,14 +569,14 @@ fn guide(p: Page) -> Guide {
                     "Switch the outputs on, then Go live: RTMP (server URL, stream key, size, rate, bitrate), the \
                      OBS source (add \"X5 Camera (x5desk)\" in OBS, our plugin x5desk-obs.plugin, which Install in \
                      OBS on its card puts into OBS; restart OBS then. Frames arrive without copies, with the \
-                     Player's sound in sync), Syphon (for OBS's Syphon Client and other Syphon apps: pick [x5desk] \
-                     view or [x5desk] 360; no sound; keep OBS on its OpenGL renderer for it) and the PipeWire camera, \
-                     which is Linux only. Stop ends them all. On the OBS card, Background behind the person makes the \
-                     view transparent around the person the view follows, or blurs the rest, on the OBS source and \
-                     on Syphon alike (on a Syphon Client source turn on Allow Transparency); put your own background \
-                     under it in OBS. It works while live and following someone; the preview then shows the view as \
-                     OBS gets it (Transparent over a checkerboard), unless RTMP is on: then it shows RTMP's picture. \
-                     Its label says which.",
+                     Player's sound in sync, on OBS's OpenGL or Metal renderer), Syphon (for OBS's Syphon Client and \
+                     other Syphon apps: pick [x5desk] view or [x5desk] 360; no sound; keep OBS on its OpenGL renderer \
+                     for it) and the PipeWire camera, which is Linux only. Stop ends them all. On the OBS card, \
+                     Background behind the person makes the view transparent around the person the view follows, or \
+                     blurs the rest, on the OBS source and on Syphon alike (on a Syphon Client source turn on Allow \
+                     Transparency); put your own background under it in OBS. It works while live and following \
+                     someone; the preview then shows the view as OBS gets it (Transparent over a checkerboard), unless \
+                     RTMP is on: then it shows RTMP's picture. Its label says which.",
                 ),
                 (
                     "Preview and following",
@@ -1602,6 +1602,7 @@ mod tests {
         let mac = [
             "x5desk-obs.plugin",
             "Install in OBS",
+            "on OBS's OpenGL or Metal renderer",
             "Syphon Client",
             "[x5desk] view",
             "Allow Transparency",

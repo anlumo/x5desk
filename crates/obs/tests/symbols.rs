@@ -5,6 +5,8 @@
 //! The deployment target is packaging/macos/obs-plugin.sh's check, on the release binary: this debug one has cargo's.
 #![cfg(target_os = "macos")]
 
+mod built;
+
 use std::{collections::BTreeSet, ffi::OsStr, path::PathBuf, process::Command};
 
 /// `cmd args`'s stdout; it must succeed.
@@ -27,28 +29,9 @@ fn exports(lib: &OsStr) -> BTreeSet<String> {
         .collect()
 }
 
-/// The cdylib this test was built with: beside the test binary (`target/debug/deps`), or with cargo's build-dir layout
-/// (`target/debug/build/obs/<hash>/out`, cargo 1.100) in a sibling hash's dir; the newest if there are several.
-fn lib() -> PathBuf {
-    let exe = std::env::current_exe().unwrap();
-    let dir = exe.parent().unwrap();
-    let mut c = vec![dir.join("libx5desk_obs.dylib")];
-    if let Some(Ok(d)) = dir.parent().and_then(|p| p.parent()).map(std::fs::read_dir) {
-        c.extend(
-            d.flatten()
-                .map(|e| e.path().join("out/libx5desk_obs.dylib")),
-        );
-    }
-    let t = |p: &PathBuf| p.metadata().and_then(|m| m.modified()).ok();
-    c.into_iter()
-        .filter(|p| p.is_file())
-        .max_by_key(t)
-        .unwrap_or_else(|| panic!("no libx5desk_obs.dylib near {}", dir.display()))
-}
-
 #[test]
 fn symbols() {
-    let lib = lib();
+    let lib = built::dylib();
     let l = lib.as_os_str();
     println!("{}", lib.display());
     assert_eq!(out("lipo", &["-archs".as_ref(), l]).trim(), "arm64");

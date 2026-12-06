@@ -93,6 +93,12 @@ pub trait Source {
     fn asc(&mut self) -> Option<&[u8]>;
     /// The AAC packets heard since the last call, each with the mono ns it started playing at.
     fn audio(&mut self, f: &mut dyn FnMut(u64, &[u8]));
+    /// macOS: the outputs are short of GPU time this tick (a watched plugin source's frame still waits for its GPU
+    /// work a tick on, [`gpu_bound`], or RTMP's encoder is full while a frame waits for its GPU copy, [`copy_bound`]):
+    /// optional GPU work backs off (the player's RAFT seams). Not when OBS holds the slots or VideoToolbox the frames:
+    /// the GPU is not what they wait for.
+    #[cfg(target_os = "macos")]
+    fn strained(&mut self) {}
     /// A live 360° source's own view (what the flat outputs show), the number of the picture it holds (each new one a
     /// new number, 0 before the first) and the picture's size: following a person draws that picture as an equirect
     /// and turns the view ([`follow`]). None where nothing follows: the player (the Viewer's tracking turns its view),
@@ -707,6 +713,24 @@ fn slot(
     pend: &VecDeque<Pend>,
 ) -> Option<usize> {
     ring.next(|i| held(i as u32) || pend.iter().any(|p| p.f.buf == i as u32))
+}
+
+/// macOS: whether a plugin source is short of GPU time, so [`Source::strained`]: a frame still waits for GPU work
+/// submitted at least half a frame `period` ago (about 1 ms when the GPU keeps up; on a catch-up tick right after the
+/// last one, that frame's work had no time yet). Such frames reach OBS late and bunched, which costs frames there
+/// (dropped from its queue, or the client at HOLD) before any tick finds every slot taken. A client holding every
+/// slot (OBS stalled) leaves the GPU idle.
+#[cfg(target_os = "macos")]
+fn gpu_bound(pend: &VecDeque<Pend>, period: Duration) -> bool {
+    pend.iter().any(|p| p.t.elapsed() >= period / 2)
+}
+
+/// macOS: whether RTMP's full encoder waits for the GPU, so [`Source::strained`]: of the `f` frames handed to it, one
+/// before the last (on a catch-up tick that one had no time yet) still waits for its GPU copy (`filled` of them have
+/// it). Else VideoToolbox holds them back, which the GPU can't help.
+#[cfg(target_os = "macos")]
+fn copy_bound(filled: u64, f: u64) -> bool {
+    filled + 1 < f
 }
 
 /// A Syphon server (macOS) and its state; it publishes the size's scratch, which the plugin shares.
@@ -3726,14 +3750,20 @@ impl Outs {
         // preview, the test hook's grabs
         let mut tg: [Option<(wgpu::TextureView, [u32; 2], bool)>; 7] = Default::default();
         let (mut rt, mut ob, mut cf) = (None, [None; 2], None);
-        // macOS: per size, Syphon publishes the scratch this tick
+        // macOS: per size, Syphon publishes the scratch this tick; an output skipped this tick (`Source::strained`)
         #[cfg(target_os = "macos")]
-        let mut sk = [false; 2];
+        let (mut sk, mut strained) = ([false; 2], false);
         if due.is_some() {
             if let Some(t) = tx.as_mut() {
                 match t.f - t.done.load(Relaxed) < video::encode::SLOTS as u64 {
                     true => (tg[0], rt) = (Some((t.pv.clone(), [t.w, t.h], t.pano)), Some(t)),
-                    false => t.skip += 1,
+                    false => {
+                        t.skip += 1;
+                        #[cfg(target_os = "macos")]
+                        {
+                            strained |= copy_bound(t.input.filled(), t.f);
+                        }
+                    }
                 }
             }
             // DMA-BUFs and PipeWire buffers only while the source has a picture (it had one at the last pass): without
@@ -3767,6 +3797,7 @@ impl Outs {
                         let i = slot(o.ring.as_mut()?, |b| s.busy(id, b), &o.pend);
                         // every slot held or pending, as Linux's skip
                         o.s.skip += i.is_none() as u64;
+                        strained |= gpu_bound(&o.pend, Duration::from_nanos(period));
                         i
                     });
                     if plug.is_some() || sw[k] {
@@ -3856,6 +3887,10 @@ impl Outs {
                 if a != asc.as_deref() {
                     *asc = a.map(<[u8]>::to_vec);
                     ac = true;
+                }
+                #[cfg(target_os = "macos")]
+                if strained {
+                    s.strained();
                 }
                 if let Some(d) = due {
                     s.tick(d);
@@ -5695,14 +5730,17 @@ mod tests {
 
     /// macOS: the plugin's slot ([`slot`]) in a ring for a client holding HOLD: never one the client holds nor one
     /// whose frame is pending (a frame's GPU work takes about 1 ms, so `obs` can't catch this), round robin over the
-    /// rest; none when each is one or the other (the tick skips).
+    /// rest; none when each is one or the other (the tick skips). A strain on the GPU ([`gpu_bound`]) when a frame's
+    /// work is still pending a period on, whether a slot is free or not; not right after its submit, nor when the
+    /// client holds them all.
     #[cfg(target_os = "macos")]
     #[test]
     fn slots() {
         let g = Gpu::new().unwrap();
         let mut r = iosurf::Ring::new(&g, 16, 16, obs::HOLD + 1).unwrap();
         let n = r.imgs.len();
-        // frames of slots `bufs` pending as step leaves them: converted, their completion committed
+        // frames of slots `bufs` pending as step leaves them: converted, their completion committed a period ago
+        let per = Duration::from_millis(33);
         let pend = |r: &iosurf::Ring, bufs: &[usize]| -> VecDeque<Pend> {
             (bufs.iter())
                 .map(|&b| Pend {
@@ -5711,7 +5749,7 @@ mod tests {
                         ..Default::default()
                     },
                     done: r.imgs[b].release(&g, &thread::current()).unwrap(),
-                    t: Instant::now(),
+                    t: Instant::now() - per,
                 })
                 .collect()
         };
@@ -5729,12 +5767,32 @@ mod tests {
         );
         let free: Vec<_> = (0..n).filter(|&i| i != 1 && i != 2).map(Some).collect();
         assert_eq!(got[..n - 2], free);
-        // all but one held, that one pending: none
+        // all but one held, that one pending a period on: none, and the GPU is to blame (RAFT backs off)
         let p = pend(&r, &[n - 1]);
-        assert_eq!(slot(&mut r, |b| (b as usize) < n - 1, &p), None);
+        let i = slot(&mut r, |b| (b as usize) < n - 1, &p);
+        assert_eq!((i, gpu_bound(&p, per)), (None, true));
+        // the same on a catch-up tick right after the one that submitted it: not yet the GPU's doing
+        let mut q = pend(&r, &[n - 1]);
+        q[0].t = Instant::now();
+        let i = slot(&mut r, |b| (b as usize) < n - 1, &q);
+        assert_eq!((i, gpu_bound(&q, per)), (None, false));
+        // all held by the client (OBS stalled), none pending: none, but not the GPU's doing
+        let i = slot(&mut r, |_| true, &VecDeque::new());
+        assert_eq!((i, gpu_bound(&VecDeque::new(), per)), (None, false));
+        // a free slot: the GPU still to blame for a frame pending a period on, not for one just submitted
+        let i = slot(&mut r, |b| b != 0, &p);
+        assert_eq!(
+            (i, gpu_bound(&p, per), gpu_bound(&q, per)),
+            (Some(0), true, false)
+        );
         // every slot pending: none; its GPU work done (the frame sent, out of `pend`): free again
         let p = pend(&r, &(0..n).collect::<Vec<_>>());
-        assert_eq!(slot(&mut r, none, &p), None);
+        let i = slot(&mut r, none, &p);
+        assert_eq!((i, gpu_bound(&p, per)), (None, true));
+        // RTMP's full encoder: the GPU's doing while a frame before the last lacks its copy, not VideoToolbox's
+        // backlog (all copied) nor the frame of the tick just before
+        assert!(copy_bound(5, 8) && copy_bound(0, 2));
+        assert!(!copy_bound(8, 8) && !copy_bound(7, 8));
         let t = Instant::now();
         while !p.iter().all(|x| x.done.ready().unwrap()) {
             assert!(t.elapsed() < Duration::from_secs(5), "GPU work not done");

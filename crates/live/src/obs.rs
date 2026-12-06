@@ -61,8 +61,12 @@ pub const AUDIO: u8 = 4;
 pub const BYE: u8 = 5;
 pub const DONE: u8 = 6;
 /// Frames a client may hold, sent and not yet `done`: our plugin's queue of 2, the frame it shows and the one before
-/// until OBS's GPU is done with it.
+/// until OBS's GPU is done with it. macOS: one more, as on Metal (no fence) a replaced frame goes back two OBS ticks
+/// later, so two wait for that.
+#[cfg(not(target_os = "macos"))]
 pub const HOLD: usize = 4;
+#[cfg(target_os = "macos")]
+pub const HOLD: usize = 5;
 /// Largest message, header included. Longer audio is split.
 pub const MAX: usize = 65536;
 /// Largest client message, header included (a hello with its formats).
