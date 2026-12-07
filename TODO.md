@@ -769,8 +769,25 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
 
 ## Player
 
-- [ ] **Wayland frame pacing with the display on.** Open since the plan; I found no measurement on a lit native
-  Wayland display (the tests run under XWayland, as Wayland sends no frame callbacks while the display is off).
+- [x] **Wayland frame pacing with the display on.** Measured 2026-12-07 on COSMIC 1.12 (release build of a5620f0,
+  Radeon 8060S, RADV / Mesa 26.3.1), the window 910 × 431 on a 1920 × 515 output at 59.998 Hz (a 2560 × 1080 one at
+  59.978 Hz beside it; no VRR), RAFT seam on (no hook switches it off), `stats=30` (`loop` on the short clips).
+  Native Wayland (the app's own `xdg_toplevel` in a `WAYLAND_DEBUG=client` trace, no X window): UI frames lock to
+  the refresh, gap p50 16.65–16.68 ms, p99 17.4–17.6 ms; v635 (full and proxy) and v606 at 29.97 fps: every due
+  frame shown, none dropped or late; A/V (shown pts − clock) p50 −16 ms, half a frame. Max gap 30.5–30.8 ms on the
+  full-resolution loops: the trace's frame callbacks show one missed refresh per loop restart (5 in v635's 5 loops),
+  none on the proxy's (likely the seek; not traced further). XWayland on the same display: the same video figures,
+  but twice the UI frames (3583–3600 in 30 s, gap p50 3–15 ms): the X11 swapchain doesn't hold a frame per vblank.
+  GPU (GFX busy) 80–85 % on the 30 fps clips, the `raft playing` thread ~70 % of a core. Scripts and logs:
+  `target/pacing-scratch` (`bin/runs.sh`; `logs-1` is a pass without `loop` and with a broken sampler).
+- [ ] **60 fps rides drop 13–17 % of their frames in the player.** `VID_20260413_173716_00_717` (two HEVC streams
+  2880² at 59.94 fps): due 1798–1799 in 30 s, dropped 204–315, late 0, on native Wayland and XWayland alike, maximised
+  or not; the window got a frame every refresh (frame callbacks 15–18 ms apart, none missed). GFX busy 8 % and the RAFT
+  seam thread ~7 % meanwhile (the seam backs off once frames drop), so the GPU's shaders aren't the limit. v606 decodes
+  about the same pixel rate (two 3840² at 29.97 fps) without a drop: the cost goes with the frame rate (decodes per
+  second), not the pixels. Guess: the decode of the two streams per frame doesn't stay ahead at 120 decodes a second
+  (VCN latency per picture, or the pipeline's depth). The automatic proxy switch needs more than 16 of the last 64
+  frames late or dropped (25 %), so a ride with an LRV stays at full resolution while dropping ~15 %.
 
 ## Colour
 
