@@ -7,7 +7,9 @@
 //! kept beside the jobs (`renders`). The process side builds on [`Host`]: the command line ([`main`], `cli`), the
 //! stdout guard (`out`), the per-user endpoint (`endpoint`) and the front that pumps stdio's lines to the host of this
 //! process or another's (`front`). One host per user, [`Host::serve`] once per client connection (stdio, an endpoint
-//! connection), [`Host::shutdown`] at the end. Linux and macOS; Windows type-checks.
+//! connection), [`Host::shutdown`] at the end. x5desk's window can host (`window`, unix: the endpoint taken over from
+//! a headless host, a host attached to the window's workers; the app starts it from M4 stage 5 on). Linux and macOS;
+//! Windows type-checks.
 //!
 //! ```no_run
 //! # async fn run() -> Result<(), String> {
@@ -34,6 +36,8 @@ pub mod renders;
 pub mod scrub;
 pub mod server;
 pub mod sim;
+#[cfg(unix)]
+pub mod window;
 
 pub use cli::main;
 pub use config::{Tier, Tiers};

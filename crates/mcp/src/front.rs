@@ -1,17 +1,20 @@
-//! The front: every `x5desk mcp` speaks MCP on its own stdio and passes whole JSON-RPC lines to a host, the one in
-//! this process (over a duplex: hosting and proxying look alike here) or another's over the endpoint ([`Elect`]). It
-//! keeps the client's `initialize` and `notifications/initialized` (clients on 2025-11-25 handshake once; a service
-//! that never saw `initialize` refuses them) and replays them to every later host, under an id of its own whose answer
-//! the client never sees; 2026-07-28 clients send none. When the host goes, each request it had not answered gets an
-//! error (-32603, [`ENDED`]) and the front elects again: it binds the endpoint and hosts, or connects to whoever did;
-//! the switch goes to stderr. At stdin's end the front sends nothing more (a host of this process stops its renders
-//! then, so a call waiting for one answers at once) and passes on what the host still answers, until every open
-//! request (not one the client cancelled: rmcp drops an answer not sent yet) has its answer, the link ends or
-//! [`DRAIN`] passes. A host also serves the endpoint's
+//! The front: every `x5desk mcp` speaks MCP on its own stdio and passes whole JSON-RPC lines to a host, the one in this
+//! process (over a duplex: hosting and proxying look alike here) or another's over the endpoint ([`Elect`]). It keeps
+//! the client's `initialize` and `notifications/initialized` (clients on 2025-11-25 handshake once; a service that
+//! never saw `initialize` refuses them) and replays them to every later host, under an id of its own whose answer the
+//! client never sees, then tells the client `notifications/tools/list_changed` (when that host says it tells of
+//! changes: another host's tools may differ); 2026-07-28 clients send none. When the host goes, each request it had not
+//! answered gets an error (-32603, [`ENDED`]) and the front elects again: it binds the endpoint and hosts, or connects
+//! to whoever did; the switch goes to stderr. A host of its own that yielded to x5desk's window is shut down first, the
+//! GPU's idle memory freed once it elected again (on a thread of its own, not waited for). x5desk's own methods
+//! (`x5desk/yield`) from its client it answers itself (-32601), so no agent asks a host to yield through it. At stdin's
+//! end the front sends nothing more (a host of this process stops its renders then, so a call waiting for one answers
+//! at once) and passes on what the host still answers, until every open request (not one the client cancelled: rmcp
+//! drops an answer not sent yet) has its answer, the link ends or [`DRAIN`] passes. A host also serves the endpoint's
 //! connections, and ends with its own client: after stdin's end (or at a signal) it stops accepting, then releases the
-//! camera, downloads keeping their `.part`. `--tiers` narrows this process's client only: here, whichever host it
-//! has (a call outside them, of a tool it does not know or a line that is no JSON object never reaches the host), and
-//! in a host of this process its `stdio` connection; the host serves the endpoint's with the tiers enabled.
+//! camera, downloads keeping their `.part`. `--tiers` narrows this process's client only: here, whichever host it has
+//! (a call outside them, of a tool it does not know or a line that is no JSON object never reaches the host), and in a
+//! host of this process its `stdio` connection; the host serves the endpoint's with the tiers enabled.
 
 use crate::{
     Host, Opts, Tiers,
@@ -327,6 +330,12 @@ impl<A: Attach> Front<A> {
         let v = serde_json::from_slice::<Value>(&l).ok();
         match v {
             Some(v) if v.is_object() => match msg(&v) {
+                // x5desk's own methods (the window's yield) are for a host's own connections, never a client's
+                Msg::Request { id, method } if method.starts_with("x5desk/") => {
+                    let e = json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32601, "message": method } });
+                    return out.send(line(&e)).map_err(|_| End::Client);
+                }
+                Msg::Note(m) if m.starts_with("x5desk/") => return Ok(()),
                 Msg::Request { id, method } => {
                     if let Some(mut r) = self.refused(&method, &v) {
                         r["jsonrpc"] = json!("2.0");
@@ -382,6 +391,13 @@ impl<A: Attach> Front<A> {
                 if let Some(e) = v.get("error") {
                     eprintln!("x5desk mcp: the new host refused the client's initialize: {e}");
                 }
+                // another host's tools may differ (its tiers, x5desk's window's): the client lists them again, if
+                // the host says it tells of changes
+                if v.pointer("/result/capabilities/tools/listChanged") == Some(&json!(true)) {
+                    let n =
+                        json!({ "jsonrpc": "2.0", "method": "notifications/tools/list_changed" });
+                    return out.send(line(&n)).map_err(|_| End::Client);
+                }
                 return Ok(());
             }
             self.open.remove(&k);
@@ -409,10 +425,13 @@ pub(crate) struct Elect {
     opts: Opts,
     ep: Option<PathBuf>,
     hosting: Option<Hosting>,
+    /// its host yielded to x5desk's window: the GPU's idle memory to free after the election
+    gave: bool,
 }
 
-/// Serves the endpoint's connections on `host` until `stop`, then closes the listener (the socket goes).
-async fn accept(host: Arc<Host>, mut l: endpoint::Listener, stop: CancellationToken) {
+/// Serves the endpoint's connections on `host` until `stop` or the host's end, then closes the listener (the socket
+/// goes, unless an election holds its lock then: it finds the socket stale).
+pub(crate) async fn accept(host: Arc<Host>, mut l: endpoint::Listener, stop: CancellationToken) {
     let mut n = 0u64;
     loop {
         let r = tokio::select! {
@@ -446,6 +465,17 @@ impl Elect {
             opts,
             ep,
             hosting: None,
+            gave: false,
+        }
+    }
+
+    /// The GPU's idle memory freed once after a host of this process yielded, as the host's idle trim: not waited for
+    /// (a trim waits for the burn calls in flight, which one stuck in a GPU driver never ends; the front answers on).
+    fn trim(&mut self) {
+        if std::mem::take(&mut self.gave)
+            && let Some(r) = self.opts.backend.render.clone()
+        {
+            tokio::spawn(crate::server::render::blocking(move || r.trim()));
         }
     }
 
@@ -502,25 +532,29 @@ impl Attach for Elect {
             return Ok(self.local());
         }
         self.end().await;
-        match &self.ep {
-            Some(ep) => match endpoint::elect(ep).await {
-                Ok(Role::Proxy(r, w)) => {
-                    if !self.opts.allow.is_empty() {
-                        eprintln!("x5desk mcp: --allow-dir counts only while this process hosts");
-                    }
-                    let name = format!("proxy to the host at {}", ep.display());
-                    return Ok(Link { r, w, name });
+        let Some(ep) = self.ep.clone() else {
+            self.host(None).await?;
+            return Ok(self.local());
+        };
+        let r = endpoint::elect(&ep).await;
+        // after the election (the window's proxy, as a rule): nothing before it waits for the GPU
+        self.trim();
+        match r {
+            Ok(Role::Proxy(r, w)) => {
+                if !self.opts.allow.is_empty() {
+                    eprintln!("x5desk mcp: --allow-dir counts only while this process hosts");
                 }
-                Ok(Role::Host(l)) => self.host(Some(l)).await?,
-                Err(e) => {
-                    eprintln!(
-                        "x5desk mcp: endpoint {}: {e}; hosting without it",
-                        ep.display()
-                    );
-                    self.host(None).await?
-                }
-            },
-            None => self.host(None).await?,
+                let name = format!("proxy to the host at {}", ep.display());
+                return Ok(Link { r, w, name });
+            }
+            Ok(Role::Host(l)) => self.host(Some(l)).await?,
+            Err(e) => {
+                eprintln!(
+                    "x5desk mcp: endpoint {}: {e}; hosting without it",
+                    ep.display()
+                );
+                self.host(None).await?
+            }
         }
         Ok(self.local())
     }
@@ -531,14 +565,21 @@ impl Attach for Elect {
         }
     }
 
-    /// Stops accepting (the socket goes first, so a proxy's election finds it stale), then shuts the host down.
+    /// Stops accepting (the socket goes first, so a proxy's election finds it stale), then shuts the host down. A host
+    /// that yielded to x5desk's window: the GPU's idle memory freed once the election that follows is done
+    /// ([`Elect::trim`]; this process proxies to the window then).
     async fn end(&mut self) {
         if let Some(h) = self.hosting.take() {
             h.stop.cancel();
             if let Some(a) = h.accept {
                 let _ = a.await;
             }
+            let gave = h.host.yielded();
             h.host.shutdown().await;
+            if gave {
+                eprintln!("x5desk mcp: x5desk's window took over");
+                self.gave = true
+            }
         }
     }
 }
@@ -841,6 +882,39 @@ mod tests {
         )
         .await;
         assert_eq!(got()["result"]["tools"], json!([{"name": "status"}]));
+        stop.cancel();
+        assert_eq!(t.await.unwrap(), Ok(()));
+        assert!(orx.try_recv().is_err(), "nothing more");
+    }
+
+    /// x5desk's own methods from its client never reach the host: a request answered here (-32601), a notification
+    /// dropped.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn own_methods() {
+        let (l1, mut h1) = link();
+        let mut f = Front::new(Fake(VecDeque::from([l1]), Arc::default()), None);
+        let (itx, mut irx) = mpsc::unbounded_channel();
+        let (otx, orx) = std::sync::mpsc::channel::<Vec<u8>>();
+        let stop = CancellationToken::new();
+        let s2 = stop.clone();
+        let t = tokio::spawn(async move { f.run(&mut irx, &otx, &s2).await });
+        let y = json!({ "force": true, "want_camera": true, "token": "agent" });
+        let send = |v: Value| itx.send(line(&v)).unwrap();
+        send(json!({"jsonrpc": "2.0", "method": "x5desk/yield", "params": y}));
+        send(json!({"jsonrpc": "2.0", "id": 1, "method": "x5desk/yield", "params": y}));
+        let r: Value =
+            serde_json::from_slice(&orx.recv_timeout(Duration::from_secs(5)).unwrap()).unwrap();
+        assert_eq!(
+            (&r["id"], &r["error"]["code"]),
+            (&json!(1), &json!(-32601)),
+            "{r}"
+        );
+        send(json!({"jsonrpc": "2.0", "id": 2, "method": "ping"}));
+        assert_eq!(
+            next(&mut h1).await["id"],
+            2,
+            "nothing before it reached the host"
+        );
         stop.cancel();
         assert_eq!(t.await.unwrap(), Ok(()));
         assert!(orx.try_recv().is_err(), "nothing more");

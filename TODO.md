@@ -1301,8 +1301,38 @@ format the SD card.
   turn (it blocks, and may be called inside a runtime): an agent may start a recording between it and the window's
   Disconnect; stage 7's Disconnect question should pause agents first (`Host::pause`). The attached end takes up to
   about 6.1 s without a render (stop 3 s, lane 3 s by R5) and about 8 s with one (`RENDERS` from its sweep), more than
-  the hand-back's `end_blocking(4 s)` (merged design §2): stage 3 picks the bound with this (stage 4 moves renders to
-  the helper child).
+  the hand-back's `end_blocking(4 s)` (merged design §2): stage 3 gives `window::END` (7 s) for it (stage 4 moves
+  renders to the helper child).
+- [ ] **M4 stage 3 left open** (the takeover, `endpoint::take`, `x5desk/yield`, `mcp::window::Hosting`). Stage 5 starts
+  `Hosting` in `App::new` (with `Cam::cmds()`, `Capture::cmds()`, `Cam::tap`, `Cam::queue()`, `Cam::auto()`), serves
+  Activity over `Hosting::local()` and calls `end_blocking` in `on_exit` after starting `watch()` with ENDING plus the
+  bound (R4); `window::END` (7 s) lets the attached end finish, a shorter bound (merged design: 4 s; macOS's tolerance
+  at logout unverified) leaves the rest to the next host; `end_blocking` and `Hosting`'s drop block for up to the bound,
+  on a runtime's thread too (the end then runs on a thread of its own), so neither belongs in async code. Stage 7 shows
+  `Hosting::state` (the Camera pane's text during the wait, Activity's host line, "Take over now" = `take_now`). A
+  waiting window asks every 5 s over a new connection, so the busy host's `mcp.log` gets "endpoint N connected" and
+  "gone" every 5 s for as long as its export runs. The window holds the election's lock from a yield's answer until it
+  binds: while the host waits for a camera write (up to 10 s) and with `force` stops its recording (up to 5.5 s), fronts
+  and new `x5desk mcp` starts wait that long. If the window's own connect after a lend fails (the host's session took
+  longer than 5 s to close: "in use"), nothing retries it while the window waits; it goes again once the window hosts.
+  One that came on is seen so only at the next ask's read (5 s): a Disconnect of the user's before it is undone by the
+  connect once the window hosts. A host that keeps dropping the yield's connection while its socket takes connections
+  gets 20 probe connections a second for 1 s after each drop, three drops an ask, an ask every 30 s (an x5desk host logs
+  each). A window that turns client after a lend (the host stops answering or drops the yield mid-wait) keeps the
+  camera's session it made, so the host's reconnect when the wait lapses fails ("in use"). A lend right after a lapse's
+  reconnect (the window missed its asks for 15 s) reads the camera Off and records no session, so that wait's own lapse
+  leaves the host without one. A window that is a client (another window, an older `x5desk mcp`, one that did not
+  answer, or did not end after it said it yields) asks again every 30 s, so a second window takes over once the first
+  quits; each ask is a connection on the other's host (logged). One that could not host (the endpoint, its bind, its
+  host's start) asks again only on `Hosting::retry` (or `take_now`): stage 7 offers it beside the error; a headless host
+  still yields once to a window whose host then fails to start (its options are checked only by `Host::attach`).
+  2026-07-28 clients get no `tools/list_changed` after a switch (they replay nothing; their `subscriptions/listen` ends
+  with -32603). The takeover is unix-only: on Windows the window stays a client of the pipe's host (the host's side of
+  `x5desk/yield` builds there).
+- [ ] **`server::render::tests::polls` is flaky under load** (found in M4 stage 3's review, the same at its base
+  7137e6c): with five mcp test processes at once, more than the test-only `TRIM` (1 s) can pass between the fake GPU
+  turning Ready and the first export, so the poller trims once early and the count reads 2. Wait for the first trim
+  only after `keep` is set, or raise `TRIM` under cfg(test).
 - [ ] **Link idle timeout 30 s against the app's 10 s USB watchdog:** a camera that takes data but sends nothing is
   given up after 30 s (`IDLE`).
 - [x] **The header said Wi-Fi** between the bus reporting the camera gone and its session's end (2026-12-06). The

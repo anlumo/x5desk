@@ -25,9 +25,10 @@ use rmcp::{
     ErrorData, RoleServer, ServerHandler,
     handler::server::{common::schema_for_empty_input, tool::schema_for_input},
     model::{
-        CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation,
-        JsonObject, ListToolsResult, PaginatedRequestParams, ProgressNotificationParam,
-        ServerCapabilities, ServerConfig, SubscriptionFilter, Tool, ToolAnnotations,
+        CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, CustomRequest,
+        CustomResult, ErrorCode, Implementation, JsonObject, ListToolsResult,
+        PaginatedRequestParams, ProgressNotificationParam, ServerCapabilities, ServerConfig,
+        SubscriptionFilter, Tool, ToolAnnotations,
     },
     schemars::{self, JsonSchema},
     service::{RequestContext, SubscriptionContext, SubscriptionSink},
@@ -48,6 +49,7 @@ use std::{
 
 mod capture;
 pub(crate) mod render;
+mod takeover;
 
 use capture::{DeleteArgs, FavArgs, ModeArgs, PhotoArgs, RecordArgs, SetArgs};
 
@@ -94,6 +96,11 @@ impl Conn {
     /// The name it has in the log.
     pub fn client(&self) -> &str {
         &self.client
+    }
+
+    /// Whether it is x5desk's window's own ([`Host::serve_window`]).
+    pub fn is_window(&self) -> bool {
+        self.privileged
     }
 
     fn sh(&self) -> &Shared {
@@ -1438,6 +1445,10 @@ impl Conn {
         if sh.ending() {
             return Err(SHUTTING.into());
         }
+        // nor one whose turn came after the camera was lent to x5desk's window
+        if sh.leased().is_some_and(|l| l.lent) {
+            return Err(crate::host::LENT.into());
+        }
         let ip = (a.wifi_ip.as_deref().map(str::trim))
             .map(|s| {
                 s.parse::<IpAddr>()
@@ -1719,15 +1730,21 @@ impl ServerHandler for Conn {
         // the window's own job tools whatever the tiers
         let free = self.privileged && matches!(name.as_str(), "job_list" | "job_cancel");
         let paused = self.sh().paused.load(Relaxed) && !PAUSED_OK.contains(&name.as_str());
+        // x5desk's window takes over (or, attached, closes): before anything else
+        let gone = self.sh().yielding.load(Relaxed);
         let r = CALL.scope(call, async {
             let _c = self.sh().call();
             let t = self.tiers();
             let narrow = self.narrow.map_or(call, |n| n.and(call));
             match (t.has(d.tier), Some(narrow).filter(|n| !n.has(d.tier))) {
+                _ if gone => Err(format!("{name}: {}", self.sh().gone())),
                 _ if paused => Err(format!("{name}: {PAUSED}")),
                 _ if d.gpu && !gpu => Err(format!("{name}: {NO_GPU}")),
                 _ if free => self.run(&name, a, &ctx).await,
-                (true, _) => self.run(&name, a, &ctx).await,
+                (true, _) => match self.held(d, &a) {
+                    Some(e) => Err(e),
+                    None => self.run(&name, a, &ctx).await,
+                },
                 (false, Some(n)) => Err(left_out(&name, d.tier, n)),
                 (false, _) => Err(format!(
                     "{name} is in the {0} tier, which is not enabled (enabled: {t}). The user enables it with \
@@ -1753,6 +1770,25 @@ impl ServerHandler for Conn {
             Err(e) => CallToolResult::error(vec![ContentBlock::text(e)]),
         }
         .into())
+    }
+
+    /// `x5desk/yield` ([`crate::endpoint::YIELD`]): x5desk's window asks to take the endpoint over (`takeover`); any
+    /// other method is not found, as rmcp's default answers.
+    async fn on_custom_request(
+        &self,
+        req: CustomRequest,
+        _: RequestContext<RoleServer>,
+    ) -> Result<CustomResult, ErrorData> {
+        if req.method != crate::endpoint::YIELD {
+            return Err(ErrorData::new(
+                ErrorCode::METHOD_NOT_FOUND,
+                req.method,
+                None,
+            ));
+        }
+        let a = (req.params_as::<takeover::YieldArgs>())
+            .map_err(|e| ErrorData::invalid_params(format!("{}: {e}", req.method), None))?;
+        Ok(CustomResult::new(self.give(a.unwrap_or_default()).await))
     }
 
     fn accepted_subscription_filter(&self, _: &SubscriptionFilter) -> Option<SubscriptionFilter> {

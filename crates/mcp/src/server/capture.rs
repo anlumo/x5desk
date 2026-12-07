@@ -12,7 +12,7 @@
 //! `host::timer`).
 
 use super::*;
-use crate::host::{Asked, Rec, SHUTTING, capturing, said};
+use crate::host::{Asked, LEASED, LENT, Rec, SHUTTING, capturing, said};
 use cam::{
     camera::Acted,
     capture::{Cmd as Cap, Out, Seen, St},
@@ -196,6 +196,10 @@ impl Conn {
     pub(super) fn free(&self) -> Result<(), String> {
         if self.sh().ending() {
             return Err(SHUTTING.into());
+        }
+        // lent to x5desk's window meanwhile (a call that waited for its turn)
+        if self.sh().leased().is_some_and(|l| l.lent) {
+            return Err(LENT.into());
         }
         let s = self.sh().st.lock().unwrap();
         if s.deleting.is_some() {
@@ -837,6 +841,10 @@ impl Conn {
         }
         let a = sh.act.lock().await;
         self.free()?;
+        // x5desk's window waits for this host's jobs: none begins meanwhile
+        if sh.leased().is_some() {
+            return Err(LEASED.into());
+        }
         if sh.st.lock().unwrap().rec.is_some() {
             return Err(REC.into());
         }

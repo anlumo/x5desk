@@ -927,6 +927,10 @@ impl Drop for Timed<'_> {
 /// (one settled stuck): renders and timed recordings exclude each other, both marked under `st`.
 pub(super) fn timed_start(sh: &Shared) -> Result<Timed<'_>, String> {
     let _s = sh.st.lock().unwrap();
+    // a yield decides under `st` too
+    if sh.yielding.load(Relaxed) {
+        return Err(sh.gone().into());
+    }
     if sh.wedged.load(Relaxed) {
         return Err("a render of this host is stuck in a GPU driver call: a recording with seconds waits until this \
                     MCP server restarts, since its stop is this host's timer, which a crash there would lose; \
@@ -1462,6 +1466,15 @@ fn reserve(
     let mut jobs = sh.jobs.lock().unwrap();
     let q = sh.q.lock().unwrap();
     let mut runs = sh.runs.lock().unwrap();
+    // a yield decides under `jobs` too: no render begins once it said it yields
+    if sh.yielding.load(Relaxed) {
+        return Err(sh.gone().into());
+    }
+    // nor while x5desk's window waits for this host's jobs (a call past its first check then; the lease's lock is a
+    // leaf)
+    if sh.leased().is_some() {
+        return Err(crate::host::LEASED.into());
+    }
     if jobs.r.closing || sh.ct.is_cancelled() {
         return Err(SHUT.into());
     }
@@ -2249,7 +2262,7 @@ impl Conn {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::{
         Opts,
@@ -2680,12 +2693,12 @@ mod tests {
     }
 
     /// The recording the fake's tests render.
-    const REC: &str = "VID_20260117_141148_00_635.insv";
+    pub(crate) const REC: &str = "VID_20260117_141148_00_635.insv";
 
     /// A run of the fake: in the state the test sets (queued at first) until cancelled, unless `stuck` (it ignores its
     /// stop); it holds the `.part` it was handed.
-    struct FRun {
-        stop: AtomicBool,
+    pub(crate) struct FRun {
+        pub(crate) stop: AtomicBool,
         stuck: AtomicBool,
         st: Mutex<RunSt>,
         part: media::part::Part,
@@ -2713,24 +2726,27 @@ mod tests {
     /// A backend for the checks: the catalog of [`cat`]; a check that answers a plan of `bytes` (or `fail`) and keeps
     /// what it was asked; a GPU state the test sets; a start that counts, waits `slow` ms and answers `start` (its
     /// GPU then up, or failed for 60 s); a submit that keeps its runs; probes that count and answer `probe`; wedges
-    /// and trims recorded.
-    struct F {
+    /// and trims recorded; a check that waits for `gate`'s word (up to 10 s) when the test set one, a trim that waits
+    /// for `trim_gate`'s word (or its sender's drop) likewise, without a bound.
+    pub(crate) struct F {
         fail: Mutex<Option<String>>,
         bytes: AtomicU64,
-        gpu: Mutex<GpuSt>,
+        pub(crate) gpu: Mutex<GpuSt>,
         start: Mutex<Result<GpuInfo, String>>,
         slow: AtomicU64,
-        checks: AtomicUsize,
+        pub(crate) checks: AtomicUsize,
+        pub(crate) gate: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
         starts: AtomicUsize,
         asked: Mutex<Option<Want>>,
-        runs: Mutex<Vec<Arc<FRun>>>,
+        pub(crate) runs: Mutex<Vec<Arc<FRun>>>,
         probe: Mutex<Result<(), String>>,
         probes: AtomicUsize,
         wedged: Mutex<Vec<(Lane, String)>>,
-        trims: AtomicUsize,
+        pub(crate) trims: AtomicUsize,
+        pub(crate) trim_gate: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
     }
 
-    fn fake() -> Arc<F> {
+    pub(crate) fn fake() -> Arc<F> {
         Arc::new(F {
             fail: Mutex::default(),
             bytes: AtomicU64::new(1000),
@@ -2738,6 +2754,7 @@ mod tests {
             start: Mutex::new(Ok(info())),
             slow: AtomicU64::new(0),
             checks: AtomicUsize::new(0),
+            gate: Mutex::default(),
             starts: AtomicUsize::new(0),
             asked: Mutex::default(),
             runs: Mutex::default(),
@@ -2745,18 +2762,19 @@ mod tests {
             probes: AtomicUsize::new(0),
             wedged: Mutex::default(),
             trims: AtomicUsize::new(0),
+            trim_gate: Mutex::default(),
         })
     }
 
     impl F {
         /// Its `n`th run.
-        fn run(&self, n: usize) -> Arc<FRun> {
+        pub(crate) fn run(&self, n: usize) -> Arc<FRun> {
             self.runs.lock().unwrap()[n].clone()
         }
     }
 
     /// A GPU that encodes H.265 up to 8192 and H.264 up to 4096, RAFT there.
-    fn info() -> GpuInfo {
+    pub(crate) fn info() -> GpuInfo {
         let cap = |c: &str, m| Cap {
             codec: c.into(),
             min: [16, 16],
@@ -2918,7 +2936,11 @@ mod tests {
             cat()
         }
         fn check(&self, r: &Req) -> Result<Plan, String> {
+            let g = self.gate.lock().unwrap().take();
             self.checks.fetch_add(1, Relaxed);
+            if let Some(g) = g {
+                let _ = g.recv_timeout(Duration::from_secs(10));
+            }
             *self.asked.lock().unwrap() = Some(r.want.clone());
             if let Some(e) = self.fail.lock().unwrap().clone() {
                 return Err(e);
@@ -2998,6 +3020,10 @@ mod tests {
         }
         fn trim(&self) {
             self.trims.fetch_add(1, Relaxed);
+            let g = self.trim_gate.lock().unwrap().take();
+            if let Some(g) = g {
+                let _ = g.recv();
+            }
         }
     }
 
