@@ -1,6 +1,8 @@
 //! Live output: FLV and an RTMP publisher, the frame protocol for our OBS plugin (Linux and macOS), DMA-BUF export of
 //! render targets and the PipeWire camera node; on macOS the plugin's IOSurface ring and Syphon servers, which OBS's
 //! Syphon Client source shows.
+// wgpu's types nest deeper than 128 when checked for Send / Sync (rust-lang/rust#159228)
+#![recursion_limit = "256"]
 
 mod amf;
 #[cfg(target_os = "linux")]

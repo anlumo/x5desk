@@ -143,6 +143,8 @@
 //! a hook run reads no agents' jobs and no tiers file), `acancel` (Cancel on the first agent's job running once the
 //! host's reading shows it; the screenshot waits until it ended), `reveal=<file>` (Show in folder on it at the start,
 //! as Activity's button does: the program the app starts, e.g. `xdg-open`, as it gets it).
+// wgpu's types nest deeper than 128 when checked for Send / Sync (rust-lang/rust#159228)
+#![recursion_limit = "256"]
 
 #[macro_use]
 mod l10n;
@@ -815,8 +817,8 @@ fn chip(ui: &mut egui::Ui, i: &camera::Info, b: Option<&link::pb::Battery>) {
     let p = ui.painter();
     p.rect(r, 10.0, SURFACE, (1.0, DIVIDER), egui::StrokeKind::Inside);
     let (dot, via) = match i.conn {
-        camera::Conn::On if i.plug == Some(link::Plug::App) => (GREEN, "USB"),
-        camera::Conn::On => (GREEN, "Wi-Fi"),
+        camera::Conn::On if i.net => (GREEN, "Wi-Fi"),
+        camera::Conn::On => (GREEN, "USB"),
         camera::Conn::Connecting => (QUIET, "connecting"),
         camera::Conn::Off => (OFF, "offline"),
     };

@@ -12,6 +12,8 @@
 //! Directions are unit vectors in the equirect's frame (stitch layout: centre −X, Z up); [`yaw_pitch`] turns one into
 //! `stitch::View` angles. Feed the equirect stitched with the pose the player shows, and those angles are the view
 //! onto the subject.
+// wgpu's types nest deeper than 128 when checked for Send / Sync (rust-lang/rust#159228)
+#![recursion_limit = "256"]
 
 mod blur;
 #[cfg(target_os = "macos")]

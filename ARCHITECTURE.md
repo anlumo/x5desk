@@ -791,15 +791,16 @@ code uses them.
   `video::gpus` (index, name, driver, H.265 / H.264 decode and encode from the queue families, wgpu's high-performance
   adapter marked the default) and exits. Without the flag: wgpu's high-performance adapter (as `request_adapter` picks
   it) while it comes up; when its device doesn't open (an MCP host: or it fails a self-test step with an error, or its
-  self-test child crashes or hangs on it), the next adapter in wgpu's rank, said on the window's stderr and in Settings'
-  "Passed over" row, and in an MCP host's GPU-up log line and `status`' `gpu.passed_over`. A `--gpu` choice is never
-  replaced; with `--gpu`, a crashed or hung self-test child is retried on the schedule, as before. Without the flag the
-  window takes the GPU picked in Settings (`settings::pick`: the settings file's `gpu` line, a hook's `prefs=` file,
-  matched by exact name against `video::names` and set as its `--gpu` index; not present: said on stderr, Automatic; set
-  with `video::PREFER`: tried first, the others after it in Automatic's order (`place`) when its device doesn't open,
-  said on stderr and in Settings' Passed over row, the pick's card and Automatic's; a failing `--gpu` still stops the
-  start), after the MCP dispatch: an MCP host's GPU is its `--gpu` alone, since listing the adapters loads the drivers.
-  `video::list` gives Settings each adapter's info and codecs without a device; `--gpu list` prints it.
+  self-test child crashes, hangs or ends without an answer on it), the next adapter in wgpu's rank, said on the window's
+  stderr and in Settings' "Passed over" row, and in an MCP host's GPU-up log line and `status`' `gpu.passed_over`. A
+  `--gpu` choice is never replaced; with `--gpu`, a crashed, hung or exited self-test child is retried on the schedule,
+  as before. Without the flag the window takes the GPU picked in Settings (`settings::pick`: the settings file's `gpu`
+  line, a hook's `prefs=` file, matched by exact name against `video::names` and set as its `--gpu` index; not present:
+  said on stderr, Automatic; set with `video::PREFER`: tried first, the others after it in Automatic's order (`place`)
+  when its device doesn't open, said on stderr and in Settings' Passed over row, the pick's card and Automatic's; a
+  failing `--gpu` still stops the start), after the MCP dispatch: an MCP host's GPU is its `--gpu` alone, since listing
+  the adapters loads the drivers. `video::list` gives Settings each adapter's info and codecs without a device;
+  `--gpu list` prints it.
 - GPU setup (`gpu::open`, once per process): the device (`video::Gpu::first` over the adapters `take` accepts: the
   window's all, an MCP host's only the one its child passed, by name, vendor, device and driver), burn's cache dir
   (`stitch::cache`, before burn attaches: else cubecl keeps it under its Target root, an MCP client's project's
@@ -1286,40 +1287,41 @@ code uses them.
   left out: with none, stills only); it never attaches burn, so it takes no cubecl slot. Steps 2–5 are `Gpu::first`'s
   check: without `--gpu` an adapter that fails one (or whose device doesn't open) is passed over for the next; all
   failing, the only one's step and error, else step 1 with every one's; its info's `passed_over` goes into the host's
-  info and log. A child that crashes or hangs (killed after 20 s) on the adapter it named last puts that adapter on the
-  host's skip list (`Agent::skip`, for the process; not with `--gpu`), and the host runs the child again at once with it
-  skipped (`Agent::kid`); the skipped adapters lead `passed_over` (`<name>: the GPU check crashed (signal: …)` /
-  `hung (no answer in 20 s)`) and a failed start's why; a child that named none (every adapter skipped) fails the start
-  with their crashes and hangs, no step (one adapter, as on Apple silicon: its crash; the child's `no GPU to try` only
-  logged), and empties the list, so the schedule's next start tries them all; a crash before any adapter is named fails
-  the start as before. Then in process: `gpu::open` with the host's policy (burn attached in it; failed or turned off:
-  RAFT off), the pipelines, the caps (the child's when its adapter's name, vendor, device and driver are the host's,
-  else steps 3 and 5 again) and the lanes; one log line names the adapter, backend, driver and which of `DRI_PRIME`,
+  info and log. A child that crashes, hangs (killed after 20 s) or ends with a code and no answer after the adapter it
+  named last puts that adapter on the host's skip list (`Agent::skip`, for the process; not with `--gpu`), and the host
+  runs the child again at once with it skipped (`Agent::kid`); the skipped adapters lead `passed_over` (`<name>: the
+  GPU check crashed (signal: …)` / `hung (no answer in 20 s)` / `ended without an answer (exit status: …)`) and a failed
+  start's why; a child that named none (every adapter skipped) fails the start with their crashes, hangs and exits, no
+  step (one adapter, as on Apple silicon: its crash; the child's `no GPU to try` only logged), and empties the list, so
+  the schedule's next start tries them all; a crash before any adapter is named fails the start as before. Then in
+  process: `gpu::open` with the host's policy (burn attached in it; failed or turned off: RAFT off), the pipelines, the
+  caps (the child's when its adapter's name, vendor, device and driver are the host's, else steps 3 and 5 again) and
+  the lanes; one log line names the adapter, backend, driver and which of `DRI_PRIME`,
   `__NV_PRIME_RENDER_OFFLOAD`, `VK_ICD_FILENAMES` and `WGPU_*` are set. A start that failed before the process had a
-  device is tried again at the next GPU call after 60 s, then 10 min; three crashed or hung children (immediate re-runs
-  included) turn GPU tools off for the process at once, as does any failure once it has a device (a second device and
-  attach would leak burn's runtime); a halted start counts nothing, a panic in it is a failure. Two lanes, each an
-  `export::Queue` on the one device (`x5-still`, `x5-export`), so a still never waits behind an export. A job is the one
-  the Export sheet would queue (`set_of` sets what its controls would, the Blur boxes too; `span`, `clip_job`), written
-  into the `.part` mcp reserved (`Dest`, strict), its frames checked against the plan's at the submit ("the source
-  changed since it was checked"). A blurred job runs the app's exports' privacy pass first, on its lane (`Job::pre`:
-  serialised with the lane's GPU work, its stop the job's, the lane `busy`), with the plan's stabilisation and targets
-  at the source's rate, in a `scoped` of its own (a wgpu error or panic in it fails the job at once, "the blur pass: …";
-  never exported without it), the models held per searched frame (`ai::MODELS` serves one at a time: a still waits out
-  one detection of the export lane, not its pass); then the pass's hook blurs each frame in the job's fixed view. Its
-  first use in the process loads the detectors (YuNet on Core ML ≈ 0.6 s, on burn 11-17 s of compiles; YOLOX and the
-  plate detector compile per new batch size, also mid-pass), none of it cancellable. Blur is gated on burn as RAFT is:
-  `track::Ai::new` would attach burn, and cubecl's panicking handler with it over the host's `Log` policy. On the M4
-  with the earlier plate detector (YOLOv9-t; the user's recording, 2880² lenses; faces and plates, so 7680 wide) the
-  pass searched 6.25-6.3 frames/s, about 19 source frames/s: a 10 s span detected for about 16 s before its first frame,
-  a whole 818 s clip for about 22 min; a blurred 360 still at 3840 took about 1 s once warm (its pass 0.4 s; the first
-  with every cache cold 28 s), the first searched frame came about 0.5 s after the submit (3 s when the server loads the
-  detectors), and blur's `check` adds about 55 ms. On Linux with ours (Radeon 8060S, faces and plates, `x5_blur` on
-  2026-11-13) a 3 s span searches 5.1 frames/s on v635 and 4.1 on v606 (6.1 and 7.5 s, 2 and 2.5 times the span); a
-  blurred 360 still at 3840 takes 0.6-1.6 s once warm (its pass 0.2-0.8 s; the first with a cold cache 10-11 s); over
-  the test (passes, stills, 4K exports) the host's RSS peaks at 356 MiB, the Radeon's VRAM at 1.4 GiB above the
-  desktop's and GTT at 0.25 GiB. burn's base: `<cache>/x5desk/cubecl-mcp`, under `--sim` and `X5DESK_TEST` the test
-  hook's `x5desk-cubecl` (App).
+  device is tried again at the next GPU call after 60 s, then 10 min; three crashed, hung or exited children (immediate
+  re-runs included) turn GPU tools off for the process at once, as does any failure once it has a device (a second
+  device and attach would leak burn's runtime); a halted start counts nothing, a panic in it is a failure. Two lanes,
+  each an `export::Queue` on the one device (`x5-still`, `x5-export`), so a still never waits behind an export. A job is
+  the one the Export sheet would queue (`set_of` sets what its controls would, the Blur boxes too; `span`, `clip_job`),
+  written into the `.part` mcp reserved (`Dest`, strict), its frames checked against the plan's at the submit ("the
+  source changed since it was checked"). A blurred job runs the app's exports' privacy pass first, on its lane
+  (`Job::pre`: serialised with the lane's GPU work, its stop the job's, the lane `busy`), with the plan's stabilisation
+  and targets at the source's rate, in a `scoped` of its own (a wgpu error or panic in it fails the job at once, "the
+  blur pass: …"; never exported without it), the models held per searched frame (`ai::MODELS` serves one at a time: a
+  still waits out one detection of the export lane, not its pass); then the pass's hook blurs each frame in the job's
+  fixed view. Its first use in the process loads the detectors (YuNet on Core ML ≈ 0.6 s, on burn 11-17 s of compiles;
+  YOLOX and the plate detector compile per new batch size, also mid-pass), none of it cancellable. Blur is gated on burn
+  as RAFT is: `track::Ai::new` would attach burn, and cubecl's panicking handler with it over the host's `Log` policy.
+  On the M4 with the earlier plate detector (YOLOv9-t; the user's recording, 2880² lenses; faces and plates, so 7680
+  wide) the pass searched 6.25-6.3 frames/s, about 19 source frames/s: a 10 s span detected for about 16 s before its
+  first frame, a whole 818 s clip for about 22 min; a blurred 360 still at 3840 took about 1 s once warm (its pass
+  0.4 s; the first with every cache cold 28 s), the first searched frame came about 0.5 s after the submit (3 s when the
+  server loads the detectors), and blur's `check` adds about 55 ms. On Linux with ours (Radeon 8060S, faces and plates,
+  `x5_blur` on 2026-11-13) a 3 s span searches 5.1 frames/s on v635 and 4.1 on v606 (6.1 and 7.5 s, 2 and 2.5 times the
+  span); a blurred 360 still at 3840 takes 0.6-1.6 s once warm (its pass 0.2-0.8 s; the first with a cold cache
+  10-11 s); over the test (passes, stills, 4K exports) the host's RSS peaks at 356 MiB, the Radeon's VRAM at 1.4 GiB
+  above the desktop's and GTT at 0.25 GiB. burn's base: `<cache>/x5desk/cubecl-mcp`, under `--sim` and `X5DESK_TEST` the
+  test hook's `x5desk-cubecl` (App).
 - GPU faults. The headless policy (`gpu::Policy::Log`, App) never panics on an uncaptured error; each lane polls the
   device after a job (an error there, or its thread gone, makes the GPU suspect too). The poller (one task per host,
   every 200 ms from its first render job until it ends) writes each run's state into its record (readers never ask the
@@ -1391,9 +1393,10 @@ code uses them.
   camera's dirs (agent folder, log, records) in `$TMPDIR/x5desk-mcp-<pid>`, for a process test to read after the end,
   and `mcp-noattach` keeps burn off the device, as a failed attach would (RAFT off); `gpu-open-fail` (`video::FAIL`: the
   first adapter's device doesn't open, in the window's process, the host and its child) `gpu-check-fail` (the child's
-  first adapter fails step 3; it opens that adapter's device first, so not with the 4090 listed), `gpu-check-crash` and
-  `gpu-check-hang` (the child aborts, or hangs past the host's 20 s, on its first adapter after naming it and before its
-  device opens) test the fallback. The app's `tests/mcp.rs` runs the real binary (`--sim`, endpoint, home, config, cache
+  first adapter fails step 3; it opens that adapter's device first, so not with the 4090 listed), `gpu-check-crash`,
+  `gpu-check-exit` and `gpu-check-hang` (the child aborts, exits with 3, or hangs past the host's 20 s, on its first
+  adapter after naming it and before its device opens) test the fallback. The app's `tests/mcp.rs` runs the real binary
+  (`--sim`, endpoint, home, config, cache
   and temp dirs in a temp dir of its own): every stdout line JSON-RPC and the forced print on stderr, stdin's end,
   SIGTERM and SIGHUP ending a host with exit 0 and its socket and temp dir gone (one started with SIGHUP and SIGINT
   ignored surviving them, answering and ending at stdin's end), a client that writes its requests and closes stdin at

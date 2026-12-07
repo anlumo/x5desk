@@ -7,6 +7,8 @@
 //! Visual inter-frame rotation: both lenses (scaled to 1920²) stitched to a 2048 × 1024 equirect by crate stitch,
 //! corners between 15° and 115° polar angle (the operator stays below) tracked with `stab::vis`, a rotation fitted
 //! with RANSAC (3 px) + Horn.
+// wgpu's types nest deeper than 128 when checked for Send / Sync (rust-lang/rust#159228)
+#![recursion_limit = "256"]
 
 use glam::{DQuat, DVec3, Quat};
 use media::insv::{self, Exposure, Imu, Meta, Trailer};

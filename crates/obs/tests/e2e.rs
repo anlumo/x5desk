@@ -27,6 +27,8 @@
 //! The test deletes only trees it made: marked by [`MARK`] (or, Linux trees from before the marker, holding e2e entries
 //! only).
 #![cfg(any(target_os = "linux", target_os = "macos"))]
+// wgpu's types nest deeper than 128 when checked for Send / Sync (rust-lang/rust#159228)
+#![recursion_limit = "256"]
 
 mod built;
 

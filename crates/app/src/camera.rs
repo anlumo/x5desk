@@ -811,8 +811,8 @@ impl Cam {
             false => "auto-connect off",
         });
         let s = match (i.conn, &i.id, i.plug) {
-            (Conn::On, Some(id), p) => {
-                let via = t(if p == Some(Plug::App) { "USB" } else { "Wi-Fi" });
+            (Conn::On, Some(id), _) => {
+                let via = t(if i.net { "Wi-Fi" } else { "USB" });
                 let c = i
                     .skew
                     .map_or(t("clock set to this computer's").into(), |s| {
@@ -1265,9 +1265,9 @@ impl Cam {
         let on = |i: &usize| matches!(q.v[*i].st, St::Running | St::Queued);
         g.sort_by_key(|fs| *fs.iter().find(|i| on(i)).unwrap_or(&fs[0]));
         let (on, vols) = (self.info.conn == Conn::On, &self.info.disk);
-        let from = match (on, self.info.plug) {
+        let from = match (on, self.info.net) {
             (false, _) => t("From the X5"),
-            (_, Some(Plug::App)) => t("From the X5 over USB"),
+            (_, false) => t("From the X5 over USB"),
             _ => t("From the X5 over Wi-Fi"),
         };
         let mut prev: Option<&str> = None;

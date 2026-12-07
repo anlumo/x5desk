@@ -2,6 +2,8 @@
 //! live-preview capture, raw H.264) and skip when unset; their fixtures (NV12 frames made with the ffmpeg CLI as a test
 //! tool, reference panoramas) go to `X5_FIXTURES` (default: the system temp dir). With `X5_OLDREF` = a build of the old `insta360-stitch` reference
 //! (`oldref <insv> <lens0.rgba> <lens1.rgba> <side> <w> <out.rgba> [--raft]`), `vs_old` compares against it.
+// wgpu's types nest deeper than 128 when checked for Send / Sync (rust-lang/rust#159228)
+#![recursion_limit = "256"]
 
 use glam::{Mat3, Quat, Vec3};
 use std::{

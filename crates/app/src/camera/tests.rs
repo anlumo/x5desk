@@ -371,6 +371,42 @@ fn download_rows() {
     std::fs::remove_dir_all(&d).unwrap();
 }
 
+/// The header's line and the download rows name the session's link, not the bus's: a USB session whose camera left the
+/// bus says USB until the link ends (it said Wi-Fi, the `cdrop=` stall's screenshots of 2026-12-04), one over Wi-Fi
+/// says Wi-Fi.
+#[test]
+fn link_named() {
+    let d = dir("link");
+    let mut q = dl::Queue::load(None);
+    q.add(
+        "/DCIM/Camera01/VID_20260116_152935_00_603.insv",
+        d.join("v"),
+    );
+    let (mut c, ..) = headless(d.clone(), Arc::new(Mutex::new(q)));
+    let id = link::Ident {
+        model: "Insta360 X5".into(),
+        serial: String::new(),
+        firmware: "v1.13.21".into(),
+        battery: None,
+    };
+    (c.info.conn, c.info.id) = (Conn::On, Some(id));
+    for (plug, net, via) in [
+        (Plug::App, false, "USB"),
+        (Plug::None, false, "USB"),
+        (Plug::None, true, "Wi-Fi"),
+    ] {
+        (c.info.plug, c.info.net) = (Some(plug), net);
+        let (l, r) = (c.line().0, c.rows().remove(0).sub);
+        assert!(l.starts_with(&format!("{via} · firmware")), "{plug:?}: {l}");
+        assert!(
+            r.starts_with(&format!("From the X5 over {via} · ")),
+            "{plug:?}: {r}"
+        );
+    }
+    drop(c);
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
 /// A mounted card (a fake mount: a DCIM tree, with the samples of `X5_SAMPLES` as a recording when set) through
 /// the worker: found and shown with no camera connected, the camera's grouping, thumbnails from the trailers, an
 /// import through the queue without a camera, the card's removal.

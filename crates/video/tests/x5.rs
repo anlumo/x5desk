@@ -1,6 +1,8 @@
 //! Parsers and decoders on the X5's own footage (`X5_SAMPLES`, the live preview capture in `X5_LIVE`) and on
 //! x264 / x265 streams for what the camera never sends, checked byte for byte against FFmpeg's software decode
 //! (the `ffmpeg` CLI as a test tool only).
+// wgpu's types nest deeper than 128 when checked for Send / Sync (rust-lang/rust#159228)
+#![recursion_limit = "256"]
 mod mp4;
 
 use std::{

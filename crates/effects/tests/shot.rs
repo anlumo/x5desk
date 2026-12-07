@@ -2,6 +2,8 @@
 //! and videos go to `X5_SHOT_OUT` (default `target/effects/out` next to Cargo's test tmp directory, on disk); ffmpeg
 //! serves as a test tool only (frames out of the exported videos). GPU timings are noisy: other work shares the GPU.
 //! Run with `--release`.
+// wgpu's types nest deeper than 128 when checked for Send / Sync (rust-lang/rust#159228)
+#![recursion_limit = "256"]
 
 use effects::{Ctx, Delay, FORMATS, Light, Map, Median, Stack, Trails};
 use glam::{DQuat, DVec3, Quat, Vec3};

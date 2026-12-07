@@ -3,6 +3,8 @@
 //! and encodes the PNGs and videos. The lenses are stitched by crate stitch with crate stab's direction-locked poses,
 //! so the equirect is level and its heading fixed: what moves in it is the subjects (and parallax). Run with
 //! `--release`.
+// wgpu's types nest deeper than 128 when checked for Send / Sync (rust-lang/rust#159228)
+#![recursion_limit = "256"]
 
 use glam::{Quat, Vec2, Vec3};
 use media::insv::{self, Meta, Trailer};

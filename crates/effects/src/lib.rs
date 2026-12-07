@@ -19,6 +19,8 @@
 //! Parameters a pass writes with `queue.write_buffer` take effect at the next submit: one `push` / `run` of a pass per
 //! submit (as the exporter's hook and `Clip::frames` call them). Buffers of a full frame (the trails, a stack) exceed
 //! wgpu's default 128 MB binding limit at 5760 × 2880: the device needs the adapter's limits, as `video::Gpu` opens it.
+// wgpu's types nest deeper than 128 when checked for Send / Sync (rust-lang/rust#159228)
+#![recursion_limit = "256"]
 
 mod clip;
 mod clone;

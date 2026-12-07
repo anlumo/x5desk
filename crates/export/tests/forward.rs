@@ -3,6 +3,8 @@
 //! The features of each clip are cached in `X5_FIXTURES` (default: Cargo's test tmp directory; `X5_FWD_W` another
 //! panorama width), the estimates and the per-frame headings written there as CSV (`estimates`), contact sheets to
 //! `X5_FWD_OUT` (`sheets`); `cost` times the pass, `job` runs a forward export twice. Run with `--release`.
+// wgpu's types nest deeper than 128 when checked for Send / Sync (rust-lang/rust#159228)
+#![recursion_limit = "256"]
 
 use glam::{DQuat, DVec3};
 use stab::fwd::{self, Pair};

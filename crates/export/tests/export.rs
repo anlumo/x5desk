@@ -1,6 +1,8 @@
 //! Export jobs on the X5's footage (`X5_SAMPLES`; skipped when unset), checked with the `ffprobe` / `ffmpeg` CLIs and
 //! `exiv2` / `djpeg` (test tools only), and on the synthetic recording (`export::synth`) without them. Outputs go to
 //! `X5_EXPORT_OUT` (default: Cargo's test tmp directory, on disk). GPU timings are noisy: other work shares the GPU.
+// wgpu's types nest deeper than 128 when checked for Send / Sync (rust-lang/rust#159228)
+#![recursion_limit = "256"]
 
 use export::{Cut, Dest, Edit, Enc, Fx, Hook, Job, Out, Pre, Progress, Queue, Seg, State};
 use media::part;

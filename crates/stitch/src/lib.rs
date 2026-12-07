@@ -7,6 +7,8 @@
 //!
 //! Every pass that samples the lenses is recorded into the caller's command encoder, so the decoder's semaphores go
 //! on the caller's submit. RAFT (`Stitcher::flow`) submits on its own.
+// wgpu's types nest deeper than 128 when checked for Send / Sync (rust-lang/rust#159228)
+#![recursion_limit = "256"]
 
 mod calib;
 mod preview;
