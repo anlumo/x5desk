@@ -1,9 +1,10 @@
 //! What agents may do: the tiers the user enabled, in `<config>/x5desk/mcp` (0600 on unix, its dir owner-only through
 //! `cam::dirs::private`). One line `tiers = read,local,camera`; other keys and lines are kept and ignored, a missing
-//! or unreadable file enables nothing. Command-line flags only narrow the set ([`Tiers::and`]), and `delete` and
-//! `untested` are only ever enabled by naming them (there is no "all"). A host re-reads the file at most every 2 s
-//! ([`Watch`]). Writers ([`set`]: `enable`, `disable`; [`get_or_set`]: a host's Wi-Fi id, looked up or made) take
-//! turns under a lock on `<config>/x5desk/mcp.lock`.
+//! or unreadable file enables nothing, as does a line with a tier name this x5desk does not know, but a host skips
+//! only that name, with a warning ([`Watch::host`], [`Tiers::lax`]). Command-line flags only narrow the set
+//! ([`Tiers::and`]), and `delete` and `untested` are only ever enabled by naming them (there is no "all"). A host
+//! re-reads the file at most every 2 s ([`Watch`]). Writers ([`set`]: `enable`, `disable`; [`get_or_set`]: a host's
+//! Wi-Fi id, looked up or made) take turns under a lock on `<config>/x5desk/mcp.lock`.
 
 use std::{
     fmt,
@@ -98,23 +99,31 @@ impl Tiers {
     }
 
     /// A comma list of tier names (spaces around them allowed, empty parts ignored). There is no "all": `delete` and
-    /// `untested` are only enabled by their names.
+    /// `untested` are only enabled by their names. An unknown name fails (the command line, the environment).
     pub fn parse(s: &str) -> Result<Tiers, String> {
-        let mut t = Tiers::NONE;
+        match Tiers::lax(s) {
+            (t, u) if u.is_empty() => Ok(t),
+            (_, u) => Err(format!(
+                "unknown tier {:?}: name them, from read, local, camera, delete, untested",
+                u[0]
+            )),
+        }
+    }
+
+    /// [`Tiers::parse`] that skips the names it does not know, and returns them: what a tiers file or a front's
+    /// `_meta` names, which a later x5desk may have written with a tier this one lacks (that tier only is off).
+    pub fn lax(s: &str) -> (Tiers, Vec<String>) {
+        let (mut t, mut unknown) = (Tiers::NONE, vec![]);
         for p in s.split(',').map(str::trim).filter(|p| !p.is_empty()) {
             match Tier::ALL
                 .into_iter()
                 .find(|x| x.name().eq_ignore_ascii_case(p))
             {
                 Some(x) => t = t.with(x),
-                None => {
-                    return Err(format!(
-                        "unknown tier {p:?}: name them, from read, local, camera, delete, untested"
-                    ));
-                }
+                None => unknown.push(p.to_string()),
             }
         }
-        Ok(t)
+        (t, unknown)
     }
 }
 
@@ -143,7 +152,7 @@ pub fn get<'a>(text: &'a str, key: &str) -> Option<&'a str> {
         .next_back()
 }
 
-/// The tiers a config text enables: none unless its `tiers` line parses.
+/// The tiers a config text enables: none unless its `tiers` line parses (the Settings card's reading).
 pub fn parse(text: &str) -> Tiers {
     get(text, "tiers")
         .and_then(|v| Tiers::parse(v).ok())
@@ -153,6 +162,17 @@ pub fn parse(text: &str) -> Tiers {
 /// The tiers the file at `p` enables; none when it is missing or unreadable.
 pub fn load(p: &Path) -> Tiers {
     std::fs::read_to_string(p).map_or(Tiers::NONE, |s| parse(&s))
+}
+
+/// What a host enables of a config text: its `tiers` line with the names this x5desk does not know skipped
+/// ([`Tiers::lax`]: a later one's tier is off, the others count), and those names.
+pub fn parse_lax(text: &str) -> (Tiers, Vec<String>) {
+    get(text, "tiers").map_or((Tiers::NONE, vec![]), Tiers::lax)
+}
+
+/// [`parse_lax`] of the file at `p`; none when it is missing or unreadable.
+fn load_lax(p: &Path) -> (Tiers, Vec<String>) {
+    std::fs::read_to_string(p).map_or((Tiers::NONE, vec![]), |s| parse_lax(&s))
 }
 
 /// The lock file `l` opened, made if missing (0600 and not through a symlink on unix); not locked yet.
@@ -279,16 +299,33 @@ pub struct Watch {
     /// the file's stamp when last read
     seen: Option<Stamp>,
     now: Tiers,
+    /// a host's reading: names this x5desk does not know skipped ([`parse_lax`]), else a line with one enables nothing
+    lax: bool,
+    /// tier names the last read skipped, not yet taken ([`Watch::skipped`])
+    skip: Vec<String>,
 }
 
 impl Watch {
-    /// Reads the source once; `narrow`: the command line's `--tiers`.
+    /// Reads the source once; `narrow`: the command line's `--tiers`. A line naming a tier this x5desk does not know
+    /// enables nothing (the Settings card's reading).
     pub fn new(src: Source, narrow: Option<Tiers>) -> Watch {
+        Watch::with(src, narrow, false)
+    }
+
+    /// [`Watch::new`] for a host: a tier name this x5desk does not know (a later one's) is skipped, the others count,
+    /// and [`Watch::skipped`] says which.
+    pub fn host(src: Source, narrow: Option<Tiers>) -> Watch {
+        Watch::with(src, narrow, true)
+    }
+
+    fn with(src: Source, narrow: Option<Tiers>, lax: bool) -> Watch {
         let mut w = Watch {
             src,
             narrow,
             seen: None,
             now: Tiers::NONE,
+            lax,
+            skip: vec![],
         };
         w.poll();
         w
@@ -297,6 +334,20 @@ impl Watch {
     /// The enabled set as last read.
     pub fn tiers(&self) -> Tiers {
         self.now
+    }
+
+    /// The tier names the file's last read skipped (a later x5desk's), once: a warning for the log.
+    pub fn skipped(&mut self) -> Option<String> {
+        let v = std::mem::take(&mut self.skip);
+        let Source::File(p) = &self.src else {
+            return None;
+        };
+        (!v.is_empty()).then(|| {
+            format!(
+                "{}: unknown tiers {v:?} skipped (written by a later x5desk?); the others count",
+                p.display()
+            )
+        })
     }
 
     /// Reads the file again if its time or length changed; returns the enabled set when that changed.
@@ -311,7 +362,14 @@ impl Watch {
                     return None;
                 }
                 self.seen = Some(m);
-                load(p)
+                match self.lax {
+                    true => {
+                        let (t, skip) = load_lax(p);
+                        self.skip = skip;
+                        t
+                    }
+                    false => load(p),
+                }
             }
         };
         let t = self.narrow.map_or(base, |n| base.and(n));
@@ -348,6 +406,31 @@ mod tests {
         // a line that does not parse enables nothing
         assert_eq!(parse("tiers = read,all\n"), Tiers::NONE);
         assert_eq!(parse("garbage\n"), Tiers::NONE);
+    }
+
+    /// A host's reading skips the names this x5desk does not know (a later one's tier, "all"), and says which; the
+    /// command line's still refuses them. "later" stands in for a later x5desk's tier (such as M4b's player).
+    #[test]
+    fn lax() {
+        assert_eq!(
+            parse_lax("tiers = read, later ,local\n"),
+            (
+                Tiers::parse("read,local").unwrap(),
+                vec!["later".to_string()]
+            )
+        );
+        assert_eq!(parse_lax("tiers = read,all\n").0.to_string(), "read");
+        assert_eq!(parse_lax("garbage\n"), (Tiers::NONE, vec![]));
+        assert_eq!(Tiers::lax("later"), (Tiers::NONE, vec!["later".into()]));
+        assert_eq!(
+            Tiers::lax(" Read,,delete"),
+            (Tiers::parse("read,delete").unwrap(), vec![])
+        );
+        assert!(
+            Tiers::parse("read,later")
+                .unwrap_err()
+                .contains("\"later\"")
+        );
     }
 
     #[test]
@@ -388,6 +471,18 @@ mod tests {
         assert_eq!(w.poll(), None, "gone: none, as before");
         let mut f = Watch::new(Source::Fixed(Tiers::SIM), None);
         assert_eq!((f.tiers(), f.poll()), (Tiers::SIM, None));
+        // a later x5desk's tier: nothing for the card's reading, the others for a host's, said once
+        std::fs::write(&p, "tiers = read,later\n").unwrap();
+        let mut card = Watch::new(Source::File(p.clone()), None);
+        assert_eq!((card.tiers(), card.skipped()), (Tiers::NONE, None));
+        let mut host = Watch::host(Source::File(p.clone()), None);
+        assert_eq!(host.tiers().to_string(), "read");
+        assert!(
+            host.skipped()
+                .is_some_and(|w| w.contains("[\"later\"] skipped"))
+        );
+        assert_eq!(host.skipped(), None);
+        std::fs::remove_file(&p).unwrap();
         std::fs::remove_dir_all(&d).unwrap();
     }
 

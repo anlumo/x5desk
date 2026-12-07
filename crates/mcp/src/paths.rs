@@ -101,8 +101,8 @@ pub fn readable(s: &str, roots: &[PathBuf]) -> Result<PathBuf, String> {
     let under = |c: &Path| roots.iter().any(|r| c.starts_with(r));
     let out = || {
         format!(
-            "{s}: not under a read root (the agent folder, the download folders, a mounted card, an --allow-dir; \
-             see status)"
+            "{s}: not under a read root (the agent folder, the download folders, a mounted card, an --allow-dir of \
+             the x5desk that hosts: a client's own --allow-dir counts only while its process hosts; see status)"
         )
     };
     let c = match std::fs::canonicalize(p) {
@@ -232,6 +232,11 @@ mod tests {
         let e = |p: &str| readable(p, &roots).unwrap_err();
         assert!(e(&s(&root.join("c.txt"))).contains("not an X5 file"));
         assert!(e(&s(&out.join("e.insv"))).contains("not under a read root"));
+        assert!(
+            e(&s(&out.join("e.insv")))
+                .contains("a client's own --allow-dir counts only while its process hosts"),
+            "the refusal says whose --allow-dir counts"
+        );
         assert!(e(&s(&root.join("sub/../../out/e.insv"))).contains("not under a read root"));
         // inside a root the system says what is wrong; outside, a missing file reads as one that is there
         let missing = e(&s(&root.join("nope.insv")));

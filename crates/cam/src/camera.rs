@@ -15,8 +15,8 @@
 //! Another host on the same worker (an agents' host beside the app's screens) gets copies of every report
 //! ([`Cmd::Tee`]), runs its own download queue beside the app's ([`Cmd::Lane`]; one camera transfer at a time across
 //! both), and gets its deletes' and favourite flags' outcomes by number ([`Cmd::Ask`], [`Up::Acted`]), not from the
-//! notes. A delete runs in passes (an asked one's of a few files), the worker's other commands and the downloads
-//! between them; a relist the camera's notifications ask for waits for its end.
+//! notes. A delete runs in passes (an asked one's beside the app's queue of a few files), the worker's other commands
+//! and the downloads between them; a relist the camera's notifications ask for waits for its end.
 
 use crate::{
     album::{self, Cache, Item},
@@ -91,6 +91,10 @@ pub struct Info {
     pub skew: Option<i64>,
     /// capturing: the files are off limits
     pub busy: bool,
+    /// something of the app's own runs that a Disconnect would cut off: a connect of its own opening (it sets the
+    /// clock: an agent's never does, nor its reconnects), its clock sync until answered (the connect's notes wait for
+    /// it) or Sync time's, its delete (in passes; an asked one, an agents' host's, does not count)
+    pub acting: bool,
     /// connection attempts that finished; when the one running began
     pub tries: u32,
     pub since: Option<Instant>,
@@ -132,7 +136,8 @@ pub enum Cmd {
     Format,
     Time,
     /// Command `c` ([`Cmd::Delete`], [`Cmd::Fav`]) with its outcome in [`Up::Acted`] under number `n` instead of a
-    /// note (an agent's)
+    /// note (an agent's). A delete beside the app's queue (a [`Cmd::Lane`]) is refused when it starts if the app's
+    /// queue has one of its files queued, running or paused.
     Ask {
         n: u64,
         c: Box<Cmd>,
@@ -266,6 +271,7 @@ impl Worker {
             look: None,
             clk: None,
             sync: true,
+            due: false,
             lost: false,
             told: false,
             tees: RefCell::default(),
@@ -306,8 +312,9 @@ impl Drop for Worker {
 /// Thumbnails in flight.
 const FLY: usize = 3;
 
-/// URIs a DELETE_FILES carries at most: the app's delete, and an asked one (an agent's: a few, so a Disconnect waits
-/// for a short request at most).
+/// URIs a DELETE_FILES carries at most: the app's delete (and a headless host's asked one, on a worker of its own), and
+/// an asked one beside the app's queue (an agent's on the app's worker: a few, so the app's Disconnect waits for a
+/// short request at most).
 const BATCH: usize = 200;
 const ASKED: usize = 10;
 
@@ -355,6 +362,8 @@ struct W {
     clk: Option<Clk>,
     /// the connection opening, or the session up, sets the camera clock (its retries and reconnects do too)
     sync: bool,
+    /// the session just up sets the clock once its settings and capture state are read ([`Info::acting`] meanwhile)
+    due: bool,
     /// the last session's link was lost, not closed: the next automatic connect is its reconnect
     lost: bool,
     /// said once that the camera clock is left alone (no IANA zone known here)
@@ -387,11 +396,12 @@ struct Del {
 }
 
 impl Del {
-    /// A round's batch size: [`ASKED`] for an asked delete (number `n`), else [`BATCH`].
-    fn batch(n: Option<u64>) -> usize {
+    /// A round's batch size: [`ASKED`] for an asked delete (number `n`) beside the app's queue (`lane`), else
+    /// [`BATCH`] (the app's own, and a headless host's on its own worker).
+    fn batch(n: Option<u64>, lane: bool) -> usize {
         match n {
-            Some(_) => ASKED,
-            None => BATCH,
+            Some(_) if lane => ASKED,
+            _ => BATCH,
         }
     }
 }
@@ -563,8 +573,24 @@ impl W {
         self.tees.borrow_mut().send(u)
     }
 
-    fn info(&self) {
+    fn info(&mut self) {
+        self.info.acting = self.acts();
         self.send(Up::Info(self.info.clone()))
+    }
+
+    /// Whether something of the app's own runs that a Disconnect would cut off ([`Info::acting`]).
+    fn acts(&self) -> bool {
+        self.sync && self.info.conn == Conn::Connecting
+            || self.due
+            || self.clk.is_some()
+            || self.del.as_ref().is_some_and(|d| d.n.is_none())
+    }
+
+    /// Reports [`Info::acting`] if it changed (a delete of the app's or a clock sync begun or ended).
+    fn acting(&mut self) {
+        if self.acts() != self.info.acting {
+            self.info()
+        }
     }
 
     fn note(&self, s: impl Into<String>, err: bool) {
@@ -656,6 +682,7 @@ impl W {
                     mut conn,
                     ..
                 } = self.clk.take().unwrap();
+                self.acting();
                 // the clock as set, for the Clock row (the connect read the settings before the sync), also after a
                 // refusal: one of the zone alone leaves the clock set. Not after an answer that never came or came
                 // garbled: on a silent camera READ_SETTINGS would hold the worker until its own timeout
@@ -901,7 +928,8 @@ impl W {
                     ))
                 }
                 (self.info.battery, self.info.id) = (id.battery, Some(id));
-                self.info.conn = Conn::On;
+                // the app's connect goes on until its clock sync is answered
+                (self.info.conn, self.due) = (Conn::On, self.sync);
                 self.info.tries += 1;
                 self.cam = Some(c.clone());
                 // on every USB and Wi-Fi connect: settings and capture status, then the clock (its answers not waited
@@ -954,7 +982,7 @@ impl W {
 
     /// The session gone. A delete running is the caller's to stop after its own note ([`W::del_end`]).
     fn reset(&mut self) {
-        (self.cam, self.clk) = (None, None);
+        (self.cam, self.clk, self.due) = (None, None, false);
         {
             let mut t = self.tap.lock().unwrap();
             t.cam = None;
@@ -1012,11 +1040,13 @@ impl W {
     /// the camera answered both, a refusal too (not after a garbled answer). Without an IANA zone (not unix: [`clock`])
     /// the camera keeps its clock, said once: then `conn` comes back for the caller to note.
     fn time(&mut self, c: &Camera, mut conn: Vec<(String, bool)>) -> Vec<(String, bool)> {
+        self.due = false;
         if !cfg!(unix) {
             if !std::mem::replace(&mut self.told, true) {
                 let s = "camera clock not set: no IANA time zone known on this system";
                 conn.push((s.into(), false))
             }
+            self.acting();
             return conn;
         }
         let (t, _, off, tz, s) = clock();
@@ -1029,6 +1059,7 @@ impl W {
             ok: format!("camera clock set to {s} ({tz})"),
             conn: v,
         });
+        self.acting();
         vec![]
     }
 
@@ -1268,6 +1299,25 @@ impl W {
         let Some(cam) = self.cam.clone() else {
             return no(self, "not connected".into());
         };
+        // an agents' host's delete beside the app's queue (a lane): never of what the app downloads, also when its
+        // user queued it while the delete waited for another's end
+        if let (Some(_), Some(_), Cmd::Delete(u)) = (n, &self.lane, &c) {
+            let busy: Vec<&str> = {
+                let q = self.q.lock().unwrap();
+                let st = |x: &String| {
+                    use dl::St::*;
+                    (q.v.iter()).any(|d| d.uri == *x && matches!(d.st, Queued | Running | Paused))
+                };
+                u.iter().filter(|x| st(x)).map(|x| album::name(x)).collect()
+            };
+            if !busy.is_empty() {
+                let s = format!(
+                    "delete: x5desk's window is downloading {busy:?} (its user's downloads): delete them once they \
+                     are done there; nothing deleted"
+                );
+                return no(self, s);
+            }
+        }
         // noted once the camera answered, the settings read again if it took both
         if let Cmd::Time = c {
             if !cfg!(unix) {
@@ -1310,12 +1360,12 @@ impl W {
                     all,
                     left,
                     i: 0,
-                    k: Del::batch(n),
+                    k: Del::batch(n, self.lane.is_some()),
                     round: 0,
                     next,
                 };
                 self.del = Some(d);
-                return;
+                return self.acting();
             }
             // at most 100 per request; the newer timestamp wins on the camera; a failure ends it. `k` flags set
             Cmd::Fav(v) => {
@@ -1376,9 +1426,9 @@ impl W {
     }
 
     /// One pass of the running delete once its time came: a batch of up to [`BATCH`] URIs ([`ASKED`] for an asked
-    /// delete) 150 ms after the request before, one by one from a batch that fails on (a failure of one ends it); at
-    /// a round's end, in a pass of its own (a command sent during the round's last request goes first), the leftovers
-    /// of a fresh listing go again, five rounds at most. A recording begun meanwhile stops it.
+    /// delete beside a lane) 150 ms after the request before, one by one from a batch that fails on (a failure of one
+    /// ends it); at a round's end, in a pass of its own (a command sent during the round's last request goes first),
+    /// the leftovers of a fresh listing go again, five rounds at most. A recording begun meanwhile stops it.
     fn pass(&mut self) {
         let Some(d) = &self.del else { return };
         if Instant::now() < d.next {
@@ -1421,7 +1471,7 @@ impl W {
         if d.left.is_empty() || d.round == 5 {
             return self.del_end(Fin::Through);
         }
-        (d.i, d.k, d.next) = (0, Del::batch(d.n), Instant::now());
+        (d.i, d.k, d.next) = (0, Del::batch(d.n, self.lane.is_some()), Instant::now());
     }
 
     /// The running delete's end: its note, or its outcome under its number; a fresh album after it unless it stopped.
@@ -1430,6 +1480,7 @@ impl W {
     /// count as done, not looked up again (the session may be gone; a host compares its next album).
     fn del_end(&mut self, f: Fin) {
         let Some(d) = self.del.take() else { return };
+        self.acting();
         // the session gone with it: the camera changes that waited are refused first (not connected), so the stop
         // note stays the last, and counts the app's (the pane shows only the last note)
         let mut refused = 0;

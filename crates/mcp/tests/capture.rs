@@ -495,6 +495,49 @@ async fn untested() {
     h.shutdown().await;
 }
 
+/// The outcomes of an agent's favourite flags and delete (asked by number, no note of the worker's) are in
+/// camera_status's notes and in the log, in the words the worker's notes have, once each.
+#[tokio::test(flavor = "multi_thread")]
+async fn outcome_notes() {
+    let h = host("read,local,camera,delete,untested").await;
+    let c = on(&h).await;
+    let k = key(&c, "IMG_20260116_175112_00_621.jpg").await;
+    ok(&c, "camera_favourite", json!({ "keys": [k], "on": true })).await;
+    let r = ok(&c, "camera_delete", json!({ "keys": [k] })).await;
+    assert_eq!(r["note"], "deleted 2 of 2 files", "{r}");
+    let cs = ok(&c, "camera_status", json!({})).await;
+    let notes: Vec<(&str, bool)> = (cs["notes"].as_array().unwrap().iter())
+        .map(|n| (n["text"].as_str().unwrap(), n["error"].as_bool().unwrap()))
+        .collect();
+    for t in ["favorite flag set on 1 files", "deleted 2 of 2 files"] {
+        assert!(notes.contains(&(t, false)), "{t}: {notes:?}");
+    }
+    let log = std::fs::read_to_string(&h.sim().unwrap().log).unwrap();
+    for t in [
+        "camera: favorite flag set on 1 files",
+        "camera: deleted 2 of 2 files",
+    ] {
+        assert_eq!(log.matches(t).count(), 1, "{t}: {log}");
+    }
+    // a refusal too, as an error
+    fake(&h).lock().unwrap().cap = pb::CaptureState::Recording as i32;
+    let k = key(&c, "IMG_20260116_174103_00_620.jpg").await;
+    let e = err(&c, "camera_delete", json!({ "keys": [k] })).await;
+    assert!(e.contains("the camera is recording"), "{e}");
+    fake(&h).lock().unwrap().cap = 0;
+    let cs = ok(&c, "camera_status", json!({})).await;
+    let last = cs["notes"].as_array().unwrap().last().cloned().unwrap();
+    assert_eq!(last["error"], true, "{cs}");
+    assert!(
+        last["text"]
+            .as_str()
+            .unwrap()
+            .contains("the camera is recording"),
+        "{cs}"
+    );
+    h.shutdown().await;
+}
+
 /// The self-timer: counted down by the host (as the camera's app does), skipped with `self_timer: false`.
 #[tokio::test(flavor = "multi_thread")]
 async fn self_timer() {

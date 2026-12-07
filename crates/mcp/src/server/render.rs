@@ -14,9 +14,9 @@ use crate::{
     job::{Jobs, Which},
     render::{
         Cap, Catalog, GpuInfo, Kind as RKind, Lane, Named, Output, Plan, Preset, Range, Render,
-        Req, RunSt, Start, View as RView, Want,
+        Req, Run, RunSt, Start, View as RView, Want,
     },
-    renders::{ENDED, End, Prog as RProg, RJob, Snap, render_secs},
+    renders::{End, Prog as RProg, RJob, Snap, render_secs},
 };
 use media::part::{Id, Space};
 use std::{
@@ -1639,7 +1639,7 @@ async fn submit(sh: &Arc<Shared>, h: String, p: Box<Parked>, i: &GpuInfo) -> Res
     // cancelled while it waited (job_cancel, the host's end): never handed to its lane
     if cancel {
         drop(part);
-        let why = if closing { ENDED } else { "" };
+        let why = if closing { sh.ended() } else { "" };
         sh.end_render(&h, End::cancelled(why));
         return Ok(());
     }
@@ -1794,6 +1794,37 @@ fn note(jobs: &Jobs, h: &str, a: &Ask, p: &Plan) -> String {
 /// What job_cancel answers when the run has not stopped within 3 s.
 const STOPPING: &str = "stopping at its next frame (the first RAFT or blur compile can take up to a minute); \
                         job_wait follows it";
+
+/// Marks render job `h` cancelled (saved), a parked one settled at once; its run, to be told to stop with no lock
+/// held.
+pub(crate) fn cancel_render(sh: &Shared, h: &str) -> Result<Option<Arc<dyn Run>>, String> {
+    let mut jobs = sh.jobs.lock().unwrap();
+    let i = at(&jobs, h)?;
+    let h = jobs.r.v[i].h.clone();
+    let mut runs = sh.runs.lock().unwrap();
+    let (run, parked) = match runs.get_mut(&h) {
+        Some(l) => {
+            l.cancel = true;
+            match &l.st {
+                LiveSt::Run(r) => (Some(r.clone()), false),
+                st => (None, matches!(st, LiveSt::Parked(_))),
+            }
+        }
+        None => (None, false),
+    };
+    let parked = parked.then(|| runs.remove(&h)).flatten();
+    drop(runs);
+    if !jobs.r.prog(i).finished() && !jobs.r.v[i].cancelled {
+        jobs.r.v[i].cancelled = true;
+        if let Err(e) = jobs.r.save() {
+            sh.log.line(&format!("the renders file: {e}"))
+        }
+    }
+    if let Some(l) = parked {
+        sh.settle_render(&mut jobs, &h, l, End::cancelled(""))
+    }
+    Ok(run)
+}
 
 /// The render record handle `h` names.
 fn at(jobs: &Jobs, h: &str) -> Result<usize, String> {
@@ -2200,34 +2231,7 @@ impl Conn {
     /// `cancelled` means no file and no `.part`; one that finished first reads done.
     pub(super) async fn render_cancel(&self, h: &str) -> Result<CallToolResult, String> {
         let sh = self.sh();
-        let run = {
-            let mut jobs = sh.jobs.lock().unwrap();
-            let i = at(&jobs, h)?;
-            let h = jobs.r.v[i].h.clone();
-            let mut runs = sh.runs.lock().unwrap();
-            let (run, parked) = match runs.get_mut(&h) {
-                Some(l) => {
-                    l.cancel = true;
-                    match &l.st {
-                        LiveSt::Run(r) => (Some(r.clone()), false),
-                        st => (None, matches!(st, LiveSt::Parked(_))),
-                    }
-                }
-                None => (None, false),
-            };
-            let parked = parked.then(|| runs.remove(&h)).flatten();
-            drop(runs);
-            if !jobs.r.prog(i).finished() && !jobs.r.v[i].cancelled {
-                jobs.r.v[i].cancelled = true;
-                if let Err(e) = jobs.r.save() {
-                    sh.log.line(&format!("the renders file: {e}"))
-                }
-            }
-            if let Some(l) = parked {
-                sh.settle_render(&mut jobs, &h, l, End::cancelled(""))
-            }
-            run
-        };
+        let run = cancel_render(sh, h)?;
         if let Some(r) = run {
             let _ = caught(|| r.cancel());
         }
@@ -2255,7 +2259,7 @@ mod tests {
             Adapter, Adjust, Backend, Codec, Found, Later, Lens, Phase, Projection, Run, RunSt,
             Still,
         },
-        renders::{Renders, Snap, tests::rjob},
+        renders::{ENDED, Renders, Snap, tests::rjob},
     };
     use rmcp::{RoleClient, ServiceExt, service::RunningService};
     use std::{
@@ -4460,6 +4464,96 @@ mod tests {
             log.contains(&format!("export {yj} still in frames at the host's end")),
             "{log}"
         );
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// The window's Stop cancels an attached host's render as `job_cancel` does; the renders of a host attached to
+    /// x5desk's window end with the window's: cancelled, "x5desk's window closed", no file left.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn window_closed() {
+        let f = fake();
+        *f.gpu.lock().unwrap() = GpuSt::Ready(info());
+        let d = std::env::temp_dir().join(format!("x5desk-mcp-rs-window-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join(REC), b"x").unwrap();
+        let w = d.join("w");
+        let s = crate::sim::Sim::new(&crate::sim::Opts {
+            dir: Some(w.clone()),
+            ..Default::default()
+        })
+        .unwrap();
+        let tap = cam::camera::Taps::default();
+        let cw = cam::capture::Worker::spawn(|| {});
+        let cam = cam::camera::Worker::spawn(
+            s.connect(),
+            Default::default(),
+            cam::album::Cache::at(None),
+            Arc::default(),
+            false,
+            tap.clone(),
+            || {},
+        );
+        let h = Host::attach(
+            Opts {
+                dir: Some(w.clone()),
+                tiers: Some(Source::Fixed(Tiers::parse("read,local").unwrap())),
+                allow: vec![d.clone()],
+                backend: Backend {
+                    render: Some(f.clone()),
+                },
+                ..Default::default()
+            },
+            crate::host::Attach {
+                cam: cam.tx.clone(),
+                cap: cw.tx.clone(),
+                tap,
+                queue: dl::Ro::new(&Default::default()),
+                auto: Arc::default(),
+                sim: true,
+                uses: Arc::new(|| false),
+            },
+        )
+        .await
+        .unwrap();
+        std::fs::create_dir_all(h.agent()).unwrap();
+        let (a, b) = tokio::io::duplex(1 << 16);
+        let (r, wr) = tokio::io::split(b);
+        let hh = h.clone();
+        tokio::spawn(async move { hh.serve(r, wr, "test", None).await });
+        let c = ().serve(a).await.unwrap();
+        let p = d.join(REC).display().to_string();
+        let k = call(&c, "export", json!({ "path": p })).await.unwrap();
+        until(|| f.runs.lock().unwrap().len() == 1).await;
+        assert_eq!(h.stop_jobs(), 1);
+        assert!(f.run(0).stop.load(Relaxed), "its run told to stop");
+        let r = call(&c, "job_wait", json!({ "job": k["job"], "wait_s": 5 }))
+            .await
+            .unwrap();
+        assert_eq!(
+            (&r["state"], &r["finished"]),
+            (&json!("cancelled"), &json!(true)),
+            "{r}"
+        );
+        assert!(h.unfinished().is_empty());
+        let j = call(&c, "export", json!({ "path": p })).await.unwrap();
+        until(|| f.runs.lock().unwrap().len() == 2).await;
+        let u = h.unfinished();
+        assert_eq!((u.renders.len(), u.renders[0].1), (1, "export"), "{u:?}");
+        h.shutdown().await;
+        let end = {
+            let jobs = h.sh.jobs.lock().unwrap();
+            let r = jobs.r.v.iter().find(|r| r.h == j["job"]).unwrap();
+            r.end.clone().unwrap()
+        };
+        assert_eq!(
+            (end.state.as_str(), end.err.as_str()),
+            ("cancelled", crate::host::CLOSED)
+        );
+        assert!(f.run(1).stop.load(Relaxed));
+        let dst = PathBuf::from(j["path"].as_str().unwrap());
+        assert!(!dst.exists() && !media::part::of(&dst).exists());
+        drop((cam, cw, s));
         std::fs::remove_dir_all(&d).unwrap();
     }
 

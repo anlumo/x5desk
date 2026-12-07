@@ -1975,7 +1975,7 @@ fn asked_failures() {
     drop(w);
 }
 
-/// An asked delete the camera takes goes in requests of a few files (`ASKED`), the worker free between them: the app's
+/// An asked delete beside a lane goes in requests of a few files (`ASKED`), the worker free between them: the app's
 /// download and the lane's finish, a Refresh lists the album, all before its outcome; a Disconnect stops it after the
 /// request running: the answered requests' files done, the rest left.
 #[test]
@@ -2059,9 +2059,196 @@ fn asked_batches() {
     std::fs::remove_dir_all(&d).unwrap();
 }
 
+/// An asked delete on a worker without a lane (a headless host's own) goes in requests of up to `BATCH` URIs, as the
+/// app's: only beside the app's queue are its requests short.
+#[test]
+fn asked_alone() {
+    let names: Vec<String> = (0..30)
+        .map(|i| format!("IMG_20260118_1200{i:02}_00_{i:03}.jpg"))
+        .collect();
+    let f = card(&names.iter().map(String::as_str).collect::<Vec<_>>());
+    let u = f.lock().unwrap().uris.clone();
+    let q = Arc::new(Mutex::new(dl::Queue::load(None)));
+    let (w, _) = spawn(&f, 50_000_000, q, Cache::at(None));
+    w.tx.send(Cmd::Connect { clock: false }).unwrap();
+    album(&w);
+    connected(&w);
+    let n0 = f.lock().unwrap().log.len();
+    let c = Box::new(Cmd::Delete(u.clone()));
+    w.tx.send(Cmd::Ask { n: 1, c }).unwrap();
+    let r = wait(&w, 15.0, |x| match x {
+        Up::Acted(1, r) => Some(r.unwrap()),
+        _ => None,
+    });
+    assert_eq!(r.done, u);
+    let sizes: Vec<usize> = (f.lock().unwrap().log[n0..].iter())
+        .filter(|l| l.1 == link::code::DELETE_FILES)
+        .map(|l| pb::DeleteFiles::decode(&l.2[..]).unwrap().uris.len())
+        .collect();
+    assert_eq!(sizes, [30]);
+    drop(w);
+}
+
+/// `Info::acting` while something of the app's own runs that a Disconnect would cut off: its connect (with the clock)
+/// from its opening until the camera answered the clock sync (its listing, behind the slow answers on the link, comes
+/// first; the connect's note after), its delete until its note; never an agent's connect (no clock) or asked delete.
+#[test]
+#[cfg(unix)] // the clock is set on unix only
+fn acting() {
+    let names: Vec<String> = (0..4)
+        .map(|i| format!("IMG_20260118_1200{i:02}_00_{i:03}.jpg"))
+        .collect();
+    let f = card(&names.iter().map(String::as_str).collect::<Vec<_>>());
+    let u = f.lock().unwrap().uris.clone();
+    let q = Arc::new(Mutex::new(dl::Queue::load(None)));
+    let (w, _) = spawn(&f, 50_000_000, q, Cache::at(None));
+    // the reports' connection and flag (and the albums, as none) until a note or outcome `end` takes, and what it took
+    let until = |end: &dyn Fn(&Up) -> bool| {
+        let mut v = vec![];
+        let x = wait(&w, 10.0, |x| match x {
+            Up::Info(i) => {
+                v.push(Some((i.conn, i.acting)));
+                None
+            }
+            Up::Album(..) => {
+                v.push(None);
+                None
+            }
+            x if end(&x) => Some(tag(&x)),
+            _ => None,
+        });
+        (v, x)
+    };
+    let note = |p: &'static str| move |x: &Up| matches!(x, Up::Note(s, _) if s.starts_with(p));
+    let infos = |v: &[Option<(Conn, bool)>]| v.iter().flatten().copied().collect::<Vec<_>>();
+    // up while it runs, then down for good, connected: where it went down
+    let down = |v: &[Option<(Conn, bool)>]| {
+        let k = (v.iter())
+            .position(|x| x.is_some_and(|x| !x.1))
+            .expect("down");
+        let (up, after) = (infos(&v[..k]), infos(&v[k..]));
+        assert!(!up.is_empty() && up.iter().all(|x| x.1), "{v:?}");
+        assert!(after.iter().all(|x| *x == (Conn::On, false)), "{v:?}");
+        (k, up)
+    };
+    use link::code::{DELETE_FILES, WRITE_SETTINGS};
+    // the app's connect, its clock answered slowly: from the opening until the answers came, its note after
+    f.lock().unwrap().slow = HashMap::from([(WRITE_SETTINGS, Duration::from_millis(300))]);
+    w.tx.send(Cmd::Connect { clock: true }).unwrap();
+    let (v, n) = until(&note("connected"));
+    println!("the app's connect: {v:?}");
+    assert!(n.contains("camera clock set to"), "{n}");
+    let (k, up) = down(&v);
+    assert!(up.contains(&(Conn::Connecting, true)) && up.contains(&(Conn::On, true)));
+    let album = v.iter().position(Option::is_none);
+    assert!(
+        album.is_some_and(|a| a < k),
+        "down after the answers: {v:?}"
+    );
+    // the app's delete, slow: until its note
+    f.lock().unwrap().slow = HashMap::from([(DELETE_FILES, Duration::from_millis(300))]);
+    w.tx.send(Cmd::Delete(u[0..2].to_vec())).unwrap();
+    let (v, n) = until(&note("deleted"));
+    println!("the app's delete: {v:?}");
+    assert!(n.contains("deleted 2 of 2 files"), "{n}");
+    down(&v);
+    // an agent's connect and asked delete: never
+    w.tx.send(Cmd::Disconnect).unwrap();
+    let (v, _) = until(&note("disconnected"));
+    assert!(infos(&v).iter().all(|x| !x.1), "{v:?}");
+    w.tx.send(Cmd::Connect { clock: false }).unwrap();
+    let (v, _) = until(&note("connected"));
+    let i = infos(&v);
+    assert!(
+        i.iter().all(|x| !x.1) && i.contains(&(Conn::Connecting, false)),
+        "{v:?}"
+    );
+    let c = Box::new(Cmd::Delete(u[2..4].to_vec()));
+    w.tx.send(Cmd::Ask { n: 1, c }).unwrap();
+    let (v, _) = until(&|x: &Up| matches!(x, Up::Acted(1, _)));
+    assert!(infos(&v).iter().all(|x| !x.1), "{v:?}");
+    drop(w);
+}
+
+/// An asked delete beside the app's queue (a lane) is refused when it starts if the app downloads one of its files:
+/// one sent while the app's queue has it paused at once; one that waited for the app's slow delete, whose file the
+/// app's user downloads since (stopped), once it is its turn; nothing of either sent. Without a lane (a host's own
+/// worker) the app's queue is the host's, and an asked delete of a file paused there goes.
+#[test]
+fn asked_window_downloads() {
+    let names: Vec<String> = (0..8)
+        .map(|i| format!("IMG_20260118_1200{i:02}_00_{i:03}.jpg"))
+        .collect();
+    let f = card(&names.iter().map(String::as_str).collect::<Vec<_>>());
+    let u = f.lock().unwrap().uris.clone();
+    let d = dir("askwin");
+    let q = Arc::new(Mutex::new(dl::Queue::load(None)));
+    let (w, _) = spawn(&f, 50_000_000, q.clone(), Cache::at(None));
+    w.tx.send(Cmd::Connect { clock: false }).unwrap();
+    album(&w);
+    connected(&w);
+    use link::code::DELETE_FILES;
+    let ask = |n, v: &[String]| Cmd::Ask {
+        n,
+        c: Box::new(Cmd::Delete(v.to_vec())),
+    };
+    let acted = |n: u64| {
+        wait(&w, 15.0, |x| match x {
+            Up::Acted(k, r) if k == n => Some(r),
+            _ => None,
+        })
+    };
+    let paused = |i: usize| {
+        let mut q = q.lock().unwrap();
+        q.add(&u[i], d.join(&names[i]));
+        let k = q.v.len() - 1;
+        q.cancel(k)
+    };
+    // no lane: the queue is the host's own, its checks its own
+    paused(0);
+    w.tx.send(ask(1, &u[0..1])).unwrap();
+    assert_eq!(acted(1).unwrap().done, u[0..1]);
+    let l = Arc::new(Mutex::new(dl::Queue::load(None)));
+    let (ack, acked) = mpsc::channel();
+    w.tx.send(Cmd::Lane(Some(l), ack)).unwrap();
+    acked.recv_timeout(Duration::from_secs(5)).unwrap();
+    // paused in the app's queue: refused at once
+    paused(1);
+    let d0 = count(&f, DELETE_FILES);
+    w.tx.send(ask(2, &u[1..3])).unwrap();
+    let e = acted(2).unwrap_err();
+    assert!(
+        e.contains("x5desk's window is downloading") && e.contains(&names[1]),
+        "{e}"
+    );
+    assert_eq!(count(&f, DELETE_FILES), d0, "nothing sent");
+    // behind the app's slow delete; the app's user queues one of its files meanwhile
+    f.lock().unwrap().slow = HashMap::from([(DELETE_FILES, Duration::from_millis(500))]);
+    w.tx.send(Cmd::Delete(u[3..4].to_vec())).unwrap();
+    let t = Instant::now();
+    while count(&f, DELETE_FILES) == d0 {
+        assert!(t.elapsed() < Duration::from_secs(10));
+        thread::sleep(Duration::from_millis(2));
+    }
+    w.tx.send(ask(3, &u[5..7])).unwrap();
+    thread::sleep(Duration::from_millis(100));
+    // (stopped at once: a small file would be done before the delete's turn)
+    paused(6);
+    let e = acted(3).unwrap_err();
+    assert!(
+        e.contains(&names[6]) && e.contains("nothing deleted"),
+        "{e}"
+    );
+    assert_eq!(count(&f, DELETE_FILES), d0 + 1, "only the app's");
+    let left = f.lock().unwrap().uris.clone();
+    assert!(left.contains(&u[5]) && left.contains(&u[6]) && !left.contains(&u[3]));
+    drop(w);
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
 /// A Disconnect sent during a round's last request stops the delete before that round's listing, so a camera slow to
-/// answer a listing (here: never) does not hold it up: an asked delete's answered files count as done, the app's note
-/// says all went.
+/// answer a listing (here: never) does not hold it up: an asked delete's answered files (beside a lane, in requests of
+/// `ASKED`) count as done, the app's note says all went.
 #[test]
 fn delete_listing_stop() {
     let names: Vec<String> = (0..60)
@@ -2071,6 +2258,10 @@ fn delete_listing_stop() {
     let u = f.lock().unwrap().uris.clone();
     let q = Arc::new(Mutex::new(dl::Queue::load(None)));
     let (w, _) = spawn(&f, 50_000_000, q, Cache::at(None));
+    let (ack, acked) = mpsc::channel();
+    let l = Arc::new(Mutex::new(dl::Queue::load(None)));
+    w.tx.send(Cmd::Lane(Some(l), ack)).unwrap();
+    acked.recv_timeout(Duration::from_secs(5)).unwrap();
     use link::code::{DELETE_FILES, LIST_FILES};
     let dels = || count(&f, DELETE_FILES);
     // `c` sent with each request answered 300 ms after it came and no listing answered, the Disconnect once its
@@ -2183,7 +2374,7 @@ fn delete_waiting_stop() {
 }
 
 /// A relist the camera asks for (its delete notification) waits for a running delete's end: no listing between the
-/// delete's requests, one album after it.
+/// delete's requests (an asked one beside a lane: `ASKED` a request), one album after it.
 #[test]
 fn delete_relist() {
     let names: Vec<String> = (0..60)
@@ -2193,6 +2384,10 @@ fn delete_relist() {
     let u = f.lock().unwrap().uris.clone();
     let q = Arc::new(Mutex::new(dl::Queue::load(None)));
     let (w, sim) = spawn(&f, 50_000_000, q, Cache::at(None));
+    let (ack, acked) = mpsc::channel();
+    let l = Arc::new(Mutex::new(dl::Queue::load(None)));
+    w.tx.send(Cmd::Lane(Some(l), ack)).unwrap();
+    acked.recv_timeout(Duration::from_secs(5)).unwrap();
     w.tx.send(Cmd::Connect { clock: false }).unwrap();
     album(&w);
     connected(&w);

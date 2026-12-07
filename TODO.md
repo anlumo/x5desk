@@ -1273,16 +1273,36 @@ format the SD card.
   saying after 2 s without a picture that it shows the camera's last one, the note and the cut download saying the
   camera disconnected, and the download's time left (a 3 s exponential mean of the rate instead of the last 500 ms).
 - [ ] **M4 stage 1 left open** (the camera worker's seams for an agents' host). A pass of the app's own delete is one
-  DELETE_FILES of up to 200 URIs (the batch size its tests pin), an agent's of 10; how long the X5 takes for 200 is
-  unmeasured, so a Disconnect may wait for one such request of the app's: time it in the real-X5 run (stage 9), smaller
-  batches if long, and see whether 10 a request makes an agent's long delete slow. Count there too the delete
-  notifications (8279) the X5 sends during a long delete: their relists wait for its end. A favourite flag still runs in
-  one go (100 a request). Letting go of the agents' lane holds the worker up to 2 s. A stopped delete counts its last
-  round's answered files as done without a listing (so nothing holds a Disconnect up): the agents' host checks them
-  against its next album (stage 2). R8's test of an agent's delete refused for an item queued, running or paused in the
-  window's queue ("x5desk's window is downloading these") moves to stage 2, whose `camera_delete` reads that queue
-  through `Cam::queue` (`dl::Ro`; app `host_seams` reads an item there paused and running). `Cam::tee`, `queue`, `auto`
-  and `Capture::cmds`, `tee` are unused in the app until the window hosts (stage 5): drop their `allow(dead_code)` then.
+  DELETE_FILES of up to 200 URIs (the batch size its tests pin), an agent's beside it of 10 (a headless host's 200, as
+  before: stage 2); how long the X5 takes for 200 is unmeasured, so a Disconnect may wait for one such request of the
+  app's: time it in the real-X5 run (stage 9), smaller batches if long, and see whether 10 a request makes an agent's
+  long delete slow. Count there too the delete notifications (8279) the X5 sends during a long delete: their relists
+  wait for its end. A favourite flag still runs in one go (100 a request). Letting go of the agents' lane holds the
+  worker up to 2 s. A stopped delete counts its last round's answered files as done without a listing (so nothing holds
+  a Disconnect up): the agents' host checks them against its next album (done in stage 2, as is R8's refused delete).
+  `Cam::queue`, `auto` and `Capture::cmds` are unused in the app until the window hosts (stage 5): drop their
+  `allow(dead_code)` then. `Cam::tee` and `Capture::tee` stay unused there: the host sends its tees itself after the
+  kept files (stage 2), so S5 hands it `Cam::cmds()` and `Capture::cmds()`; drop the two then, or keep them for the
+  app's tests.
+- [ ] **M4 stage 2 left open** (the host attached to the window, `Host::attach`). Headless `camera_delete` now goes the
+  asked way too (one path for both kinds; its answers and `camera_status`'s notes say what they said, the pump noting
+  and logging each outcome as it comes); cam sizes an asked delete's requests by its worker (10 URIs beside the window's
+  queue, else 200 as at this stage's base), so a headless host's go as before (the tool waits 60 s + 0.25 s a file as
+  before, attached 0.5 s). The Settings card still reads the tiers file strictly (`config::Watch::new`), against R7 (M4a
+  ships the lenient reading for the tiers file): a line with a later x5desk's tier shows every tier off on the card, and
+  a switch then writes only the switched tier (`enable_at` from none), dropping the rest; move the card to
+  `config::Watch::host` in stage 7, which edits the card (it changes app `settings::tests::tiers`). An agent's session
+  is followed by the camera's serial across reconnects; the window's own connect ends it by its clock note, but one
+  whose clock sync fails (or that sets no clock: no IANA zone, Windows) still counts as the agent's. The window's
+  downloads count as verified copies only while the app runs (their sizes are not kept in its queue file).
+  `camera_connect` leaves the album on a card the window shows (one that appeared while no camera was connected) and
+  says so in a note: stage 7 may show it in the Library. The window's App Nap hold per call (`Shared::call`) is not
+  observable in tests; check it in the hidden-window runs (stage 5). `Host::stop_own` does not hold the camera writes'
+  turn (it blocks, and may be called inside a runtime): an agent may start a recording between it and the window's
+  Disconnect; stage 7's Disconnect question should pause agents first (`Host::pause`). The attached end takes up to
+  about 6.1 s without a render (stop 3 s, lane 3 s by R5) and about 8 s with one (`RENDERS` from its sweep), more than
+  the hand-back's `end_blocking(4 s)` (merged design §2): stage 3 picks the bound with this (stage 4 moves renders to
+  the helper child).
 - [ ] **Link idle timeout 30 s against the app's 10 s USB watchdog:** a camera that takes data but sends nothing is
   given up after 30 s (`IDLE`).
 - [x] **The header said Wi-Fi** between the bus reporting the camera gone and its session's end (2026-12-06). The
