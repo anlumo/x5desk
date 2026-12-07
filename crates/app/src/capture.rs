@@ -1254,6 +1254,22 @@ impl Capture {
     }
 }
 
+/// What an agents' host on this screen's worker takes (the window hosts from M4's stage 5 on).
+#[cfg_attr(not(test), allow(dead_code))]
+impl Capture {
+    /// The capture worker's commands (an agents' host's asks).
+    pub fn cmds(&self) -> mpsc::Sender<Cmd> {
+        self.w.tx.clone()
+    }
+
+    /// Copies of the worker's reports from now on, the next one first (an agents' host beside this screen).
+    pub fn tee(&self) -> mpsc::Receiver<(u32, St)> {
+        let (tx, rx) = mpsc::channel();
+        let _ = self.w.tx.send(Cmd::Tee(tx));
+        rx
+    }
+}
+
 /// JetBrains Mono 500 at 12: the picture's size and time.
 fn mono_f() -> FontId {
     mono(12.0)

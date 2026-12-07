@@ -800,7 +800,8 @@ impl Shared {
             }
             Up::Note(n, e) => {
                 self.log.line(&format!("camera: {n}"));
-                // a delete's note: it ran (the worker took no other command meanwhile)
+                // a delete's note: it ended (this host sends no other camera write while `deleting` is set: `free`,
+                // `act`)
                 if s.deleting.is_some()
                     && (n.starts_with("deleted ")
                         || n.starts_with("delete:")
@@ -812,6 +813,7 @@ impl Shared {
             }
             Up::Done(_) => {}
             Up::Stats(_) => {}
+            Up::Acted(..) => {}
         }
     }
 
@@ -967,11 +969,13 @@ impl Shared {
     }
 
     /// Releases the camera after [`Shared::idle`] without a call, unless a call runs, a download runs or can start
-    /// ([`busy`]), or the camera captures (or this host started a recording).
+    /// ([`busy`]), a delete runs (a Disconnect would stop it), or the camera captures (or this host started a
+    /// recording).
     fn idle_check(&self) {
         let on = {
             let s = self.st.lock().unwrap();
-            s.info.conn == Link::On && !s.released && !capturing(&s) && s.rec.is_none()
+            let free = s.deleting.is_none() && !capturing(&s) && s.rec.is_none();
+            s.info.conn == Link::On && !s.released && free
         };
         if !on
             || self.calls.load(Relaxed) > 0
@@ -2288,6 +2292,40 @@ mod tests {
         set(&rec);
         h.sh.apply_cap(7, st(C::Recording, None));
         assert!(h.with(|s| s.rec.is_some() && s.csid == 7 && !capturing(s)));
+    }
+
+    /// A delete running keeps the camera from the idle release (its Disconnect would stop the delete after the pass
+    /// running); once it ended, the camera goes.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn idle_delete() {
+        let h = Host::new(Opts {
+            sim: Some(crate::sim::Opts {
+                rate: 50_000_000,
+                size: 1000,
+                dir: None,
+            }),
+            tiers: Some(Source::Fixed(Tiers::parse("read").unwrap())),
+            idle: Duration::from_millis(300),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+        let on = || h.with(|s| s.info.conn == Link::On);
+        let until = async |want: bool| {
+            let end = Instant::now() + Duration::from_secs(5);
+            while on() != want && Instant::now() < end {
+                tokio::time::sleep(Duration::from_millis(20)).await
+            }
+            on() == want
+        };
+        h.sh.st.lock().unwrap().deleting = Some(0);
+        h.sh.cmd(Cmd::Connect { clock: false });
+        assert!(until(true).await, "connected");
+        tokio::time::sleep(Duration::from_millis(1200)).await;
+        assert!(on(), "kept while the delete runs");
+        h.sh.st.lock().unwrap().deleting = None;
+        assert!(until(false).await, "released once it ended");
+        h.shutdown().await;
     }
 
     /// A queued import whose card went does not keep the camera; one that can start, a camera download or a running

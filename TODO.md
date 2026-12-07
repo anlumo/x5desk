@@ -1272,6 +1272,17 @@ format the SD card.
   of a dead link (26 s → ~6 s: `link::io` sent each connection's close through the dead transport), the live view
   saying after 2 s without a picture that it shows the camera's last one, the note and the cut download saying the
   camera disconnected, and the download's time left (a 3 s exponential mean of the rate instead of the last 500 ms).
+- [ ] **M4 stage 1 left open** (the camera worker's seams for an agents' host). A pass of the app's own delete is one
+  DELETE_FILES of up to 200 URIs (the batch size its tests pin), an agent's of 10; how long the X5 takes for 200 is
+  unmeasured, so a Disconnect may wait for one such request of the app's: time it in the real-X5 run (stage 9), smaller
+  batches if long, and see whether 10 a request makes an agent's long delete slow. Count there too the delete
+  notifications (8279) the X5 sends during a long delete: their relists wait for its end. A favourite flag still runs in
+  one go (100 a request). Letting go of the agents' lane holds the worker up to 2 s. A stopped delete counts its last
+  round's answered files as done without a listing (so nothing holds a Disconnect up): the agents' host checks them
+  against its next album (stage 2). R8's test of an agent's delete refused for an item queued, running or paused in the
+  window's queue ("x5desk's window is downloading these") moves to stage 2, whose `camera_delete` reads that queue
+  through `Cam::queue` (`dl::Ro`; app `host_seams` reads an item there paused and running). `Cam::tee`, `queue`, `auto`
+  and `Capture::cmds`, `tee` are unused in the app until the window hosts (stage 5): drop their `allow(dead_code)` then.
 - [ ] **Link idle timeout 30 s against the app's 10 s USB watchdog:** a camera that takes data but sends nothing is
   given up after 30 s (`IDLE`).
 - [x] **The header said Wi-Fi** between the bus reporting the camera gone and its session's end (2026-12-06). The

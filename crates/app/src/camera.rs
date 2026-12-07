@@ -411,7 +411,7 @@ impl Cam {
         &self.set.dest
     }
 
-    /// The camera worker's commands (the `cdrop=` hook's bus).
+    /// The camera worker's commands (the `cdrop=` hook's bus, an agents' host's).
     pub fn cmds(&self) -> mpsc::Sender<Cmd> {
         self.w.tx.clone()
     }
@@ -737,6 +737,8 @@ impl Cam {
                     );
                     self.stats = Some(s)
                 }
+                // an agent's command's outcome: its host's
+                Up::Acted(..) => {}
             }
         }
         if let Some(r) = &self.dlg
@@ -1017,7 +1019,7 @@ impl Cam {
     }
 
     /// Auto-connect's switch.
-    fn auto(&mut self, ui: &mut egui::Ui) {
+    fn auto_row(&mut self, ui: &mut egui::Ui) {
         let tip = "Connect as soon as the X5 shows up on USB in app mode";
         if viewer::row(ui, "Auto-connect", self.set.auto, tip) {
             self.set.auto = !self.set.auto;
@@ -1120,7 +1122,7 @@ impl Cam {
             caps(ui, "USB");
             let s = "Plug the X5 in and choose Android App on its USB menu.";
             viewer::text(ui, s, 12.0, SECOND);
-            self.auto(ui);
+            self.auto_row(ui);
         });
         let mut a = None;
         viewer::section(ui, true, |ui| {
@@ -1228,7 +1230,7 @@ impl Cam {
         });
         viewer::section(ui, true, |ui| {
             caps(ui, "Connection");
-            self.auto(ui);
+            self.auto_row(ui);
             if viewer::quiet(ui, Some(NEXT), "Bluetooth and Wi-Fi", false).clicked() {
                 self.face = Face::Link;
             }
@@ -1526,6 +1528,28 @@ impl Cam {
                 let _ = self.w.tx.send(c);
             }
         }
+    }
+}
+
+/// What an agents' host on this screen's workers takes (the window hosts from M4's stage 5 on).
+#[cfg_attr(not(test), allow(dead_code))]
+impl Cam {
+    /// Copies of the worker's reports from now on, its current [`Info`] and last album first (an agents' host beside
+    /// this screen).
+    pub fn tee(&self) -> Receiver<Up> {
+        let (tx, rx) = mpsc::channel();
+        let _ = self.w.tx.send(Cmd::Tee(tx));
+        rx
+    }
+
+    /// The download queue, read only (what an agents' host's delete checks).
+    pub fn queue(&self) -> dl::Ro {
+        dl::Ro::new(&self.q)
+    }
+
+    /// Auto-connect as the worker reads it (an agents' host too); Auto-connect's switch sets it.
+    pub fn auto(&self) -> Arc<AtomicBool> {
+        self.auto.clone()
     }
 }
 

@@ -38,10 +38,14 @@ pub struct Card {
     /// files DELETE_FILES has trouble with: 1 a request of several with it fails, 2 a request of several answers
     /// but leaves it, 3 every request with it fails
     pub stuck: HashMap<String, u8>,
+    /// files SET_FAVORITES has trouble with: a request with one fails
+    pub nofav: Vec<String>,
     /// request codes answered with status 500
     pub refuse: Vec<u16>,
     /// request codes never answered
     pub mute: Vec<u16>,
+    /// request codes answered this much later (logged when they come; the link's I/O thread waits meanwhile)
+    pub slow: HashMap<u16, Duration>,
     /// the camera clock WRITE_SETTINGS set and when; until then 30 s ahead of this computer's
     pub clk: Option<(u64, Instant)>,
     /// a WRITE_SETTINGS without the clock (the sync's second, the zone alone) answered with status 500 (the clock's is
@@ -243,8 +247,15 @@ pub fn card(names: &[&str]) -> Fake {
 pub fn handler(f: Fake) -> impl FnMut(u16, &[u8]) -> (u16, Vec<u8>) + Send + 'static {
     let ramp = nv12();
     move |code, b| {
+        let lag = {
+            let mut c = f.lock().unwrap();
+            c.log.push((Instant::now(), code, b.to_vec()));
+            c.slow.get(&code).copied()
+        };
+        if let Some(d) = lag {
+            thread::sleep(d)
+        }
         let mut c = f.lock().unwrap();
-        c.log.push((Instant::now(), code, b.to_vec()));
         if c.refuse.contains(&code) {
             return (500, vec![]);
         }
@@ -409,7 +420,11 @@ pub fn handler(f: Fake) -> impl FnMut(u16, &[u8]) -> (u16, Vec<u8>) + Send + 'st
                 pb::CaptureStatusReply { status: Some(s) }.encode_to_vec()
             }),
             link::code::SET_FAVORITES => {
-                for s in pb::SetFavorites::decode(b).unwrap().flags {
+                let q = pb::SetFavorites::decode(b).unwrap();
+                if q.flags.iter().any(|s| c.nofav.contains(&s.path)) {
+                    return (500, vec![]);
+                }
+                for s in q.flags {
                     c.favs.retain(|f| f.0 != s.path);
                     c.favs.push((s.path, s.on == 1));
                 }

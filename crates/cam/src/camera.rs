@@ -11,6 +11,12 @@
 //! worker watches the mount table, lists the card's DCIM with the same grouping, reads thumbnails from the trailers,
 //! and imports through the download queue. A camera that joined the user's network (station mode) connects over
 //! Wi-Fi.
+//!
+//! Another host on the same worker (an agents' host beside the app's screens) gets copies of every report
+//! ([`Cmd::Tee`]), runs its own download queue beside the app's ([`Cmd::Lane`]; one camera transfer at a time across
+//! both), and gets its deletes' and favourite flags' outcomes by number ([`Cmd::Ask`], [`Up::Acted`]), not from the
+//! notes. A delete runs in passes (an asked one's of a few files), the worker's other commands and the downloads
+//! between them; a relist the camera's notifications ask for waits for its end.
 
 use crate::{
     album::{self, Cache, Item},
@@ -18,13 +24,14 @@ use crate::{
 };
 use link::{Camera, Error, Event, Note, Plug, pb};
 use std::{
+    cell::RefCell,
     collections::{HashMap, HashSet, VecDeque},
     net::IpAddr,
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicU64, Ordering::Relaxed},
-        mpsc::{self, Receiver, RecvTimeoutError, Sender},
+        mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError},
     },
     thread::{self, JoinHandle},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -115,11 +122,29 @@ pub enum Cmd {
     Refresh,
     /// Item keys whose thumbnails go first.
     Want(Vec<String>),
-    /// Not while the camera records.
+    /// Not while the camera records. In passes, the worker's other commands and the downloads between them; a
+    /// Disconnect or the worker's end stops it after the pass running, a lost link, the camera's shutdown or a
+    /// recording begun meanwhile too. The camera changes sent while it runs wait for its end; a stop that ends the
+    /// session refuses them (not connected) before the delete's own end, although they were sent before what stopped
+    /// it; the app's delete's stop note counts the app's.
     Delete(Vec<String>),
     Fav(Vec<(String, bool)>),
     Format,
     Time,
+    /// Command `c` ([`Cmd::Delete`], [`Cmd::Fav`]) with its outcome in [`Up::Acted`] under number `n` instead of a
+    /// note (an agent's)
+    Ask {
+        n: u64,
+        c: Box<Cmd>,
+    },
+    /// Every report to this sender too (another host), the current [`Info`] and the last album first; dropped once
+    /// its receiver is gone.
+    Tee(Sender<Up>),
+    /// The agents' download queue beside the app's (`None`: none), acked once taken. One camera transfer at a time
+    /// across both, the app's queue first; its finished files go to the tees only. The one before is let go of
+    /// first: its running download stopped back into it (its end waited for up to 2 s, as at the worker's end),
+    /// then saved.
+    Lane(Option<dl::Shared>, Sender<()>),
     Ev(u32, Event),
     /// Watch for mounted cards.
     Watch(disk::Watch),
@@ -135,6 +160,7 @@ pub enum Cmd {
     Quit,
 }
 
+#[derive(Clone)]
 pub enum Up {
     Info(Info),
     /// The album, and when its listing began: one begun after a capture's answer holds all its files.
@@ -144,6 +170,41 @@ pub enum Up {
     Done(PathBuf),
     Note(String, bool),
     Stats(Stats),
+    /// What an asked command ([`Cmd::Ask`]) came to, under its number; refused, nothing sent: why
+    Acted(u64, Result<Acted, String>),
+}
+
+/// What an asked [`Cmd::Delete`] or [`Cmd::Fav`] did, by camera URI.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Acted {
+    /// deleted (a fresh listing no longer has it, or the camera answered its request: a round of one file and a
+    /// stopped delete's last round are not looked up again), or flagged
+    pub done: Vec<String>,
+    /// tried and not done, and why
+    pub failed: Vec<(String, String)>,
+    /// not tried: the command ended before them, `stopped` says why
+    pub left: Vec<String>,
+    pub stopped: Option<String>,
+}
+
+/// Copies of a worker's reports for other hosts: each gets every one; one whose receiver is gone is dropped. Nothing
+/// is cloned while there are none.
+pub(crate) struct Tees<T>(Vec<Sender<T>>);
+
+impl<T> Default for Tees<T> {
+    fn default() -> Self {
+        Tees(vec![])
+    }
+}
+
+impl<T: Clone> Tees<T> {
+    pub(crate) fn add(&mut self, t: Sender<T>) {
+        self.0.push(t)
+    }
+
+    pub(crate) fn send(&mut self, u: &T) {
+        self.0.retain(|t| t.send(u.clone()).is_ok())
+    }
 }
 
 pub struct Worker {
@@ -207,6 +268,12 @@ impl Worker {
             sync: true,
             lost: false,
             told: false,
+            tees: RefCell::default(),
+            album: None,
+            lane: None,
+            lane_cur: None,
+            del: None,
+            wait: VecDeque::new(),
         };
         let th = thread::Builder::new()
             .name("x5-camera".into())
@@ -238,6 +305,11 @@ impl Drop for Worker {
 
 /// Thumbnails in flight.
 const FLY: usize = 3;
+
+/// URIs a DELETE_FILES carries at most: the app's delete, and an asked one (an agent's: a few, so a Disconnect waits
+/// for a short request at most).
+const BATCH: usize = 200;
+const ASKED: usize = 10;
 
 /// How often the bus is looked at when there are no hotplug events.
 const SCAN: Duration = Duration::from_secs(2);
@@ -287,6 +359,49 @@ struct W {
     lost: bool,
     /// said once that the camera clock is left alone (no IANA zone known here)
     told: bool,
+    /// copies of every report ([`Cmd::Tee`])
+    tees: RefCell<Tees<Up>>,
+    /// the album sent last and when its listing began: a new tee's first
+    album: Option<(Vec<Item>, Instant)>,
+    /// the agents' download queue and its running download ([`Cmd::Lane`])
+    lane: Option<dl::Shared>,
+    lane_cur: dl::Cur,
+    /// the delete running in passes, and the camera changes sent meanwhile
+    del: Option<Del>,
+    wait: VecDeque<Cmd>,
+}
+
+/// A delete running in passes ([`W::pass`]), one request each.
+struct Del {
+    /// the asked command's number: its outcome in [`Up::Acted`], else a note
+    n: Option<u64>,
+    all: Vec<String>,
+    /// this round's URIs: what a fresh listing still had after the rounds before
+    left: Vec<String>,
+    /// the next of them, the batch size, the rounds done
+    i: usize,
+    k: usize,
+    round: u32,
+    /// the next request not before
+    next: Instant,
+}
+
+impl Del {
+    /// A round's batch size: [`ASKED`] for an asked delete (number `n`), else [`BATCH`].
+    fn batch(n: Option<u64>) -> usize {
+        match n {
+            Some(_) => ASKED,
+            None => BATCH,
+        }
+    }
+}
+
+/// How a delete ended: through (its rounds run), a request or a listing failed (the URI a request of one failed
+/// for), stopped early (why).
+enum Fin {
+    Through,
+    Failed(Error, Option<String>),
+    Stopped(String),
 }
 
 /// A clock sync in flight: the answers to come, the first error, whether one did not come or came
@@ -436,9 +551,16 @@ pub fn battery(b: &pb::Battery) -> String {
 }
 
 impl W {
+    /// A report, to the tees too.
     fn send(&self, u: Up) {
+        self.tee(&u);
         let _ = self.up.send(u);
         (self.wake)()
+    }
+
+    /// A report to the tees only.
+    fn tee(&self, u: &Up) {
+        self.tees.borrow_mut().send(u)
     }
 
     fn info(&self) {
@@ -449,13 +571,21 @@ impl W {
         self.send(Up::Note(s.into(), err))
     }
 
+    /// The album, kept for a tee that comes later.
+    fn albums(&mut self, v: Vec<Item>, t: Instant) {
+        self.album = Some((v.clone(), t));
+        self.send(Up::Album(v, t))
+    }
+
     fn run(mut self, rx: Receiver<Cmd>) {
         self.cache.trim(self.cache.cap);
-        loop {
+        'run: loop {
             let busy = !self.fly.is_empty()
                 || self.opening.is_some()
                 || (self.cam.is_some() || self.info.src.is_some()) && !self.todo.is_empty()
                 || self.cur.is_some()
+                || self.lane_cur.is_some()
+                || self.del.is_some()
                 || self.relist.is_some()
                 || self.retry.is_some()
                 || self.clk.is_some();
@@ -465,20 +595,43 @@ impl W {
                 Ok(c) => self.cmd(c),
                 Err(RecvTimeoutError::Timeout) => {}
             }
+            // between a delete's passes: every command waiting
+            while self.del.is_some() {
+                match rx.try_recv() {
+                    Ok(Cmd::Quit) | Err(TryRecvError::Disconnected) => break 'run,
+                    Ok(c) => self.cmd(c),
+                    Err(TryRecvError::Empty) => break,
+                }
+            }
             self.tick();
         }
-        // the running download back in the queue, stopped (a card import's copy would go on writing its `.part`)
+        self.del_end(Fin::Stopped("the camera worker ended".into()));
+        for c in std::mem::take(&mut self.wait) {
+            if let Cmd::Ask { n, .. } = c {
+                self.send(Up::Acted(n, Err("the camera worker ended".into())))
+            }
+        }
+        // the running downloads back in their queues, stopped (a card import's copy would go on writing its `.part`)
         self.q.lock().unwrap().quit();
+        if let Some(l) = &self.lane {
+            l.lock().unwrap().quit()
+        }
         self.close();
-        // the end of the running download goes into the queue before it is saved; nothing new starts
+        // the ends of the running downloads go into their queues before they are saved; nothing new starts
         for _ in 0..200 {
-            if self.cur.is_none() {
+            if self.cur.is_none() && self.lane_cur.is_none() {
                 break;
             }
             dl::end(&mut self.q.lock().unwrap(), &mut self.cur);
+            if let Some(l) = &self.lane {
+                dl::end(&mut l.lock().unwrap(), &mut self.lane_cur);
+            }
             thread::sleep(Duration::from_millis(10));
         }
         self.q.lock().unwrap().save();
+        if let Some(l) = &self.lane {
+            l.lock().unwrap().save()
+        }
     }
 
     fn tick(&mut self) {
@@ -560,15 +713,64 @@ impl W {
                 self.connect(self.sync)
             }
         }
-        if self.relist.is_some_and(|t| now >= t) {
+        // not while a delete runs: its end lists
+        if self.del.is_none() && self.relist.is_some_and(|t| now >= t) {
             self.album()
         }
         self.thumbs();
-        // no new download while the camera captures
+        // no new download while the camera captures; one camera transfer at a time across both queues, the app's
+        // first: a queue starts one only while the other runs nothing, and the lane's end is collected before the
+        // app's turn, so a download of the app's waiting goes before the lane's next
         let c = self.cam.as_ref().filter(|_| !self.info.busy);
-        if let Some(p) = dl::step(&self.q, c, &self.info.disk, &mut self.cur) {
+        let lane =
+            (self.lane.as_ref()).and_then(|l| dl::end(&mut l.lock().unwrap(), &mut self.lane_cur));
+        if let Some(p) = lane {
+            self.tee(&Up::Done(p))
+        }
+        let c1 = c.filter(|_| self.lane_cur.is_none());
+        if let Some(p) = dl::step(&self.q, c1, &self.info.disk, &mut self.cur) {
             self.send(Up::Done(p))
         }
+        if let Some(l) = &self.lane {
+            let c2 = c.filter(|_| self.cur.is_none());
+            // the agents' files: never in the app's own reports
+            if let Some(p) = dl::step(l, c2, &self.info.disk, &mut self.lane_cur) {
+                self.tee(&Up::Done(p))
+            }
+        }
+        self.pass();
+        // the camera changes that waited for a delete's end
+        while self.del.is_none()
+            && let Some(c) = self.wait.pop_front()
+        {
+            self.act(c)
+        }
+    }
+
+    /// The camera captures: the running downloads of both queues go back to them with what arrived.
+    fn hold(&self) {
+        self.q.lock().unwrap().hold();
+        if let Some(l) = &self.lane {
+            l.lock().unwrap().hold()
+        }
+    }
+
+    /// Lets go of the agents' queue: its running download stopped back into it, its end waited for up to 2 s (as at
+    /// the worker's end; one that does not end by then was told to stop), then saved.
+    fn unlane(&mut self) {
+        let Some(l) = self.lane.take() else { return };
+        l.lock().unwrap().quit();
+        for _ in 0..200 {
+            if let Some(p) = dl::end(&mut l.lock().unwrap(), &mut self.lane_cur) {
+                self.tee(&Up::Done(p))
+            }
+            if self.lane_cur.is_none() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        self.lane_cur = None;
+        l.lock().unwrap().save();
     }
 
     fn cmd(&mut self, c: Cmd) {
@@ -592,7 +794,8 @@ impl W {
                     self.note("connection canceled", false)
                 } else if self.cam.is_some() {
                     self.close();
-                    self.note("disconnected", false)
+                    self.note("disconnected", false);
+                    self.del_end(Fin::Stopped("disconnected".into()))
                 }
             }
             Cmd::Refresh => {
@@ -622,6 +825,18 @@ impl W {
                 self.info();
                 self.note(format!("connecting over Wi-Fi to {ip}"), false);
                 self.opening = Some(Camera::wifi(ip, &id));
+            }
+            Cmd::Tee(t) => {
+                let _ = t.send(Up::Info(self.info.clone()));
+                if let Some((v, at)) = &self.album {
+                    let _ = t.send(Up::Album(v.clone(), *at));
+                }
+                self.tees.get_mut().add(t)
+            }
+            Cmd::Lane(l, ack) => {
+                self.unlane();
+                self.lane = l;
+                let _ = ack.send(());
             }
             c => self.act(c),
         }
@@ -737,6 +952,7 @@ impl W {
         self.reset()
     }
 
+    /// The session gone. A delete running is the caller's to stop after its own note ([`W::del_end`]).
     fn reset(&mut self) {
         (self.cam, self.clk) = (None, None);
         {
@@ -750,6 +966,7 @@ impl W {
             (self.todo, self.fly, self.relist, self.t0) = Default::default();
             self.sent.clear();
             self.keys.clear();
+            self.album = None;
         }
         let i = &mut self.info;
         *i = Info {
@@ -767,6 +984,7 @@ impl W {
         (self.todo, self.fly, self.relist, self.t0) = Default::default();
         self.sent.clear();
         self.keys.clear();
+        self.album = None;
         self.info.src = r;
         self.info();
         self.album()
@@ -832,7 +1050,7 @@ impl W {
             return;
         }
         let Some(c) = self.cam.clone() else {
-            return self.send(Up::Album(vec![], t));
+            return self.albums(vec![], t);
         };
         let r = (|| {
             if rec(st.unwrap_or_else(|| c.capture_status().wait())?.state) {
@@ -851,7 +1069,7 @@ impl W {
         match r {
             Ok(None) => {
                 self.info.busy = true;
-                self.q.lock().unwrap().hold();
+                self.hold();
                 self.info();
                 self.note(
                     "the camera is recording: its files are listed once it stops",
@@ -907,7 +1125,7 @@ impl W {
             .map(|it| it.key.clone())
             .collect();
         self.t0 = Some(Instant::now());
-        self.send(Up::Album(v, t));
+        self.albums(v, t);
     }
 
     /// Cache hits (a batch per turn), then the camera with [`FLY`] requests in flight.
@@ -1005,19 +1223,22 @@ impl W {
                     self.relist = soon
                 }
                 if b {
-                    self.q.lock().unwrap().hold()
+                    self.hold()
                 }
                 self.info.busy = b;
                 self.info()
             }
             Event::Note(Note::Shutdown(_)) => {
                 self.close();
-                self.note("the camera shut down", false)
+                self.note("the camera shut down", false);
+                self.del_end(Fin::Stopped("the camera shut down".into()))
             }
             Event::Closed(e) => {
                 self.reset();
                 self.lost = true;
-                self.note(lost(&e), true);
+                let s = lost(&e);
+                self.note(s.clone(), true);
+                self.del_end(Fin::Stopped(s));
                 if self.info.plug == Some(Plug::App) && self.auto.load(Relaxed) {
                     self.retry = Some(Instant::now() + Duration::from_secs(2))
                 }
@@ -1026,10 +1247,26 @@ impl W {
         }
     }
 
-    /// The commands that change the camera (the app's screen asks the user first).
+    /// The commands that change the camera (the app's screen asks the user first), one at a time: one sent while a
+    /// delete runs waits for its end. An asked one ([`Cmd::Ask`]) answers in [`Up::Acted`] instead of a note.
     fn act(&mut self, c: Cmd) {
+        if self.del.is_some() {
+            return self.wait.push_back(c);
+        }
+        let (n, c) = match c {
+            Cmd::Ask { n, c } => (Some(n), *c),
+            c => (None, c),
+        };
+        // refused, nothing sent
+        let no = |w: &W, s: String| match n {
+            Some(n) => w.send(Up::Acted(n, Err(s))),
+            None => w.note(s, true),
+        };
+        if n.is_some() && !matches!(c, Cmd::Delete(_) | Cmd::Fav(_)) {
+            return no(self, "not a command to ask for".into());
+        }
         let Some(cam) = self.cam.clone() else {
-            return self.note("not connected", true);
+            return no(self, "not connected".into());
         };
         // noted once the camera answered, the settings read again if it took both
         if let Cmd::Time = c {
@@ -1051,74 +1288,79 @@ impl W {
                 Ok(s) => {
                     if s.is_some_and(rec) {
                         self.info.busy = true;
-                        self.q.lock().unwrap().hold();
+                        self.hold();
                         self.info()
                     }
-                    return self.note(
-                        "delete: the camera is recording; delete once it stops",
-                        true,
+                    return no(
+                        self,
+                        "delete: the camera is recording; delete once it stops".into(),
                     );
                 }
-                Err(e) => return self.note(format!("delete: capture status: {e}"), true),
+                Err(e) => return no(self, format!("delete: capture status: {e}")),
             }
         }
-        let what: fn(link::Error) -> String = match c {
-            Cmd::Delete(_) => |e| format!("delete: {e}"),
-            Cmd::Fav(_) => |e| format!("favorites: {e}"),
-            Cmd::Format => |e| format!("format: {e}"),
-            _ => return,
-        };
         let r: link::Result<String> = match c {
-            // in passes: batches of 200 URIs 150 ms apart, one by one from a batch that fails on, a failure of one ends
-            // it; then the leftovers of a fresh listing, five passes at most
-            Cmd::Delete(u) => (|| {
-                use pb::{Media as M, Volume::Camera as L};
-                let mut left = u.clone();
-                for _ in 0..5 {
-                    let (mut i, mut n) = (0, 200);
-                    while i < left.len() {
-                        if i > 0 || n == 1 {
-                            thread::sleep(Duration::from_millis(150))
-                        }
-                        let ch = &left[i..(i + n).min(left.len())];
-                        match cam.delete(ch.to_vec()).wait() {
-                            Ok(_) => i += ch.len(),
-                            Err(e) if n == 1 => return Err(e),
-                            Err(_) => n = 1,
-                        }
-                    }
-                    // a single file's answer is trusted
-                    if left.len() == 1 {
-                        left.clear();
-                        break;
-                    }
-                    let mut l: HashSet<String> =
-                        cam.files(M::VideoPhoto, L).wait()?.into_iter().collect();
-                    l.extend(cam.files(M::Raw, L).wait()?);
-                    left.retain(|x| l.contains(x));
-                    if left.is_empty() {
-                        break;
-                    }
-                }
-                Ok(format!(
-                    "deleted {} of {} files",
-                    u.len() - left.len(),
-                    u.len()
-                ))
-            })(),
-            // at most 100 per request; the newer timestamp wins on the camera
-            Cmd::Fav(v) => (|| {
+            // its first pass from the tick, after the commands waiting in the channel: a Disconnect or Quit there stops
+            // it with nothing sent (one that waited behind another delete starts in a tick: the next turn's then)
+            Cmd::Delete(u) => {
+                let next = Instant::now();
+                let (all, left) = (u.clone(), u);
+                let d = Del {
+                    n,
+                    all,
+                    left,
+                    i: 0,
+                    k: Del::batch(n),
+                    round: 0,
+                    next,
+                };
+                self.del = Some(d);
+                return;
+            }
+            // at most 100 per request; the newer timestamp wins on the camera; a failure ends it. `k` flags set
+            Cmd::Fav(v) => {
                 let ts = clock().1;
+                let (mut k, mut err) = (0, None);
                 for ch in v.chunks(100) {
                     let f = ch.iter().map(|(u, f)| pb::FavoriteFlag {
                         on: *f as u32,
                         path: u.clone(),
                         modified: ts,
                     });
-                    cam.set_favorites(f.collect()).wait()?;
+                    match cam.set_favorites(f.collect()).wait() {
+                        Ok(_) => k += ch.len(),
+                        Err(e) => {
+                            err = Some(e);
+                            break;
+                        }
+                    }
                 }
-                Ok(format!("favorite flag set on {n} files", n = v.len()))
-            })(),
+                let Some(n) = n else {
+                    match err {
+                        None => self.note(
+                            format!("favorite flag set on {n} files", n = v.len()),
+                            false,
+                        ),
+                        Some(e) => self.note(format!("favorites: {e}"), true),
+                    }
+                    self.opts();
+                    return self.album();
+                };
+                let u: Vec<String> = v.into_iter().map(|x| x.0).collect();
+                let mut a = Acted {
+                    done: u[..k].to_vec(),
+                    ..Default::default()
+                };
+                if let Some(e) = err {
+                    let j = (k + 100).min(u.len());
+                    let why = format!("favorites: {e}");
+                    a.failed = (u[k..j].iter()).map(|x| (x.clone(), why.clone())).collect();
+                    (a.left, a.stopped) = (u[j..].to_vec(), Some(why));
+                }
+                self.send(Up::Acted(n, Ok(a)));
+                self.opts();
+                return self.album();
+            }
             Cmd::Format => cam
                 .format(pb::Volume::Camera)
                 .wait()
@@ -1127,11 +1369,150 @@ impl W {
         };
         match r {
             Ok(s) => self.note(s, false),
-            Err(e) => self.note(what(e), true),
+            Err(e) => self.note(format!("format: {e}"), true),
         }
         self.opts();
         self.album();
     }
+
+    /// One pass of the running delete once its time came: a batch of up to [`BATCH`] URIs ([`ASKED`] for an asked
+    /// delete) 150 ms after the request before, one by one from a batch that fails on (a failure of one ends it); at
+    /// a round's end, in a pass of its own (a command sent during the round's last request goes first), the leftovers
+    /// of a fresh listing go again, five rounds at most. A recording begun meanwhile stops it.
+    fn pass(&mut self) {
+        let Some(d) = &self.del else { return };
+        if Instant::now() < d.next {
+            return;
+        }
+        let Some(cam) = self.cam.clone() else {
+            return self.del_end(Fin::Stopped("not connected".into()));
+        };
+        if self.info.busy {
+            return self.del_end(Fin::Stopped("the camera started recording".into()));
+        }
+        let d = self.del.as_mut().unwrap();
+        if d.i < d.left.len() {
+            let ch = d.left[d.i..(d.i + d.k).min(d.left.len())].to_vec();
+            match cam.delete(ch.clone()).wait() {
+                Ok(_) => d.i += ch.len(),
+                Err(e) if d.k == 1 => return self.del_end(Fin::Failed(e, Some(ch[0].clone()))),
+                Err(_) => d.k = 1,
+            }
+            d.next = Instant::now() + Duration::from_millis(150);
+            if d.i < d.left.len() {
+                return;
+            }
+            // a single file's answer is trusted
+            if d.left.len() == 1 {
+                d.left.clear();
+                return self.del_end(Fin::Through);
+            }
+            // the listing at once, in the next pass
+            d.next = Instant::now();
+            return;
+        }
+        let l = match listed(&cam) {
+            Ok(l) => l,
+            Err(e) => return self.del_end(Fin::Failed(e, None)),
+        };
+        let d = self.del.as_mut().unwrap();
+        d.left.retain(|x| l.contains(x));
+        d.round += 1;
+        if d.left.is_empty() || d.round == 5 {
+            return self.del_end(Fin::Through);
+        }
+        (d.i, d.k, d.next) = (0, Del::batch(d.n), Instant::now());
+    }
+
+    /// The running delete's end: its note, or its outcome under its number; a fresh album after it unless it stopped.
+    /// What stops it from outside (a disconnect, the camera's shutdown, a lost link) calls this after its own note:
+    /// the Camera pane shows the last note, the app's delete's stop note then. A stop's files answered this round
+    /// count as done, not looked up again (the session may be gone; a host compares its next album).
+    fn del_end(&mut self, f: Fin) {
+        let Some(d) = self.del.take() else { return };
+        // the session gone with it: the camera changes that waited are refused first (not connected), so the stop
+        // note stays the last, and counts the app's (the pane shows only the last note)
+        let mut refused = 0;
+        if matches!(f, Fin::Stopped(..)) && self.cam.is_none() {
+            for c in std::mem::take(&mut self.wait) {
+                refused += !matches!(c, Cmd::Ask { .. }) as usize;
+                self.act(c)
+            }
+        }
+        let all = d.all.len();
+        let (stop, through) = (matches!(f, Fin::Stopped(..)), matches!(f, Fin::Through));
+        let Some(n) = d.n else {
+            let (s, e) = match f {
+                Fin::Through => (
+                    format!("deleted {} of {} files", all - d.left.len(), all),
+                    false,
+                ),
+                Fin::Failed(e, _) => (format!("delete: {e}"), true),
+                Fin::Stopped(why) => {
+                    let k = all - d.left.len() + d.i;
+                    let mut s = format!("delete: stopped after {k} of {all} files: {why}");
+                    match refused {
+                        0 => {}
+                        1 => s += "; 1 camera change not sent",
+                        r => s += &format!("; {r} camera changes not sent"),
+                    }
+                    (s, true)
+                }
+            };
+            self.note(s, e);
+            if !stop {
+                self.opts();
+                self.album();
+            }
+            return;
+        };
+        // gone after the rounds before; this round's: answered, failed, not tried
+        let mut a = Acted {
+            done: (d.all.iter())
+                .filter(|x| !d.left.contains(x))
+                .cloned()
+                .collect(),
+            ..Default::default()
+        };
+        let mut ans = match through {
+            true => vec![],
+            false => d.left[..d.i].to_vec(),
+        };
+        match f {
+            Fin::Through => {
+                let why = "still on the camera after five tries".to_string();
+                a.failed = (d.left.iter()).map(|x| (x.clone(), why.clone())).collect();
+            }
+            Fin::Failed(e, Some(u)) => {
+                a.failed = vec![(u, e.to_string())];
+                a.left = d.left[d.i + 1..].to_vec();
+                a.stopped = Some(format!("delete: {e}"));
+            }
+            // the listing after the round failed: its files answered, not seen gone
+            Fin::Failed(e, None) => {
+                let why = format!("its delete was answered; the listing after it failed: {e}");
+                a.failed = ans.drain(..).map(|x| (x, why.clone())).collect();
+            }
+            Fin::Stopped(why) => {
+                a.left = d.left[d.i..].to_vec();
+                a.stopped = Some(why);
+            }
+        }
+        a.done.extend(ans);
+        self.send(Up::Acted(n, Ok(a)));
+        if !stop {
+            self.opts();
+            self.album();
+        }
+    }
+}
+
+/// The camera's files, of every media type.
+fn listed(c: &Camera) -> link::Result<HashSet<String>> {
+    use pb::{Media as M, Volume::Camera as L};
+    let mut l: HashSet<String> = c.files(M::VideoPhoto, L).wait()?.into_iter().collect();
+    l.extend(c.files(M::Raw, L).wait()?);
+    Ok(l)
 }
 
 #[cfg(test)]

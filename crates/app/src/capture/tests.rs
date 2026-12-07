@@ -593,6 +593,43 @@ fn stale_report() {
     assert!(!on && note.is_none() && !idle, "{on} {note:?} {idle}");
 }
 
+/// What an agents' host takes from the screen: the worker's commands and a tee of its reports; an asked command's
+/// outcome reaches the tee, and the screen's own channel too.
+#[test]
+fn host_seams() {
+    let g = Arc::new(Gpu::new().unwrap());
+    let cx = Ctx::new(&g.device, &g.queue);
+    let tap = Taps::default();
+    let mut c = Capture::new(&g, &cx, &egui::Context::default(), tap.clone(), None);
+    let (cam, _e, _s) = Camera::sim(|_, _| (200, vec![]), |_| None, 1).unwrap();
+    {
+        let mut t = tap.lock().unwrap();
+        (t.cam, t.sid) = (Some(cam.clone()), 1);
+    }
+    until(&mut c, 10.0, |c| c.st.on);
+    let rx = c.tee();
+    let ask = Cmd::Ask {
+        n: 5,
+        c: Box::new(Cmd::Mark),
+        seen: None,
+    };
+    c.cmds().send(ask).unwrap();
+    let t = Instant::now();
+    let (sid, out) = loop {
+        let (sid, st) = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        if let Some(o) = st.out {
+            break (sid, o);
+        }
+        assert!(t.elapsed() < Duration::from_secs(10));
+    };
+    assert_eq!((sid, out.0), (1, 5));
+    until(&mut c, 10.0, |c| {
+        c.st.out.as_ref().is_some_and(|o| o.0 == 5)
+    });
+    drop(c);
+    cam.close().wait().unwrap();
+}
+
 /// A Capture screen and a camera worker on the real X5 (no window), what the worker reported, every notification
 /// with when it came, and what to set back.
 struct Real {
