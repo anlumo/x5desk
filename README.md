@@ -228,8 +228,41 @@ OBS again).
 goes into Contents/Resources (cargo-packager 0.11.8 fills no Contents/PlugIns), and the packager signs it again, as a
 bundle, with the app's identity, the hardened runtime and a timestamp: that signature ships. An ad hoc identity (`-`)
 packages too, but the app, signed with the hardened runtime, then refuses the ad hoc framework, and the Syphon card
-shows the load error. Apple credentials in the environment (listed in that file's comment) notarize the app as well;
-that has not been tried yet.
+shows the load error.
+
+A build that ships is packaged from a clean, pushed commit: the plugin's `SOURCE` file names the commit for the GPL
+source offer, and `obs-plugin.sh` only marks a dirty tree `-dirty`. To notarize it, it must be signed with a Developer
+ID Application identity (Apple Development code comes back Invalid); give notarytool a keychain profile once (it asks
+for an app-specific password and keeps it in the keychain; the Team ID is the one in `signing-identity`):
+
+```bash
+xcrun notarytool store-credentials <profile> --apple-id <Apple ID> --team-id <Team ID>
+```
+
+Then send the disk image, which covers the app, the framework and the plugin in it, and staple the ticket to the disk
+image and to the app (should the submission come back Invalid, `xcrun notarytool log <submission id>
+--keychain-profile <profile>` says why):
+
+```bash
+xcrun notarytool submit target/release/x5desk_<version>_aarch64.dmg --keychain-profile <profile> --wait
+```
+
+```bash
+xcrun stapler staple target/release/x5desk_<version>_aarch64.dmg
+```
+
+```bash
+xcrun stapler staple target/release/x5desk.app
+```
+
+`spctl -a -vv target/release/x5desk.app` and `spctl -a -vv -t open --context context:primary-signature
+target/release/x5desk_<version>_aarch64.dmg` then say "source=Notarized Developer ID" (a plain `spctl -a` rejects any
+disk image as not an app). The app inside the disk image carries no ticket of its own (`syspolicy_check distribution`
+says so); spctl accepts it all the same, by its code's hash. No notarised copy has been launched yet, from Finder or
+otherwise, online or offline. With `APPLE_KEYCHAIN_PROFILE=<profile>` in the environment (or the Apple credentials
+listed in `crates/app/Cargo.toml`'s comment), `cargo packager --release` notarizes and staples the app itself before
+it makes the disk image, which it signs but doesn't notarize, so the image's app would carry its own ticket; that is
+untried, and the disk image still needs the steps above.
 
 OBS gets x5desk's picture through our plugin, as on Linux, in OBS 33 or later (its Apple silicon build) on both of its
 renderers, OpenGL and Metal. On the Stream place the **OBS source** card says whether OBS has the plugin x5desk

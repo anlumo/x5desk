@@ -576,19 +576,36 @@ code uses them.
   framework signed by the app's team (an ad hoc one fails, "different Team IDs"), and macOS's privacy grants follow the
   signature, which an ad hoc one (`-`) changes with every build (the move from Apple Development asked for them again).
   cargo-packager 0.11.8 signs the framework without the hardened runtime (CodeDirectory flags 0x0, the app's 0x10000),
-  which acts on main executables only; whether notarisation wants it on the framework too is unconfirmed. codesign needs
-  the login keychain (a scratch `HOME` finds no identity), so the maintainer packages. Apple credentials in the
-  environment (`APPLE_ID`, `APPLE_PASSWORD`, `APPLE_TEAM_ID`, or `APPLE_API_KEY`, `APPLE_API_ISSUER`,
-  `APPLE_API_KEY_PATH`) notarize it; without them `spctl -a -vv` accepts the app here ("source=Developer ID", which says
-  nothing of a download on another Mac) and rejects the disk image ("Unnotarized Developer ID"). Checks on the output:
-  `codesign -dv --verbose=4` on the framework (Team ID, timestamp), `codesign -dvvv` and `codesign --verify --strict` on
-  `Contents/Resources/x5desk-obs.plugin` (TeamIdentifier, timestamp, runtime: the signature that ships, also what
-  notarisation will judge; the app's `--deep` seals the plugin as resources, hashed, not as nested code, so the plugin's
-  own `--verify --strict` is the check on its signature), `codesign --verify --deep --strict` on the app and the disk
-  image, and the packaged app launched, as library validation acts at load (the e2e with
-  `X5_SYPHON_APP=target/release/x5desk.app`, relative to the workspace's root), and the OBS e2e on the shipped pieces
-  (README's command with `X5_OBS_BUNDLE=$PWD/target/release/x5desk.app/Contents/Resources/x5desk-obs.plugin` and
-  `X5_APP=$PWD/target/release/x5desk.app/Contents/MacOS/x5desk`; 2026-12-06 4 of 4 on both renderers). An identity
+  which acts on main executables only; notarisation doesn't ask for it there (below). codesign needs the login keychain
+  (a scratch `HOME` finds no identity), so the maintainer packages, from a clean, pushed commit: the plugin's `SOURCE`
+  names the commit for the GPL source offer (obs-plugin.sh marks a dirty tree `-dirty` and goes on). As the packager
+  leaves them, `spctl -a -vv` accepts the app here ("source=Developer ID", which says nothing of a download on another
+  Mac) and `spctl -a -vv -t open --context context:primary-signature` rejects the disk image ("Unnotarized Developer
+  ID"; a plain `spctl -a` rejects any image, "does not seem to be an app"). Notarised after packaging with a notarytool
+  keychain profile (README, macOS): `notarytool submit` on the disk image, which covers what is in it, then `stapler
+  staple` on the image and on the app. 2026-12-07, the 1c3ccac build: accepted, no issues; the ticket (`notarytool log`,
+  `ticketContents`) lists the code hashes of the image, the app (its binary's), the framework and the plugin's
+  `Contents/MacOS/x5desk-obs`, so Apple takes code in Contents/Resources and the framework without the hardened runtime.
+  Stapled: `stapler validate` passes on both; "source=Notarized Developer ID" from `spctl -a -vv` on the app, from `-t
+  open --context context:primary-signature` (and `-t install`) on the image and on a quarantined copy of it (spctl
+  doesn't look at quarantine), and from `spctl -a -vv` on the app inside the image (mounted with hdiutil, so not
+  quarantined) and on a copy taken out of it. That app has no ticket of its own (`syspolicy_check distribution`: "Notary
+  Ticket Missing"; it passes the stapled `target/release` app): spctl finds its ticket by its code hash (Apple's online
+  lookup or this Mac's ticket store; the image's ticket lists that hash too). No notarised copy has been launched yet
+  (from Finder, quarantined, online or offline): only spctl and syspolicy_check judged it. cargo-packager 0.11.8
+  notarises and staples the app itself when `APPLE_KEYCHAIN_PROFILE` (or `APPLE_ID`, `APPLE_PASSWORD`, `APPLE_TEAM_ID`,
+  or `APPLE_API_KEY`, `APPLE_API_ISSUER`, `APPLE_API_KEY_PATH`) is set, before it builds the disk image, which it signs
+  but doesn't notarise: the image's app would then carry its own ticket, the image still sent and stapled as above (two
+  submissions; untried).
+  Checks on the output: `codesign -dv --verbose=4` on the framework (Team ID, timestamp), `codesign -dvvv` and
+  `codesign --verify --strict` on `Contents/Resources/x5desk-obs.plugin` (TeamIdentifier, timestamp, runtime: the
+  signature that ships, also what notarisation judged; the app's `--deep` seals the plugin as resources, hashed, not as
+  nested code, so the plugin's own `--verify --strict` is the check on its signature), `codesign --verify --deep
+  --strict` on the app and the disk image, and the packaged app launched, as library validation acts at load (the e2e
+  with `X5_SYPHON_APP=target/release/x5desk.app`, relative to the workspace's root), and the OBS e2e on the shipped
+  pieces (README's command with `X5_OBS_BUNDLE=$PWD/target/release/x5desk.app/Contents/Resources/x5desk-obs.plugin` and
+  `X5_APP=$PWD/target/release/x5desk.app/Contents/MacOS/x5desk`; 2026-12-06 4 of 4 on both renderers), and, after
+  notarising, `notarytool log` (no issues, the ticket's contents), `stapler validate` and spctl as above. An identity
   without a Team ID, ad hoc `-`, packages and verifies, but the hardened app then refuses the ad hoc framework: the
   Syphon card shows the dyld error (README, macOS). The disk image's window is laid out by Finder through AppleScript,
   which asks for Automation permission once; `CI=true` skips that, as where nobody can answer (a locked screen).

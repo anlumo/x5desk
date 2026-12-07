@@ -25,8 +25,10 @@ harness = false
 # Contents/PlugIns, and it signs every Mach-O it finds in the bundle again, so the plugin ends up signed as a whole
 # bundle with the app's identity, hardened runtime and timestamp (and the app's entitlements, should it get any): that
 # signature, not the script's, ships (`codesign -dvvv` and `codesign --verify --strict` on the plugin in the app).
-# Apple credentials in the environment (APPLE_ID, APPLE_PASSWORD, APPLE_TEAM_ID, or APPLE_API_KEY, APPLE_API_ISSUER,
-# APPLE_API_KEY_PATH) notarize it, so it runs on any Mac.
+# APPLE_KEYCHAIN_PROFILE (a notarytool keychain profile), or APPLE_ID, APPLE_PASSWORD, APPLE_TEAM_ID, or APPLE_API_KEY,
+# APPLE_API_ISSUER, APPLE_API_KEY_PATH, in the environment have cargo-packager notarise and staple the app before it
+# makes the dmg, which it signs but doesn't notarise (untried); the tried way is notarytool on the dmg after packaging,
+# then stapler on the dmg and the app (README.md, macOS).
 [package.metadata.packager]
 product-name = "x5desk"
 identifier = "io.github.anlumo.x5desk"

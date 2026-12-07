@@ -817,17 +817,22 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
   Contents/Resources signed again (TeamIdentifier G96388C3P5, the hardened runtime, a timestamp; its own `--verify
   --strict`), the app `--verify --strict --deep`, spctl accepting the app and rejecting the disk image as unnotarised;
   the e2e with `X5_OBS_BUNDLE` that plugin and `X5_APP` the packaged binary 4 of 4 on OpenGL and Metal, twice.
+  Notarised 2026-12-07: the disk image packaged from 1c3ccac (clean, pushed; the plugin's `SOURCE` names it) sent with
+  the user's notarytool profile "x5desk" (README, macOS), accepted with no issues. The ticket lists the code hashes of
+  the disk image, the app and its binary, the framework and `x5desk-obs.plugin/Contents/MacOS/x5desk-obs`: Apple takes
+  the plugin's code in Contents/Resources and the framework without the hardened runtime. Stapled to the disk image and
+  the app; spctl "source=Notarized Developer ID" for the app (`-a -vv`), the image and a quarantined copy (`-a -vv -t
+  open --context context:primary-signature`), and the app inside it; `syspolicy_check distribution` passes the stapled
+  app. Each new package needs the same steps, from a clean, pushed commit (the GPL source offer must name a commit that
+  exists; the script allows a dirty tree, Q6).
   Left:
-  - Notarisation: waits for the user's notarytool keychain profile "x5desk" (or `APPLE_*` credentials), then `cargo
-    packager --release` from a clean, pushed commit (the plugin's `SOURCE` without `-dirty`: the GPL source offer must
-    name a commit that exists; the script allows a dirty tree, Q6); whether it wants the hardened runtime on the
-    framework, which cargo-packager 0.11.8 signs without; whether it takes the plugin's code in Contents/Resources
-    (Apple discourages code there; else `embedded-apps`, which keeps the script's signature, in Contents/MacOS, where
-    `live::plugin::find` would have to look too: today PlugIns and Resources only, and on the build machine the
-    checkout's `target/obs-plugin` would hide the miss). Then the plugin inside the app: `codesign -dvvv` and `codesign
-    --verify --strict` (ARCHITECTURE.md, macOS, Bundle) and the notary log on
-    `x5desk-obs.plugin/Contents/MacOS/x5desk-obs`. A plugin shipped apart from the app: notarised as a zip
-    (`obs-plugin.sh --notarize <profile>`, not written).
+  - The app inside the disk image has no ticket stapled to it (`syspolicy_check`: "Notary Ticket Missing"); spctl
+    accepts it, and a copy taken out of the image, by its code hash (online lookup or this Mac's ticket store), which
+    doesn't show what an offline Mac does. To staple it too: `APPLE_KEYCHAIN_PROFILE=x5desk cargo packager --release`
+    (cargo-packager 0.11.8 notarises and staples the app before it makes the disk image, which it signs but doesn't
+    notarise), then notarytool and stapler on the image: two submissions, untried. No notarised copy has been launched
+    yet (from Finder, quarantined, online or offline): only spctl and syspolicy_check judged it.
+  - A plugin shipped apart from the app: notarised as a zip (`obs-plugin.sh --notarize <profile>`, not written).
   - The user's Linux run before the merge (the spec's runs A-C in one: live `--test obs --test obs_stall` and `--lib`,
     obs `--lib` and `guard`, `cargo test -p cam`, the app's `live::tests`, the help test, the e2e with `X5_OBS_APP`,
     `X5_APP` and `X5_SAMPLES` on fresh dirs). Changed for Linux in stage 6 and untried there: the plugin's shutdown
@@ -852,8 +857,8 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
     app, the user's own OBS on both renderers with the plugin, Syphon on OpenGL; the live preview over Wi-Fi, fast pans,
     sleep and wake, the sound and its offset (the plugin's; macOS Audio Capture with Syphon), Stop / Cmd-Q / force quit
     by hand, a heavy scene on Metal against OpenGL.
-- [ ] **macOS virtual camera.** The macOS build signs with a Developer ID (notarisation open: OBS on macOS, above); the
-  camera extension isn't written (plan §3.2).
+- [ ] **macOS virtual camera.** The macOS build signs with a Developer ID; its disk image is notarised by hand (done for
+  1c3ccac: OBS on macOS, above); the camera extension isn't written (plan §3.2).
 - [ ] **Windows port.** Type-checked only so far. Needs the WinUSB install, Vulkan Video per GPU vendor, the virtual
   camera (its frames cross into the Frame Server's LocalService account) and the MCP server's tests.
 
