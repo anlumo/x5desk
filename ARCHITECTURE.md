@@ -1198,7 +1198,8 @@ code uses them.
   named from a listing begun after the answer: an AEB shot's every bracket's files and their count, as the camera names
   the last), `capture_record` (start; start with `seconds`: the host's timer stops it, again every 5 s while that fails,
   also once a lost link is back, up to 45 s the call answers the clip, refused while this host renders or a run of it
-  was settled stuck, Renders below; stop; wait), `capture_mark`, `camera_favourite` (needs `untested`); the delete tier:
+  was settled stuck in its process, Renders below; stop; wait), `capture_mark`, `camera_favourite` (needs `untested`);
+  the delete tier:
   `camera_delete`. What each checks goes first, nothing sent when it fails: the camera connected and its capture state
   read (waited for up to 15 s after a connect; writes and the shutter with the mode's values), the `/CONF` lists and the
   values allowed now, not while the camera captures (capture tools, favourites, deletes), not while a recording this
@@ -1367,11 +1368,19 @@ code uses them.
   in the window inherits it before std marks it close-on-exec). A child whose device was lost (it reports `Dead`, or
   answers a probe with an error) or that reports a wedged lane is retired: no call goes to it any more, the next GPU
   call starts another at once (no step of the schedule; the GPU reads off until then, so GPU tools are not refused),
-  and it ends: lost, its runs not cancelled read failed "the GPU device was lost (…)" at once and its stdin is closed;
+  and it ends: lost, its runs not cancelled read failed "the GPU device was lost (…)" at once (a run's last state is
+  never written over, by a state line read meanwhile either) and its stdin is closed;
   wedged, once its other runs ended (the other lane's render finishes there; the stuck run is the one the host
   settled); either way killed if it still runs `host::WORKER` after its stdin closed. A wedge goes only to the child
   with a cancelled, unended run on that lane (none: nothing, the stuck thread went with its process), and
-  `Render::epoch` (the number of children started) lets the host's poller handle each child's loss, not one per host.
+  `Render::epoch` (the number of children started) lets the host's poller handle each child's loss, not one per host;
+  a run's `Run::epoch` is its child's, so a loss stops only that child's runs (a retired one finishing its renders
+  beside a stuck lane goes on through a later child's loss). A probe goes to the newest child when it runs, which may
+  be newer than the one the poller started it under: its failure is the host's loss only if `Render::epoch`, read once
+  the probe ended, still gives the number it started under (a newer child's loss is its own, its retirement fails its
+  runs). The runs being in a process of their own
+  (`Render::isolated`), a run settled stuck keeps no timed recording off (`Shared::wedged` is not set: a crash in the
+  worker never ends the host or its timer); renders and timed recordings still exclude each other while both run.
   The host's end ends it (`Render::end`; the in-process engine does nothing there):
   stdin closed (retired ones still running too), killed after `host::WORKER` (1 s), reaped, its unfinished runs then
   reading cancelled (one whose submit it answered just before it ended too; one not reaped 2 s after the kill without
@@ -1505,13 +1514,14 @@ code uses them.
   backend), settles each that ended (a done still once its preview is kept), and probes the GPU at once after a job
   failed as a lost device fails one or a watchdog cancel, and a suspect one at most every 30 s: `poll(Poll)`, then a
   4 × 4 clear read back within 5 s. A failed probe makes it `Dead`: GPU tools off until the server restarts (Claude
-  Code: `/mcp`, reconnect), every run of the host (and a submit under way) cancelled and settled failed 15 s later at
-  the latest; a parked or waiting job never touched the device and is left (an export held back while it was being
-  submitted loses that mark with the hold). On a host of x5desk's window the render worker that lost its device is
-  retired instead (Render worker, above): GPU tools stay on, the next GPU call starts a new worker with a new device,
-  the waiting jobs and a submit under way go there (no loss mark on those: the retired worker fails what it takes
-  itself), and the poller handles that worker's loss too (`Render::epoch`); the texts say so ("…the next GPU call
-  starts another") where headless ones say the server must restart. The watchdog
+  Code: `/mcp`, reconnect), every run of the host cancelled (a submit under way only marked: its run is not cancelled,
+  TODO) and settled failed 15 s later at the latest; a parked or waiting job never touched the device and is left (an
+  export held back while it was being submitted loses that mark with the hold). On a host of x5desk's window the render
+  worker that lost its device is retired instead (Render worker, above): GPU tools stay on, the next GPU call starts a
+  new worker with a new device, the waiting jobs and a submit under way go there (no loss mark on those: the retired
+  worker fails what it takes itself), and the poller handles that worker's loss too (`Render::epoch`), stopping only
+  that worker's runs (`Run::epoch`; another worker's go on); the texts say so ("…the next GPU call starts another")
+  where headless ones say the server must restart. The watchdog
   cancels a run that does not move for 120 s making frames, or 180 s in its blur pass (a searched frame is a move; the
   first loads the detectors), setting up or in the first RAFT compile (never while it finishes its file: the faststart
   shift reads its stop per 4 MiB), whatever the probe says (a decode stuck on its own queue passes one). A run not ended
@@ -1520,7 +1530,9 @@ code uses them.
   host the render worker with that lane is retired: the next GPU call starts another, whose lanes are whole), and from
   then on
   timed recordings are refused (`Shared::wedged`: its thread may still be in the driver, which may take the process
-  down). After 5 min without an unfinished render job of the host (once per idle spell) the GPU is trimmed: `Gpu::trim`,
+  down; not with a backend whose runs are in a process of its own, `Render::isolated`: the window's render worker,
+  whose crash never ends the host). After 5 min without an unfinished render job of the host (once per idle spell) the
+  GPU is trimmed: `Gpu::trim`,
   each lane drops its RAFT model (about 150 ms to load again), and the blur's detectors go unless a pass holds them
   (`Models::trim`, under BURN: on the M4 with the earlier plate detector a faces and plates pass left about 160 MB of
   them, faces alone 135 MB, not measured with ours or on Linux; they load again in about 20 ms, burn's kernels kept). A
@@ -1628,7 +1640,9 @@ code uses them.
   pass searches first: the refusals, its status and progress out of the frames to search + the frames + 1, a cancel and
   the host's end mid-pass, one held in its pass, a GPU up without burn; `tests/tools.rs`: a blurred record a later host
   lists) and the scrub's marker through every argument; `server::render`'s unit tests have the checks, the parking, the
-  poller's probes and trims, the watchdog (a searched frame a move too), a dead GPU, the end and `Host::closing` at
+  poller's probes and trims, the watchdog (a searched frame a move too), a dead GPU (by a probe and as read; a submit
+  under way at the loss; a failed probe that reached a newer device stopping no run of the one before), the end and
+  `Host::closing` at
   their `cfg(test)` times (1 s), the blur's result and time guess. `render`'s own `Fake` (a self-test that passes, fails
   or panics) drives `cli`'s `gpu-check` line and `server`'s listing; `cli`'s `reaps` starts a server's SIGCHLD ignored.
   `remote`'s unit tests run the render worker as a child of the test binary (`remote::tests::worker`, `worker::serve`
@@ -1640,8 +1654,11 @@ code uses them.
   it; a slow trim not holding it off; a request read after it decided goes to the next; a submit after it starts the
   new worker's GPU first), a lost device and a stuck run in the worker through the host (the probe, the lane wedged
   there; the worker retired, ending by itself, a second worker's loss handled too, the next worker whole; an export
-  finishing in a worker whose still lane is stuck; an export waiting meanwhile done in the next worker, also one
-  submitted at the loss and then held), a crash while another process holds the protocol's pipe, exports waiting while a
+  finishing in a worker whose still lane is stuck, also through the next worker's loss; an export waiting meanwhile
+  done in the next worker, also one submitted at the loss and then held; a run's device its worker's number; a run's
+  last state kept against its later lines; a timed
+  recording after a run settled stuck on a window's host), a crash while another process holds the protocol's pipe,
+  exports waiting while a
   window's host's encoder flag is set (past the watchdog's periods, a still meanwhile, a cancel at once, the worker
   ending idle meanwhile, then done), the hand-back with a run in the child (its own end at stdin's EOF; the child
   stopped: killed), with an export waiting and with a submit under way, a submit answered just before the worker's end,

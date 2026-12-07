@@ -21,7 +21,11 @@
 //! of [`RETRY`]: it worked), and it ends (`bury`): lost, its runs not cancelled read failed with the loss at once and
 //! it ends now; wedged, once its other runs ended (the stuck one the host settled), killed if it still runs
 //! [`WORKER`] after its stdin closed. A lane is wedged only in the child with a run there that a cancel did not end
-//! ([`Render::wedge`]); [`Render::epoch`] counts the children, so the host's poller handles each one's loss.
+//! ([`Render::wedge`]); [`Render::epoch`] counts the children and a run's [`Run::epoch`] is its child's, so the
+//! host's poller handles each one's loss and a loss stops only that child's runs (one with a wedged lane finishing
+//! its others meanwhile goes on). Its runs being in a process of its own ([`Render::isolated`]), a run settled stuck
+//! no longer keeps the host from timed recordings (`Shared::wedged` is not set); until it is settled it counts as a
+//! render like any other.
 //!
 //! Its stderr (driver prints), its start's log lines and what this side says of it (its start, its end) go to the
 //! host's log ([`Render::log`], given at the host's start; else the newest start's sink), scrubbed, up to [`STDERR`] of
@@ -127,7 +131,7 @@ struct Sink {
     held: VecDeque<String>,
 }
 
-/// A run of a child: the state its lines said last.
+/// A run of a child: the state its lines said last (a last state, once set, never written over).
 struct Mirror {
     st: Mutex<RunSt>,
     /// a cancel came: the child's end reads cancelled
@@ -135,6 +139,8 @@ struct Mirror {
     id: u64,
     lane: Lane,
     kid: Weak<Kid>,
+    /// its child's number ([`Kid::n`])
+    dev: u64,
 }
 
 impl Mirror {
@@ -165,6 +171,10 @@ impl Run for Mirror {
             bury(&k)
         }
     }
+
+    fn epoch(&self) -> u64 {
+        self.dev
+    }
 }
 
 /// Whether a run's state is its last.
@@ -175,6 +185,8 @@ fn fin(s: &RunSt) -> bool {
 /// A running child: its process, its stdin's feed ([`feed`]), the calls waiting for an answer, its runs.
 struct Kid {
     pid: u32,
+    /// which child it is, from 1 ([`Render::epoch`] while it is the newest; its runs' [`Run::epoch`])
+    n: u64,
     proc: Mutex<Child>,
     /// none: its stdin closed (once the lines before went)
     tx: Mutex<Option<mpsc::Sender<String>>>,
@@ -376,6 +388,7 @@ impl Remote {
         let (tx, rx) = mpsc::channel::<String>();
         let k = Arc::new(Kid {
             pid: p.id(),
+            n: s.epoch + 1,
             proc: Mutex::new(p),
             tx: Mutex::new(Some(tx)),
             pending: Mutex::default(),
@@ -424,7 +437,7 @@ impl Remote {
             .spawn(move || watch(me, k2));
         *self.me.gpu.lock().unwrap() = None;
         s.kid = Some(k.clone());
-        s.epoch += 1;
+        s.epoch = k.n;
         drop(s);
         let pid = k.pid;
         self.me.say(format!(
@@ -797,7 +810,13 @@ fn line(me: &Me, k: &Arc<Kid>, v: Value) {
         {
             let mut runs = k.runs.lock().unwrap();
             if let Some(m) = runs.get(&id) {
-                *m.st.lock().unwrap() = st;
+                // a last state stays: `bury` sets one before it takes the mirror out, and a line read meanwhile
+                // would leave it running for good (its later lines found no mirror)
+                let mut s = m.st.lock().unwrap();
+                if !fin(&s) {
+                    *s = st
+                }
+                drop(s);
                 if last {
                     runs.remove(&id);
                 }
@@ -1060,6 +1079,7 @@ impl Render for Remote {
                     id,
                     lane,
                     kid: Arc::downgrade(&k),
+                    dev: k.n,
                 });
                 k.runs.lock().unwrap().insert(id, m.clone());
                 made = Some(m)
@@ -1132,6 +1152,11 @@ impl Render for Remote {
 
     fn epoch(&self) -> u64 {
         self.me.slot.lock().unwrap().epoch
+    }
+
+    /// Its runs are in its children: one stuck in a driver call there ends with its child, never with the host.
+    fn isolated(&self) -> bool {
+        true
     }
 }
 

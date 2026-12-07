@@ -931,7 +931,8 @@ impl Drop for Timed<'_> {
 }
 
 /// Marks a timed recording's start under way, unless this host renders or a run of it may still be in a driver call
-/// (one settled stuck): renders and timed recordings exclude each other, both marked under `st`.
+/// of this process (one settled stuck, [`Shared::wedged`]): renders and timed recordings exclude each other, both
+/// marked under `st`.
 pub(super) fn timed_start(sh: &Shared) -> Result<Timed<'_>, String> {
     let _s = sh.st.lock().unwrap();
     // a yield decides under `st` too
@@ -2871,9 +2872,12 @@ pub(crate) mod tests {
 
     /// A backend for the checks: the catalog of [`cat`]; a check that answers a plan of `bytes` (or `fail`) and keeps
     /// what it was asked; a GPU state the test sets; a start that counts, waits `slow` ms and answers `start` (its
-    /// GPU then up, or failed for 60 s); a submit that keeps its runs; probes that count and answer `probe`; wedges
-    /// and trims recorded; a check that waits for `gate`'s word (up to 10 s) when the test set one, a trim that waits
-    /// for `trim_gate`'s word (or its sender's drop) likewise, without a bound.
+    /// GPU then up, or failed for 60 s); a submit that keeps its runs (running `on_submit` first, once, when the test
+    /// set it); probes that count and answer `probe`; wedges and trims recorded; a check that waits for `gate`'s word
+    /// (up to 10 s) when the test set one, a trim that waits for `trim_gate`'s word (or its sender's drop) likewise,
+    /// without a bound. Its device is number 0 (its runs' too) until a probe with `newer` set reaches a newer one, as
+    /// the window's render worker may: that probe answers 50 ms later, the number one on, and the next read of the
+    /// number still gives the old one (a poller's read made before, in the round that then finds the probe ended).
     pub(crate) struct F {
         fail: Mutex<Option<String>>,
         bytes: AtomicU64,
@@ -2890,6 +2894,10 @@ pub(crate) mod tests {
         wedged: Mutex<Vec<(Lane, String)>>,
         pub(crate) trims: AtomicUsize,
         pub(crate) trim_gate: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
+        on_submit: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+        newer: AtomicBool,
+        /// the device's number, and the one the next read gives instead (once)
+        epoch: Mutex<(u64, Option<u64>)>,
     }
 
     pub(crate) fn fake() -> Arc<F> {
@@ -2909,6 +2917,9 @@ pub(crate) mod tests {
             wedged: Mutex::default(),
             trims: AtomicUsize::new(0),
             trim_gate: Mutex::default(),
+            on_submit: Mutex::default(),
+            newer: AtomicBool::new(false),
+            epoch: Mutex::default(),
         })
     }
 
@@ -3141,7 +3152,16 @@ pub(crate) mod tests {
         }
         fn probe(&self) -> Result<(), String> {
             self.probes.fetch_add(1, Relaxed);
+            if self.newer.swap(false, Relaxed) {
+                std::thread::sleep(Duration::from_millis(50));
+                let mut e = self.epoch.lock().unwrap();
+                *e = (e.0 + 1, Some(e.0))
+            }
             self.probe.lock().unwrap().clone()
+        }
+        fn epoch(&self) -> u64 {
+            let mut e = self.epoch.lock().unwrap();
+            e.1.take().unwrap_or(e.0)
         }
         fn submit(
             &self,
@@ -3151,6 +3171,10 @@ pub(crate) mod tests {
             part: media::part::Part,
             lane: Lane,
         ) -> Result<Arc<dyn Run>, String> {
+            let f = self.on_submit.lock().unwrap().take();
+            if let Some(f) = f {
+                f()
+            }
             let r = Arc::new(FRun {
                 stop: AtomicBool::new(false),
                 stuck: AtomicBool::new(false),
@@ -4589,6 +4613,102 @@ pub(crate) mod tests {
             e.contains("the GPU device was lost (the readback timed out); GPU tools are off"),
             "{e}"
         );
+        drop(c);
+        h.shutdown().await;
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// A device lost while a job is being submitted on a headless host: the submit went to that device, so the job's
+    /// run (no run yet at the loss, so no cancel reached it) is settled failed with the loss a grace later, though it
+    /// never ends here; the log says this host's renders stop.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn submit_lost() {
+        let f = fake();
+        *f.gpu.lock().unwrap() = GpuSt::Ready(info());
+        let (h, c, d) = setup(&f, "sublost").await;
+        let p = d.join(REC).display().to_string();
+        let w = Arc::downgrade(&h);
+        *f.on_submit.lock().unwrap() = Some(Box::new(move || {
+            if let Some(h) = w.upgrade() {
+                h.sh.lost("a test's loss", 0)
+            }
+        }));
+        let x = call(&c, "export", json!({ "path": p })).await.unwrap();
+        assert!(
+            f.on_submit.lock().unwrap().is_none(),
+            "the loss came in its submit"
+        );
+        let s = reads(&c, &x["job"], "failed").await;
+        assert_eq!(s["error"], "the GPU device was lost (a test's loss)");
+        let log = std::fs::read_to_string(&h.sim().unwrap().log).unwrap();
+        assert!(
+            log.contains("the GPU device was lost (a test's loss): this host's renders stop"),
+            "{log}"
+        );
+        drop(c);
+        h.shutdown().await;
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// A GPU that reads dead, no probe asked: the poller stops every run of this host (the in-process engine's one
+    /// device), each failing as the device was lost.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn reads_dead() {
+        let f = fake();
+        *f.gpu.lock().unwrap() = GpuSt::Ready(info());
+        let (h, c, d) = setup(&f, "rdead").await;
+        let p = d.join(REC).display().to_string();
+        let x = call(&c, "export", json!({ "path": p })).await.unwrap();
+        *f.gpu.lock().unwrap() = GpuSt::Dead("the device is gone".into());
+        let s = reads(&c, &x["job"], "failed").await;
+        assert_eq!(s["error"], "the GPU device was lost (the device is gone)");
+        assert!(f.run(0).stop.load(Relaxed));
+        assert_eq!(f.probes.load(Relaxed), 0);
+        drop(c);
+        h.shutdown().await;
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// A failed probe that reached a newer device than the poller's round had read before it found the probe ended
+    /// (the window's render worker started another meanwhile, whose loss is its own) stops no run of the device
+    /// before: the export goes on and ends done, no loss is said and no probe follows.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn probe_newer() {
+        let f = fake();
+        *f.gpu.lock().unwrap() = GpuSt::Ready(info());
+        let (h, c, d) = setup(&f, "pnewer").await;
+        let p = d.join(REC).display().to_string();
+        let x = call(&c, "export", json!({ "path": p })).await.unwrap();
+        // queued all along: no watchdog (it would cancel a run that keeps still and probe)
+        until(|| f.runs.lock().unwrap().len() == 1).await;
+        f.newer.store(true, Relaxed);
+        *f.probe.lock().unwrap() = Err("the readback timed out".into());
+        *f.gpu.lock().unwrap() = GpuSt::Ready(GpuInfo {
+            suspect: true,
+            ..info()
+        });
+        until(|| f.epoch.lock().unwrap().0 == 1).await;
+        // longer than the grace a loss's mark gives
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        assert!(!f.run(0).stop.load(Relaxed), "its run cancelled");
+        reads(&c, &x["job"], "queued").await;
+        assert!(
+            f.epoch.lock().unwrap().1.is_none(),
+            "a round read the old number"
+        );
+        assert_eq!(f.probes.load(Relaxed), 1);
+        let dst = h.agent().join("VID_20260117_141148_00_635_p360.mp4");
+        publish(&f.run(0), &dst, b"12345");
+        f.run(0).set(RunSt::Done {
+            frames: 10,
+            secs: 2.0,
+            bytes: 5,
+            concealed: 0,
+            found: None,
+        });
+        reads(&c, &x["job"], "done").await;
+        let log = std::fs::read_to_string(&h.sim().unwrap().log).unwrap();
+        assert!(!log.contains("the GPU device was lost"), "{log}");
         drop(c);
         h.shutdown().await;
         std::fs::remove_dir_all(&d).unwrap();

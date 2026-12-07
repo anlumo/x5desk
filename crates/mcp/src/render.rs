@@ -4,7 +4,8 @@
 //! against the backend's [`Catalog`], reserves the output's `.part` and keeps the records; the backend resolves the
 //! source ([`Render::check`]), starts the device once per process ([`Render::start`]) and runs the jobs on its lanes
 //! ([`Render::submit`]). `check`, `start`, `submit`, `probe`, `wedge` and `trim` block and run on `spawn_blocking`;
-//! `catalog`, `gpu` and [`Run`]'s calls are quick and called inline, inside `catch_unwind`, with no lock of mcp held.
+//! `catalog`, `gpu`, `epoch`, `isolated` and [`Run`]'s calls are quick and called inline, inside `catch_unwind`, with
+//! no lock of mcp held.
 //! A blurred job ([`Plan::blur`]) runs its detection pass first ([`Phase::Detecting`], the frames it searched in
 //! [`RunSt::Running`]) and ends done with what it found ([`Found`]). The plain data crosses a process boundary too: a
 //! host of x5desk's window renders through `remote::Remote`, which hands every call to `x5desk mcp render-worker`
@@ -61,8 +62,9 @@ pub trait Render: Send + Sync + 'static {
     /// adapters in `skip` (matched by name, vendor, device and driver: Metal reports vendor 0, device 0 and no driver
     /// for every adapter) and calls `on` with each other one before it touches it. Err: the step that failed and why.
     fn selftest(&self, skip: &[Adapter], on: &dyn Fn(&Adapter)) -> Result<GpuInfo, (u8, String)>;
-    /// `poll(Poll)` (errors once lost), then a scoped 4 × 4 clear and readback whose wait is bounded (5 s). Err: the
-    /// device is lost, and `gpu` reads `Dead` from then on (mcp's poller stops this host's runs either way).
+    /// `poll(Poll)` (errors once lost), then a scoped 4 × 4 clear and readback whose wait is bounded (5 s), of the
+    /// device in use when it is called. Err: the device is lost, and `gpu` reads `Dead` from then on (mcp's poller
+    /// stops that device's runs either way, if [`Render::epoch`] read after the probe gives the number it began under).
     fn probe(&self) -> Result<(), String>;
     /// Queues checked `r` on `lane`, writing into `part` (the reserved `<dst>.part`) and publishing `dst`. Quick (a
     /// header read, a channel send). Err: refused (not `Ready`, the lane wedged or gone); `part` dropped.
@@ -88,11 +90,18 @@ pub trait Render: Send + Sync + 'static {
     /// next): a backend with a process of its own says there what it says before a GPU start too (the process's
     /// start, its end, its stderr). Quick. The in-process engine's lines come through [`Start::log`]: nothing.
     fn log(&self, _sink: Option<Arc<dyn Fn(String) + Send + Sync>>) {}
-    /// Which device [`Render::gpu`] reads, by number. Quick. A backend with processes of its own counts them (the
-    /// window's render worker starts another after a loss), so the host's poller handles the next one's loss too;
-    /// the in-process engine keeps its one device for good: 0.
+    /// Which device [`Render::gpu`] reads, by number; it never goes down. Quick. A backend with processes of its own
+    /// counts them (the window's render worker starts another after a loss), so the host's poller handles the next
+    /// one's loss too and a loss stops only the runs on that device ([`Run::epoch`]); the in-process engine keeps its
+    /// one device for good: 0.
     fn epoch(&self) -> u64 {
         0
+    }
+    /// Whether its runs are in a process of its own (the window's render worker): one stuck in a driver call there
+    /// never takes the host down, so the host's timer (a timed recording's stop) does not depend on it. Quick. The
+    /// in-process engine: false.
+    fn isolated(&self) -> bool {
+        false
     }
 }
 
@@ -102,6 +111,11 @@ pub trait Run: Send + Sync {
     fn state(&self) -> RunSt;
     /// Non-blocking. A queued run reads `Cancelled` at once and never starts.
     fn cancel(&self);
+    /// The device it runs on: [`Render::epoch`] as it was when it was submitted (a lost device stops only its own
+    /// runs). Quick. The in-process engine's one device: 0.
+    fn epoch(&self) -> u64 {
+        0
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

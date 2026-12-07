@@ -1722,7 +1722,10 @@ async fn lost_submitting() {
             if let Some(h) = h2.get().and_then(Weak::upgrade)
                 && !once.swap(true, SeqCst)
             {
-                h.sh.lost("a test's loss")
+                h.sh.lost(
+                    "a test's loss",
+                    h.sh.render.as_ref().map_or(0, |r| r.epoch()),
+                )
             }
             f2.lock().unwrap().clone()
         }),
@@ -1821,7 +1824,10 @@ async fn lost_submit_window() {
             if let Some(h) = h2.get().and_then(Weak::upgrade)
                 && !once.swap(true, SeqCst)
             {
-                h.sh.lost("a test's loss")
+                h.sh.lost(
+                    "a test's loss",
+                    h.sh.render.as_ref().map_or(0, |r| r.epoch()),
+                )
             }
             None
         }),
@@ -1862,4 +1868,178 @@ fn wedge_stale() {
         r.gpu()
     );
     assert_eq!((r.pid(), n.load(SeqCst)), (Some(pid), 1));
+}
+
+/// A run's device is its worker's number, the count `Render::epoch` gives while that worker is the newest.
+#[test]
+fn epochs() {
+    let d = Dir::new("repoch");
+    let (r, n) = remote("frames=1000,ms=50");
+    let (a, _) = direct(&r, &d, "a", 1);
+    assert_eq!((a.epoch(), r.epoch()), (1, 1));
+    r.end(Duration::from_secs(1));
+    r.reopen();
+    let (b, _) = direct(&r, &d, "b", 1);
+    assert_eq!(
+        (a.epoch(), b.epoch(), r.epoch(), n.load(SeqCst)),
+        (1, 2, 2, 2)
+    );
+    r.end(Duration::from_secs(1));
+}
+
+/// A run's last state is never written over: the worker's next states of it, read while `bury` has set it failed with
+/// a loss but not yet taken it out of the child's runs (held so here, set by hand as `bury` does), leave it failed,
+/// so the host never reads it running again.
+#[test]
+fn last_kept() {
+    let d = Dir::new("rlast");
+    let (r, _) = remote("frames=1000,ms=50");
+    let (run, _) = direct(&r, &d, "x", 1);
+    let k = r.me.slot.lock().unwrap().kid.clone().expect("a child");
+    let m = (k.runs.lock().unwrap().values().next().cloned()).expect("its mirror");
+    let why = super::lost("a test's loss");
+    *m.st.lock().unwrap() = RunSt::Failed(why.clone());
+    // a frame every 50 ms, its state sent every 100 ms
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(run.state(), RunSt::Failed(why.clone()));
+    r.end(Duration::from_secs(1));
+    assert_eq!(run.state(), RunSt::Failed(why));
+}
+
+/// A loss in one worker stops only that worker's renders: worker 1, retired with a stuck still lane, still renders an
+/// export when worker 2, the one calls go to, loses its device (a still fails as lost there, then its probe fails).
+/// The host handles that loss: worker 2's export fails with it, the export in worker 1 runs on and ends done, and a
+/// still renders in worker 3.
+#[tokio::test(flavor = "multi_thread")]
+async fn lost_beside() {
+    let d = Dir::new("rlostb");
+    let w = Win::new(&d, false).await;
+    let (r, n) = remote_by(|n| {
+        match n {
+            0 => "stall-still,frames=200,ms=50",
+            1 => "lose-still,probe-fail,frames=200,ms=50",
+            _ => "",
+        }
+        .into()
+    });
+    let h = Host::attach(wremote(&d, &r), w.attach()).await.unwrap();
+    std::fs::create_dir_all(h.agent()).unwrap();
+    let c = client(&h).await;
+    let running = |v: &Value| v["frames_done"].as_u64().unwrap() >= 1;
+    // worker 1: an export, and a still stuck beside it, settled stuck and its lane wedged: retired
+    let x = call(&c, "export", json!({ "path": rec(&d) }))
+        .await
+        .unwrap();
+    status(&c, &x["job"], 10.0, running).await;
+    let pid1 = r.pid().expect("worker 1");
+    let s = call(&c, "render_still", json!({ "path": rec(&d), "wait_s": 0 }))
+        .await
+        .unwrap();
+    let v = status(&c, &s["job"], 10.0, |v| v["finished"] == true).await;
+    let e = v["error"].as_str().unwrap_or_default();
+    assert!(
+        v["state"] == "failed" && e.starts_with("stuck in frames: nothing for 1 s"),
+        "{v}"
+    );
+    assert!(
+        until(5.0, || d.log().contains("has a stuck lane (still)")).await,
+        "{}",
+        d.log()
+    );
+    // worker 2: an export, then a still that fails as a lost device, and the probe that follows fails too
+    let y = call(&c, "export", json!({ "path": rec(&d), "name": "y" }))
+        .await
+        .unwrap();
+    status(&c, &y["job"], 10.0, running).await;
+    let pid2 = r.pid().expect("worker 2");
+    assert_ne!(pid1, pid2);
+    let t = call(&c, "render_still", json!({ "path": rec(&d), "wait_s": 10 })).await;
+    assert!(
+        format!("{t:?}").contains("fake: the GPU device was lost"),
+        "{t:?}"
+    );
+    let why = "the GPU device was lost (fake: the readback timed out)";
+    let said = format!("{why}: the renders of x5desk's GPU worker for agents that had it stop");
+    assert!(until(5.0, || d.log().contains(&said)).await, "{}", d.log());
+    let v = status(&c, &y["job"], 10.0, |v| v["finished"] == true).await;
+    assert_eq!(
+        (&v["state"], &v["error"]),
+        (&json!("failed"), &json!(why)),
+        "{v}"
+    );
+    // worker 1's device is another: its export was still running at the loss, and goes on
+    let v = call(&c, "job_status", json!({ "job": x["job"] }))
+        .await
+        .unwrap();
+    assert!(
+        v["state"] == "running" && v["frames_done"].as_u64().unwrap() < 200,
+        "{v}"
+    );
+    let t = call(&c, "render_still", json!({ "path": rec(&d), "wait_s": 10 }))
+        .await
+        .unwrap();
+    assert_eq!(t["state"], "done", "{t}");
+    assert_eq!(n.load(SeqCst), 3);
+    let v = status(&c, &x["job"], 20.0, |v| v["finished"] == true).await;
+    assert_eq!(
+        (&v["state"], &v["frames_done"]),
+        (&json!("done"), &json!(200)),
+        "{v}"
+    );
+    assert!(until(5.0, || gone(pid1) && gone(pid2)).await);
+    drop(c);
+    h.shutdown().await;
+}
+
+/// A run settled stuck on a host whose renders run in the render worker keeps no timed recording off: its thread was
+/// in the worker (retired, it ends), whose crash never ends the host and its timer. Renders and timed recordings
+/// still exclude each other while both run.
+#[tokio::test(flavor = "multi_thread")]
+async fn stuck_timed() {
+    let d = Dir::new("rstimed");
+    let w = Win::new(&d, false).await;
+    let (r, _) = remote_by(|n| if n == 0 { "stall" } else { "" }.into());
+    let h = Host::attach(wremote(&d, &r), w.attach()).await.unwrap();
+    std::fs::create_dir_all(h.agent()).unwrap();
+    let c = client(&h).await;
+    let x = call(&c, "export", json!({ "path": rec(&d) }))
+        .await
+        .unwrap();
+    let v = status(&c, &x["job"], 10.0, |v| v["finished"] == true).await;
+    let e = v["error"].as_str().unwrap_or_default();
+    assert!(
+        v["state"] == "failed"
+            && e.starts_with("stuck in frames: nothing for 1 s")
+            && e.ends_with("the next GPU call starts another"),
+        "{v}"
+    );
+    assert_eq!(h.sh.rendering.load(SeqCst), 0, "no render runs");
+    call(&c, "camera_connect", json!({})).await.unwrap();
+    call(&c, "capture_mode", json!({ "mode": "VIDEO_NORMAL" }))
+        .await
+        .unwrap();
+    let v = call(
+        &c,
+        "capture_record",
+        json!({ "action": "start", "seconds": 120 }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        (&v["capturing"], &v["stops_in_s"]),
+        (&json!(true), &json!(120.0)),
+        "{v}"
+    );
+    let e = call(&c, "render_still", json!({ "path": rec(&d) }))
+        .await
+        .unwrap_err();
+    assert!(
+        e.contains("(capture_record, seconds): render after it ends"),
+        "{e}"
+    );
+    call(&c, "capture_record", json!({ "action": "stop" }))
+        .await
+        .unwrap();
+    drop(c);
+    h.shutdown().await;
 }

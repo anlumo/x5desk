@@ -1343,10 +1343,9 @@ format the SD card.
   host refuses every yield, so the yield's busy answer (headless hosts only, which have no encoder flag) never lists a
   waiting export; `unfinished` and `job_list` do. A worker that lost its device or has a wedged lane is retired (the
   next GPU call starts another): one with a wedged lane runs on until its other renders end, so for that long two
-  workers hold a device each; a call or a run of a retired worker hung in the driver keeps it, and its device, until the
-  host ends. The host's `Shared::wedged` (timed recordings refused after a run was settled stuck) stays for the host's
-  life though the stuck thread was the retired worker's and went with it. `Remote`'s calls wait for their answers
-  without a bound, as the in-process engine's would for a driver that hangs (the host's end kills the worker).
+  workers hold a device each (a loss of the newer one stops only its own runs, `Run::epoch`); a call or a run of a
+  retired worker hung in the driver keeps it, and its device, until the host ends. `Remote`'s calls wait for their
+  answers without a bound, as the in-process engine's would for a driver that hangs (the host's end kills the worker).
   `Remote::end` returns within its bound and 2 s more (`REAP`), the runs of a killed worker that is not reaped by then
   read cancelled; its reader thread then looks for the reaping every 50 ms for as long as the teardown hangs (one thread
   per such worker, nothing else waits on it). A worker's end is seen apart from its stdout too (a thread per worker
@@ -1359,6 +1358,11 @@ format the SD card.
   7137e6c): with five mcp test processes at once, more than the test-only `TRIM` (1 s) can pass between the fake GPU
   turning Ready and the first export, so the poller trims once early and the count reads 2. Wait for the first trim
   only after `keep` is set, or raise `TRIM` under cfg(test).
+- [ ] **A headless host never cancels the run of a submit under way at a device loss** (found in M4 stage 4b's fix
+  round, the same since M3): `Shared::lost` marks the job, so it is settled failed with the loss `GRACE` after, but no
+  cancel reaches the run its submit then returns (the runs already on their lanes are cancelled). On a device that is
+  really lost the run fails by itself; after a false loss (a probe that timed out) it renders on into a `.part` that was
+  removed. `server::render::submit` could cancel it when its `Live` carries a loss's mark.
 - [ ] **Activity lists jobs of one ms in record order** (M4 stage 4b's fix round 2): `job_list` orders one host's jobs
   of one time by handle (`job::seq`), as made, but the window's Activity sorts what it reads from the host's files
   (`activity::host::read`) by `at` alone, so two jobs made in one ms (a time kept has only ms; a render that ended moves

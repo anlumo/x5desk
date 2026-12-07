@@ -540,7 +540,9 @@ pub(crate) struct Shared {
     /// a timed `capture_record` start is under way, set under `st`
     pub timed: AtomicBool,
     /// a run its cancel did not end was settled (its thread may still be in a driver call, which may crash this
-    /// host), set under `st` before `rendering` is lowered for it: timed recordings are refused until the host ends
+    /// host), set under `st` before `rendering` is lowered for it: timed recordings are refused until the host ends;
+    /// never with a backend whose runs are in a process of its own ([`Render::isolated`]: the window's render worker,
+    /// whose crash never ends this host)
     pub wedged: AtomicBool,
     /// the newest previews of done stills, by handle
     pub previews: Mutex<VecDeque<(String, Preview)>>,
@@ -1023,36 +1025,57 @@ impl Shared {
         k
     }
 
-    /// The GPU device was lost (`why`): every run of this host cancelled, each settled failed once it ends, or
-    /// [`GRACE`] after; headless, one being submitted too (to that device). A parked or waiting job never touched it:
-    /// it is submitted once the GPU reads up again (the window's render worker: a new one's device), else refused
-    /// then. On a host of x5desk's window a submit under way is left too: its render worker, retired, fails what it
-    /// takes itself, else the submit goes to the next worker.
-    pub(crate) fn lost(&self, why: &str) {
-        self.log.line(&format!(
-            "the GPU device was lost ({why}): this host's renders stop"
-        ));
-        let now = Instant::now();
+    /// GPU device `dev` ([`Render::epoch`]) was lost (`why`): every run of this host on it ([`Run::epoch`]: the
+    /// in-process engine's one device, all of them) cancelled, each settled failed once it ends, or [`GRACE`] after;
+    /// headless, one being submitted is marked too (settled failed [`GRACE`] later; its run is not cancelled). A run
+    /// on another device goes on (the window's render worker: a retired one finishing its renders beside its stuck
+    /// lane). A parked or waiting job never touched it: it is submitted once the GPU reads up again (the window's
+    /// render worker: a new one's device), else refused then. On a host of x5desk's window a submit under way is left
+    /// too: its render worker, retired, fails what it takes itself, else the submit goes to the next worker.
+    pub(crate) fn lost(&self, why: &str, dev: u64) {
         let win = self.win.is_some();
-        let v: Vec<Arc<dyn Run>> = (self.runs.lock().unwrap().values_mut())
-            .filter(|l| match l.st {
-                LiveSt::Run(_) => true,
-                LiveSt::Submitting => !win,
-                _ => false,
-            })
-            .filter_map(|l| {
-                l.stuck.get_or_insert_with(|| Stuck {
-                    at: now,
-                    why: format!("the GPU device was lost ({why})"),
-                    lane: false,
-                });
-                match &l.st {
-                    LiveSt::Run(r) => Some(r.clone()),
+        self.log.line(&match win {
+            false => format!("the GPU device was lost ({why}): this host's renders stop"),
+            true => format!(
+                "the GPU device was lost ({why}): the renders of x5desk's GPU worker for agents that had it stop"
+            ),
+        });
+        let now = Instant::now();
+        let mark = |l: &mut Live| {
+            l.stuck.get_or_insert_with(|| Stuck {
+                at: now,
+                why: format!("the GPU device was lost ({why})"),
+                lane: false,
+            });
+        };
+        let runs: Vec<(String, Arc<dyn Run>)> = {
+            let mut live = self.runs.lock().unwrap();
+            if !win {
+                (live.values_mut())
+                    .filter(|l| matches!(l.st, LiveSt::Submitting))
+                    .for_each(mark)
+            }
+            (live.iter())
+                .filter_map(|(h, l)| match &l.st {
+                    LiveSt::Run(r) => Some((h.clone(), r.clone())),
                     _ => None,
-                }
-            })
+                })
+                .collect()
+        };
+        // each run's device asked with no lock held
+        let v: Vec<(String, Arc<dyn Run>)> = (runs.into_iter())
+            .filter(|(_, r)| caught(|| r.epoch()).unwrap_or(dev) == dev)
             .collect();
-        for r in v {
+        {
+            // one that ended meanwhile is gone; a run stays the job's until it ends
+            let mut live = self.runs.lock().unwrap();
+            for (h, _) in &v {
+                if let Some(l) = live.get_mut(h) {
+                    mark(l)
+                }
+            }
+        }
+        for (_, r) in v {
             let _ = caught(|| r.cancel());
         }
     }
@@ -1719,8 +1742,9 @@ async fn tick(sh: &Arc<Shared>, r: &Arc<dyn Render>, p: &mut Poller) {
             ),
             (false, _) => x.why.clone(),
         };
-        // its thread may be in a driver call still: no timed recording relies on this host's timer from now on (D23)
-        {
+        // its thread may be in a driver call still: no timed recording relies on this host's timer from now on (D23);
+        // not when it is in a process of the backend's own (the window's render worker), whose crash spares this host
+        if !caught(|| r.isolated()).unwrap_or(false) {
             let _s = sh.st.lock().unwrap();
             sh.wedged.store(true, Relaxed)
         }
@@ -1759,12 +1783,14 @@ async fn tick(sh: &Arc<Shared>, r: &Arc<dyn Render>, p: &mut Poller) {
         p.probed = Some(Instant::now())
     }
     if let Some((t, d)) = p.probe.take_if(|t| t.0.is_finished()) {
+        // read once it ended: at least the number of the device it reached, which may be newer than `dev` (read before)
+        let now = caught(|| r.epoch()).unwrap_or(0);
         match t.await.map_err(|e| e.to_string()).and_then(|x| x) {
             Ok(()) => sh.log.line("the GPU's probe passed"),
-            // of the device in use still (a new one's runs are not that loss's)
-            Err(w) if d == dev && p.lost.is_none() => {
+            // of the device it began under, in use still (a newer one's loss is its own: its runs are not this one's)
+            Err(w) if d == now && p.lost.is_none() => {
                 p.lost = Some(d);
-                sh.lost(&w)
+                sh.lost(&w, d)
             }
             Err(_) => {}
         }
@@ -1773,7 +1799,7 @@ async fn tick(sh: &Arc<Shared>, r: &Arc<dyn Render>, p: &mut Poller) {
         && p.lost.is_none()
     {
         p.lost = Some(dev);
-        sh.lost(w)
+        sh.lost(w, dev)
     }
     let busy = !sh.runs.lock().unwrap().is_empty();
     {
