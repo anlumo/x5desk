@@ -18,6 +18,13 @@
 //!   before it opens the device itself, passing over the adapters the host skips (`render::Adapter` as JSON): a
 //!   [`trying`] line on stdout before it touches each adapter, then [`gpu_check`]'s line. It ends at stdin's EOF (its
 //!   parent gone) and after 25 s.
+//! - `x5desk mcp render-worker` (not in the usage): the helper child that renders for a host of x5desk's window
+//!   (`remote::Remote` starts it), so a GPU fault in agents' work never reaches the window. The stdout guard first,
+//!   then the app's backend behind `worker`'s protocol: JSON lines on stdin and stdout, `"v": 1` in each, its own
+//!   `gpu-check` child for the self-test; driver prints on stderr, which the parent passes on to its host's log. It
+//!   ends at stdin's EOF (its runs cancelled, up to 0.5 s; the parent closes it at its host's end, and once it retired
+//!   the worker: its device lost or a lane wedged) and after 5 min with no run and no request (`host::TRIM`, from its
+//!   last run's end or answer).
 //! - `--gpu <gpu>` (and `--gpu list`) the app takes out of the arguments before (`video::PICK`; the host hands it to
 //!   its `gpu-check` child), so the usage names it but [`parse`] never sees it.
 //!
@@ -70,6 +77,7 @@ enum Cmd {
     Help,
     /// the adapters to pass over
     GpuCheck(Vec<Adapter>),
+    RenderWorker,
 }
 
 /// The value of flag `f` at `a[i]` (`f=v`, or `f v`) and how many arguments it took; none: not that flag. The app's
@@ -102,6 +110,7 @@ fn parse(a: &[OsString]) -> Result<Cmd, String> {
             };
         }
         (Some("disable"), 1) => return Ok(Cmd::Disable),
+        (Some("render-worker"), 1) => return Ok(Cmd::RenderWorker),
         (Some("--print-config"), 1) => return Ok(Cmd::Print),
         (Some("-h" | "--help" | "help"), 1) => return Ok(Cmd::Help),
         (Some("gpu-check"), n) => {
@@ -177,6 +186,7 @@ pub fn main(args: Vec<OsString>, b: Backend) -> i32 {
         },
         Ok(Cmd::Print) => print_config(),
         Ok(Cmd::GpuCheck(skip)) => gpu_cmd(&b, &skip),
+        Ok(Cmd::RenderWorker) => worker_cmd(b),
         Ok(Cmd::Serve { sim, tiers, allow }) => serve(sim, tiers, allow, b),
         Err(e) => {
             eprint!("x5desk mcp: {e}\n{USAGE}");
@@ -338,7 +348,7 @@ pub fn gpu_checked(l: &str) -> Result<GpuInfo, (Option<u8>, String)> {
 }
 
 /// Ends the process now: no atexit, no driver teardown (an ICD's destructors may hang or crash).
-fn quit(code: i32) -> ! {
+pub(crate) fn quit(code: i32) -> ! {
     #[cfg(unix)]
     // SAFETY: _exit(2) only ends the process; what had to be written was flushed, stderr is unbuffered.
     unsafe {
@@ -395,6 +405,22 @@ fn gpu_cmd(b: &Backend, skip: &[Adapter]) -> i32 {
         gone(&format!("stdout: {e}"))
     }
     quit(if r.is_ok() { 0 } else { 1 })
+}
+
+/// `x5desk mcp render-worker`: SIGCHLD as it should be for its `gpu-check` child, stdout guarded, then the worker over
+/// the app's backend until stdin's end or its idle exit; gone without teardown (a lane may be in the driver).
+fn worker_cmd(b: Backend) -> i32 {
+    #[cfg(unix)]
+    reap_own();
+    let out = match out::guard() {
+        Ok(f) => f,
+        Err(e) => {
+            eprintln!("x5desk mcp render-worker: {e}");
+            return 1;
+        }
+    };
+    let code = crate::worker::serve(b.render, std::io::stdin(), out, crate::host::TRIM, exe());
+    quit(code)
 }
 
 /// The `gpu-check` child's executable: this one (Linux by /proc/self/exe, which still names it once the file is
@@ -697,6 +723,7 @@ mod tests {
         assert_eq!(p("--print-config"), Ok(Cmd::Print));
         assert_eq!(p("--help"), Ok(Cmd::Help));
         assert_eq!(p("gpu-check"), Ok(Cmd::GpuCheck(vec![])));
+        assert_eq!(p("render-worker"), Ok(Cmd::RenderWorker));
         let a = |n: &str, v| Adapter {
             name: n.into(),
             vendor: v,
@@ -727,6 +754,8 @@ mod tests {
             "gpu-check --skip",
             "gpu-check --skip {}",
             "gpu-check --skip=4090",
+            "render-worker --sim",
+            "--sim render-worker",
         ] {
             assert!(p(bad).is_err(), "{bad}");
         }

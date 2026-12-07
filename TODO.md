@@ -1300,9 +1300,11 @@ format the SD card.
   observable in tests; check it in the hidden-window runs (stage 5). `Host::stop_own` does not hold the camera writes'
   turn (it blocks, and may be called inside a runtime): an agent may start a recording between it and the window's
   Disconnect; stage 7's Disconnect question should pause agents first (`Host::pause`). The attached end takes up to
-  about 6.1 s without a render (stop 3 s, lane 3 s by R5) and about 8 s with one (`RENDERS` from its sweep), more than
-  the hand-back's `end_blocking(4 s)` (merged design §2): stage 3 gives `window::END` (7 s) for it (stage 4 moves
-  renders to the helper child).
+  about 6.1 s (stop 3 s, lane 3 s by R5), more than the hand-back's `end_blocking(4 s)` (merged design §2): stage 3
+  gives `window::END` (7 s) for it; since stage 4 the renders run in the helper child, ended beside those within
+  `host::WORKER` (1 s; measured 0.12–0.15 s with an export running in the test's child, 0.09–0.13 s for the real
+  worker's own end mid-export, 1.1 s with the child stopped; a killed child not reaped 2 s after the kill has its runs
+  read cancelled without it, so about 3 s at worst), so they add nothing.
 - [ ] **M4 stage 3 left open** (the takeover, `endpoint::take`, `x5desk/yield`, `mcp::window::Hosting`). Stage 5 starts
   `Hosting` in `App::new` (with `Cam::cmds()`, `Capture::cmds()`, `Cam::tap`, `Cam::queue()`, `Cam::auto()`), serves
   Activity over `Hosting::local()` and calls `end_blocking` in `on_exit` after starting `watch()` with ENDING plus the
@@ -1329,6 +1331,30 @@ format the SD card.
   2026-07-28 clients get no `tools/list_changed` after a switch (they replay nothing; their `subscriptions/listen` ends
   with -32603). The takeover is unix-only: on Windows the window stays a client of the pipe's host (the host's side of
   `x5desk/yield` builds there).
+- [ ] **M4 stage 4 left open** (the render worker, `mcp::remote::Remote`, `x5desk mcp render-worker`, the encoder wait).
+  Stage 5 wires it: `App::new` builds `Remote` with the catalog from the app's tables (`export::agent`'s `catalog`,
+  reachable without the engine, which a window process must not make) and `<current exe> mcp render-worker` (with
+  `--gpu=<pick>` when the window has one), sets `Opts::gpu_child` (the worker's self-test child is always its own),
+  passes `Attach::encoding` from the live outputs that encode and the user's running exports, and ends hosting in
+  `on_exit`. `Remote::end` (the host's end) is sticky, so no straggler of that host starts a worker after it: stage 5
+  builds a `Remote` per `Hosting` (cheap, no child before a GPU call) or calls `Remote::reopen` before handing it to the
+  next. Only an export not yet on its lane waits for the window's encoder: one queued in the worker's export lane behind
+  another starts when its turn comes, and a running one goes on, even if the window began encoding since. The window's
+  host refuses every yield, so the yield's busy answer (headless hosts only, which have no encoder flag) never lists a
+  waiting export; `unfinished` and `job_list` do. A worker that lost its device or has a wedged lane is retired (the
+  next GPU call starts another): one with a wedged lane runs on until its other renders end, so for that long two
+  workers hold a device each; a call or a run of a retired worker hung in the driver keeps it, and its device, until the
+  host ends. The host's `Shared::wedged` (timed recordings refused after a run was settled stuck) stays for the host's
+  life though the stuck thread was the retired worker's and went with it. `Remote`'s calls wait for their answers
+  without a bound, as the in-process engine's would for a driver that hangs (the host's end kills the worker).
+  `Remote::end` returns within its bound and 2 s more (`REAP`), the runs of a killed worker that is not reaped by then
+  read cancelled; its reader thread then looks for the reaping every 50 ms for as long as the teardown hangs (one thread
+  per such worker, nothing else waits on it). A worker's end is seen apart from its stdout too (a thread per worker
+  looks for its exit every 50 ms), so `lingers`, whose grandchild holds that pipe, no longer reaches `REAP`'s path: no
+  test covers it (nothing makes a killed process unreapable on demand). Its halt of a start under way, and the earlier
+  look at a window host's cancel before the RAFT re-check (it only saves a check), are not covered by tests of their
+  own. The yielded headless proxy's GPU device (R1) is measured in stage 6. `Remote` is unix-only, as the window's
+  hosting; the worker's loop builds on Windows.
 - [ ] **`server::render::tests::polls` is flaky under load** (found in M4 stage 3's review, the same at its base
   7137e6c): with five mcp test processes at once, more than the test-only `TRIM` (1 s) can pass between the fake GPU
   turning Ready and the first export, so the poller trims once early and the count reads 2. Wait for the first trim

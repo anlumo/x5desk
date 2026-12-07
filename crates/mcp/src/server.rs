@@ -1255,7 +1255,15 @@ impl Conn {
                 let (j, q) = (&jobs.v[i], sh.q.lock().unwrap());
                 job_dto(j.h.clone(), j, &j.prog(&q), cam, rec)
             }
-            Which::Render(i) => render::render_dto(&jobs.r.v[i], &jobs.r.prog(i)),
+            Which::Render(i) => {
+                let (r, p) = (&jobs.r.v[i], jobs.r.prog(i));
+                let mut v = render::render_dto(r, &p);
+                // held back while x5desk's window encodes: what it encodes
+                if let Some(w) = jobs.r.waits.get(&r.h).filter(|_| !p.finished()) {
+                    v["waiting_for"] = w.as_str().into()
+                }
+                v
+            }
         })
     }
 

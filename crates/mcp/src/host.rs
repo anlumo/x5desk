@@ -34,7 +34,11 @@
 //! agents' downloads and the outcomes of agents' commands reach the log, never the window's; asked commands are
 //! numbered across the process's hosts ([`ASKS`]), so an earlier host's outcome the window's workers keep is never
 //! taken for this one's. The window can pause agents, stop their jobs, list the recent calls, and has a connection of
-//! its own whose job tools no tier turns off ([`Host::serve_window`]).
+//! its own whose job tools no tier turns off ([`Host::serve_window`]). Its renders go to the backend the window hands
+//! it (`Opts::backend`: `remote::Remote`, a helper child of the window's, never its GPU), which the host's end ends
+//! ([`Render::end`], within [`WORKER`], 2 s more when a killed child is not reaped). While the window encodes (a live
+//! output, the user's export: [`Attach::encoding`]) an export waits before its lane ([`LiveSt::Waiting`]:
+//! `window_encoding`, never stuck), stills don't.
 //!
 //! A headless host yields the endpoint to x5desk's window when the window asks (`x5desk/yield`, the server's
 //! `takeover`): at once when idle or asked with `force` ([`Shared::yielding`]: every call refused, then its serving
@@ -53,7 +57,7 @@ use crate::{
     scrub::{self, Secrets},
     server::{
         Conn,
-        render::{blocking, caught, gpu_st, keep_preview, preview},
+        render::{blocking, caught, gpu_st, keep_preview, preview, sink},
     },
     sim::{self, Sim},
 };
@@ -125,11 +129,12 @@ const GRACE: Duration = Duration::from_secs(15);
 #[cfg(test)]
 const GRACE: Duration = Duration::from_secs(1);
 
-/// With no unfinished render this long, the GPU's idle memory is freed (once per idle spell).
+/// With no unfinished render this long, the GPU's idle memory is freed (once per idle spell); a render worker with no
+/// run and no request this long ends (`worker`).
 #[cfg(not(test))]
-const TRIM: Duration = Duration::from_secs(300);
+pub(crate) const TRIM: Duration = Duration::from_secs(300);
 #[cfg(test)]
-const TRIM: Duration = Duration::from_secs(1);
+pub(crate) const TRIM: Duration = Duration::from_secs(1);
 
 /// A suspect GPU (an uncaptured error, cubecl's loss line) is probed at most this often.
 const PROBE: Duration = Duration::from_secs(30);
@@ -146,12 +151,19 @@ pub const LANE: Duration = Duration::from_secs(3);
 
 /// How long an attached host's end tries to stop a recording it started, the stop's answer included ([`STOPPING`]
 /// and [`STOP_ANSWER`] for a host of its own). Its whole end: this, the capture thread's (100 ms) and [`LANE`] in
-/// turn (about 6.1 s at most), while the renders wind down from its start ([`RENDERS`], [`wind`]): about 8 s at most
-/// with a render running; then the saves.
+/// turn (about 6.1 s at most), while the renders wind down from its start: in the window's render worker, ended
+/// within [`WORKER`] beside these (2 s more when a killed one is not reaped: about 3 s; an in-process backend's:
+/// [`RENDERS`], [`wind`]); then the saves.
 pub const WINDOW_STOPPING: Duration = Duration::from_secs(3);
 
 /// How long the end's stop waits for the camera's answer to a stop past its bound.
 const STOP_ANSWER: Duration = Duration::from_millis(500);
+
+/// How long a host's end gives a backend with a process of its own (the window's render worker, `remote::Remote`) to
+/// end once its stdin is closed, before it is killed ([`Render::end`]; 2 s more for a killed one to be reaped): from
+/// the sweep on, beside the end's other waits, so a render running there adds nothing past them. A retired worker
+/// (its device lost, a lane wedged) is killed this long after its stdin closed too.
+pub const WORKER: Duration = Duration::from_secs(1);
 
 /// Why an attached host's renders end with it.
 pub const CLOSED: &str = "x5desk's window closed";
@@ -334,6 +346,9 @@ pub struct Attach {
     /// and while its camera worker says something of the window's own runs there: a connect, its clock sync, a delete,
     /// cam's `Info::acting`); called on the host's threads, so it reads flags and never waits for the window's frame
     pub uses: Arc<dyn Fn() -> bool + Send + Sync>,
+    /// what the window encodes now (a live output, the user's export; none: nothing): agents' exports wait before
+    /// their lanes meanwhile ([`LiveSt::Waiting`]), stills don't; read on the host's threads like `uses`
+    pub encoding: Arc<dyn Fn() -> Option<String> + Send + Sync>,
 }
 
 /// The window's side of an attached host ([`Attach`]).
@@ -341,6 +356,7 @@ pub(crate) struct Win {
     pub queue: dl::Ro,
     pub auto: Arc<AtomicBool>,
     pub uses: Arc<dyn Fn() -> bool + Send + Sync>,
+    pub encoding: Arc<dyn Fn() -> Option<String> + Send + Sync>,
 }
 
 /// The camera session an agent's `camera_connect` opened, by the camera's serial: its reconnects after a lost link
@@ -579,9 +595,12 @@ pub(crate) struct Stuck {
     pub lane: bool,
 }
 
-/// Where a render job is: parked until the GPU is up, being submitted, or on its lane.
+/// Where a render job is: parked until the GPU is up, an export waiting while x5desk's window encodes
+/// ([`Attach::encoding`]: the poller submits it once the window is done, [`crate::server::render::release`]), being
+/// submitted, or on its lane.
 pub(crate) enum LiveSt {
     Parked(Box<Parked>),
+    Waiting(Box<Parked>),
     Submitting,
     Run(Arc<dyn Run>),
 }
@@ -627,6 +646,11 @@ impl Shared {
     /// for their turn (the window's workers outlive an attached host).
     pub fn ending(&self) -> bool {
         self.stop.load(Relaxed) || self.ct.is_cancelled() || self.yielding.load(Relaxed)
+    }
+
+    /// What x5desk's window encodes now ([`Attach::encoding`]); none headless.
+    pub fn encoding(&self) -> Option<String> {
+        self.win.as_ref().and_then(|w| (w.encoding)())
     }
 
     /// What every call gets once the host yields ([`Shared::yielding`]): headless, it moves into the window; attached,
@@ -843,8 +867,8 @@ impl Shared {
 
     /// The end's sweep (also [`Host::closing`] at the hosting client's end, before the front's drain): no render job
     /// is reserved any more (`closing`, set under `jobs`, which every reservation checks under it, `runs` filled under
-    /// it too), every unfinished one of this host cancelled: a parked one settled at once, a run told to stop (no lock
-    /// held), a GPU start under way halted. Never waits; a second sweep finds nothing more to do.
+    /// it too), every unfinished one of this host cancelled: a parked or waiting one settled at once, a run told to
+    /// stop (no lock held), a GPU start under way halted. Never waits; a second sweep finds nothing more to do.
     pub(crate) fn sweep(&self) {
         let v: Vec<Arc<dyn Run>> = {
             let mut jobs = self.jobs.lock().unwrap();
@@ -852,7 +876,7 @@ impl Shared {
             let _ = self.ending.set(Instant::now());
             let mut runs = self.runs.lock().unwrap();
             let parked: Vec<String> = (runs.iter())
-                .filter(|(_, l)| matches!(l.st, LiveSt::Parked(_)))
+                .filter(|(_, l)| matches!(l.st, LiveSt::Parked(_) | LiveSt::Waiting(_)))
                 .map(|(h, _)| h.clone())
                 .collect();
             let v = (runs.values_mut())
@@ -947,9 +971,10 @@ impl Shared {
                         ..e
                     },
                 });
-                // the faststart rewrite makes no frames, and reads its stop per chunk
+                // the faststart rewrite makes no frames, and reads its stop per chunk; a held-back export never ran
                 let quiet = match &s.st {
                     RunSt::Running { phase, .. } => match phase {
+                        Phase::Waiting => None,
                         // a searched frame counts as a move (`Snap::after`); the first loads the detectors
                         Phase::Detecting => Some(("detecting", QUIET[1])),
                         Phase::Frames => Some(("frames", QUIET[0])),
@@ -999,13 +1024,22 @@ impl Shared {
     }
 
     /// The GPU device was lost (`why`): every run of this host cancelled, each settled failed once it ends, or
-    /// [`GRACE`] after.
-    fn lost(&self, why: &str) {
+    /// [`GRACE`] after; headless, one being submitted too (to that device). A parked or waiting job never touched it:
+    /// it is submitted once the GPU reads up again (the window's render worker: a new one's device), else refused
+    /// then. On a host of x5desk's window a submit under way is left too: its render worker, retired, fails what it
+    /// takes itself, else the submit goes to the next worker.
+    pub(crate) fn lost(&self, why: &str) {
         self.log.line(&format!(
             "the GPU device was lost ({why}): this host's renders stop"
         ));
         let now = Instant::now();
+        let win = self.win.is_some();
         let v: Vec<Arc<dyn Run>> = (self.runs.lock().unwrap().values_mut())
+            .filter(|l| match l.st {
+                LiveSt::Run(_) => true,
+                LiveSt::Submitting => !win,
+                _ => false,
+            })
             .filter_map(|l| {
                 l.stuck.get_or_insert_with(|| Stuck {
                     at: now,
@@ -1624,11 +1658,11 @@ struct Poller {
     /// since when no render job of this host is unfinished, and whether the GPU was trimmed since
     idle: Option<Instant>,
     trimmed: bool,
-    /// a probe under way, and when the last one began
-    probe: Option<tokio::task::JoinHandle<Result<(), String>>>,
+    /// a probe under way (of device [`Render::epoch`] then), and when the last one began
+    probe: Option<(tokio::task::JoinHandle<Result<(), String>>, u64)>,
     probed: Option<Instant>,
-    /// the device's loss was handled
-    lost: bool,
+    /// the device whose loss was handled (the window's render worker: a new one's device is another)
+    lost: Option<u64>,
 }
 
 /// Starts this host's poller unless it runs (with the host's first render job; it runs until the host ends).
@@ -1659,6 +1693,7 @@ async fn poller(sh: Arc<Shared>) {
 
 /// One round of the poller.
 async fn tick(sh: &Arc<Shared>, r: &Arc<dyn Render>, p: &mut Poller) {
+    crate::server::render::release(sh, r);
     let k = sh.look(true);
     for e in k.ended {
         if let Some((dst, id)) = e.preview {
@@ -1669,14 +1704,20 @@ async fn tick(sh: &Arc<Shared>, r: &Arc<dyn Render>, p: &mut Poller) {
         }
         sh.end_render(&e.h, e.end);
     }
+    // the window's renders run in its render worker, which a stuck lane retires (the next GPU call starts another)
+    let win = sh.win.is_some();
     for (h, lane, x) in k.stuck {
         let n = lane.name();
-        let why = match x.lane {
-            true => format!(
+        let why = match (x.lane, win) {
+            (true, false) => format!(
                 "{}; the GPU's {n} lane is off until this MCP server restarts",
                 x.why
             ),
-            false => x.why.clone(),
+            (true, true) => format!(
+                "{}; x5desk's GPU worker for agents that ran it ends, the next GPU call starts another",
+                x.why
+            ),
+            (false, _) => x.why.clone(),
         };
         // its thread may be in a driver call still: no timed recording relies on this host's timer from now on (D23)
         {
@@ -1685,41 +1726,53 @@ async fn tick(sh: &Arc<Shared>, r: &Arc<dyn Render>, p: &mut Poller) {
         }
         // a decode stuck in a driver call keeps its lane's thread: its queued jobs fail, new ones are refused
         if sh.end_render(&h, End::failed(&why)) && x.lane {
-            let w = format!(
-                "the GPU's {n} lane is stuck ({}): this MCP server must restart to use it",
-                x.why
-            );
+            let w = match win {
+                false => format!(
+                    "the GPU's {n} lane is stuck ({}): this MCP server must restart to use it",
+                    x.why
+                ),
+                true => format!(
+                    "the GPU's {n} lane is stuck ({}) in x5desk's GPU worker for agents, which ends: the next GPU \
+                     call starts another",
+                    x.why
+                ),
+            };
             sh.log.line(&w);
             let r = r.clone();
             tokio::spawn(blocking(move || r.wedge(lane, &w)));
         }
     }
     let st = gpu_st(&**r);
+    // a backend that started another device since (the window's render worker): that one's loss is handled too
+    let dev = caught(|| r.epoch()).unwrap_or(0);
+    if p.lost.is_some_and(|d| d != dev) {
+        (p.lost, p.probed) = (None, None)
+    }
     let suspect = matches!(&st, GpuSt::Ready(i) if i.suspect);
     if (k.probe || suspect && p.probed.is_none_or(|t| t.elapsed() >= PROBE))
         && p.probe.is_none()
-        && !p.lost
+        && p.lost.is_none()
     {
         let r = r.clone();
-        p.probe = Some(tokio::spawn(async move {
-            blocking(move || r.probe()).await.and_then(|x| x)
-        }));
+        let t = tokio::spawn(async move { blocking(move || r.probe()).await.and_then(|x| x) });
+        p.probe = Some((t, dev));
         p.probed = Some(Instant::now())
     }
-    if let Some(t) = p.probe.take_if(|t| t.is_finished()) {
+    if let Some((t, d)) = p.probe.take_if(|t| t.0.is_finished()) {
         match t.await.map_err(|e| e.to_string()).and_then(|x| x) {
             Ok(()) => sh.log.line("the GPU's probe passed"),
-            Err(w) if !p.lost => {
-                p.lost = true;
+            // of the device in use still (a new one's runs are not that loss's)
+            Err(w) if d == dev && p.lost.is_none() => {
+                p.lost = Some(d);
                 sh.lost(&w)
             }
             Err(_) => {}
         }
     }
     if let GpuSt::Dead(w) = &st
-        && !p.lost
+        && p.lost.is_none()
     {
-        p.lost = true;
+        p.lost = Some(dev);
         sh.lost(w)
     }
     let busy = !sh.runs.lock().unwrap().is_empty();
@@ -1816,10 +1869,11 @@ fn pump(sh: Arc<Shared>, f: Feed) {
             sh.idle_check()
         }
     }
-    let stuck = match f {
+    let (stuck, gone) = match f {
         Feed::Own(w) => {
             // the renders cancelled first: they wind down while the recording stops and the worker ends
             sh.sweep();
+            let gone = end_backend(&sh);
             stop_own(&sh, STOPPING);
             let _ = w.tx.send(Cmd::Disconnect);
             // the capture worker ends on its own thread: its calls fail once the session closed
@@ -1834,26 +1888,47 @@ fn pump(sh: Arc<Shared>, f: Feed) {
                     let _ = tx.send(());
                 });
             let stuck = r.is_ok() && rx.recv_timeout(ENDING) == Err(RecvTimeoutError::Timeout);
-            stuck.then(|| {
+            let stuck = stuck.then(|| {
                 format!(
                     "the camera worker did not end within {} s: its queue goes to the next host without it",
                     ENDING.as_secs()
                 )
-            })
+            });
+            (stuck, gone)
         }
         Feed::Tee(rx) => {
             let _ = sh.why.set(CLOSED);
             sh.sweep();
+            let gone = end_backend(&sh);
             stop_own(&sh, WINDOW_STOPPING.saturating_sub(STOP_ANSWER));
             // the copy of the capture worker's reports let go of with the capture thread's end (within 100 ms)
             sh.cstop.store(true, Relaxed);
             if let Some(t) = sh.cap.lock().unwrap().take() {
                 let _ = t.join();
             }
-            detach(&sh, rx)
+            (detach(&sh, rx), gone)
         }
     };
+    // the backend's process gone (within WORKER, 2 s more when a killed one is not reaped): its runs read ended, and
+    // the renders settle at once
+    if let Some(t) = gone {
+        let _ = t.join();
+    }
     finish(&sh, stuck)
+}
+
+/// The end of the backend's process of its own, if it has one ([`Render::end`]: the window's render worker), within
+/// [`WORKER`] (2 s more when a killed one is not reaped) on a thread of its own, the renders swept first, then the
+/// backend's hold on this host's log let go of ([`Render::log`]); the thread, for the end to wait for.
+fn end_backend(sh: &Shared) -> Option<JoinHandle<()>> {
+    let r = sh.render.clone()?;
+    std::thread::Builder::new()
+        .name("x5-mcp-backend".into())
+        .spawn(move || {
+            let _ = caught(|| r.end(WORKER));
+            let _ = caught(|| r.log(None));
+        })
+        .ok()
 }
 
 /// An attached host's end: the window's camera worker lets go of the agents' queue (`Cmd::Lane(None)`, its running
@@ -2502,6 +2577,7 @@ impl Host {
                 queue: a.queue,
                 auto: a.auto,
                 uses: a.uses,
+                encoding: a.encoding,
             }),
             tx: a.cam,
             ctx: a.cap,
@@ -2594,9 +2670,17 @@ impl Host {
             lease: Mutex::default(),
             wins: AtomicUsize::new(0),
         });
+        // the backend's own lines (the window's render worker: its start, its end, its stderr) into this host's log,
+        // before the pump that ends it starts
+        if let Some(r) = &sh.render {
+            let _ = caught(|| r.log(Some(sink(&sh))));
+        }
         // a thread not started: the window's camera worker lets go of the agents' queue before the kept files go
         let fail = |sh: &Shared, e: String| {
             sh.cstop.store(true, Relaxed);
+            if let Some(r) = &sh.render {
+                let _ = caught(|| r.log(None));
+            }
             if sh.kind == Kind::Window {
                 let_go(
                     &sh.tx.lock().unwrap(),

@@ -8,8 +8,9 @@
 //! stdout guard (`out`), the per-user endpoint (`endpoint`) and the front that pumps stdio's lines to the host of this
 //! process or another's (`front`). One host per user, [`Host::serve`] once per client connection (stdio, an endpoint
 //! connection), [`Host::shutdown`] at the end. x5desk's window can host (`window`, unix: the endpoint taken over from
-//! a headless host, a host attached to the window's workers; the app starts it from M4 stage 5 on). Linux and macOS;
-//! Windows type-checks.
+//! a headless host, a host attached to the window's workers; the app starts it from M4 stage 5 on), its renders in a
+//! helper child (`remote`, unix; the child's side `worker`, `x5desk mcp render-worker`). Linux and macOS; Windows
+//! type-checks.
 //!
 //! ```no_run
 //! # async fn run() -> Result<(), String> {
@@ -31,6 +32,8 @@ pub mod job;
 pub mod log;
 pub mod out;
 pub mod paths;
+#[cfg(unix)]
+pub mod remote;
 pub mod render;
 pub mod renders;
 pub mod scrub;
@@ -38,6 +41,7 @@ pub mod server;
 pub mod sim;
 #[cfg(unix)]
 pub mod window;
+pub mod worker;
 
 pub use cli::main;
 pub use config::{Tier, Tiers};

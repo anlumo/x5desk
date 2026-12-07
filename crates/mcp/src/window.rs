@@ -168,7 +168,7 @@ impl Hosting {
         self.me.wake.notify_one()
     }
 
-    fn host(&self) -> Option<Arc<Host>> {
+    pub(crate) fn host(&self) -> Option<Arc<Host>> {
         self.me.host.lock().unwrap().clone()
     }
 
@@ -483,4 +483,4 @@ async fn drive(me: Arc<Me>, o: Opts, a: Attach, ep: PathBuf) {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

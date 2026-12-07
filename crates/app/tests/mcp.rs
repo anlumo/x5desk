@@ -2047,3 +2047,286 @@ fn x5_blur() {
     nothing(&v);
     assert_eq!(record(&kept(&t, &k), &h)["end"]["state"], "cancelled");
 }
+
+// The render worker of a host of x5desk's window: the real `x5desk mcp render-worker` (this binary's engine, this
+// machine's GPU) driven through `mcp::remote::Remote`, as the window's host drives it, the `.part`s reserved here.
+
+/// A Remote over `x5desk mcp render-worker` with `t`'s dirs (its catalog is not read here) and a start whose log lines
+/// `log` keeps, its self-test in the worker's own `gpu-check` child.
+fn worker(
+    t: Arc<Tmp>,
+) -> (
+    mcp::remote::Remote,
+    mcp::render::Start,
+    Arc<Mutex<Vec<String>>>,
+) {
+    let r = mcp::remote::Remote::new(Default::default(), move || {
+        x5desk(&t, &["mcp", "render-worker"])
+    });
+    let log = Arc::new(Mutex::new(vec![]));
+    let l2 = log.clone();
+    let s = mcp::render::Start {
+        cubecl: None,
+        child: Some(env!("CARGO_BIN_EXE_x5desk").into()),
+        log: Arc::new(move |l| l2.lock().unwrap().push(l)),
+        halt: Arc::default(),
+    };
+    (r, s, log)
+}
+
+/// `req` submitted on `lane` into `<dir>/<name>.<ext>`, its `.part` reserved here: the file and the run.
+fn submit(
+    r: &mcp::remote::Remote,
+    req: mcp::render::Req,
+    plan: &mcp::render::Plan,
+    dir: &Path,
+    name: &str,
+    lane: mcp::render::Lane,
+) -> (PathBuf, media::part::Id, Arc<dyn mcp::render::Run>) {
+    use mcp::render::Render;
+    std::fs::create_dir_all(dir).unwrap();
+    let dst = dir.join(format!("{name}.{}", plan.ext));
+    let part = media::part::create(&dst).unwrap();
+    let id = part.id;
+    let run = r.submit(req, plan, &dst, part, lane).unwrap();
+    (dst, id, run)
+}
+
+/// Run `run`'s state once `f` holds (looked at every 100 ms, up to `secs`).
+fn run_until(
+    run: &Arc<dyn mcp::render::Run>,
+    secs: u64,
+    f: impl Fn(&mcp::render::RunSt) -> bool,
+) -> mcp::render::RunSt {
+    let end = Instant::now() + Duration::from_secs(secs);
+    loop {
+        let s = run.state();
+        if f(&s) {
+            return s;
+        }
+        assert!(Instant::now() < end, "{s:?}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// A 360 still at 3840 without RAFT of `f` at `t` s.
+fn still_req(f: &Path, t: f64) -> mcp::render::Req {
+    mcp::render::Req {
+        kind: mcp::render::Kind::Still,
+        files: vec![f.to_path_buf()],
+        want: mcp::render::Want {
+            output: Some(mcp::render::Output::Pano),
+            width: Some(3840),
+            time_s: Some(t),
+            raft: Some(false),
+            ..Default::default()
+        },
+    }
+}
+
+/// `x5desk mcp render-worker` through `Remote` on synth's recording: the check, the GPU's start (its log lines
+/// passed on), a still published into the `.part` reserved here, the size asked; a whole-clip pano57 export killed with
+/// its worker (SIGKILL) mid-way: the run fails with the worker's end, its `.part` settled by identity, and the next
+/// call's new worker renders a still; that export again ended with the host (`Remote::end(host::WORKER)`): the worker
+/// ends by itself at its stdin's end within the bound (time on stdout), the run cancelled, nothing published.
+#[test]
+fn worker_synth() {
+    use mcp::render::{Kind, Lane, Render, Req, RunSt, Want};
+    let _g = gpu();
+    let t = Arc::new(Tmp::new("wsynth"));
+    let src = synth(&t);
+    let (r, s, log) = worker(t.clone());
+    let p = r.check(&still_req(&src, 1.0)).unwrap();
+    assert_eq!(p.size, [3840, 1920]);
+    let i = r.start(&s).unwrap();
+    assert!(!i.adapter.is_empty(), "{i:?}");
+    let (dst, _, run) = submit(
+        &r,
+        still_req(&src, 1.0),
+        &p,
+        &t.d.join("agent"),
+        "s",
+        Lane::Still,
+    );
+    let st = run_until(&run, 120, |s| {
+        !matches!(s, RunSt::Queued | RunSt::Running { .. })
+    });
+    assert!(matches!(st, RunSt::Done { frames: 1, .. }), "{st:?}");
+    assert_eq!(jpeg_size(&std::fs::read(&dst).unwrap()), [3840, 1920]);
+    assert!(!media::part::of(&dst).exists());
+    let l = log.lock().unwrap().join("\n");
+    assert!(
+        l.contains("the GPU is up in") && l.contains("gpu-check: passed"),
+        "{l}"
+    );
+    let done = |s: &RunSt| !matches!(s, RunSt::Queued | RunSt::Running { .. });
+    let long = || Req {
+        kind: Kind::Export,
+        files: vec![src.clone()],
+        want: Want {
+            preset: Some("pano57".into()),
+            raft: Some(false),
+            stabilisation: Some("off".into()),
+            ..Default::default()
+        },
+    };
+    let p = r.check(&long()).unwrap();
+    let out = t.d.join("agent");
+    let (dst, id, run) = submit(&r, long(), &p, &out, "long", Lane::Export);
+    run_until(
+        &run,
+        120,
+        |s| matches!(s, RunSt::Running { done, .. } if *done >= 5),
+    );
+    let pid = r.pid().unwrap();
+    // SAFETY: kill(2) on the worker this Remote started
+    assert_eq!(unsafe { libc::kill(pid as i32, libc::SIGKILL) }, 0);
+    let st = run_until(&run, 5, done);
+    assert_eq!(st, RunSt::Failed(mcp::remote::ended("signal 9, SIGKILL")));
+    assert_eq!(
+        media::part::settle(&media::part::of(&dst), &dst, &id),
+        media::part::Settled::Gone
+    );
+    assert!(!dst.exists() && !media::part::of(&dst).exists());
+    let p = r.check(&still_req(&src, 2.0)).unwrap();
+    assert!(r.pid().is_some_and(|x| x != pid), "a new worker");
+    r.start(&s).unwrap();
+    let (dst, _, run) = submit(&r, still_req(&src, 2.0), &p, &out, "again", Lane::Still);
+    assert!(matches!(run_until(&run, 120, done), RunSt::Done { .. }));
+    assert!(dst.is_file());
+    let p = r.check(&long()).unwrap();
+    let (dst, id, run) = submit(&r, long(), &p, &out, "ended", Lane::Export);
+    run_until(
+        &run,
+        120,
+        |s| matches!(s, RunSt::Running { done, .. } if *done >= 5),
+    );
+    let pid = r.pid().unwrap();
+    let t0 = Instant::now();
+    r.end(mcp::host::WORKER);
+    let took = t0.elapsed();
+    println!("Remote::end with an export running in the real worker: {took:?}");
+    assert!(took < mcp::host::WORKER, "it ended by itself: {took:?}");
+    // SAFETY: kill(2) with signal 0 only checks that the process exists
+    assert_eq!(unsafe { libc::kill(pid as i32, 0) }, -1, "gone, reaped");
+    assert_eq!(run.state(), RunSt::Cancelled);
+    assert_eq!(
+        media::part::settle(&media::part::of(&dst), &dst, &id),
+        media::part::Settled::Gone
+    );
+    assert!(!dst.exists() && !media::part::of(&dst).exists());
+    drop(r);
+}
+
+/// `x5desk mcp render-worker` through `Remote` on `X5_SAMPLES` (its v635.insv, else its first .insv, read in place):
+/// a 360 still at 3840 and a 1 s flat 1280 × 720 H.264 export without RAFT rendered by the worker into the `.part`s
+/// reserved here, the still the size asked and the export the frames planned; then a whole-clip pano57 export killed
+/// with its worker (SIGKILL) mid-way: the run fails with the worker's end, its `.part` settled by identity, and the
+/// next call's new worker renders a still. Timings on stdout (`--nocapture`).
+#[test]
+fn x5_samples_worker() {
+    use mcp::render::{Kind, Lane, Output, Render, Req, RunSt, Want};
+    let Some(d) = std::env::var_os("X5_SAMPLES").map(PathBuf::from) else {
+        println!("X5_SAMPLES unset: skipped");
+        return;
+    };
+    let v635 = d.join("v635.insv");
+    let src = match v635.exists() {
+        true => v635,
+        false => (names(&d).iter())
+            .find(|n| n.ends_with(".insv"))
+            .map(|n| d.join(n))
+            .expect("an .insv in X5_SAMPLES"),
+    };
+    let real = std::fs::canonicalize(&src).unwrap();
+    let _g = gpu();
+    let t = Arc::new(Tmp::new("wx5"));
+    let out = t.d.join("agent");
+    let (r, s, log) = worker(t.clone());
+    let done = |s: &RunSt| !matches!(s, RunSt::Queued | RunSt::Running { .. });
+    let t0 = Instant::now();
+    let p = r.check(&still_req(&real, 2.0)).unwrap();
+    let i = r.start(&s).unwrap();
+    println!(
+        "worker up in {:.2} s on {}",
+        t0.elapsed().as_secs_f64(),
+        i.adapter
+    );
+    let t0 = Instant::now();
+    let (dst, _, run) = submit(&r, still_req(&real, 2.0), &p, &out, "still", Lane::Still);
+    let st = run_until(&run, 120, done);
+    println!("still: {:.2} s", t0.elapsed().as_secs_f64());
+    assert!(matches!(st, RunSt::Done { frames: 1, .. }), "{st:?}");
+    assert_eq!(jpeg_size(&std::fs::read(&dst).unwrap()), [3840, 1920]);
+    let flat = || Req {
+        kind: Kind::Export,
+        files: vec![real.clone()],
+        want: Want {
+            output: Some(Output::Flat),
+            width: Some(1280),
+            height: Some(720),
+            codec: Some("h264".into()),
+            raft: Some(false),
+            stabilisation: Some("off".into()),
+            start_s: Some(2.0),
+            end_s: Some(3.0),
+            ..Default::default()
+        },
+    };
+    let p = r.check(&flat()).unwrap();
+    let t0 = Instant::now();
+    let (dst, _, run) = submit(&r, flat(), &p, &out, "flat", Lane::Export);
+    let st = run_until(&run, 300, done);
+    println!(
+        "export of {} frames: {:.2} s",
+        p.frames,
+        t0.elapsed().as_secs_f64()
+    );
+    assert!(
+        matches!(st, RunSt::Done { frames, .. } if frames == p.frames),
+        "{st:?}"
+    );
+    assert_eq!(samples(&dst), p.frames as usize);
+    let long = || Req {
+        kind: Kind::Export,
+        files: vec![real.clone()],
+        want: Want {
+            preset: Some("pano57".into()),
+            raft: Some(false),
+            stabilisation: Some("off".into()),
+            ..Default::default()
+        },
+    };
+    let p = r.check(&long()).unwrap();
+    let (dst, id, run) = submit(&r, long(), &p, &out, "long", Lane::Export);
+    run_until(
+        &run,
+        300,
+        |s| matches!(s, RunSt::Running { done, .. } if *done >= 5),
+    );
+    let pid = r.pid().unwrap();
+    let t0 = Instant::now();
+    // SAFETY: kill(2) on the test's own grandchild's parent: the worker this Remote started
+    assert_eq!(unsafe { libc::kill(pid as i32, libc::SIGKILL) }, 0);
+    let st = run_until(&run, 5, done);
+    println!(
+        "the run read its worker's end in {:.2} s",
+        t0.elapsed().as_secs_f64()
+    );
+    assert_eq!(st, RunSt::Failed(mcp::remote::ended("signal 9, SIGKILL")));
+    assert_eq!(
+        media::part::settle(&media::part::of(&dst), &dst, &id),
+        media::part::Settled::Gone
+    );
+    assert!(!dst.exists() && !media::part::of(&dst).exists());
+    let t0 = Instant::now();
+    let p = r.check(&still_req(&real, 1.0)).unwrap();
+    assert!(r.pid().is_some_and(|x| x != pid), "a new worker");
+    r.start(&s).unwrap();
+    let (dst, _, run) = submit(&r, still_req(&real, 1.0), &p, &out, "again", Lane::Still);
+    assert!(matches!(run_until(&run, 120, done), RunSt::Done { .. }));
+    assert!(dst.is_file());
+    println!("a new worker's still: {:.2} s", t0.elapsed().as_secs_f64());
+    let l = log.lock().unwrap().join("\n");
+    assert!(l.contains(&mcp::remote::ended("signal 9, SIGKILL")), "{l}");
+}

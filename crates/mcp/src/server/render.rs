@@ -5,8 +5,10 @@
 //! its main files), the backend's check of the source, and once the GPU is up its limits. Then the job is reserved:
 //! the record saved before its `.part` exists, the `.part` made new at the first free name and its identity saved, the
 //! job kept in `runs`; it goes to its lane at once when the GPU is up, else it is parked for the host's start task.
-//! Every reader reads the record ([`crate::renders`]): its end, or the poller's snapshot of the run, never the
-//! backend. A done still answers with a preview image made from its file ([`preview`]).
+//! An export of a host of x5desk's window waits instead while the window encodes (`host::Attach::encoding`: its
+//! `window_encoding` phase says what), and the poller submits it once the window is done ([`release`]). Every reader
+//! reads the record ([`crate::renders`]): its end, or the poller's snapshot of the run, never the backend. A done
+//! still answers with a preview image made from its file ([`preview`]).
 
 use super::*;
 use crate::{
@@ -361,7 +363,8 @@ pub(crate) fn gpu_st(r: &dyn Render) -> GpuSt {
 }
 
 /// What the GPU tools answer while the GPU can't be used; none while it is up, off, starting, or its retry is due.
-fn unusable(st: &GpuSt) -> Option<String> {
+/// `win`: a host of x5desk's window, whose render worker a lost device retires (the next GPU call starts another).
+fn unusable(st: &GpuSt, win: bool) -> Option<String> {
     match st {
         GpuSt::Failed {
             retry_in: Some(d), ..
@@ -379,6 +382,10 @@ fn unusable(st: &GpuSt) -> Option<String> {
                 "GPU tools are unavailable: {why}{step}{again}; the other tools work."
             ))
         }
+        GpuSt::Dead(why) if win => Some(format!(
+            "the GPU device was lost ({why}); x5desk's GPU worker for agents that had it ends, the next GPU call \
+             starts another"
+        )),
         GpuSt::Dead(why) => Some(format!(
             "the GPU device was lost ({why}); GPU tools are off until this MCP server restarts (Claude Code: /mcp, \
              reconnect)"
@@ -1146,8 +1153,8 @@ fn fit(i: &GpuInfo, p: &Plan, lane: Lane) -> Result<(), String> {
 
 /// Step 6: the device when it is up, its limits checked; none while it is off or starting (the job parks, and is
 /// checked when it is submitted); why GPU tools can't be used else.
-fn device(st: &GpuSt, p: &Plan, lane: Lane) -> Result<Option<GpuInfo>, String> {
-    if let Some(e) = unusable(st) {
+fn device(st: &GpuSt, p: &Plan, lane: Lane, win: bool) -> Result<Option<GpuInfo>, String> {
+    if let Some(e) = unusable(st, win) {
         return Err(e);
     }
     match st {
@@ -1430,8 +1437,9 @@ fn cubecl(sh: &Shared) -> Option<PathBuf> {
     }
 }
 
-/// The GPU's log lines into the host's log (the backend keeps the newest start's sink: no host kept alive by it).
-fn sink(sh: &Arc<Shared>) -> Arc<dyn Fn(String) + Send + Sync> {
+/// The GPU's log lines into the host's log (the backend keeps the newest start's sink, and the host's own,
+/// `Render::log`: no host kept alive by it).
+pub(crate) fn sink(sh: &Arc<Shared>) -> Arc<dyn Fn(String) + Send + Sync> {
     let w = Arc::downgrade(sh);
     Arc::new(move |l: String| {
         if let Some(sh) = w.upgrade() {
@@ -1596,13 +1604,21 @@ fn reserve(
 
 /// Submits job `h` to its lane, the device's limits checked first (it may have parked before the GPU was up; one
 /// that took RAFT by default on a GPU without it is checked again without). One cancelled before (job_cancel, the
-/// host's end) ends cancelled and never reaches its lane; else its run is kept in `runs` (read as queued until the
-/// poller reads it), cancelled at once when a cancel came meanwhile; a refusal or a panic fails the job, its `.part`
-/// settled.
+/// host's end) ends cancelled and never reaches its lane; an export while x5desk's window encodes waits ([`hold`]);
+/// else its run is kept in `runs` (read as queued until the poller reads it), cancelled at once when a cancel came
+/// meanwhile; a refusal or a panic fails the job, its `.part` settled. A host of x5desk's window ([`cut`]): one whose
+/// cancel came (job_cancel, the host's end, which ends its render worker, so its calls fail) ends cancelled as soon as
+/// it is seen, also when the submit then fails.
 async fn submit(sh: &Arc<Shared>, h: String, p: Box<Parked>, i: &GpuInfo) -> Result<(), String> {
-    let fail = |why: String| {
-        sh.end_render(&h, End::failed(&why));
-        Err(why)
+    let fail = |why: String| match cut(sh, &h) {
+        Some(e) => {
+            sh.end_render(&h, e);
+            Ok(())
+        }
+        None => {
+            sh.end_render(&h, End::failed(&why));
+            Err(why)
+        }
     };
     let Some(r) = sh.render.clone() else {
         return fail(NO_GPU.into());
@@ -1612,6 +1628,12 @@ async fn submit(sh: &Arc<Shared>, h: String, p: Box<Parked>, i: &GpuInfo) -> Res
         mut req,
         mut plan,
     } = *p;
+    // a window's host: cancelled while it waited, no check again, never handed to its lane
+    if let Some(e) = cut(sh, &h) {
+        drop(part);
+        sh.end_render(&h, e);
+        return Ok(());
+    }
     let lane = lane(req.kind);
     if plan.raft && i.raft.is_some() && req.want.raft.is_none() {
         req.want.raft = Some(false);
@@ -1656,6 +1678,13 @@ async fn submit(sh: &Arc<Shared>, h: String, p: Box<Parked>, i: &GpuInfo) -> Res
         sh.end_render(&h, End::cancelled(why));
         return Ok(());
     }
+    // the window's encoder first (a live output, the user's export): held back, stills not
+    if req.kind == RKind::Export
+        && let Some(w) = sh.encoding()
+    {
+        hold(sh, &h, Box::new(Parked { part, req, plan }), &w);
+        return Ok(());
+    }
     let got = blocking(move || r.submit(req, &plan, &dst, part, lane)).await;
     let run = match got.and_then(|x| x) {
         Ok(run) => run,
@@ -1682,6 +1711,118 @@ async fn submit(sh: &Arc<Shared>, h: String, p: Box<Parked>, i: &GpuInfo) -> Res
         let _ = caught(|| run.cancel());
     }
     Ok(())
+}
+
+/// Job `h`'s end on a host of x5desk's window when a cancel came for it (job_cancel; the host's end: cancelled as it
+/// says); none: it goes on. A headless host's in-process engine fails a submit only for real, so it keeps its failure
+/// (none here).
+fn cut(sh: &Shared, h: &str) -> Option<End> {
+    sh.win.as_ref()?;
+    let jobs = sh.jobs.lock().unwrap();
+    let cancel = sh.runs.lock().unwrap().get(h).is_some_and(|l| l.cancel);
+    (cancel || jobs.r.closing).then(|| match jobs.r.closing {
+        true => End::cancelled(sh.ended()),
+        false => End::cancelled(""),
+    })
+}
+
+/// What a held-back export's record says while x5desk's window encodes `what`.
+pub(crate) fn encoding(what: &str) -> String {
+    format!("x5desk's window is encoding: {what}")
+}
+
+/// Export `h` waits while x5desk's window encodes `what` ([`LiveSt::Waiting`]): its `.part` kept, its record saying
+/// so; settled cancelled at once when a cancel came meanwhile, gone when the host's end took it. A lost device's mark
+/// of it while it was being submitted let go of: it never reached that device.
+fn hold(sh: &Shared, h: &str, p: Box<Parked>, what: &str) {
+    let mut jobs = sh.jobs.lock().unwrap();
+    let mut runs = sh.runs.lock().unwrap();
+    let Some(l) = runs.get_mut(h) else { return };
+    if l.cancel {
+        let l = runs.remove(h).unwrap();
+        drop(runs);
+        let why = if jobs.r.closing { sh.ended() } else { "" };
+        return sh.settle_render(&mut jobs, h, l, End::cancelled(why));
+    }
+    (l.st, l.stuck) = (LiveSt::Waiting(p), None);
+    drop(runs);
+    let w = encoding(what);
+    sh.log.line(&format!("export {h} waits: {w}"));
+    jobs.r.waits.insert(h.into(), w);
+}
+
+/// The poller's look at the exports held back while x5desk's window encodes: what it encodes kept current in their
+/// records; once it is done, each submitted in the order they came (the GPU up), else parked for the start task (the
+/// window's render worker may have ended meanwhile, idle); none still waiting by then (cancelled meanwhile): nothing
+/// said, no start.
+pub(crate) fn release(sh: &Arc<Shared>, r: &Arc<dyn Render>) {
+    let held: Vec<String> = (sh.runs.lock().unwrap().iter())
+        .filter(|(_, l)| matches!(l.st, LiveSt::Waiting(_)))
+        .map(|(h, _)| h.clone())
+        .collect();
+    if held.is_empty() {
+        return;
+    }
+    if let Some(what) = sh.encoding() {
+        let w = encoding(&what);
+        let mut jobs = sh.jobs.lock().unwrap();
+        for h in held {
+            if let Some(x) = jobs.r.waits.get_mut(&h)
+                && *x != w
+            {
+                *x = w.clone()
+            }
+        }
+        return;
+    }
+    let st = gpu_st(&**r);
+    let ready = matches!(st, GpuSt::Ready(_));
+    let mut go: Vec<(usize, String, Box<Parked>)> = vec![];
+    let mut moved = 0;
+    {
+        let mut jobs = sh.jobs.lock().unwrap();
+        let mut runs = sh.runs.lock().unwrap();
+        for h in held {
+            // cancelled or settled since: not here, or not waiting any more
+            let Some(l) = runs
+                .get_mut(&h)
+                .filter(|l| matches!(l.st, LiveSt::Waiting(_)))
+            else {
+                continue;
+            };
+            let LiveSt::Waiting(p) = std::mem::replace(&mut l.st, LiveSt::Submitting) else {
+                continue;
+            };
+            moved += 1;
+            jobs.r.waits.remove(&h);
+            match ready {
+                true => {
+                    let at = jobs.r.v.iter().position(|r| r.h == h).unwrap_or(usize::MAX);
+                    go.push((at, h, p))
+                }
+                false => l.st = LiveSt::Parked(p),
+            }
+        }
+    }
+    if moved == 0 {
+        return;
+    }
+    sh.log
+        .line("x5desk's window no longer encodes: the exports that waited go on");
+    if !ready {
+        if !sh.starting.swap(true, Relaxed) {
+            tokio::spawn(starter(sh.clone()));
+        }
+        return;
+    }
+    let GpuSt::Ready(i) = st else { return };
+    go.sort_by_key(|x| x.0);
+    let sh = sh.clone();
+    tokio::spawn(async move {
+        for (_, h, p) in go {
+            let _ = submit(&sh, h, p, &i).await;
+        }
+    });
 }
 
 /// The parked jobs taken out to submit (`take`), or whether any is parked; with none, [`Shared::starting`] cleared
@@ -1736,7 +1877,7 @@ async fn starter(sh: Arc<Shared>) {
             }
             Err(e) => {
                 sh.log.line(&format!("the GPU did not start: {e}"));
-                let why = unusable(&gpu_st(&*r)).unwrap_or_else(|| {
+                let why = unusable(&gpu_st(&*r), sh.win.is_some()).unwrap_or_else(|| {
                     format!("GPU tools are unavailable: {e}; the other tools work.")
                 });
                 for (h, p) in parked {
@@ -1808,8 +1949,8 @@ fn note(jobs: &Jobs, h: &str, a: &Ask, p: &Plan) -> String {
 const STOPPING: &str = "stopping at its next frame (the first RAFT or blur compile can take up to a minute); \
                         job_wait follows it";
 
-/// Marks render job `h` cancelled (saved), a parked one settled at once; its run, to be told to stop with no lock
-/// held.
+/// Marks render job `h` cancelled (saved), a parked or waiting one settled at once; its run, to be told to stop with
+/// no lock held.
 pub(crate) fn cancel_render(sh: &Shared, h: &str) -> Result<Option<Arc<dyn Run>>, String> {
     let mut jobs = sh.jobs.lock().unwrap();
     let i = at(&jobs, h)?;
@@ -1820,7 +1961,7 @@ pub(crate) fn cancel_render(sh: &Shared, h: &str) -> Result<Option<Arc<dyn Run>>
             l.cancel = true;
             match &l.st {
                 LiveSt::Run(r) => (Some(r.clone()), false),
-                st => (None, matches!(st, LiveSt::Parked(_))),
+                st => (None, matches!(st, LiveSt::Parked(_) | LiveSt::Waiting(_))),
             }
         }
         None => (None, false),
@@ -1960,7 +2101,7 @@ fn creep(quiet: Duration) -> f64 {
 }
 
 /// A progress notification's message: the frames, or before the first one what the job does (its blur pass: the
-/// frames searched).
+/// frames searched; held back: the record's [`crate::renders::Renders::waits`] says what, [`Conn::follow`]).
 fn told(k: RKind, p: &RProg) -> String {
     let k = k.name();
     let what = match p.phase {
@@ -1991,6 +2132,7 @@ fn told(k: RKind, p: &RProg) -> String {
             m
         }
         Some("gpu_starting") => "starting the GPU".into(),
+        Some("window_encoding") => "x5desk's window is encoding".into(),
         Some("waiting") => "waiting for the renders before it".into(),
         Some("setting_up") => "setting up".into(),
         Some("compiling") => {
@@ -2060,7 +2202,7 @@ impl Conn {
         let (plan, req) = blocking(move || (r2.check(&req), req)).await?;
         let plan = plan?;
         // 6. the device, once it is up
-        let info = device(&st, &plan, lane(kind))?;
+        let info = device(&st, &plan, lane(kind), sh.win.is_some())?;
         // 7. the destination, then the reservation
         let dir = paths::make(&sh.agent, &dir)?;
         if dir.to_str().is_none() {
@@ -2144,11 +2286,12 @@ impl Conn {
         let (t0, tok) = (Instant::now(), ctx.meta.get_progress_token());
         let (mut sent, mut last) = (t0, -1.0);
         loop {
-            let (p, k, q, closing) = {
+            let (p, k, q, closing, held) = {
                 let jobs = sh.jobs.lock().unwrap();
                 let i = at(&jobs, h)?;
                 let r = &jobs.r.v[i];
-                (jobs.r.prog(i), r.kind, quiet(r), jobs.r.closing)
+                let held = jobs.r.waits.get(&r.h).cloned();
+                (jobs.r.prog(i), r.kind, quiet(r), jobs.r.closing, held)
             };
             // the hosting client went: its renders stop, and the front's drain is not held up
             if closing && !p.finished() {
@@ -2167,7 +2310,10 @@ impl Conn {
                 (sent, last) = (Instant::now(), x);
                 let n = ProgressNotificationParam::new(t.clone(), x)
                     .with_total((p.search + p.total) as f64 + 1.0)
-                    .with_message(told(k, &p));
+                    .with_message(match (p.phase, &held) {
+                        (Some("window_encoding"), Some(w)) => format!("{}: {w}", k.name()),
+                        _ => told(k, &p),
+                    });
                 let _ = ctx.peer.notify_progress(n).await;
             }
             tokio::select! {
@@ -2794,7 +2940,7 @@ pub(crate) mod tests {
 
     /// Two presets, two codecs, two looks, two projections, two lens presets, one adjustment, two blur targets, the
     /// effects later.
-    fn cat() -> Catalog {
+    pub(crate) fn cat() -> Catalog {
         let r = |min, max, d| Range {
             min,
             max,
@@ -4538,6 +4684,7 @@ pub(crate) mod tests {
                 auto: Arc::default(),
                 sim: true,
                 uses: Arc::new(|| false),
+                encoding: Arc::new(|| None),
             },
         )
         .await

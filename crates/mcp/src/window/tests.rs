@@ -31,14 +31,14 @@ use std::{
 };
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
-type Cli = RunningService<RoleClient, ()>;
+pub(crate) type Cli = RunningService<RoleClient, ()>;
 
 /// A test's dir under the temp dir (named short: its socket fits `sun_path`), with a recording to export; gone when
 /// it drops.
-struct Dir(PathBuf);
+pub(crate) struct Dir(pub(crate) PathBuf);
 
 impl Dir {
-    fn new(name: &str) -> Dir {
+    pub(crate) fn new(name: &str) -> Dir {
         let d = std::env::temp_dir().join(format!("x5t-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
@@ -51,16 +51,16 @@ impl Dir {
         Dir(d)
     }
 
-    fn sock(&self) -> PathBuf {
+    pub(crate) fn sock(&self) -> PathBuf {
         self.0.join("s")
     }
 
     /// The hosts' dir: agent folder, log and kept files, a headless host's simulated camera's too.
-    fn state(&self) -> PathBuf {
+    pub(crate) fn state(&self) -> PathBuf {
         self.0.join("h")
     }
 
-    fn log(&self) -> String {
+    pub(crate) fn log(&self) -> String {
         std::fs::read_to_string(self.state().join("mcp.log")).unwrap_or_default()
     }
 }
@@ -93,7 +93,7 @@ fn opts(d: &Dir, f: Option<&Arc<F>>) -> Opts {
 }
 
 /// The window's host's options: its files in the state dir (the headless host's: one `mcp-downloads.lock`).
-fn wopts(d: &Dir) -> Opts {
+pub(crate) fn wopts(d: &Dir) -> Opts {
     Opts {
         dir: Some(d.state()),
         tiers: tiers(),
@@ -125,7 +125,7 @@ async fn host_at(d: &Dir, o: Opts, shut: bool) -> Arc<Host> {
     h
 }
 
-async fn client(h: &Arc<Host>) -> Cli {
+pub(crate) async fn client(h: &Arc<Host>) -> Cli {
     let (a, b) = tokio::io::duplex(1 << 20);
     let (r, w) = tokio::io::split(b);
     let hh = h.clone();
@@ -134,7 +134,7 @@ async fn client(h: &Arc<Host>) -> Cli {
 }
 
 /// A call's JSON, or its error's text.
-async fn call(c: &Cli, n: &str, a: Value) -> Result<Value, String> {
+pub(crate) async fn call(c: &Cli, n: &str, a: Value) -> Result<Value, String> {
     let p =
         CallToolRequestParams::new(n.to_string()).with_arguments(a.as_object().unwrap().clone());
     let r = c.call_tool(p).await.unwrap();
@@ -145,7 +145,7 @@ async fn call(c: &Cli, n: &str, a: Value) -> Result<Value, String> {
     }
 }
 
-async fn until(secs: f64, mut f: impl FnMut() -> bool) -> bool {
+pub(crate) async fn until(secs: f64, mut f: impl FnMut() -> bool) -> bool {
     let end = Instant::now() + Duration::from_secs_f64(secs);
     while Instant::now() < end {
         if f() {
@@ -238,7 +238,7 @@ fn clocked(s: &sim::Sim) -> bool {
 /// x5desk's window as the test plays it: its camera worker and capture worker on a simulated X5 of its own, plugged in
 /// for the app and not connected (its auto-connect turned on only after the plug, as when another process held the
 /// camera), its queue, its own reports read for its camera's state.
-struct Win {
+pub(crate) struct Win {
     sim: sim::Sim,
     w: Worker,
     cw: capture::Worker,
@@ -249,7 +249,7 @@ struct Win {
 }
 
 impl Win {
-    async fn new(d: &Dir, auto: bool) -> Win {
+    pub(crate) async fn new(d: &Dir, auto: bool) -> Win {
         Win::plugged(d, auto, Plug::App).await
     }
 
@@ -299,7 +299,7 @@ impl Win {
         x
     }
 
-    fn attach(&self) -> Attach {
+    pub(crate) fn attach(&self) -> Attach {
         Attach {
             cam: self.w.tx.clone(),
             cap: self.cw.tx.clone(),
@@ -308,6 +308,7 @@ impl Win {
             auto: self.auto.clone(),
             sim: true,
             uses: Arc::new(|| false),
+            encoding: Arc::new(|| None),
         }
     }
 
@@ -323,7 +324,7 @@ fn start(d: &Dir, w: &Win) -> Hosting {
 
 /// Ends `hs` with `bound` off the runtime's threads: whether it came within it, and how long it took (within 10 s, or
 /// the test fails instead of hanging).
-async fn end(hs: Hosting, bound: Duration) -> (bool, Duration) {
+pub(crate) async fn end(hs: Hosting, bound: Duration) -> (bool, Duration) {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let t = Instant::now();

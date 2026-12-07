@@ -297,6 +297,7 @@ impl Window {
                 auto: self.auto.clone(),
                 sim: true,
                 uses: Arc::new(move || u.load(Relaxed)),
+                encoding: Arc::new(|| None),
             },
         )
         .await
