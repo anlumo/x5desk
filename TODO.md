@@ -780,14 +780,27 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
   but twice the UI frames (3583–3600 in 30 s, gap p50 3–15 ms): the X11 swapchain doesn't hold a frame per vblank.
   GPU (GFX busy) 80–85 % on the 30 fps clips, the `raft playing` thread ~70 % of a core. Scripts and logs:
   `target/pacing-scratch` (`bin/runs.sh`; `logs-1` is a pass without `loop` and with a broken sampler).
-- [ ] **60 fps rides drop 13–17 % of their frames in the player.** `VID_20260413_173716_00_717` (two HEVC streams
-  2880² at 59.94 fps): due 1798–1799 in 30 s, dropped 204–315, late 0, on native Wayland and XWayland alike, maximised
-  or not; the window got a frame every refresh (frame callbacks 15–18 ms apart, none missed). GFX busy 8 % and the RAFT
-  seam thread ~7 % meanwhile (the seam backs off once frames drop), so the GPU's shaders aren't the limit. v606 decodes
-  about the same pixel rate (two 3840² at 29.97 fps) without a drop: the cost goes with the frame rate (decodes per
-  second), not the pixels. Guess: the decode of the two streams per frame doesn't stay ahead at 120 decodes a second
-  (VCN latency per picture, or the pipeline's depth). The automatic proxy switch needs more than 16 of the last 64
-  frames late or dropped (25 %), so a ride with an LRV stays at full resolution while dropping ~15 %.
+- [x] **60 fps rides dropped 13–17 % of their frames in the player** (fixed 2026-12-07). Measured on
+  `VID_20260413_173716_00_717` (two HEVC 2880² streams at 59.94 fps): due 1798–1799 in 30 s, dropped 204–315, late 0,
+  on native Wayland and XWayland alike. Not the decode: a per-UI-frame trace showed the queue 3 frames ahead, all
+  decoded on 1794 of 1800 refreshes, the newest 13–40 ms ahead of the clock (p50 25 ms). The audio clock moved once
+  per device buffer (512 frames, 10.7 ms on PipeWire), so from one refresh to the next it read 10.7 or 21.3 ms on
+  (±5.2 ms against wall time): at 59.94 fps a refresh had no new frame due and a later one two (259–321 repeats and as
+  many skips in 30 s, 70–100 % of the skips right after a repeat; no skipped frame ever shown). The RAFT seam backed
+  off on the skips (GFX 9–18 %). The silent clock (2 ms steps) dropped 28. Fix: `media::audio::Clock` runs on wall
+  time between buffers, up to the end of the audio handed over that plays without a gap (±0.1 ms against wall time;
+  pause and underruns still hold it); the frame choice (`clip::pick`) takes the next frame instead of skipping it for
+  one due less than `clip::LAG` (4 ms) ago, which absorbs the UI frames' own timing (±0.6 ms, up to 2.4 ms late; on a
+  smooth clock that alone gave 10–13 repeat/skip pairs in 30 s around the 17 s beat of 59.94 fps on 59.998 Hz); the
+  stats count a frame due `LAG` after its time. After (release build, same display): the ride 1799 shown of 1799,
+  none dropped or late on Wayland, XWayland and the silent clock, 2 repeats in 30 s (the drift asks 1.7), GFX
+  85–90 %, the seam thread 78–81 %; v635 and v606 none dropped or late, v635's frames held 1 or 3 refreshes instead of
+  2 down from 58 to 19. Test: `clip::tests::frame_choice` (2 minutes of refreshes, 59.94/60/29.97/23.976 fps on
+  59.998/60/75/144 Hz with the measured jitter: repeats and skips as the rates ask ±1, never a skip right after a
+  repeat; the old choice gave 159–1827 pairs), media `audio::tests::clock_runs_between_buffers`. Not verified: audio
+  backends other than PipeWire (CoreAudio, Windows), 75/144 Hz and VRR displays outside the unit test, the editor's
+  and `movie.rs` playback (same `take` and clock). Skips a display can't avoid (video faster than it: 120 fps, 60 fps
+  on 50 Hz) still back the seam off, as before. Scripts and logs: `target/ride-scratch`.
 
 ## Colour
 

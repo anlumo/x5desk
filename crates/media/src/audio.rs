@@ -167,8 +167,16 @@ struct Shared {
     rate: u32,
     out: u32,
     ch: usize,
-    /// Source frame being heard now.
+    /// Source frame being heard at the last device buffer.
     clock: AtomicU64,
+    /// From there the clock runs on wall time (`z`: f64 bits of `clock` less the seconds from `t0` to that buffer
+    /// times `rate`) up to `lim`, the end of the audio handed over that plays on without a gap: read between buffers
+    /// (one per 10.7 ms on PipeWire) a stepping clock left 60 fps video a refresh with no frame due, then one with
+    /// two. `lim` never drops within a seek epoch and the callback stores it after `z`, so a reader that loads `lim`
+    /// first never runs an old `z` past a new `lim`.
+    z: AtomicU64,
+    lim: AtomicU64,
+    t0: Instant,
     /// Seek request (UI): epoch and target frame.
     req: AtomicU32,
     target: AtomicU64,
@@ -201,6 +209,9 @@ impl Shared {
             out,
             ch: ch as usize,
             clock: AtomicU64::new(0),
+            z: AtomicU64::new(0),
+            lim: AtomicU64::new(0),
+            t0: Instant::now(),
             req: AtomicU32::new(0),
             target: AtomicU64::new(0),
             seen: AtomicU32::new(0),
@@ -291,27 +302,42 @@ impl Play {
         // the sample heard now was handed over `queued` before this buffer's first one
         let h = self.sent.saturating_sub((queued * s.out as f64) as u64);
         self.sent += (out.len() / s.ch) as u64;
-        let mut c = 0;
+        // and how many frames follow it without a gap (`on`: from buffer b's start, on through the later buffers
+        // while b is full)
+        let (mut c, mut run, mut end, mut on) = (0, 0, self.sent, 0);
         for i in 1..=self.n.min(HIST) {
             let b = self.hist[(self.n - i) % HIST];
+            on = b.2 + if b.0 + b.2 == end { on } else { 0 };
             c = b.1 + h.saturating_sub(b.0).min(b.2);
             if b.0 <= h {
+                run = (b.0 + on).saturating_sub(h);
                 break; // else: the device holds more than the history, read its oldest buffer
             }
+            end = b.0;
         }
-        s.clock.store(self.src(s, c), Relaxed);
+        let (lim, c, at) = (self.src(s, c + run), self.src(s, c), s.t0.elapsed());
+        s.clock.store(c, Relaxed);
+        s.z.store(
+            (c as f64 - at.as_secs_f64() * s.rate as f64).to_bits(),
+            Relaxed,
+        );
+        s.lim.store(lim, Release);
         // after the clock: a reader that sees the ack sees the clock of the seek it acknowledges (`Clock::get`)
         s.ack.store(e, Release);
     }
 }
 
-/// Seconds of source audio heard so far: frames the device consumed, minus what is still queued in it.
+/// Seconds of source audio heard so far: frames the device consumed, minus what is still queued in it; between
+/// device buffers it runs on wall time while the audio handed over plays on.
 #[derive(Clone)]
 pub struct Clock(Arc<Shared>);
 
 impl Clock {
     pub fn secs(&self) -> f64 {
-        self.0.clock.load(Relaxed) as f64 / self.0.rate as f64
+        let s = &self.0;
+        let lim = s.lim.load(Acquire) as f64;
+        let z = f64::from_bits(s.z.load(Relaxed));
+        (z + s.t0.elapsed().as_secs_f64() * s.rate as f64).min(lim) / s.rate as f64
     }
 
     /// `secs`, or None while the last `Player::seek` has not reached the clock yet (a few ms): until then it still
@@ -748,7 +774,9 @@ mod tests {
         }
         // 10 ms buffers, 1/32 s queued in the device
         let (mut oa, mut ob, mut c) = (vec![0f32; 2 * 480], vec![0f32; 441], vec![]);
+        let mut t = Instant::now();
         for _ in 0..50 {
+            t = Instant::now();
             pa.fill(&a, &mut oa, 0.03125);
             pb.fill(&b, &mut ob, 0.03125);
             c.push((a.clock.load(Relaxed), b.clock.load(Relaxed)));
@@ -757,7 +785,51 @@ mod tests {
         assert_eq!(c[0], (96000, 96000), "the seek target");
         assert!(c.iter().all(|(x, y)| x.abs_diff(*y) <= 1), "{c:?}");
         assert_eq!(pb.src(&b, pb.d), 96000 + 50 * 480);
-        assert_eq!(Clock(b.clone()).get(), Some(c[49].1 as f64 / 48000.0));
+        // read after the last buffer: on from it by the wall time since, at most
+        let g = Clock(b.clone()).get().unwrap() * 48000.0 - c[49].1 as f64;
+        assert!(
+            (0.0..=t.elapsed().as_secs_f64() * 48000.0).contains(&g),
+            "{g}"
+        );
+    }
+
+    /// Between device buffers the clock runs on wall time up to the end of the audio handed over, and holds there;
+    /// paused, the audio before the pause plays out and the clock stops at its end.
+    #[test]
+    fn clock_runs_between_buffers() {
+        let sh = Shared::new(48000, 48000, 2);
+        sh.w.store(RING, Release); // a ring full of (silent) audio
+        sh.paused.store(false, Relaxed);
+        let (mut p, mut out, c) = (Play::default(), vec![0f32; 960], Clock(sh.clone()));
+        // 10 ms buffers, 3 queued ahead of each new one
+        for _ in 0..10 {
+            p.fill(&sh, &mut out, 0.03);
+        }
+        let t = Instant::now();
+        p.fill(&sh, &mut out, 0.03);
+        let (c0, end) = (sh.clock.load(Relaxed) as f64, p.src(&sh, p.d) as f64);
+        thread::sleep(Duration::from_millis(5));
+        let a = c.secs() * 48000.0 - c0;
+        let wall = t.elapsed().as_secs_f64() * 48000.0;
+        thread::sleep(Duration::from_millis(60));
+        let b = c.secs();
+        println!(
+            "buffer at {c0}: +{a:.1} frames in at most {wall:.1}, then {b} s (handed over to {end})"
+        );
+        assert_eq!(end - c0, 1920.0, "this buffer and 3 queued");
+        assert!(a >= 240.0 && a <= wall, "{a} frames after 5 ms");
+        assert_eq!(
+            b,
+            end / 48000.0,
+            "holds at the end of the audio handed over"
+        );
+        sh.paused.store(true, Relaxed);
+        for _ in 0..6 {
+            p.fill(&sh, &mut out, 0.03);
+            assert!(c.secs() <= end / 48000.0);
+        }
+        thread::sleep(Duration::from_millis(20));
+        assert_eq!(c.secs(), end / 48000.0, "paused");
     }
 
     /// The decode thread for a stream at another rate and channel count (48 kHz stereo AAC on a 44.1 kHz mono device):

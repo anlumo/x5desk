@@ -852,7 +852,8 @@ struct Stats {
     av: Vec<f32>,
     ng: usize,
     na: usize,
-    /// frames that became due, were shown, skipped, shown at least one UI frame after they were due
+    /// frames that became due (`clip::LAG` after their time), were shown, skipped, shown at least one UI frame after
+    /// they were due
     due: usize,
     shown: usize,
     dropped: usize,
@@ -1502,7 +1503,8 @@ impl Player {
             return;
         }
         let (p, skip) = s.v.take(now, false);
-        let d = clip::frame_at(&s.v.times, now);
+        // due: as late as the frame choice may show a frame
+        let d = clip::frame_at(&s.v.times, now - clip::LAG);
         let (id, fps) = (s.id, s.v.times.len() as f64 / s.v.end.max(1e-3));
         let measuring = self.playing && self.want.is_none();
         if let Some(p) = p {
