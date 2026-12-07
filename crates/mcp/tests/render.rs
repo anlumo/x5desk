@@ -2301,7 +2301,7 @@ async fn prune_kinds() {
 
 /// The records and the job tools by kind: a download, an export and a still in one host; job_list newest first, by
 /// kind and limit; job_status and job_wait of each kind; a cancel after the end leaves it as it ended; status counts
-/// both kinds; the next host has them as they ended, a still's image too.
+/// both kinds; the next host has them as they ended, a still's image too, and lists two made in one ms as made.
 #[tokio::test(flavor = "multi_thread")]
 async fn kinds() {
     let f = Fake::new();
@@ -2392,6 +2392,12 @@ async fn kinds() {
         (r.len(), e.state.as_str(), e.frames, e.bytes),
         (2, "done", 60, 60_000)
     );
+    // made in one ms (a time kept has only ms), the still ended first: job_list orders the two by their handles
+    let (mut k, _) = Renders::load(state.join("mcp-renders")).unwrap();
+    let at = r.iter().find(|j| j.kind == Kind::Export).unwrap().at;
+    k.v.iter_mut().for_each(|j| j.at = at);
+    k.v.sort_by_key(|j| j.kind != Kind::Still);
+    k.save().unwrap();
     let h = host(&f, &rec, "read,local,camera", Some(&state)).await;
     let c = connect(&h, None).await;
     assert_eq!(list(&c, json!({})).await, all);

@@ -1359,6 +1359,11 @@ format the SD card.
   7137e6c): with five mcp test processes at once, more than the test-only `TRIM` (1 s) can pass between the fake GPU
   turning Ready and the first export, so the poller trims once early and the count reads 2. Wait for the first trim
   only after `keep` is set, or raise `TRIM` under cfg(test).
+- [ ] **Activity lists jobs of one ms in record order** (M4 stage 4b's fix round 2): `job_list` orders one host's jobs
+  of one time by handle (`job::seq`), as made, but the window's Activity sorts what it reads from the host's files
+  (`activity::host::read`) by `at` alone, so two jobs made in one ms (a time kept has only ms; a render that ended moves
+  to the end of `mcp-renders`) can come in another order there than in `job_list`. Sort by `(at, seq)` there too, with
+  a case in `activity/tests.rs`.
 - [ ] **Link idle timeout 30 s against the app's 10 s USB watchdog:** a camera that takes data but sends nothing is
   given up after 30 s (`IDLE`).
 - [x] **The header said Wi-Fi** between the bus reporting the camera gone and its session's end (2026-12-06). The

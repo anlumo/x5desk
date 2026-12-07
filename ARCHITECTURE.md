@@ -1440,10 +1440,11 @@ code uses them.
   turned-away or partly hidden faces and plates), as the schema, the tool texts and the catalog say too; a job whose
   pass kept no track (plate detections `Hide::plates` does not hide count for nothing) ends done, its note saying
   nothing was blurred. A still's pass searches one frame, where no plate track can pass `Hide::plates`, so its plates
-  are a photo's (`Ai::plates_still`: the sure ones), as the tool texts say. `job_list` newest first, `kind` and `limit`
-  (50, at most 500), render rows short; `job_cancel` ends a render with no file and no `.part` (waited for 3 s, else
-  "stopping at its next frame"). `status` shows the GPU without starting it and counts both kinds; a card's `album_list`
-  items carry their first file's path; an AEB shot's, its bracket count.
+  are a photo's (`Ai::plates_still`: the sure ones), as the tool texts say. `job_list` newest first (one host's jobs
+  of one time by handle, `job::seq`: a time kept has only ms), `kind` and `limit` (50, at most 500), render rows short;
+  `job_cancel` ends a render with no file and no `.part` (waited for 3 s, else "stopping at its next frame"). `status`
+  shows the GPU without starting it and counts both kinds; a card's `album_list` items carry their first file's path;
+  an AEB shot's, its bracket count.
 - The GPU (`export::agent`, the app's engine behind `mcp::render::Render`; mcp has no GPU dependency, and its side is
   tested on a fake). One engine per process (`ENG`, never dropped: dropping an `export::Queue` joins its thread, which
   may be in the driver), its device opened at the first `render_still` or `export` that passed its checks (never by
@@ -1622,7 +1623,8 @@ code uses them.
   panicking, the still's image (also after its call's cancel), the host's end (runs running, queued, submitting, stuck
   in the driver: settled within 11 s, nothing joined), a call held in the check at the end, a record that can't be
   saved, FAT refused (`X5_FAT_DIR`), the next host's cleanup by identity (also after a host killed mid-export in a child
-  process of the test), pruning by kind, the job tools by kind, a start that fails, rising progress, blur (the Fake's
+  process of the test), pruning by kind, the job tools by kind (two jobs made in one ms listed as made by the next
+  host), a start that fails, rising progress, blur (the Fake's
   pass searches first: the refusals, its status and progress out of the frames to search + the frames + 1, a cancel and
   the host's end mid-pass, one held in its pass, a GPU up without burn; `tests/tools.rs`: a blurred record a later host
   lists) and the scrub's marker through every argument; `server::render`'s unit tests have the checks, the parking, the

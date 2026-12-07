@@ -1276,9 +1276,11 @@ impl Conn {
         };
         let (jobs, q) = (sh.jobs.lock().unwrap(), sh.q.lock().unwrap());
         let want = |k: JobKind| a.kind.is_none_or(|w| w == k);
-        let mut all: Vec<(std::time::SystemTime, Which)> = vec![];
+        let mut all: Vec<(std::time::SystemTime, (&str, u64), Which)> = vec![];
         if want(JobKind::Download) {
-            all.extend(jobs.v.iter().enumerate().map(|(i, j)| (j.at, Which::Dl(i))))
+            all.extend(
+                (jobs.v.iter().enumerate()).map(|(i, j)| (j.at, job::seq(&j.h), Which::Dl(i))),
+            )
         }
         for (i, r) in jobs.r.v.iter().enumerate() {
             let k = match r.kind {
@@ -1286,14 +1288,14 @@ impl Conn {
                 crate::render::Kind::Still => JobKind::Still,
             };
             if want(k) {
-                all.push((r.at, Which::Render(i)))
+                all.push((r.at, job::seq(&r.h), Which::Render(i)))
             }
         }
-        // oldest first, those of one time as made; then the other way round
-        all.sort_by_key(|x| x.0);
+        // oldest first, one host's of one time as made (by handle); then the other way round
+        all.sort_by_key(|x| (x.0, x.1));
         let n = all.len();
         let v: Vec<Value> = (all.iter().rev().take(a.limit.unwrap_or(50).clamp(1, 500)))
-            .map(|(_, w)| match *w {
+            .map(|(_, _, w)| match *w {
                 Which::Dl(i) => {
                     let j = &jobs.v[i];
                     job_dto(j.h.clone(), j, &j.prog(&q), cam, rec)
