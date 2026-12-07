@@ -258,7 +258,7 @@ xcrun stapler staple target/release/x5desk.app
 `spctl -a -vv target/release/x5desk.app` and `spctl -a -vv -t open --context context:primary-signature
 target/release/x5desk_<version>_aarch64.dmg` then say "source=Notarized Developer ID" (a plain `spctl -a` rejects any
 disk image as not an app). The app inside the disk image carries no ticket of its own (`syspolicy_check distribution`
-says so); spctl accepts it all the same, by its code's hash. No notarised copy has been launched yet, from Finder or
+says so); spctl accepts it all the same, by its code's hash. No notarized copy has been launched yet, from Finder or
 otherwise, online or offline. With `APPLE_KEYCHAIN_PROFILE=<profile>` in the environment (or the Apple credentials
 listed in `crates/app/Cargo.toml`'s comment), `cargo packager --release` notarizes and staples the app itself before
 it makes the disk image, which it signs but doesn't notarize, so the image's app would carry its own ticket; that is

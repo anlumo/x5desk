@@ -29,7 +29,7 @@ fn gb() {
         "artifact",
         "traveled",
     ];
-    const UK: [&str; 38] = [
+    const UK: [&str; 39] = [
         "colour",
         "stabilis",
         "licence",
@@ -68,6 +68,7 @@ fn gb() {
         "programme",
         "cancell",
         "authoris",
+        "notaris",
     ];
     // the font licence's own name; a settings key; a test hook's token; the jobs' cancel sentinels; a log line
     const NOT: [&str; 5] = [
