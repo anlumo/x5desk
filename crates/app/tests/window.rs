@@ -63,6 +63,40 @@
 //! - `kill` (step 6): SIGKILL to the hosting window: a headless host again, the worker's export settled
 //!   `renders::GONE`, the download resumed after `camera_connect` from what its sidecar kept (the simulated camera's
 //!   GETs in `camera.log`).
+//! - `quit` (stage 7a, the quit question): an agent's export running, a close as by the close button (the hook's
+//!   `askclose=`, not `close=`, whose close skips the question) answered by `quitq=`, the question's lines as stderr
+//!   says them: `cancel` (the window stays, the export goes on, agents' calls answered); `now` with an agent's slow
+//!   download beside (two lines, the export's and the downloads' note; the window gone, the export settled as its
+//!   close, the download left unfinished for the next host, a front hosts headless); `when-done` (the window waits,
+//!   agents' new calls refused saying it quits, the job tools answered; it closes by itself once the export ended, by
+//!   the agent's cancel, then the hand-back); `when-done+cancel` (the wait shown, then Cancel: agents let on again,
+//!   window and export kept); `when-done+now` (the wait shown, then Quit now).
+//! - `quitrec`: an agent's recording on the simulated camera listed (its time, and its timer when it has one):
+//!   untimed, stopped by `now`, or by the close that `when-done` makes at once; timed, `when-done` waits for its
+//!   timer's own stop; each time one clip more on the shared card.
+//! - `quitexp`: the user's own export (the hook's `export=`, queued once `exportfile=`'s file is there, as said)
+//!   listed; cancelled by `now` (no file, no `.part`); `when-done` waits for it to end done, its file whole, then
+//!   closes by itself.
+//! - `noquit`: nothing unfinished: the close goes straight on, no question; also with an agent's download running
+//!   (downloads go on with the next host).
+//! - `quitshot`: a screenshot of the question over the user's export (`X5DESK_SHOT`, waiting for the question), the
+//!   screenshot's close going through without asking again.
+//! - `quitcl`: the window as a headless host's client while that runs an agent's export: a close asks nothing; with
+//!   the user's own export running in the window, it asks about that alone and `now` closes.
+//! - `quitrtmp`: the window streams to RTMP (`rtmp=`, a port nothing listens on: its publisher keeps trying) and holds
+//!   an agent's export back: the question says the export waits for the stream, and `when-done` closes at once.
+//! - `hidden`: the window minimised (`min=`) still answers host-thread tools (`status`, `camera_status`, `job_list`,
+//!   `album_download`) while it draws no UI pass; a close asked while it is minimised restores it and asks, on macOS
+//!   AppKit's occlusion read by the passes that ran while it was hidden (`main::hidden`), fewer than ten a second (no
+//!   logic-only spin), the window focused again once it shows.
+//! - `hiddenwd`: Quit when done answered, then the window minimised (`min=`): it closes by itself, still minimised,
+//!   once the agent cancelled its export, then hands back.
+//! - `reroute` (macOS): the app menu's Quit pressed as Cmd-Q presses it (the hook's `askquit=`) asks; a plain
+//!   kAEQuitApplication to the window's pid asks (the window's own, the hook's `aequit=`; the test's own only where
+//!   sending it needs no consent prompt, `AEDeterminePermissionToAutomateTarget` asked not to ask, else said and left
+//!   out), also while the app is hidden (the hook's `hide=`: it is unhidden to ask); a kAEOpenDocuments (the hook's
+//!   `aeopen=`) still reaches the window; once the Library is idle with that file, one whose reason is a logout goes
+//!   on without asking (`on_exit`'s hand-back).
 //!
 //! Not libtest (`harness = false`), as the Syphon test: the cases run one after another (each opens the GPU: a window
 //! and a render worker), and where no display exists (no GUI session on macOS, no `DISPLAY` on Linux) it says so and
@@ -169,6 +203,16 @@ mod unix {
             ("lease", lease),
             ("force", force),
             ("kill", kill),
+            ("quit", quit),
+            ("quitrec", quit_rec),
+            ("quitexp", quit_exp),
+            ("noquit", no_quit),
+            ("quitshot", quit_shot),
+            ("quitcl", quit_client),
+            ("quitrtmp", quit_rtmp),
+            ("hidden", hidden),
+            ("hiddenwd", hidden_wait),
+            ("reroute", reroute),
         ] {
             if !want(name) {
                 continue;
@@ -292,6 +336,21 @@ mod unix {
             more: &str,
             args: &[&Path],
         ) -> Win {
+            self.window_env(name, ep, agents, cam, more, args, &[])
+        }
+
+        /// [`Tmp::window_at`] with the environment's `env` too (`X5DESK_SHOT`).
+        #[allow(clippy::too_many_arguments)]
+        fn window_env(
+            &self,
+            name: &str,
+            ep: Option<&Path>,
+            agents: &Path,
+            cam: &Path,
+            more: &str,
+            args: &[&Path],
+            env: &[(&str, &std::ffi::OsStr)],
+        ) -> Win {
             let test = format!(
                 "agents={},msim={},close={}{more}",
                 agents.display(),
@@ -305,6 +364,7 @@ mod unix {
                 c.env_remove("X5DESK_MCP_ENDPOINT");
             }
             let c = c
+                .envs(env.iter().copied())
                 .args(args)
                 .stdin(Stdio::null())
                 .stdout(f.try_clone().unwrap())
@@ -905,6 +965,7 @@ mod unix {
     /// A shorter one, 72 frames, beside it: the window's own export of it takes some seconds.
     fn short(d: &Path) -> PathBuf {
         let p = d.join("agent").join("synth72.insv");
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
         export::synth::insv(&p, 72, 256).unwrap();
         p
     }
@@ -2728,5 +2789,917 @@ mod unix {
         assert_eq!(r["state"], "done", "{r}");
         whole(&r, &d.join("agent"));
         assert!(a.close().success(), "{}", a.stderr());
+    }
+
+    /// The quit question's stderr lines in the window's output `o`: its lines when it showed (`x5desk: quit: …`, not
+    /// its answers, Quit when done's wait nor the session's end).
+    fn asked(o: &str) -> Vec<&str> {
+        let not = ["answered ", "the ", "waiting: "];
+        (o.lines())
+            .filter_map(|l| l.strip_prefix("x5desk: quit: "))
+            .filter(|l| !not.iter().any(|n| l.starts_with(n)))
+            .collect()
+    }
+
+    /// The window `name` on endpoint `ep` with the case's dirs, a close as by its close button once `<t>/ask` exists,
+    /// its quit question answered `answer` (`quitq=`, one answer per showing); `more` more of the hook's tokens.
+    fn asking(t: &Tmp, name: &str, ep: &Path, answer: &str, more: &str) -> Win {
+        let ask = t.t.join("ask");
+        let more = format!(",askclose={},quitq={answer}{more}", ask.display());
+        t.window_with(name, ep, &t.d, &t.d, &more)
+    }
+
+    /// The close as by the close button: `<t>/ask` written.
+    fn ask(t: &Tmp) {
+        std::fs::write(t.t.join("ask"), b"").unwrap()
+    }
+
+    /// A tool error's text.
+    fn error(r: &Value) -> String {
+        assert_eq!(r["result"]["isError"], true, "{r}");
+        r["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string()
+    }
+
+    /// An agent's export of synth1800 runs in the window's worker, then a close as by the close button, answered each
+    /// way (one answer per showing; Quit when done's wait shows anew): `cancel` leaves the window and the export
+    /// running and agents' calls answered (a hook's close afterwards asks nothing); `now`, with an agent's slow
+    /// download beside the export (two lines: the export, the downloads' note), closes at once, the export settled as
+    /// the window's close, the download left for the next host, the endpoint handed back to a front; `when-done` keeps
+    /// the window open with agents' new calls refused as the window quits (job tools answered) until the export ends
+    /// (here by the agent's `job_cancel`), then closes by itself and hands back; `when-done+cancel` lets agents on
+    /// again and leaves the window and the export running; `when-done+now` closes at once.
+    fn quit() {
+        for answer in [
+            "cancel",
+            "now",
+            "when-done",
+            "when-done+cancel",
+            "when-done+now",
+        ] {
+            // short: the endpoint's path fits sun_path
+            let name = format!(
+                "quit-{}",
+                answer.replace("when-done", "wd").replace('+', "-")
+            );
+            let t = Tmp::new(&name);
+            let d = t.d.clone();
+            let src = long(&d);
+            let file = src.file_stem().unwrap().to_string_lossy().to_string();
+            let ep = t.sock("e1");
+            // `now`: the simulated camera slow, for a download that outlasts the window
+            let more = if answer == "now" { ",drate=0.02" } else { "" };
+            let mut w = asking(&t, &name, &ep, answer, more);
+            assert!(until(60.0, || ep.exists()), "no socket:\n{}", w.out());
+            let mut a = t.mcp(&ep, &d, false);
+            a.kind("window", 30.0);
+            let j = exporting(&mut a, &src);
+            let jd = (answer == "now").then(|| {
+                let k = key(&mut a, "VID_20260116_152935_00_603.insv");
+                let jd = a.ok("album_download", json!({ "keys": [k] }))["job"].clone();
+                let v = a.until(&jd, 30, |v| v["done_bytes"].as_u64().is_some_and(|b| b > 0));
+                assert_eq!(v["state"], "running", "{v}");
+                jd
+            });
+            let t0 = Instant::now();
+            ask(&t);
+            let last = answer.rsplit('+').next().unwrap();
+            let o = w.said(&format!("x5desk: quit: answered {last}"), 30.0);
+            let q = asked(&o);
+            println!("  {answer}: asked in {}: {q:?}", secs(t0));
+            assert_eq!(q.len(), 1, "{o}");
+            let line = format!("An agent's export {file}_pano57.mp4: ");
+            let body: Vec<&str> = q[0].split("; ").collect();
+            assert!(body[0].starts_with(&line) && body[0].ends_with(" %"), "{o}");
+            match jd {
+                Some(_) => assert_eq!(
+                    body[1..],
+                    ["Downloads continue when an agent next uses x5desk"],
+                    "{o}"
+                ),
+                None => assert_eq!(body.len(), 1, "{o}"),
+            }
+            if answer.starts_with("when-done+") {
+                let wl = o
+                    .lines()
+                    .find_map(|l| l.strip_prefix("x5desk: quit: waiting: "));
+                assert!(
+                    wl.is_some_and(|l| l.starts_with(&line)),
+                    "its wait shown: {o}"
+                );
+            }
+            match answer {
+                "cancel" | "when-done+cancel" => {
+                    // agents' calls answered (Quit when done's wait refuses camera_status), the window and the export
+                    // going on
+                    a.ok("camera_status", json!({}));
+                    std::thread::sleep(Duration::from_secs(2));
+                    assert!(w.alive(), "the window stays:\n{}", w.out());
+                    let v = a.ok("job_status", json!({ "job": j }));
+                    assert_eq!(v["state"], "running", "the export goes on: {v}");
+                    a.kind("window", 5.0);
+                    // a hook's close asks nothing
+                    assert!(w.close().success(), "{}", w.out());
+                    assert_eq!(asked(&w.out()).len(), 1, "{}", w.out());
+                    a.kind("headless", 20.0);
+                    let v = a.ok("job_status", json!({ "job": j }));
+                    assert_eq!(v["note"], "x5desk's window closed", "{v}");
+                }
+                "now" | "when-done+now" => {
+                    let x = w.wait(END);
+                    assert!(x.success(), "{x:?}:\n{}", w.out());
+                    println!("  {answer}: closed {} after the ask", secs(t0));
+                    assert!(
+                        w.out()
+                            .contains("x5desk: agents: the endpoint handed back in"),
+                        "{}",
+                        w.out()
+                    );
+                    a.kind("headless", 20.0);
+                    let v = a.ok("job_status", json!({ "job": j }));
+                    assert_eq!(
+                        (&v["state"], &v["note"]),
+                        (&json!("cancelled"), &json!("x5desk's window closed")),
+                        "{v}"
+                    );
+                    let part = PathBuf::from(format!("{}.part", v["path"].as_str().unwrap()));
+                    assert!(!part.exists(), "its .part settled: {}", part.display());
+                    if let Some(jd) = &jd {
+                        let v = a.ok("job_status", json!({ "job": jd }));
+                        assert_eq!(v["finished"], false, "the download goes on later: {v}");
+                    }
+                }
+                _ => {
+                    // new calls refused while it waits, saying the window quits (not Pause's way back), the export
+                    // going on, the job tools answered
+                    let st = json!({ "path": src, "output": 360, "width": 1280, "raft": false, "time_s": 1 });
+                    let e = error(&a.call_in("render_still", st, 30));
+                    assert!(
+                        e.contains("quits once its running work ends") && !e.contains("Activity"),
+                        "{e}"
+                    );
+                    let v = a.ok("job_status", json!({ "job": j }));
+                    assert_eq!(v["state"], "running", "{v}");
+                    assert!(w.alive(), "it waits:\n{}", w.out());
+                    // it closes by itself once the export ended: the agent's own cancel, not the window's close
+                    a.ok("job_cancel", json!({ "job": j }));
+                    let x = w.wait(Duration::from_secs(20) + END);
+                    assert!(x.success(), "{x:?}:\n{}", w.out());
+                    println!("  when-done: closed by itself {} after the ask", secs(t0));
+                    let o = w.out();
+                    assert!(o.contains("x5desk: quit: the work is done; closing"), "{o}");
+                    assert!(
+                        o.contains("x5desk: agents: the endpoint handed back in"),
+                        "{o}"
+                    );
+                    a.kind("headless", 20.0);
+                    let v = a.ok("job_status", json!({ "job": j }));
+                    assert_eq!(v["state"], "cancelled", "{v}");
+                    assert_ne!(v["note"], "x5desk's window closed", "{v}");
+                }
+            }
+            assert!(!w.out().contains("x5desk export:"), "{}", w.out());
+            assert!(a.close().success(), "{}", a.stderr());
+        }
+    }
+
+    /// The album's keys as `k` lists them.
+    fn album_keys(k: &mut Kid) -> Vec<Value> {
+        let l = k.ok("album_list", json!({ "limit": 500 }));
+        (l["items"].as_array().unwrap().iter())
+            .map(|i| i["key"].clone())
+            .collect()
+    }
+
+    /// An agent's recording through the window on the simulated camera: untimed, listed with its time and stopped by
+    /// Quit now, or by the close Quit when done makes at once (an untimed one is not waited for); timed, listed with
+    /// its timer, Quit when done waits for its timer's own stop, then closes. Each time one clip more on the shared
+    /// card, the camera free and not capturing for the next host.
+    fn quit_rec() {
+        for (answer, timed) in [("now", false), ("when-done", false), ("when-done", true)] {
+            let a = answer.replace("when-done", "wd");
+            let name = format!("quitrec-{a}{}", if timed { "-t" } else { "" });
+            let t = Tmp::new(&name);
+            let d = t.d.clone();
+            let ep = t.sock("e1");
+            let mut w = asking(&t, &name, &ep, answer, "");
+            assert!(until(60.0, || ep.exists()), "no socket:\n{}", w.out());
+            let mut a = t.mcp(&ep, &d, false);
+            a.kind("window", 30.0);
+            a.ok("capture_mode", json!({ "mode": "VIDEO_NORMAL" }));
+            let before = album_keys(&mut a);
+            // a timed start's call waits for the clip: another client's, its answer not read
+            let mut b = timed.then(|| t.mcp(&ep, &d, false));
+            match &mut b {
+                Some(b) => {
+                    b.kind("window", 30.0);
+                    let r = json!({ "action": "start", "seconds": 6 });
+                    b.request(
+                        "tools/call",
+                        json!({ "name": "capture_record", "arguments": r }),
+                    );
+                    let on = until(20.0, || {
+                        a.ok("capture_status", json!({}))["capturing"] == true
+                    });
+                    assert!(on, "capturing: {}", log(&d));
+                }
+                None => assert_eq!(
+                    a.ok("capture_record", json!({ "action": "start" }))["capturing"],
+                    true
+                ),
+            }
+            std::thread::sleep(Duration::from_secs(1));
+            let t0 = Instant::now();
+            ask(&t);
+            let o = w.said(&format!("x5desk: quit: answered {answer}"), 30.0);
+            let q = asked(&o);
+            println!("  {name}: asked: {q:?}");
+            assert!(
+                q.len() == 1 && q[0].starts_with("A recording an agent started: 0:0"),
+                "{o}"
+            );
+            assert_eq!(q[0].contains(", its timer stops it in 0:0"), timed, "{o}");
+            let x = w.wait(Duration::from_secs(20) + END);
+            let took = t0.elapsed();
+            println!("  {name}: closed {} after the ask", secs(t0));
+            assert!(x.success(), "{x:?}:\n{}", w.out());
+            if answer == "when-done" {
+                let o = w.out();
+                assert!(o.contains("x5desk: quit: the work is done; closing"), "{o}");
+            }
+            let l = log(&d);
+            let stop = "stopped the recording this host started: ";
+            match timed {
+                // the timer's own stop waited for, not the close's
+                true => {
+                    assert!(took >= Duration::from_secs(2), "{took:?}:\n{}", w.out());
+                    assert!(
+                        l.contains("timed stop of capture ") && !l.contains(stop),
+                        "{l}"
+                    );
+                }
+                false => assert!(l.contains(stop), "{l}"),
+            }
+            a.kind("headless", 20.0);
+            assert_eq!(a.ok("camera_connect", json!({}))["connection"], "on");
+            assert_eq!(a.ok("capture_status", json!({}))["capturing"], false);
+            let after = album_keys(&mut a);
+            let new: Vec<_> = after.iter().filter(|k| !before.contains(k)).collect();
+            assert_eq!(new.len(), 1, "one clip more on the card: {new:?}");
+            assert!(a.close().success(), "{}", a.stderr());
+            drop(b);
+        }
+    }
+
+    /// The user's own export (the hook's `export=` of the file shown, queued once `exportfile=`'s file is there) is
+    /// listed; Quit now cancels one of synth1800 as any close cancels it (no file and no `.part` in its folder, no end
+    /// said); Quit when done waits for one of synth72 to end done, its file whole, then closes by itself (the run's own
+    /// end at its queue's put off: `xover=2`).
+    fn quit_exp() {
+        for answer in ["now", "when-done"] {
+            let name = format!("quitexp-{}", answer.replace("when-done", "wd"));
+            let t = Tmp::new(&name);
+            let d = t.d.clone();
+            let (src, xover) = match answer {
+                "now" => (long(&d), ""),
+                _ => (short(&d), ",xover=2"),
+            };
+            let ep = t.sock("e1");
+            let (go, out) = (t.t.join("go"), t.t.join("out"));
+            std::fs::create_dir_all(&out).unwrap();
+            let ask = t.t.join("ask");
+            let more = format!(
+                ",askclose={},quitq={answer},stab=off,export=flat1080,exportfile={},dest={}{xover}",
+                ask.display(),
+                go.display(),
+                out.display()
+            );
+            let mut w = t.window_at(&name, Some(&ep), &d, &d, &more, &[&src]);
+            w.said("x5desk: exportfile: the exports wait for", 60.0);
+            std::fs::write(&go, b"").unwrap();
+            w.said("x5desk: exportfile: queued, 1 running or waiting", 30.0);
+            let t0 = Instant::now();
+            std::fs::write(&ask, b"").unwrap();
+            let o = w.said(&format!("x5desk: quit: answered {answer}"), 30.0);
+            let q = asked(&o);
+            println!("  {answer}: asked: {q:?}");
+            assert_eq!(q, ["Your export: 1 running"], "{o}");
+            let x = w.wait(Duration::from_secs(120) + END);
+            let o = w.out();
+            assert!(x.success(), "{x:?}:\n{o}");
+            println!("  {answer}: closed {} after the ask", secs(t0));
+            let left: Vec<_> = std::fs::read_dir(&out)
+                .unwrap()
+                .flatten()
+                .map(|e| e.path())
+                .collect();
+            match answer {
+                "now" => {
+                    assert!(!o.contains("x5desk export:"), "{o}");
+                    assert!(left.is_empty(), "nothing of the export left: {left:?}");
+                }
+                _ => {
+                    // the end said by the UI half of the pass whose `logic` saw the export over and closed
+                    assert!(
+                        o.contains("x5desk: quit: waiting: Your export: 1 running")
+                            && o.contains("x5desk: quit: the work is done; closing"),
+                        "{o}"
+                    );
+                    let end = (o.lines().find(|l| l.starts_with("x5desk export:")))
+                        .unwrap_or_else(|| panic!("no end said: {o}"));
+                    assert!(end.contains(": done, "), "{o}");
+                    let f = PathBuf::from(end.rsplit_once(" → ").unwrap().1);
+                    assert_eq!(left, [f], "its file whole, alone: {o}");
+                    assert!(
+                        o.contains("x5desk: agents: the endpoint handed back in"),
+                        "{o}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// The question as it shows: a screenshot (`X5DESK_SHOT`, which waits for the question under `askclose=`) over the
+    /// user's export of synth1800 asked about, nobody answering; the screenshot's close then goes through without
+    /// asking again, the export cancelled (its PNG at the window's size; copied into `X5_WINDOW_SHOTS=<dir>` when that
+    /// is set, to look at).
+    fn quit_shot() {
+        let t = Tmp::new("quitshot");
+        let d = t.d.clone();
+        let src = long(&d);
+        let ep = t.sock("e1");
+        let (go, out, png) = (t.t.join("go"), t.t.join("out"), t.t.join("q.png"));
+        std::fs::create_dir_all(&out).unwrap();
+        let more = format!(
+            ",askclose={},stab=off,export=flat1080,exportfile={},dest={},xover=0",
+            t.t.join("ask").display(),
+            go.display(),
+            out.display()
+        );
+        // taken once the window is ready and the question has shown (faded in: `askclose=` makes the shot wait)
+        let env = [
+            ("X5DESK_SHOT", png.as_os_str()),
+            ("X5DESK_SHOT_AFTER", std::ffi::OsStr::new("1")),
+        ];
+        let t0 = Instant::now();
+        let mut w = t.window_env("quitshot", Some(&ep), &d, &d, &more, &[&src], &env);
+        w.said("x5desk: exportfile: the exports wait for", 60.0);
+        std::fs::write(&go, b"").unwrap();
+        w.said("x5desk: exportfile: queued, 1 running or waiting", 30.0);
+        ask(&t);
+        w.said("x5desk: quit: Your export: 1 running", 30.0);
+        println!("  asked {} after the start", secs(t0));
+        let x = w.wait(Duration::from_secs(150) + END);
+        let o = w.out();
+        assert!(x.success(), "{x:?}:\n{o}");
+        let at = |s: &str| o.find(s).unwrap_or_else(|| panic!("no {s:?}:\n{o}"));
+        assert!(
+            at("x5desk: quit: Your export") < at("x5desk: screenshot "),
+            "the question shows first: {o}"
+        );
+        assert_eq!(
+            asked(&o).len(),
+            1,
+            "the screenshot's close asks nothing: {o}"
+        );
+        assert!(!o.contains("x5desk: quit: answered"), "{o}");
+        let l = o
+            .lines()
+            .find_map(|l| l.strip_prefix("x5desk: screenshot "))
+            .unwrap();
+        let (wh, p) = l.split_once(" → ").unwrap();
+        let (sw, sh) = wh.split_once(" × ").unwrap();
+        assert_eq!(Path::new(p), png, "{o}");
+        let b = std::fs::read(&png).unwrap();
+        assert_eq!(&b[1..4], b"PNG");
+        let dim = |i: usize| u32::from_be_bytes(b[i..i + 4].try_into().unwrap());
+        assert_eq!(
+            (dim(16), dim(20)),
+            (sw.parse().unwrap(), sh.parse().unwrap())
+        );
+        println!("  the question's screenshot: {wh}");
+        if let Some(k) = std::env::var_os("X5_WINDOW_SHOTS") {
+            let k = Path::new(&k).join("quitshot.png");
+            std::fs::copy(&png, &k).unwrap();
+            println!("  kept as {}", k.display());
+        }
+        let left: Vec<_> = std::fs::read_dir(&out).unwrap().flatten().collect();
+        assert!(left.is_empty(), "the export cancelled: {left:?}");
+    }
+
+    /// With nothing a quit would end a close as by the close button goes straight on: no question, the endpoint handed
+    /// back; also while an agent's download runs (not asked about: downloads go on with the next host, not cancelled).
+    fn no_quit() {
+        for dl in [false, true] {
+            let name = if dl { "noquit-dl" } else { "noquit" };
+            let t = Tmp::new(name);
+            let d = t.d.clone();
+            let ep = t.sock("e1");
+            let more = if dl { ",drate=0.02" } else { "" };
+            let mut w = asking(&t, name, &ep, "cancel", more);
+            assert!(until(60.0, || ep.exists()), "no socket:\n{}", w.out());
+            let mut a = t.mcp(&ep, &d, false);
+            a.kind("window", 30.0);
+            let jd = dl.then(|| {
+                let k = key(&mut a, "VID_20260116_152935_00_603.insv");
+                let jd = a.ok("album_download", json!({ "keys": [k] }))["job"].clone();
+                let v = a.until(&jd, 30, |v| v["done_bytes"].as_u64().is_some_and(|b| b > 0));
+                assert_eq!(v["state"], "running", "{v}");
+                jd
+            });
+            ask(&t);
+            let x = w.wait(END);
+            assert!(x.success(), "{x:?}:\n{}", w.out());
+            let o = w.out();
+            assert!(!o.contains("x5desk: quit:"), "{o}");
+            assert!(
+                o.contains("x5desk: agents: the endpoint handed back in"),
+                "{o}"
+            );
+            a.kind("headless", 20.0);
+            if let Some(jd) = jd {
+                let v = a.ok("job_status", json!({ "job": jd }));
+                assert_eq!(v["finished"], false, "the download goes on later: {v}");
+            }
+            assert!(a.close().success(), "{}", a.stderr());
+        }
+    }
+
+    /// While a headless host runs an agent's export the window waits as its client: only the user's exports count
+    /// then. A close asks nothing, and the export goes on there; with the user's own export running in the window
+    /// (`export=`, queued once `exportfile=`'s file is there) the close asks about that one alone, and Quit now closes.
+    fn quit_client() {
+        for user in [false, true] {
+            let name = if user { "quitcl-exp" } else { "quitcl" };
+            let t = Tmp::new(name);
+            let d = t.d.clone();
+            let src = long(&d);
+            let ep = t.sock("e1");
+            let mut a = t.mcp(&ep, &d, false);
+            a.kind("headless", 30.0);
+            let j = exporting(&mut a, &src);
+            let (go, out) = (t.t.join("go"), t.t.join("out"));
+            let mut w = match user {
+                false => asking(&t, name, &ep, "now", ""),
+                true => {
+                    std::fs::create_dir_all(&out).unwrap();
+                    let more = format!(
+                        ",askclose={},quitq=now,stab=off,export=flat1080,exportfile={},dest={}",
+                        t.t.join("ask").display(),
+                        go.display(),
+                        out.display()
+                    );
+                    t.window_at(name, Some(&ep), &d, &d, &more, &[&src])
+                }
+            };
+            assert!(until(60.0, || log(&d).contains(WAITS)), "{}", log(&d));
+            if user {
+                w.said("x5desk: exportfile: the exports wait for", 60.0);
+                std::fs::write(&go, b"").unwrap();
+                w.said("x5desk: exportfile: queued, 1 running or waiting", 30.0);
+            }
+            ask(&t);
+            let x = w.wait(END);
+            assert!(x.success(), "{x:?}:\n{}", w.out());
+            let o = w.out();
+            assert!(o.contains("x5desk: askclose="), "{o}");
+            match user {
+                false => assert!(!o.contains("x5desk: quit:"), "{o}"),
+                true => {
+                    assert_eq!(asked(&o), ["Your export: 1 running"], "{o}");
+                    assert!(o.contains("x5desk: quit: answered now"), "{o}");
+                    let left: Vec<_> = std::fs::read_dir(&out).unwrap().flatten().collect();
+                    assert!(left.is_empty(), "the user's export cancelled: {left:?}");
+                }
+            }
+            let s = a.kind("headless", 20.0);
+            assert!(s["host"]["window"].is_null(), "{s}");
+            let v = a.ok("job_status", json!({ "job": j }));
+            assert_eq!(v["state"], "running", "{v}");
+            a.ok("job_cancel", json!({ "job": j }));
+            assert!(a.close().success(), "{}", a.stderr());
+        }
+    }
+
+    /// The window streams to RTMP (the hook's `rtmp=` on the file it shows, to a port nothing listens on here: its
+    /// publisher keeps trying, so the stream runs) and holds an agent's export back meanwhile: the question says the
+    /// export waits for the stream, which ends with x5desk, and Quit when done waits for neither (the question is
+    /// modal: nobody could stop the stream): the window closes by itself at once, the export settled as its close. The
+    /// close waits for the Library to be idle (the user's `export=` gated by an `exportfile=` that never comes says
+    /// so, and asks nothing): a close during the player's first RAFT stitch, burn tuning its kernels, would wait for
+    /// that past the exit's bound.
+    fn quit_rtmp() {
+        let t = Tmp::new("quitrtmp");
+        let d = t.d.clone();
+        let src = synth(&d);
+        let file = src.file_stem().unwrap().to_string_lossy().to_string();
+        let ep = t.sock("e1");
+        let port = (std::net::TcpListener::bind("127.0.0.1:0").unwrap())
+            .local_addr()
+            .unwrap()
+            .port();
+        let more = format!(
+            ",askclose={},quitq=when-done,stab=off,rtmp=rtmp://127.0.0.1:{port}/live/k,export=flat1080,\
+             exportfile={}",
+            t.t.join("ask").display(),
+            t.t.join("never").display()
+        );
+        let mut w = t.window_at("quitrtmp", Some(&ep), &d, &d, &more, &[&short(&d)]);
+        assert!(until(60.0, || ep.exists()), "no socket:\n{}", w.out());
+        w.said("x5desk: exportfile: the exports wait for", 60.0);
+        let mut a = t.mcp(&ep, &d, false);
+        a.kind("window", 30.0);
+        let x = json!({ "path": src, "preset": "pano57", "raft": false, "stabilisation": "off" });
+        // once the stream runs (asked again until the export is held back)
+        let end = Instant::now() + Duration::from_secs(60);
+        let (j, v) = loop {
+            let r = a.call_in("export", x.clone(), 120);
+            assert_eq!(r["result"]["isError"], false, "{r}");
+            let j = data(&r)["job"].clone();
+            let v = a.ok("job_status", json!({ "job": j }));
+            if v["phase"] == "window_encoding" {
+                break (j, v);
+            }
+            assert!(Instant::now() < end, "never held back: {v}\n{}", w.out());
+            a.ok("job_cancel", json!({ "job": j }));
+            std::thread::sleep(Duration::from_millis(300));
+        };
+        let held = "x5desk's window is encoding: its live stream (RTMP)";
+        assert_eq!(v["waiting_for"], held, "{v}");
+        let t0 = Instant::now();
+        ask(&t);
+        let x = w.wait(Duration::from_secs(20) + END);
+        let o = w.out();
+        assert!(x.success(), "{x:?}:\n{o}");
+        println!("  closed {} after the ask", secs(t0));
+        let line = format!(
+            "An agent's export {file}_pano57.mp4: waits for your RTMP stream, which ends with x5desk"
+        );
+        assert_eq!(asked(&o), [line], "{o}");
+        assert!(
+            o.contains("x5desk: quit: answered when-done")
+                && o.contains("x5desk: quit: the work is done; closing"),
+            "{o}"
+        );
+        assert!(
+            o.contains("x5desk: agents: the endpoint handed back in"),
+            "{o}"
+        );
+        a.kind("headless", 20.0);
+        let v = a.ok("job_status", json!({ "job": j }));
+        assert_eq!(
+            (&v["state"], &v["note"]),
+            (&json!("cancelled"), &json!("x5desk's window closed")),
+            "{v}"
+        );
+        assert!(a.close().success(), "{}", a.stderr());
+    }
+
+    /// The UI passes the window said it had drawn when it went hidden (`hidden`) or showed again.
+    fn passes(o: &str, what: &str) -> Option<u64> {
+        let p = format!("x5desk: window: {what} after ");
+        let l = o.lines().find_map(|l| l.strip_prefix(p.as_str()))?;
+        l.split(' ').next()?.parse().ok()
+    }
+
+    /// The window minimised (`min=`): its host-thread tools answer while it draws no UI pass (`status`, its `window`
+    /// not shown, `camera_status`, `job_list`, an `album_download` done); an agent's export runs; a close asked
+    /// meanwhile restores it, which then shows the question (UI passes drawn only after it showed again; on macOS
+    /// AppKit's occlusion read by the passes that ran while it was hidden, whatever AppKit said, but not at frame
+    /// rate; the window focused again once it shows; answered `cancel`: `status` says it is shown, a hook's close
+    /// settles the export).
+    fn hidden() {
+        let t = Tmp::new("hidden");
+        let d = t.d.clone();
+        let src = long(&d);
+        let ep = t.sock("e1");
+        let mut w = asking(&t, "hidden", &ep, "cancel", ",min=2");
+        assert!(until(60.0, || ep.exists()), "no socket:\n{}", w.out());
+        let mut a = t.mcp(&ep, &d, false);
+        a.kind("window", 30.0);
+        let o = w.said("x5desk: window: hidden after ", 30.0);
+        let th = Instant::now();
+        let n = passes(&o, "hidden").unwrap();
+        println!("  hidden after {n} UI passes");
+        let s = a.kind("window", 5.0);
+        assert_eq!(s["host"]["window"]["shown"], false, "{s}");
+        assert_eq!(a.ok("camera_status", json!({}))["connection"], "on");
+        a.ok("job_list", json!({}));
+        let k = key(&mut a, "VID_20260116_152935_00_603.insv");
+        let jd = a.ok("album_download", json!({ "keys": [k] }))["job"].clone();
+        let r = a.ok("job_wait", json!({ "job": jd, "wait_s": 30 }));
+        assert_eq!(r["state"], "done", "{r}");
+        let j = exporting(&mut a, &src);
+        let o = w.out();
+        assert!(
+            !o.contains("x5desk: window: shown again"),
+            "still hidden: {o}"
+        );
+        ask(&t);
+        w.said("x5desk: window: shown again", 30.0);
+        // how long it was hidden, give or take the 50 ms of each look
+        let hid = th.elapsed().as_secs_f64();
+        println!("  shown again {hid:.1} s after it hid");
+        let o = w.said("x5desk: quit: answered cancel", 30.0);
+        let shown = passes(&o, "shown again").unwrap_or_else(|| panic!("not shown again: {o}"));
+        assert_eq!(shown, n, "no UI pass while hidden: {o}");
+        // macOS: AppKit's occlusion read while no UI pass ran (`main::hidden`: the player's timer repaints then), but
+        // not at frame rate: one asking for a repaint each time spins (eframe sleeps 10 ms a minimised pass; seen here:
+        // 53 in 2.0 s), while the wakes of workers and agents' calls come a few times a second (here 6 in 2.1 s)
+        #[cfg(target_os = "macos")]
+        {
+            let l = o
+                .lines()
+                .find(|l| l.starts_with("x5desk: window: shown again after "))
+                .unwrap();
+            let k: u64 = (l.split("; read ").nth(1))
+                .and_then(|r| r.split(' ').next()?.parse().ok())
+                .unwrap_or_else(|| panic!("no count: {l}"));
+            println!("  AppKit's occlusion read {k} times while hidden");
+            assert!(k > 0, "AppKit's occlusion read while hidden: {o}");
+            assert!(
+                (k as f64) < 10.0 * hid + 5.0,
+                "no logic-only spin while hidden: {k} passes in {hid:.1} s: {o}"
+            );
+        }
+        let o = w.said("x5desk: window: focused again once restored", 10.0);
+        let at = |s: &str| o.find(s).unwrap();
+        assert!(
+            at("x5desk: window: shown again") < at("x5desk: window: focused again"),
+            "focused once it shows: {o}"
+        );
+        let q = asked(&o);
+        assert!(
+            q.len() == 1 && q[0].starts_with("An agent's export synth1800"),
+            "{o}"
+        );
+        let on = until(10.0, || {
+            a.kind("window", 5.0)["host"]["window"]["shown"] == true
+        });
+        assert!(on, "status: shown again");
+        assert!(w.alive(), "{}", w.out());
+        assert!(w.close().success(), "{}", w.out());
+        a.kind("headless", 20.0);
+        let v = a.ok("job_status", json!({ "job": j }));
+        assert_eq!(v["note"], "x5desk's window closed", "{v}");
+        assert!(a.close().success(), "{}", a.stderr());
+    }
+
+    /// Quit when done answered, then the window minimised (`min=`, some seconds after the answer): the wait goes on
+    /// while it draws no UI pass (`status`: not shown; the export still running), and once the agent cancelled its
+    /// export the window closes by itself still minimised (its logic pass looks every 250 ms, hidden too: no "shown
+    /// again"), then hands back, the job the agent's cancel and not the window's close.
+    fn hidden_wait() {
+        // seconds from the window's start: past the ask's answer, before the export ends (it outlasts a case)
+        const MIN: u64 = 15;
+        let t = Tmp::new("hiddenwd");
+        let d = t.d.clone();
+        let src = long(&d);
+        let ep = t.sock("e1");
+        let mut w = asking(&t, "hiddenwd", &ep, "when-done", &format!(",min={MIN}"));
+        assert!(until(60.0, || ep.exists()), "no socket:\n{}", w.out());
+        let mut a = t.mcp(&ep, &d, false);
+        a.kind("window", 30.0);
+        let j = exporting(&mut a, &src);
+        ask(&t);
+        let o = w.said("x5desk: quit: answered when-done", 30.0);
+        assert!(
+            !o.contains("x5desk: window: hidden after"),
+            "answered before it hid (min={MIN} too soon here): {o}"
+        );
+        let o = w.said("x5desk: window: hidden after ", 60.0);
+        println!("  hidden after {} UI passes", passes(&o, "hidden").unwrap());
+        let s = a.kind("window", 5.0);
+        assert_eq!(s["host"]["window"]["shown"], false, "{s}");
+        let v = a.ok("job_status", json!({ "job": j }));
+        assert_eq!(v["state"], "running", "the export outlasts the hide: {v}");
+        println!(
+            "  the export at {} frames as the window hid",
+            v["frames_done"]
+        );
+        let t0 = Instant::now();
+        a.ok("job_cancel", json!({ "job": j }));
+        let x = w.wait(Duration::from_secs(20) + END);
+        let o = w.out();
+        assert!(x.success(), "{x:?}:\n{o}");
+        println!("  closed by itself {} after the agent's cancel", secs(t0));
+        let at = |s: &str| o.find(s).unwrap_or_else(|| panic!("no {s:?}: {o}"));
+        assert!(
+            at("x5desk: window: hidden after") < at("x5desk: quit: the work is done; closing"),
+            "{o}"
+        );
+        assert!(
+            !o.contains("x5desk: window: shown again"),
+            "closed while hidden: {o}"
+        );
+        at("x5desk: agents: the endpoint handed back in");
+        a.kind("headless", 20.0);
+        let v = a.ok("job_status", json!({ "job": j }));
+        assert_eq!(v["state"], "cancelled", "{v}");
+        assert_ne!(v["note"], "x5desk's window closed", "{v}");
+        assert!(a.close().success(), "{}", a.stderr());
+    }
+
+    /// macOS: the app menu's Quit, pressed as Cmd-Q presses it (`askquit=`, from the main thread's run loop), asks; so
+    /// does a plain kAEQuitApplication to the window's pid (the window's own, `aequit=`, through the Apple event
+    /// manager as the Dock's; and the test's, where sending one needs no consent prompt), also while the app is hidden
+    /// (`hide=`, as by Cmd-H: it is unhidden to ask); a kAEOpenDocuments (`aeopen=`) still reaches the window beside
+    /// the quit handler; once the Library is idle with that file, one whose reason is a logout (kAEReallyLogOut) goes
+    /// on to AppKit's quit without asking, `on_exit` handing the endpoint back and settling the agent's export as the
+    /// window's close.
+    #[cfg(target_os = "macos")]
+    fn reroute() {
+        let t = Tmp::new("reroute");
+        let d = t.d.clone();
+        let src = long(&d);
+        let ep = t.sock("e1");
+        let (menu, ev, hide) = (t.t.join("menu"), t.t.join("ev"), t.t.join("hide"));
+        let open = t.t.join("open");
+        let more = format!(
+            ",askquit={},aequit={},hide={},aeopen={}",
+            menu.display(),
+            ev.display(),
+            hide.display(),
+            open.display()
+        );
+        let mut w = asking(&t, "reroute", &ep, "cancel", &more);
+        assert!(until(60.0, || ep.exists()), "no socket:\n{}", w.out());
+        let mut a = t.mcp(&ep, &d, false);
+        a.kind("window", 30.0);
+        let j = exporting(&mut a, &src);
+        let n = |w: &Win| w.out().matches("x5desk: quit: answered cancel").count();
+        // the hook's event, its reason `why`: the file written whole (the hook reads and removes what it finds)
+        let event = |why: &[u8]| {
+            let tmp = t.t.join("ev.tmp");
+            std::fs::write(&tmp, why).unwrap();
+            std::fs::rename(&tmp, &ev).unwrap();
+        };
+        std::fs::write(&menu, b"").unwrap();
+        assert!(
+            until(30.0, || n(&w) == 1),
+            "the menu's Quit asks:\n{}",
+            w.out()
+        );
+        event(b"");
+        assert!(
+            until(30.0, || n(&w) == 2),
+            "a plain quit event asks:\n{}",
+            w.out()
+        );
+        let mut asks = 2;
+        match ae::quit(w.pid(), None) {
+            Err(e) => println!("  the test's own Apple event left out: {e}"),
+            Ok(()) => {
+                asks += 1;
+                assert!(
+                    until(30.0, || n(&w) == 3),
+                    "the test's plain quit asks:\n{}",
+                    w.out()
+                );
+            }
+        }
+        // the app hidden (Cmd-H): the Dock's Quit, a plain quit event, unhides it to ask (`hide:` from the main
+        // thread's run loop always hides an app in a GUI session, so its line missing is a failure)
+        std::fs::write(&hide, b"").unwrap();
+        let hid = "x5desk: window: the app hidden";
+        assert!(
+            until(10.0, || w.out().contains(hid)),
+            "the app hidden:\n{}",
+            w.out()
+        );
+        let at = w.out().find(hid).unwrap();
+        event(b"");
+        asks += 1;
+        assert!(
+            until(30.0, || n(&w) == asks),
+            "the hidden app's quit asks:\n{}",
+            w.out()
+        );
+        let shown = until(10.0, || {
+            (w.out()[at..]).contains("x5desk: window: the app shown")
+        });
+        assert!(shown, "the app unhidden to ask:\n{}", w.out());
+        assert_eq!(asked(&w.out()).len(), asks, "{}", w.out());
+        assert!(w.alive());
+        // Finder's Open: the file the agent exports, opened in the window (its handler kept beside the quit's); the
+        // logout once the Library is idle with it (a close during the player's first RAFT stitch can outlast the
+        // exit's bound in the teardown: TODO)
+        let tmp = t.t.join("open.tmp");
+        std::fs::write(&tmp, src.to_str().unwrap()).unwrap();
+        std::fs::rename(&tmp, &open).unwrap();
+        w.said(
+            &format!("x5desk: finder: asked to open {}", src.display()),
+            30.0,
+        );
+        let t1 = Instant::now();
+        w.said(
+            &format!("x5desk: finder: {} shown, the Library idle", src.display()),
+            90.0,
+        );
+        println!(
+            "  the Library idle with Finder's file {} after it opened",
+            secs(t1)
+        );
+        event(b"rlgo");
+        let x = w.wait(END);
+        let o = w.out();
+        println!("  the logout's quit: {x:?}");
+        assert!(
+            o.contains("x5desk: quit: the session ends (rlgo): x5desk quits without asking"),
+            "{o}"
+        );
+        assert_eq!(asked(&o).len(), asks, "no question at the logout: {o}");
+        assert!(
+            o.contains("x5desk: agents: the endpoint handed back in"),
+            "{o}"
+        );
+        assert!(x.success(), "{x:?}:\n{o}");
+        a.kind("headless", 20.0);
+        let v = a.ok("job_status", json!({ "job": j }));
+        assert_eq!(v["note"], "x5desk's window closed", "{v}");
+        assert!(a.close().success(), "{}", a.stderr());
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn reroute() {
+        println!("  macOS only");
+    }
+
+    /// Apple events to a process the test started (macOS).
+    #[cfg(target_os = "macos")]
+    mod ae {
+        use objc2::{ClassType, msg_send, rc::Retained, runtime::AnyObject};
+        use objc2_foundation::NSAppleEventDescriptor;
+        use std::ffi::c_void;
+
+        #[repr(C)]
+        struct AEDesc {
+            t: u32,
+            h: *mut c_void,
+        }
+
+        #[link(name = "CoreServices", kind = "framework")]
+        unsafe extern "C" {
+            fn AECreateDesc(t: u32, data: *const c_void, size: isize, out: *mut AEDesc) -> i16;
+            fn AEDisposeDesc(d: *mut AEDesc) -> i16;
+            fn AEDeterminePermissionToAutomateTarget(
+                t: *const AEDesc,
+                c: u32,
+                id: u32,
+                ask: u8,
+            ) -> i32;
+        }
+
+        const fn code(c: &[u8; 4]) -> u32 {
+            u32::from_be_bytes(*c)
+        }
+
+        /// A kAEQuitApplication to process `pid`, its kAEQuitReason `why`, sent without waiting for a reply: Err when
+        /// sending it would need the user's consent (asked whether, never asking) or it could not be sent.
+        pub fn quit(pid: u32, why: Option<&[u8; 4]>) -> Result<(), String> {
+            let p = pid as i32;
+            let mut t = AEDesc {
+                t: 0,
+                h: std::ptr::null_mut(),
+            };
+            // SAFETY: a typeKernelProcessID descriptor of the pid's 4 bytes, disposed of once
+            let ok = unsafe {
+                let e = AECreateDesc(code(b"kpid"), (&p as *const i32).cast(), 4, &mut t);
+                if e != 0 {
+                    return Err(format!("AECreateDesc: {e}"));
+                }
+                let r = AEDeterminePermissionToAutomateTarget(&t, code(b"aevt"), code(b"quit"), 0);
+                AEDisposeDesc(&mut t);
+                r
+            };
+            if ok != 0 {
+                return Err(format!(
+                    "sending a quit to the window would need the user's consent or is refused (OSStatus {ok})"
+                ));
+            }
+            // SAFETY: the class methods and setter with their argument types (pid_t; AEEventClass, AEEventID, the
+            // target, AEReturnID, AETransactionID; a descriptor and an AEKeyword); the send with its options
+            // (kAENoReply), a timeout in seconds and no error out-parameter
+            unsafe {
+                let to: Retained<NSAppleEventDescriptor> =
+                    msg_send![NSAppleEventDescriptor::class(), descriptorWithProcessIdentifier: p];
+                let e: Retained<NSAppleEventDescriptor> = msg_send![
+                    NSAppleEventDescriptor::class(),
+                    appleEventWithEventClass: code(b"aevt"), eventID: code(b"quit"),
+                    targetDescriptor: &*to, returnID: -1i16, transactionID: 0i32
+                ];
+                if let Some(w) = why {
+                    let r = NSAppleEventDescriptor::descriptorWithTypeCode(code(w));
+                    let _: () = msg_send![&e, setParamDescriptor: &*r, forKeyword: code(b"why?")];
+                }
+                let none: *mut *mut AnyObject = std::ptr::null_mut();
+                let r: Option<Retained<NSAppleEventDescriptor>> =
+                    msg_send![&e, sendEventWithOptions: 1usize, timeout: 10.0f64, error: none];
+                r.map(drop)
+                    .ok_or_else(|| "the quit event was not sent".into())
+            }
+        }
     }
 }

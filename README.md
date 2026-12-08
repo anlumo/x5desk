@@ -71,14 +71,20 @@ x5desk is a personal project. It is not affiliated with, endorsed by or supporte
   the range, a look, the seam, stabilization, blur and audio filters, and where the file goes, with its size estimated;
   for a flat export that follows a person, a color, a picture or a blur behind them.
   The job runs in Activity, with the camera's downloads and the jobs agents start through `x5desk mcp`; there you
-  follow, cancel or retry it.
+  follow, cancel or retry it. Closing x5desk while exports run asks first: quit when they're done, quit now (they're
+  canceled) or cancel.
 - **For AI agents.** `x5desk mcp` is an MCP server that lets an agent list and download the album, render stills and run
   exports (the 360 sphere or a flat view, the Viewer's lens presets too), in tiers you enable in Settings › AI agents
   (or `x5desk mcp enable`); the command that adds x5desk to Claude Code is there too (`x5desk mcp --print-config` also
   prints Claude Desktop's entry). While the x5desk window is open (Linux and macOS), agents work through it and share
   its camera, their renders in a helper process rather than on the window's GPU; when it closes, an agent's
   `x5desk mcp` takes over. Settings › AI agents says who hosts them: if another program holds the camera when the
-  window starts, the window hosts agents once its own camera is connected.
+  window starts, the window hosts agents once its own camera is connected. Closing the window while an agent's render
+  or recording runs asks first, listing them: Quit when done (agents get no new jobs meanwhile, and the window closes
+  once they end; an agent's export waiting for your RTMP stream, which ends only with the window, isn't waited for),
+  Quit now (renders canceled, the recording stopped) or Cancel; agents' downloads go on when an agent next uses x5desk.
+  On macOS Cmd-Q and the Dock's Quit ask the same way; logging out, restarting or shutting down doesn't ask (x5desk
+  hands the agents over and quits).
 
 The app's Help has a page for each place, with its keys. Settings x5desk has not been run with on a real X5 are marked
 untested in the app. `ARCHITECTURE.md` describes the code, `TODO.md` what is open.

@@ -298,10 +298,13 @@ code uses them.
   host is unfinished): an activity of its own, user initiated, that keeps idle system sleep off too (the display may
   sleep), as nobody may be at the keyboard and a sleep invalidates VideoToolbox's sessions (pictures concealed until the
   next random access point); no hold's end weakens it.
-- Covered windows: with all of the app's windows covered (AppKit's occlusion state, read at each UI frame,
+- Covered windows: with all of the app's windows covered (AppKit's occlusion state, read at each `App::logic` pass,
   `main::hidden`: winit reports none for a window covered from the start) eframe paints on and its presents don't wait
   for vblank, so a playing player repaints on a timer, as with `novsync`, at twice the clip's rate and 60 Hz at least
-  (`1 / max(2 · fps, 60)` s): no frame is skipped for want of a repaint (an x5desk behind OBS, live).
+  (`1 / max(2 · fps, 60)` s): no frame is skipped for want of a repaint (an x5desk behind OBS, live). The pass runs
+  before each UI frame and alone while eframe draws nothing for a window it knows hidden (minimised, or covered as
+  winit reports it), so the state stays current there too (read in the UI frame, it froze at "visible" once eframe
+  stopped drawing, leaving the live thread's ticks of the player on immediate repaints).
 - Keys: egui's `command` is Cmd here (egui-winit), so Help and the editor's tooltips name Cmd for the shortcuts, Ctrl
   elsewhere (`help.rs` `cmd!`); Ctrl-click is a plain click. The key Mac keyboards label delete is Backspace to winit
   (fn+delete is Delete): the editor's clip delete takes both. wgpu's Metal adapter reports no driver: Settings' Driver
@@ -626,6 +629,23 @@ code uses them.
   after), queues the paths and wakes the UI, which takes them each frame and opens the first in the Library whatever
   place shows (`main::route`: a drop on the Edit place goes onto its timeline, these never do), un-minimising the
   window.
+- Quit (M4 stage 7a, `finder.rs`): a plain Quit asks first, as the close button does (the quit question, below).
+  winit's app menu sends Quit (Cmd-Q) to `terminate:`, whose end nothing can stop; `finder::reroute` (from the app
+  creator, once winit's menu is up) gives that item a target and action of ours, which ask the window to close through
+  its inbox. kAEQuitApplication (the Dock's Quit, a script's `quit`, the session's end) gets a handler of ours beside
+  `odoc`'s: one whose kAEQuitReason (parameter or attribute, a type or an enumerated code) is kAELogOut,
+  kAEReallyLogOut, kAEShowRestartDialog, kAEShowShutdownDialog, kAERestart, kAEShutDown or kAEQuitAll (`finder::ends`)
+  goes on to `terminate:` at once with no question and no inbox: AppKit's applicationWillTerminate reaches eframe's
+  `on_exit` (bounded, the agents' hand-back included), then AppKit exits; any other (none: a plain Quit) becomes the
+  window's close. The Dock's Quit reaches an app hidden with Cmd-H without unhiding it, and `Focus` leaves a hidden
+  app's ordered-out window as it is, so the trigger unhides the app (`NSApplication::unhide`, which activates it) when
+  it raises the question. An event the process sends itself from another thread is handled on that thread (seen with
+  the hook below): off the main thread the handler touches nothing of AppKit's and asks for the close. The hooks'
+  presses (`askquit=`, `hide=`) and events (`aequit=`, `aeopen=`) are performed on the main thread's run loop
+  (`performSelectorOnMainThread`), between winit's callbacks as a key press or another process's event comes: the
+  menu's `terminate:` pressed from inside an egui pass re-enters winit's event handler and panics. Not tried: a real
+  logout (System Events' `log out` would quit the user's apps); stage 9 checks by hand that logging out with x5desk
+  hosting and an agent's export running is not held up by a question and hands the endpoint back.
 - Tests: `video`'s `tests/mac.rs` round-trips synthetic pictures through encode and decode (H.264, H.265, Main 10,
   RTMP's low-latency settings) with key requests, checked with `ffprobe`; `cbr` checks the rate within 10 % at 100 ms
   and 1 s and no filler, `renew` an invalidated session (`Encoder::invalidate`, a hidden hook), `hardware` every
@@ -1036,10 +1056,29 @@ code uses them.
   - agents: a hook run hosts agents only with `X5DESK_MCP_ENDPOINT` (its files and tiers file in `agents=`'s dir, else
     in `$TMPDIR/x5desk-window-<pid>`), `msim=<dir>` (its camera mcp's simulated X5 in `<dir>`, one camera and one fake
     card with the `x5desk mcp --sim` processes given `mcp-sim-dir=<dir>`; `drate=<MB/s>` its rate per connection, 8 by
-    default), `close=<file>` (closed once the file exists), `takenow=<file>` (the hosting's "Take over now",
-    `Hosting::take_now` through `Local::take_now`, once the file exists: stage 7's button stands in); at its end
-    a hook run says what the Library lists as downloaded and the camera's download rows, and while Settings shows,
-    AI agents' line on the window's hosting each time it changes (`x5desk: settings: agents: <line>`);
+    default), `close=<file>` (closed once the file exists, with no quit question), `takenow=<file>` (the hosting's
+    "Take over now", `Hosting::take_now` through `Local::take_now`, once the file exists: stage 7's button stands in);
+    at its end a hook run says what the Library lists as downloaded and the camera's download rows, and while
+    Settings shows, AI agents' line on the window's hosting each time it changes (`x5desk: settings: agents: <line>`);
+  - quit: `askclose=<file>` (a close as by the close button once the file exists, through the window's inbox: the quit
+    question may come first; with `X5DESK_SHOT` the screenshot waits until the question has shown for 0.5 s),
+    `askquit=<file>` (macOS: the app menu's Quit pressed as Cmd-Q presses it), `hide=<file>` (macOS: the app hidden as
+    by Cmd-H), `aequit=<file>` (macOS: each time the file appears, a kAEQuitApplication sent to the process by its pid,
+    its kAEQuitReason the file's four characters, e.g. `rlgo`, none when empty; the file then removed, so it is written
+    whole, by a rename), `aeopen=<file>` (macOS: likewise a kAEOpenDocuments with the file whose path the file holds;
+    `x5desk: finder: asked to open <path>` once the window takes it, `x5desk: finder: <path> shown, the Library idle`
+    once the Library is idle with it), `quitq=<answer>[+<answer>…]` (`when-done`, `now`, `cancel`: the next answer at
+    each showing, Quit when done's wait a showing of its own that `when-done` leaves unanswered, the last answer again
+    once they are spent); a hook run says the question's lines when it shows (`x5desk: quit: <lines joined by "; ">`,
+    while Quit when done waits `x5desk: quit: waiting: <lines>`), its answers once they took effect (`x5desk: quit:
+    answered <answer>`), Quit when done's close (`x5desk: quit: the work is done; closing`), the window hidden or shown
+    again with the UI passes drawn so far (`x5desk: window: hidden after <n> UI passes`, `… shown again after <n> UI
+    passes`, on macOS with AppKit's occlusion then, `(AppKit: all covered|visible)`, as it shows again also how often
+    the passes read that while it was hidden, `(AppKit: visible; read <k> times while hidden)`), a window restored to
+    ask focused once it shows (`x5desk: window: focused again once restored`) and, on macOS, AppKit's occlusion and the
+    app's Cmd-H state as they change (`x5desk: window: AppKit says all covered|visible`, `x5desk: window: the app
+    hidden|shown`); every other close of the hook's (`close=`, the screenshot's, the run's end with its queue) skips the
+    question;
   - live: `live` (the Stream place), `end` (its columns scrolled to their ends), `rtmp=<url>`, `res=`, `fps=`, `kbps=`,
     `obs` (the OBS source; macOS: served as `io.github.anlumo.x5desk.test.hook.<pid>` unless `obsaddr=`), `syphon`
     (macOS: the Syphon servers), `obsaddr=<socket path|service name>` (where the OBS source is served: a plugin under
@@ -1051,12 +1090,13 @@ code uses them.
     following; with `lfollow=first` the shot waits for a frame sent with it), `grab=` (waits for `lfollow`'s state;
     saves the view as OBS gets it, alpha included), `min=`;
   - export: `export=<preset>[:faces][:plates][:mbps=<n>][:name=<text>]` (`name=`, last: its Save as name), `frame=`,
-    `exportfile=<file>` (those queued only once the file exists; said once they wait for it alone), `dest=`,
-    `xsheet[=custom|end]` (the Export sheet over the first file, or over the editor's timeline with its tokens;
-    Custom… open, or scrolled to its end; `xsheet=cancel|export:<export= tokens>` over a file: those set, then Cancel
-    or Export, the sheet opened again; the shot waits for it faded in), `lang=en-GB|en-US` (the text's locale; a hook
-    run never takes the system's), `xgrab` (the Viewer's Grab still once the shot is otherwise ready; it waits for the
-    confirmation), `xover=<n>` (the run is ready once n jobs are over, not the whole queue);
+    `exportfile=<file>` (those queued only once the file exists; said once they wait for it alone, and once they are
+    queued, `x5desk: exportfile: queued, <n> running or waiting`), `dest=`, `xsheet[=custom|end]` (the Export sheet over
+    the first file, or over the editor's timeline with its tokens; Custom… open, or scrolled to its end;
+    `xsheet=cancel|export:<export= tokens>` over a file: those set, then Cancel or Export, the sheet opened again; the
+    shot waits for it faded in), `lang=en-GB|en-US` (the text's locale; a hook run never takes the system's), `xgrab`
+    (the Viewer's Grab still once the shot is otherwise ready; it waits for the confirmation), `xover=<n>` (the run is
+    ready once n jobs are over, not the whole queue);
   - editor: `editor`, `project=<file>`, `clip=<file>` (repeatable), `undo=<n>`, `redo=<n>`, `at=<s>`, `sel=<k>`,
     `etab=clip|reframe|colour|audio|effects|overlays` (or a tab's label, e.g. `color`; overlays: the Effects tab's),
     `e360`, `epreset=<preset>`, `esave=<file>`, `tlexport=<preset>[:noraft][:qp=<n>]` (queued at once, no sheet),
@@ -1283,13 +1323,17 @@ code uses them.
   window's auto-connect after a lost link (`State::agent`, `Lineage`; a Disconnect, the camera's shutdown, another
   camera or the window's own connect, which sets the clock, ends it; an agent's connect the worker left for the window's
   own, begun just before, opens none), `camera_status` and `status` saying whose session it is; `status` says
-  `kind: window` and whether the window's auto-connect reconnects an agent's session after a lost link (on) or a lost
-  link ends it (off). Not connected while an agent's recording may run, the capture tools say it may still run in the
-  camera. For the window: `pause` (new calls refused but `status` and the job tools; nothing written to the config),
-  `unfinished` (renders, a recording this host started), `recording` and `stop_own` (its Disconnect question),
-  `stop_jobs` (every agents' download and render cancelled), `calls` (the log's ring), and `serve_window`, its own
-  connection as client `window`, whose `job_list` and `job_cancel` work whatever the tiers say (its `job_list` calls not
-  logged one by one; no other connection can claim it). Every call holds App Nap off (`cam::awake::hold`, both kinds).
+  `kind: window`, whether the window's auto-connect reconnects an agent's session after a lost link (on) or a lost link
+  ends it (off), and whether the window is shown (`window: {shown}`: `Attach::shown`, which `App::logic` sets at each
+  pass; false while minimised or hidden as eframe knows it). Not connected while an agent's recording may run, the
+  capture tools say it may still run in the camera. For the window: `pause` (new calls refused but `status` and the job
+  tools; nothing written to the config), `quitting` (likewise while the window's quit question's Quit when done waits,
+  the refusal saying the window quits once its running work ends and an agent's x5desk mcp takes over then, not Pause's
+  way back), `unfinished` (renders, those of them held back while the window encodes, a recording this host started,
+  agents' unfinished downloads), `recording` and `stop_own` (its Disconnect question), `stop_jobs` (every agents'
+  download and render cancelled), `calls` (the log's ring), and `serve_window`, its own connection as client `window`,
+  whose `job_list` and `job_cancel` work whatever the tiers say (its `job_list` calls not logged one by one; no other
+  connection can claim it). Every call holds App Nap off (`cam::awake::hold`, both kinds).
   The end (`Host::shutdown`, the pump's tail): the renders swept with "x5desk's window closed" (`host::CLOSED`), the
   recording stopped (3 s in all, its answer too), the capture copy let go of, `Lane(None)` sent and its ack waited for
   up to 3 s while the camera copy is still read (a file the detach finished is the host's), then that copy let go of;
@@ -1512,31 +1556,31 @@ code uses them.
   user's running video export, `Exp::running`, which its export thread sets: "its live stream (RTMP)", "its user's
   export <name>"), all read without a UI frame. The camera worker starts with its plug-in connect deferred (`Cam::new`'s
   `defer`), which the takeover lets go of (Takeover, above); a runtime that cannot be made lets it go at once.
-  `App::on_exit` (Close, Cmd-Q and a logout reach it; so do the lost GPU alert's restart, whose new process takes over
-  again, and the test hooks' closes): the exit's watch first, bounded by `ENDING` (5 s) plus `window::END` (7 s), then
-  `Hosting::end_blocking(END)` (the socket removed, the fronts elect again, the attached end, the render worker ended
-  within `host::WORKER`; said on stderr with its time when it hosted), then the editor's and Lab's runs. A lost device
-  can also end the window by egui's renderer panicking out of the event loop before the alert shows (seen with
-  `gpu-lose` here): no `on_exit`, no restart; the App's drop while the panic unwinds ends the hosting first (`Hosting`'s
-  drop, the same bound: an agent's export is settled as the window's close). A window that dies without either (SIGTERM,
-  a crash) leaves a stale socket a front replaces, its render worker ending at its stdin's end and its renders settled
-  by the next host. Activity reaches the window's host over `Hosting::handle`'s connection (client `window`: its
-  Cancel buttons work whatever the tiers, its reading is not logged) once the window has a host (its claim too), waits
-  from the window's bind until then (nothing written to a socket nobody reads yet), else uses the endpoint (another
-  process hosts, or the takeover has not bound). Settings' AI agents says who hosts from
-  `Hosting::state` (`settings::hosts`: this window with its agents counted, the wait for a busy host, another window,
-  an older `x5desk mcp`, the split endpoint in the danger colour with mcp's reason as its tooltip, a failure) or why the
-  window hosts none (its endpoint's error, its runtime's: `hosted`, `hosts_line` in main.rs). Hooks: `msim=<dir>` (the
-  window's camera is mcp's simulated X5 in `<dir>`, plugged in for the app, its own camera and capture workers driving
-  it; `Attach::sim`; one camera and one fake card with the `x5desk mcp --sim` processes given `mcp-sim-dir=<dir>`,
-  `sim::ALBUM`), `drate=<MB/s>` (that camera's rate per connection), `close=<file>` (closed as by its close button
-  once the file exists, also while hidden), `takenow=<file>` (the hosting's "Take over now", `Hosting::take_now`
-  through `Local::take_now`, once the file exists), `lostfile=<file>` (the lost GPU alert's `lost=` choice made once
-  the file exists), `exportfile=<file>` (`export=` and `frame=` queued once the file exists), `arows` (the agents' jobs
-  as Activity's worker read them last, on stderr); at its end a hook run says what the Library lists as downloaded and
-  the camera's download rows. Tests (`app/tests/window.rs`, `harness = false`: run in
-  plain `cargo test -p app` where a display exists, a GUI session on macOS or `DISPLAY` on Linux, else said and passed):
-  the window hosts (`kind: window` for a 2025-11-25 and a 2026-07-28 client, its connect the only one with the clock,
+  `App::on_exit` (Close and a plain Quit once the quit question let them, a logout, restart or shutdown through
+  `terminate:`; so do the lost GPU alert's restart, whose new process takes over again, and the test hooks' closes): the
+  exit's watch first, bounded by `ENDING` (5 s) plus `window::END` (7 s), then `Hosting::end_blocking(END)` (the socket
+  removed, the fronts elect again, the attached end, the render worker ended within `host::WORKER`; said on stderr with
+  its time when it hosted), then the editor's and Lab's runs. A lost device can also end the window by egui's renderer
+  panicking out of the event loop before the alert shows (seen with `gpu-lose` here): no `on_exit`, no restart; the
+  App's drop while the panic unwinds ends the hosting first (`Hosting`'s drop, the same bound: an agent's export is
+  settled as the window's close). A window that dies without either (SIGTERM, a crash) leaves a stale socket a front
+  replaces, its render worker ending at its stdin's end and its renders settled by the next host. Activity reaches the
+  window's host over `Hosting::handle`'s connection (client `window`: its Cancel buttons work whatever the tiers, its
+  reading is not logged) once the window has a host (its claim too), waits from the window's bind until then (nothing
+  written to a socket nobody reads yet), else uses the endpoint (another process hosts, or the takeover has not bound).
+  Settings' AI agents says who hosts from `Hosting::state` (`settings::hosts`: this window with its agents counted, the
+  wait for a busy host, another window, an older `x5desk mcp`, the split endpoint in the danger colour with mcp's reason
+  as its tooltip, a failure) or why the window hosts none (its endpoint's error, its runtime's: `hosted`, `hosts_line`
+  in main.rs). Hooks: `msim=<dir>` (the window's camera is mcp's simulated X5 in `<dir>`, plugged in for the app, its
+  own camera and capture workers driving it; `Attach::sim`; one camera and one fake card with the `x5desk mcp --sim`
+  processes given `mcp-sim-dir=<dir>`, `sim::ALBUM`), `drate=<MB/s>` (that camera's rate per connection), `close=<file>`
+  (closed as by its close button once the file exists, also while hidden), `takenow=<file>` (the hosting's "Take over
+  now", `Hosting::take_now` through `Local::take_now`, once the file exists), `lostfile=<file>` (the lost GPU alert's
+  `lost=` choice made once the file exists), `exportfile=<file>` (`export=` and `frame=` queued once the file exists),
+  `arows` (the agents' jobs as Activity's worker read them last, on stderr); at its end a hook run says what the Library
+  lists as downloaded and the camera's download rows. Tests (`app/tests/window.rs`, `harness = false`: run in plain
+  `cargo test -p app` where a display exists, a GUI session on macOS or `DISPLAY` on Linux, else said and passed): the
+  window hosts (`kind: window` for a 2025-11-25 and a 2026-07-28 client, its connect the only one with the clock,
   `album_download` over the lane, `capture_mode` through its capture worker, `render_still` in its `render-worker` child
   (`mcp render-worker` its command line), its Library and Exports untouched (no media under its home, no job of its
   Exports printed, the agent's download not in the Library's downloaded list nor the download rows), closed by the hook
@@ -1598,6 +1642,74 @@ code uses them.
   `again_value`, `inherited_kept`, `exec_failed` (SIGPIPE as it was after a failed exec), `exec_moved` (no exec of an
   executable replaced since the start); app's `export::agent::tests::held` (a start failed after its device opened
   leaves it held, `Agent::failed`), `held_stays` (not held while a lane is wedged or driver work outlasts the wait).
+- The window's quit (M4 stage 7a; `main.rs` `App::logic`, `quit.rs`, `inbox.rs`, `finder.rs`). `App::logic`, eframe's
+  hook before each UI frame and alone while the window is hidden after a repaint request (twice in a discarded pass),
+  draws nothing: macOS's occlusion (`HIDDEN`, above), whether the window is shown (minimised or hidden as eframe knows
+  it; agents' `status` `window.shown`), the window's inbox (`inbox.rs`: what other threads and AppKit's callbacks ask,
+  finder.rs's style, each push a repaint, taken with `mem::take`; `Ask::Close`, a close as by the close button, from
+  macOS's plain Quit and the hook's `askclose=`; stage 8 adds `open_file`'s ask with its answer's sender), and the quit
+  trigger. A close requested (the close button, Alt-F4 as eframe delivers them, the macOS Quit rerouted) while work
+  would end with it (`quit::Work`: agents' renders and a recording an agent started through the window's host,
+  `Hosting::unfinished`, only while the window hosts, so none while another process hosts and none on Windows; the
+  user's exports running or waiting, `Exp::busy`) is held up with `CancelClose`, a minimised window restored
+  (`Minimized(false)`, and `Focus` again once eframe no longer sees it minimised: winit's macOS focus does nothing while
+  the window is still miniaturised, and both went out in one batch), on macOS a hidden app unhidden and the app
+  activated (`activateIgnoringOtherApps`, as winit's `Focus` does for a window that is not minimised: the Dock's Quit
+  leaves another app in front), the window focused, and `ui` shows the quit question: each agent's render with its share
+  made and its file, an agent's recording with its time (and when its timer stops it), "Your export: N running", and,
+  beside those, "Downloads continue when an agent next uses x5desk" while agents' downloads are unfinished
+  (`Unfinished::downloads`; a quit does not end them, so they alone ask nothing). An agent's export the window's encoder
+  holds back (`Unfinished::held`, the renders' `waits`) says what it waits for: "waits for your export" (waited for: it
+  starts once the user's export ended) or, while the RTMP stream runs (`Work::stream`), "waits for your RTMP stream,
+  which ends with x5desk": the stream ends only with the window and the question is modal, so nobody could stop it, and
+  Quit when done waits for neither (the close's end sweeps the export). While it shows, the screen under it takes no
+  keys, as under the Export sheet (the Capture place's Space would press the shutter); Escape and a click outside it are
+  its Cancel; it is drawn again each second (`quit::show`), so an export's share and a recording's time stay current
+  whatever else repaints. Quit when done refuses agents' new calls (`Hosting::quitting`, `Host::quitting` beside
+  `paused`: as under Pause, status and the job tools still answer, but the refusal says the window quits once its
+  running work ends and an agent's x5desk mcp takes over then) and closes once no render (but those the RTMP stream
+  holds back) and no export is left and an agent's recording, if any, has no timer (`Work::done`; the end stops it) or
+  ran past its timer for `quit::GRACE` (10 s: the host's timer stops it then and tries again every 5 s while that fails,
+  the link lost; the close's end makes the last try), looked at every 250 ms meanwhile, hidden too; its wait shows Quit
+  now and Cancel. Quit now closes at once; both go through `on_exit` as any close (agents' renders swept "x5desk's
+  window closed", the agent's recording stopped, the user's exports cancelled by `Exp`'s drop); Cancel lets agents on
+  again after Quit when done (agents' Pause untouched), also while it waits. Nothing unfinished: no question, the close
+  goes on. Closes that must go through set `main::MAY_CLOSE` first: the test hooks' (`close=`, the screenshot's, the
+  run's end with its queue), the lost GPU alert's restart, the question's own answers. Nothing new repaints at frame
+  rate (Linux's frames as before: the pass draws nothing and asks for nothing unless a close is held up; the question's
+  fade-in is egui's Modal's, a repaint each pass for about 0.2 s, unpaced by vsync on a locked screen). macOS's Quit
+  reroute is in macOS, above. Tests (`app/tests/window.rs`, answers by `quitq=`): `quit` (an agent's export of
+  synth1800, the close asked by `askclose=`: `cancel` leaves the window, the export and agents' calls (`camera_status`
+  answered), a hook's close after it asks nothing; `now`, an agent's slow download beside, asks with both lines (the
+  export's, the downloads' note), closes, the export settled as the window's close, the download left unfinished for the
+  next host, a front hosts; `when-done` waits, a new `render_still` refused with the quit's text and `job_status`
+  answered, and closes by itself once the export ended (the agent's `job_cancel`), then hands back; `when-done+cancel`
+  lets agents on again and leaves the window and the export; `when-done+now` closes), `quitrec` (an agent's recording on
+  the simulated camera listed with its time: stopped by `now`, or by the close `when-done` makes at once; a timed one
+  listed with its timer, `when-done` waiting for the timer's own stop; one clip more on the shared card each time),
+  `quitexp` (the user's `export=` listed, cancelled by `now`: nothing left in its folder; with `when-done` one of
+  synth72 ends done, its file whole, then the window closes by itself; waiting for the hook's "queued" line, not a fixed
+  time), `quitshot` (the question's screenshot over the user's export, nobody answering; the screenshot's close then
+  goes through), `noquit` (nothing unfinished, or only an agent's download, which goes on later: no question), `quitcl`
+  (the window waiting as a headless host's client while it runs an agent's export: no question, the export goes on
+  there; with the user's export running in the window the question lists that alone), `quitrtmp` (the window streams to
+  RTMP, `rtmp=` to a port nothing listens on, so its publisher keeps trying and the stream runs: an agent's export held
+  back by it is listed as waiting for the stream, and `when-done` closes at once, the export settled as the window's
+  close), `hidden` (minimised by `min=`: `status` (`window.shown` false), `camera_status`, `job_list` and an
+  `album_download` answered with no UI pass drawn; a close asked then restores it and asks, the UI passes unchanged
+  until it showed again, on macOS AppKit's occlusion read by the passes run while it was hidden (counted under the hook,
+  whatever AppKit reports, so a locked screen does not skip it), fewer than ten a second (no logic-only spin), the
+  window focused again once it shows, `window.shown` true after), `hiddenwd` (Quit when done answered, then the window
+  minimised by `min=`: once the agent cancelled its export the window closes by itself still minimised, then hands
+  back), `reroute` (macOS: the menu's Quit asks, a plain quit event asks, the window's own by `aequit=` and the test's
+  where sending it needs no consent prompt, else said and left out: here it would,
+  `AEDeterminePermissionToAutomateTarget` -1744; a plain quit while the app is hidden by `hide=` unhides it and asks; an
+  `odoc` by `aeopen=` still reaches the window; once the Library is idle with that file, a logout's quit, `rlgo`, quits
+  without asking and `on_exit` hands back); app's `quit::tests::work`, `held`, `buttons` (the question's buttons, Escape
+  and a click outside it answer as they say, by AccessKit's nodes; no Quit when done in the wait; drawn again within a
+  second), `answers`, `inbox::tests::asks`, `finder::tests::quit_reasons`, `l10n::tests::gb` (the source's "anymore",
+  en-GB's "any more"); mcp's `tests/attached.rs` `unfinished_downloads`, `quitting`, `tools` (`window.shown`),
+  `remote::tests::encoder` (`Unfinished::held`).
 - GPU tools (`server::render`). `catalog` (read): what the other two accept, from the app's tables (presets, the video
   sizes: 360 widths without the photos' 11904 and the flat sizes, codecs, rates and ranges, frame rates, looks with
   their names and aliases, the editor's adjustments, stabilisation modes, the flat projections and the Viewer's lens

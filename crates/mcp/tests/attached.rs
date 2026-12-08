@@ -53,6 +53,8 @@ struct Window {
     tap: Taps,
     auto: Arc<AtomicBool>,
     uses: Arc<AtomicBool>,
+    /// the window shown (`status`'s `window`)
+    shown: Arc<AtomicBool>,
     seen: Arc<Mutex<Seen>>,
     /// what the host sent the camera worker, by name
     sent: Arc<Mutex<Vec<&'static str>>>,
@@ -251,6 +253,7 @@ impl Window {
             tap,
             auto,
             uses: Arc::new(AtomicBool::new(false)),
+            shown: Arc::new(AtomicBool::new(false)),
             seen,
             sent,
             cap_sent,
@@ -299,6 +302,7 @@ impl Window {
                 sim: true,
                 uses: Arc::new(move || u.load(Relaxed)),
                 encoding: Arc::new(|| None),
+                shown: self.shown.clone(),
             },
         )
         .await
@@ -484,10 +488,10 @@ fn clockless(w: &Window) {
     }
 }
 
-/// The tools over the window's workers: status says whose host it is, an agent's connect is its session (never the
-/// clock), the album and the camera's state from the copies of the window's reports, the capture worker kept on the
-/// session by the host while the window is hidden, a capture asked through it gets its outcome, and a card opened by
-/// an agent is what the window's album shows.
+/// The tools over the window's workers: status says whose host it is (and whether the window is shown), an agent's
+/// connect is its session (never the clock), the album and the camera's state from the copies of the window's
+/// reports, the capture worker kept on the session by the host while the window is hidden, a capture asked through it
+/// gets its outcome, and a card opened by an agent is what the window's album shows.
 #[tokio::test(flavor = "multi_thread")]
 async fn tools() {
     let w = Window::new("tools", 50_000_000, 200_000);
@@ -518,6 +522,11 @@ async fn tools() {
     );
     w.auto.store(false, Relaxed);
     assert_eq!(st["host"]["simulated_camera"], true);
+    // whether the window is shown, as it set it last
+    assert_eq!(st["host"]["window"], json!({ "shown": false }), "{st}");
+    w.shown.store(true, Relaxed);
+    let st = ok(&c, "status", json!({})).await;
+    assert_eq!(st["host"]["window"]["shown"], true, "{st}");
     assert!(st["host"]["jobs_note"].is_null(), "{st}");
     assert!(st["camera"]["session"].is_null(), "not connected: {st}");
 
@@ -1225,6 +1234,24 @@ async fn stop_jobs() {
     h.shutdown().await;
 }
 
+/// What the quit question lists of agents' downloads: an unfinished one counted, which a quit does not end (the next
+/// host resumes it), so it alone leaves nothing to ask about; a cancelled one not counted.
+#[tokio::test(flavor = "multi_thread")]
+async fn unfinished_downloads() {
+    let w = Window::new("unfdl", 20_000, 1_000_000);
+    let h = w.attach("read,local,camera").await;
+    let c = connect(&h).await;
+    ok(&c, "camera_connect", json!({})).await;
+    let vid = key(&c, "VID_20260116_152935_00_603.insv").await;
+    let j = ok(&c, "album_download", json!({ "keys": [vid] })).await;
+    let u = h.unfinished();
+    assert_eq!(u.downloads, 1, "{u:?}");
+    assert!(u.is_empty() && u.renders.is_empty(), "{u:?}");
+    ok(&c, "job_cancel", json!({ "job": j["job"] })).await;
+    assert_eq!(h.unfinished().downloads, 0);
+    h.shutdown().await;
+}
+
 /// Pause refuses new calls but status and the job tools; the window's own connection keeps job_list and job_cancel
 /// with every tier off (its job_list not logged one by one), while any other connection, also one calling itself
 /// `window`, follows the tiers.
@@ -1279,6 +1306,44 @@ async fn pause_and_window() {
         "{l}"
     );
     assert!(l.contains("x5desk's window paused agents"), "{l}");
+}
+
+/// While the window quits once its running work ends (its quit question's Quit when done) new calls are refused as
+/// under Pause but saying so, not Pause's way back, also while paused besides; status and the job tools answer; once
+/// it stays open after all, calls are answered again (under Pause still Pause's text).
+#[tokio::test(flavor = "multi_thread")]
+async fn quitting() {
+    let w = Window::new("quitting", 50_000_000, 200_000);
+    let h = w.attach("read,local,camera").await;
+    let c = connect(&h).await;
+    h.quitting(true);
+    for paused in [false, true] {
+        h.pause(paused);
+        for t in ["camera_connect", "album_list"] {
+            let e = err(&c, t, json!({})).await;
+            assert!(
+                e.contains("quits once its running work ends") && !e.contains("Activity"),
+                "{t}: {e}"
+            );
+        }
+    }
+    h.pause(false);
+    ok(&c, "status", json!({})).await;
+    ok(&c, "job_list", json!({})).await;
+    let e = err(&c, "job_status", json!({ "job": "zz.0000-1" })).await;
+    assert!(e.contains("unknown job"), "{e}");
+    h.quitting(false);
+    ok(&c, "camera_connect", json!({})).await;
+    h.pause(true);
+    let e = err(&c, "album_list", json!({})).await;
+    assert!(e.contains("paused agents"), "{e}");
+    h.shutdown().await;
+    let l = log(&w);
+    assert!(
+        l.contains("x5desk's window quits once its running work ends")
+            && l.contains("x5desk's window stays open"),
+        "{l}"
+    );
 }
 
 /// The recent calls the window shows are the log's lines, scrubbed: a secret put through a call is not in them.

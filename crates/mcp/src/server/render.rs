@@ -4811,6 +4811,7 @@ pub(crate) mod tests {
                 sim: true,
                 uses: Arc::new(|| false),
                 encoding: Arc::new(|| None),
+                shown: Arc::default(),
             },
         )
         .await

@@ -7,7 +7,7 @@ use std::path::Path;
 /// README spell the US way. Left out: what is no text the app shows (`NOT`).
 #[test]
 fn gb() {
-    const US: [&str; 20] = [
+    const US: [&str; 21] = [
         "color",
         "center",
         "licens",
@@ -28,8 +28,9 @@ fn gb() {
         "judgment",
         "artifact",
         "traveled",
+        "anymore",
     ];
-    const UK: [&str; 39] = [
+    const UK: [&str; 40] = [
         "colour",
         "stabilis",
         "licence",
@@ -69,6 +70,8 @@ fn gb() {
         "cancell",
         "authoris",
         "notaris",
+        // not "many more"
+        " any more",
     ];
     // the font licence's own name; a settings key; a test hook's token; the jobs' cancel sentinels; a log line
     const NOT: [&str; 5] = [

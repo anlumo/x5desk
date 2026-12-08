@@ -349,6 +349,8 @@ pub struct Attach {
     /// what the window encodes now (a live output, the user's export; none: nothing): agents' exports wait before
     /// their lanes meanwhile ([`LiveSt::Waiting`]), stills don't; read on the host's threads like `uses`
     pub encoding: Arc<dyn Fn() -> Option<String> + Send + Sync>,
+    /// whether the window is shown (not minimised, not hidden as it knows it), set at each of its passes: `status`
+    pub shown: Arc<AtomicBool>,
 }
 
 /// The window's side of an attached host ([`Attach`]).
@@ -357,6 +359,7 @@ pub(crate) struct Win {
     pub auto: Arc<AtomicBool>,
     pub uses: Arc<dyn Fn() -> bool + Send + Sync>,
     pub encoding: Arc<dyn Fn() -> Option<String> + Send + Sync>,
+    pub shown: Arc<AtomicBool>,
 }
 
 /// The camera session an agent's `camera_connect` opened, by the camera's serial: its reconnects after a lost link
@@ -369,14 +372,20 @@ pub struct Lineage {
 }
 
 /// What a quit would end of an agent's: this host's unfinished render jobs (handle, `still` or `export`, the share of
-/// its frames made, 0 to 1) and a recording it started.
+/// its frames made, 0 to 1, the name of the file it makes), those of them held back while x5desk's window encodes, and
+/// a recording it started; and how many agents' downloads are unfinished, which a quit does not end (the next host
+/// resumes them).
 #[derive(Clone, Debug, Default)]
 pub struct Unfinished {
-    pub renders: Vec<(String, &'static str, f64)>,
+    pub renders: Vec<(String, &'static str, f64, String)>,
+    /// the handles of `renders` held back before their lanes while the window encodes ([`LiveSt::Waiting`])
+    pub held: Vec<String>,
     pub recording: Option<Recording>,
+    pub downloads: usize,
 }
 
 impl Unfinished {
+    /// Nothing a quit would end (downloads go on later).
     pub fn is_empty(&self) -> bool {
         self.renders.is_empty() && self.recording.is_none()
     }
@@ -560,6 +569,8 @@ pub(crate) struct Shared {
     pub win: Option<Win>,
     /// the window paused agents: new calls refused but status and the job tools ([`Host::pause`])
     pub paused: AtomicBool,
+    /// the window quits once its running work ends: new calls refused likewise ([`Host::quitting`])
+    pub quitting: AtomicBool,
     /// why the kept queue and jobs stay in memory (their lock another's, a file unreadable); none: kept
     pub memory: Option<String>,
     /// why this host's renders end with it, once its end set it ([`ENDED`] unless): [`CLOSED`], [`TOOK`]
@@ -2604,6 +2615,7 @@ impl Host {
                 auto: a.auto,
                 uses: a.uses,
                 encoding: a.encoding,
+                shown: a.shown,
             }),
             tx: a.cam,
             ctx: a.cap,
@@ -2689,6 +2701,7 @@ impl Host {
             kind: p.kind,
             win: p.win,
             paused: AtomicBool::new(false),
+            quitting: AtomicBool::new(false),
             memory,
             why: OnceLock::new(),
             cap: Mutex::default(),
@@ -2837,11 +2850,25 @@ impl Host {
         self.sh.paused.load(Relaxed)
     }
 
-    /// What a quit would end: this host's unfinished renders and a recording it started (the quit question).
+    /// The window quits once its running work ends (its quit question's Quit when done), or stays open after all:
+    /// meanwhile new tool calls are refused as while paused, saying why; nothing is written to the config.
+    pub fn quitting(&self, on: bool) {
+        if self.sh.quitting.swap(on, Relaxed) != on {
+            self.sh.log.line(match on {
+                true => {
+                    "x5desk's window quits once its running work ends: agents' new calls refused"
+                }
+                false => "x5desk's window stays open: agents' calls answered again",
+            })
+        }
+    }
+
+    /// What a quit would end: this host's unfinished renders (and which of them the window's encoder holds back) and
+    /// a recording it started (the quit question); its agents' downloads unfinished, which go on with the next host.
     pub fn unfinished(&self) -> Unfinished {
-        let renders = {
-            let j = self.sh.jobs.lock().unwrap();
-            (0..j.r.v.len())
+        let (renders, held, downloads) = {
+            let (j, q) = (self.sh.jobs.lock().unwrap(), self.sh.q.lock().unwrap());
+            let renders = (0..j.r.v.len())
                 .map(|i| (i, j.r.prog(i)))
                 .filter(|(_, p)| !p.finished())
                 .map(|(i, p)| {
@@ -2849,13 +2876,26 @@ impl Host {
                         0 => 0.0,
                         t => (p.done as f64 / t as f64).min(1.0),
                     };
-                    (j.r.v[i].h.clone(), j.r.v[i].kind.name(), x)
+                    let r = &j.r.v[i];
+                    let name =
+                        (r.dst.file_name()).map_or(String::new(), |n| n.to_string_lossy().into());
+                    (r.h.clone(), r.kind.name(), x, name)
                 })
-                .collect()
+                .collect::<Vec<_>>();
+            let held = (renders.iter())
+                .filter(|r| j.r.waits.contains_key(&r.0))
+                .map(|r| r.0.clone())
+                .collect();
+            let dls = (j.v.iter())
+                .filter(|d| !d.cancelled && !d.prog(&q).finished())
+                .count();
+            (renders, held, dls)
         };
         Unfinished {
             renders,
+            held,
             recording: self.recording(),
+            downloads,
         }
     }
 

@@ -327,6 +327,7 @@ impl Win {
             sim: true,
             uses: Arc::new(|| false),
             encoding: Arc::new(|| None),
+            shown: Arc::default(),
         }
     }
 

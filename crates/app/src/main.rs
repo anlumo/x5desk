@@ -76,7 +76,8 @@
 //! subject a flat export follows (`box=`), `bgc=` its colour, `bgr=` the blur radius in % of the frame's height, `bgi=`
 //! its still, a path without a colon; `name=`, last, its Save as name),
 //! `frame=360|flat` (a frame grab of the frame shown, repeatable), `exportfile=<file>` (those queued only once that
-//! file exists, looked for every 100 ms; said on stderr once they wait for it alone), `dest=<dir>` (where they go),
+//! file exists, looked for every 100 ms; said on stderr once they wait for it alone, and once they are queued:
+//! `x5desk: exportfile: queued, <n> running or waiting`), `dest=<dir>` (where they go),
 //! `aim=<yaw>/<pitch>[/<fov>]` (the first file's view, degrees); Activity shows, each job's end is printed, and the run
 //! ends (or takes its screenshot) once the queue is done, or with `xover=<n>` once n jobs are over (done, failed or
 //! cancelled). `xsheet[=custom|end|bg]`: the Export sheet over the first file once it shows, or with the editor's
@@ -152,9 +153,28 @@
 //! time it changes (`x5desk: settings: agents: <line>`); `msim=<dir>` (the window's camera is mcp's simulated X5 in
 //! `<dir>`, plugged in for the app: one camera and one fake card with the `x5desk mcp --sim` processes given
 //! `X5DESK_TEST=mcp-sim-dir=<dir>`, a session holding `<dir>/usb.lock`; `drate=` its rate per connection, default 8),
-//! `close=<file>` (the window closes as by its close button once that file exists, looked for every 100 ms, also while
-//! it is hidden), `takenow=<file>` (the window's hosting takes over now, as "Take over now" would, once that file
-//! exists, looked for every 100 ms).
+//! `close=<file>` (the window closes once that file exists, looked for every 100 ms, also while it is hidden: with no
+//! quit question, as every close of the hook's), `takenow=<file>` (the window's hosting takes over now, as "Take over
+//! now" would, once that file exists, looked for every 100 ms). Quit: `askclose=<file>` (once that file exists, a close
+//! as by the window's close button, through the window's inbox: the quit question may come first; with `X5DESK_SHOT`
+//! the screenshot waits until the question has shown for half a second), `askquit=<file>` (macOS: the app menu's Quit
+//! pressed as Cmd-Q presses it, from the main thread's run loop, once that file exists), `hide=<file>` (macOS: the app
+//! hidden as by Cmd-H once that file exists; `x5desk: window: the app hidden`), `aequit=<file>` (macOS: each time
+//! that file appears, a kAEQuitApplication Apple event sent to this process by its pid, as the Dock's Quit or the
+//! session's end sends one, its kAEQuitReason the file's four characters, e.g. `rlgo`, none when it is empty; the file
+//! then removed: write it whole, by a rename), `aeopen=<file>` (macOS: likewise a kAEOpenDocuments with the file whose
+//! path that file holds, as Finder's Open sends one; `x5desk: finder: asked to open <path>` once the window takes it,
+//! `x5desk: finder: <path> shown, the Library idle` once the Library is idle with it), `quitq=<answer>[+<answer>…]`
+//! (`when-done`, `now`, `cancel`: the quit question answered so each time it shows, the next answer at each showing,
+//! Quit when done's wait a showing of its own that `when-done` leaves unanswered, the last answer again once they are
+//! spent); the question's lines on stderr when it shows (`x5desk: quit: <lines, joined by "; ">`; while Quit when done
+//! waits `x5desk: quit: waiting: <lines>`), its answers once given (`x5desk: quit: answered <answer>`), and the window
+//! hidden or shown again with the UI passes it drew so far (`x5desk: window: hidden after <n> UI passes`, `… shown
+//! again after <n> UI passes`; macOS with what AppKit said last of its occlusion, `(AppKit: all covered|visible)`, as
+//! it shows again also how often its pass read that while the window was hidden, `(AppKit: visible; read <k> times
+//! while hidden)`, and `x5desk: window: AppKit says all covered|visible` when that changes, `x5desk: window: the app
+//! hidden|shown` when the app's Cmd-H state does), and a window restored to ask focused once it shows (`x5desk: window:
+//! focused again once restored`).
 // wgpu's types nest deeper than 128 when checked for Send / Sync (rust-lang/rust#159228)
 #![recursion_limit = "256"]
 
@@ -174,6 +194,7 @@ mod finder;
 mod gpu;
 mod gyro;
 mod help;
+mod inbox;
 mod lab;
 mod library;
 mod live;
@@ -181,6 +202,7 @@ mod movie;
 mod photo;
 mod player;
 mod png;
+mod quit;
 mod replay;
 mod settings;
 mod theme;
@@ -310,6 +332,20 @@ pub struct Test {
     pub close: Option<PathBuf>,
     /// the window's hosting takes over now once this file exists (`takenow=`)
     pub takenow: Option<PathBuf>,
+    /// a close as by the close button once this file exists (`askclose=`); macOS: the app menu's Quit (`askquit=`),
+    /// the app hidden as by Cmd-H (`hide=`); the quit question's answers, one each time it shows (`quitq=`)
+    pub askclose: Option<PathBuf>,
+    #[cfg(target_os = "macos")]
+    pub askquit: Option<PathBuf>,
+    #[cfg(target_os = "macos")]
+    pub hide: Option<PathBuf>,
+    /// macOS: a kAEQuitApplication sent to this process each time this file appears, its reason the file's (`aequit=`);
+    /// a kAEOpenDocuments with the file it names likewise (`aeopen=`)
+    #[cfg(target_os = "macos")]
+    pub aequit: Option<PathBuf>,
+    #[cfg(target_os = "macos")]
+    pub aeopen: Option<PathBuf>,
+    pub quitq: Vec<quit::Answer>,
     /// Activity's agents' rows on stderr when they change (`arows`)
     pub arows: bool,
     /// the lost GPU alert's choice made once this file exists (`lostfile=`)
@@ -511,6 +547,16 @@ impl Test {
                 "msim" => t.msim = Some(v.into()),
                 "close" => t.close = Some(v.into()),
                 "takenow" => t.takenow = Some(v.into()),
+                "askclose" => t.askclose = Some(v.into()),
+                #[cfg(target_os = "macos")]
+                "askquit" => t.askquit = Some(v.into()),
+                #[cfg(target_os = "macos")]
+                "hide" => t.hide = Some(v.into()),
+                #[cfg(target_os = "macos")]
+                "aequit" => t.aequit = Some(v.into()),
+                #[cfg(target_os = "macos")]
+                "aeopen" => t.aeopen = Some(v.into()),
+                "quitq" => t.quitq = v.split('+').filter_map(quit::Answer::parse).collect(),
                 "arows" => t.arows = true,
                 "lostfile" => t.lostfile = Some(v.into()),
                 // main's, before the MCP dispatch
@@ -590,6 +636,8 @@ struct Window<'a> {
     exp: &'a export::Exp,
     shown: Arc<AtomicBool>,
     sim: bool,
+    /// the window shown (`App::logic`): agents' `status`
+    visible: Arc<AtomicBool>,
 }
 
 /// x5desk's window hosts agents at endpoint `ep` (`mcp::window::Hosting`: the takeover on its runtime, then a host
@@ -624,6 +672,7 @@ fn hosting(
         sim: w.sim,
         uses: Arc::new(u),
         encoding: Arc::new(e),
+        shown: w.visible,
     };
     let exe = mcp::cli::exe();
     let x = exe.clone().unwrap_or_else(|| "x5desk".into());
@@ -721,11 +770,17 @@ pub static GATE: RwLock<()> = RwLock::new(());
 pub static BURN: Mutex<()> = Mutex::new(());
 /// a configure failed that way; the next frame retries it
 static RACE: AtomicBool = AtomicBool::new(false);
-/// macOS: none of the app's windows can be seen (all covered), as AppKit says at each UI frame. winit may not report it
-/// (a window covered from the start gets no occlusion event), so eframe paints on, and its presents then don't wait for
-/// vblank: a playing player repaints on a timer instead ([`hidden`]).
+/// macOS: none of the app's windows can be seen (all covered), as AppKit says at each `App::logic` pass (before each
+/// UI frame, and while eframe runs that pass alone for a window it knows hidden: minimised, or covered as winit
+/// reports it). winit may not report it (a window covered from the start gets no occlusion event), so eframe paints
+/// on, and its presents then don't wait for vblank: a playing player repaints on a timer instead ([`hidden`]), also
+/// while only the live outputs tick it.
 #[cfg(target_os = "macos")]
 static HIDDEN: AtomicBool = AtomicBool::new(false);
+
+/// The window's next close goes through without the quit question (`quit.rs`): the test hooks' closes, the lost GPU
+/// alert's restart, the question's own Quit now and Quit when done. Once set it stays: the window closes.
+static MAY_CLOSE: AtomicBool = AtomicBool::new(false);
 
 /// Whether the app's windows are all covered (macOS; elsewhere never).
 pub fn hidden() -> bool {
@@ -1066,6 +1121,28 @@ struct App {
     lostfile: Option<(PathBuf, settings::Choice)>,
     /// a test-hook run: what the Library lists as downloaded is said at the end
     hook: bool,
+    /// the quit question while it shows; the test hook's answers to it, the next first (`quitq=`)
+    quit: Option<quit::Ask>,
+    quitq: Vec<quit::Answer>,
+    /// under the hook's `askclose=` the screenshot shows the quit question: when that first showed
+    qshot: bool,
+    qseen: Option<Instant>,
+    /// UI passes drawn so far; whether the window is hidden (minimised or covered, as eframe knows it), as said last
+    /// under the hook, and as agents' `status` reads it (`visible`: shown); a window restored to ask is focused once
+    /// it shows (`App::logic`)
+    passes: u64,
+    hid: bool,
+    visible: Arc<AtomicBool>,
+    refocus: bool,
+    /// macOS: AppKit's occlusion read while the window was hidden last, said under the hook as it shows again
+    #[cfg(target_os = "macos")]
+    hidreads: u64,
+    /// macOS: whether the app is hidden (Cmd-H), as said last under the hook
+    #[cfg(target_os = "macos")]
+    apphid: bool,
+    /// macOS, under the hook: the file Finder last opened in the Library, until the Library is idle with it
+    #[cfg(target_os = "macos")]
+    fopen: Option<PathBuf>,
     snap: Option<Snaps>,
     t0: Instant,
 }
@@ -1382,6 +1459,7 @@ impl App {
             ..l
         });
         let shown = Arc::new(AtomicBool::new(false));
+        let visible = Arc::new(AtomicBool::new(false));
         #[cfg(unix)]
         let hosting = hep.map(|ep| {
             // under the hook the agents' files in `agents=`'s dir (its tiers file too, as Settings' AI agents), else in
@@ -1404,6 +1482,7 @@ impl App {
                 exp: &exp,
                 shown: shown.clone(),
                 sim: msim.is_some(),
+                visible: visible.clone(),
             };
             hosting(ep, dir, tiers, gpu, w)
         });
@@ -1435,7 +1514,7 @@ impl App {
             _ => None,
         };
         let act = activity::Activity::new(agents, show);
-        // `close=`: closed as by its close button once the file is there, also while the window is hidden
+        // `close=`: closed once the file is there, also while the window is hidden, with no quit question
         if let Some(p) = test.as_ref().and_then(|t| t.close.clone()) {
             let c = cc.egui_ctx.clone();
             std::thread::spawn(move || {
@@ -1443,9 +1522,70 @@ impl App {
                     std::thread::sleep(Duration::from_millis(100))
                 }
                 eprintln!("x5desk: close={}: closing", p.display());
+                MAY_CLOSE.store(true, Relaxed);
                 c.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Close);
                 c.request_repaint();
             });
+        }
+        // `askclose=` (and on macOS `askquit=`, `hide=`): a close as the user's, which may ask, the app menu's Quit
+        // pressed, the app hidden, once the file is there
+        let asks = test.as_ref().map_or(vec![], |t| {
+            let close = || inbox::push(inbox::Ask::Close);
+            let v: [(_, fn(), _); 1] = [(t.askclose.clone(), close, "askclose: asking to quit")];
+            #[cfg(target_os = "macos")]
+            let v = v.into_iter().chain([
+                (
+                    t.askquit.clone(),
+                    finder::press_quit as fn(),
+                    "askquit: asking to quit",
+                ),
+                (t.hide.clone(), finder::hide, "hide: hiding the app"),
+            ]);
+            v.into_iter()
+                .filter_map(|(p, f, n)| Some((p?, f, n)))
+                .collect::<Vec<_>>()
+        });
+        for (p, f, n) in asks {
+            let c = cc.egui_ctx.clone();
+            std::thread::spawn(move || {
+                while !p.exists() {
+                    std::thread::sleep(Duration::from_millis(100))
+                }
+                let (k, w) = n.split_once(": ").unwrap();
+                eprintln!("x5desk: {k}={}: {w}", p.display());
+                f();
+                // passes for 2 s, which say what came of it (AppKit hides an app, or performs, a little later)
+                for _ in 0..20 {
+                    std::thread::sleep(Duration::from_millis(100));
+                    c.request_repaint()
+                }
+            });
+        }
+        // macOS `aequit=`, `aeopen=`: each time the file appears, a quit Apple event to this process by its pid, its
+        // reason the file's four characters (none when empty), or an open-documents one with the file it names; the
+        // file then removed
+        #[cfg(target_os = "macos")]
+        if let Some(t) = &test {
+            let evs = [(t.aequit.clone(), true), (t.aeopen.clone(), false)];
+            for (p, quit) in evs.into_iter().filter_map(|(p, q)| Some((p?, q))) {
+                std::thread::spawn(move || {
+                    loop {
+                        if let Ok(s) = std::fs::read_to_string(&p) {
+                            _ = std::fs::remove_file(&p);
+                            let (s, d) = (s.trim(), p.display());
+                            if quit {
+                                let w = <[u8; 4]>::try_from(s.as_bytes()).ok();
+                                eprintln!("x5desk: aequit={d}: a quit event, reason {w:?}");
+                                finder::send_quit(w.map(u32::from_be_bytes))
+                            } else {
+                                eprintln!("x5desk: aeopen={d}: an open event, {s}");
+                                finder::send_open(std::path::Path::new(s))
+                            }
+                        }
+                        std::thread::sleep(Duration::from_millis(100))
+                    }
+                });
+            }
         }
         // `takenow=`: the hosting's "Take over now" once the file is there (stage 7's button stands in for it)
         #[cfg(unix)]
@@ -1459,6 +1599,8 @@ impl App {
                 l.take_now();
             });
         }
+        let quitq = test.as_ref().map_or(vec![], |t| t.quitq.clone());
+        let qshot = test.as_ref().is_some_and(|t| t.askclose.is_some());
         let mut lib = library::Library::new(&g, &cx, &cc.egui_ctx, still, thumbs, test);
         for p in cam.done() {
             lib.downloaded(&p);
@@ -1466,9 +1608,13 @@ impl App {
         if let Some(f) = file {
             lib.open(&f);
         }
-        // the launch's files from Finder are queued already: the first frame takes them
+        // the launch's files from Finder are queued already: the first frame takes them; so does a Quit asked already
         #[cfg(target_os = "macos")]
         finder::wake(&cc.egui_ctx);
+        inbox::wake(&cc.egui_ctx);
+        // macOS: the app menu's Quit (Cmd-Q) asks first, as the close button does (winit's menu is up by now)
+        #[cfg(target_os = "macos")]
+        finder::reroute();
         let shot = std::env::var_os("X5DESK_SHOT").map(|p| Shot {
             path: p.into(),
             after: Duration::from_secs_f64(
@@ -1512,17 +1658,88 @@ impl App {
             lose,
             lostfile,
             hook,
+            quit: None,
+            quitq,
+            qshot,
+            qseen: None,
+            passes: 0,
+            hid: false,
+            visible,
+            refocus: false,
+            #[cfg(target_os = "macos")]
+            hidreads: 0,
+            #[cfg(target_os = "macos")]
+            apphid: false,
+            #[cfg(target_os = "macos")]
+            fopen: None,
             snap,
             t0: Instant::now(),
+        }
+    }
+
+    /// What a close would end now (`quit.rs`): agents' work through the window's host while it hosts (none on Windows,
+    /// where the window hosts nothing), the user's exports, whether the RTMP stream runs.
+    fn work(&self) -> quit::Work {
+        #[cfg(unix)]
+        let agents = (self.hosting.as_ref()).map_or_else(Default::default, |h| h.unfinished());
+        #[cfg(not(unix))]
+        let agents = Default::default();
+        quit::Work {
+            agents,
+            exports: self.exp.busy(),
+            stream: self.live.now()().0,
+        }
+    }
+
+    /// The window quits once its running work ends (`on`: agents' new calls refused, saying so), or stays open.
+    fn quitting(&self, on: bool) {
+        #[cfg(unix)]
+        if let Some(h) = &self.hosting {
+            h.quitting(on)
+        }
+        _ = on;
+    }
+
+    /// The quit question's answer `a`: Quit when done refuses agents' new calls and waits (`App::logic` closes once
+    /// the work is done; its wait a showing of its own), Quit now closes, Cancel lets agents on again after Quit when
+    /// done. Said under the hook once it took effect.
+    fn answer(&mut self, ctx: &egui::Context, a: quit::Answer) {
+        let Some(q) = &self.quit else { return };
+        match a {
+            quit::Answer::WhenDone => {
+                if !q.when {
+                    self.quitting(true);
+                    self.quit = Some(quit::Ask {
+                        when: true,
+                        ..Default::default()
+                    });
+                }
+                ctx.request_repaint()
+            }
+            quit::Answer::Now => {
+                self.quit = None;
+                MAY_CLOSE.store(true, Relaxed);
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close)
+            }
+            quit::Answer::Cancel => {
+                if self.quit.take().is_some_and(|q| q.when) {
+                    self.quitting(false)
+                }
+            }
+        }
+        if self.hook {
+            eprintln!("x5desk: quit: answered {}", a.name())
         }
     }
 }
 
 impl eframe::App for App {
-    /// The window closed (its close button, Cmd-Q, a logout, the lost GPU alert's restart, the test hooks): the exit
-    /// is bounded from here ([`watch`]: longer by the agents' host's bound while the window hosts), then the agents'
-    /// host hands the endpoint back within that bound (`mcp::window::END`: the fronts elect again, its render worker
-    /// ends), then the runs no screen's drop ends stop.
+    /// The window closed (its close button, Alt-F4, a plain Quit on macOS, once the quit question let it; a logout,
+    /// restart or shutdown, through AppKit's `terminate:`, `finder.rs`; the lost GPU alert's restart, the test hooks):
+    /// the exit is bounded from here ([`watch`]: longer by the agents' host's bound while the window hosts), then the
+    /// agents' host hands the endpoint back within that bound (`mcp::window::END`: the fronts elect again, its render
+    /// worker ends; agents' renders swept, a recording an agent started stopped), then the runs no screen's drop ends
+    /// stop (the user's exports with `Exp`'s drop).
     fn on_exit(&mut self) {
         #[cfg(unix)]
         let h = self.hosting.take();
@@ -1558,15 +1775,121 @@ impl eframe::App for App {
         self.lab.stop();
     }
 
+    /// Before each UI frame, and alone while eframe draws nothing for the hidden window (minimised, covered as winit
+    /// reports it) after a repaint request; twice in a discarded pass. No UI here: macOS's occlusion ([`HIDDEN`]),
+    /// whether the window is shown (agents' `status`), the asks of other threads and AppKit's callbacks (`inbox.rs`),
+    /// the quit trigger (a close while work would end with it is held up: `CancelClose`, a minimised window restored,
+    /// a hidden app unhidden and the app activated (macOS), the window focused, again once it shows after a restore,
+    /// the quit question then shown by `ui`), Quit when done's close once the work is done (looked at every 250 ms
+    /// while it waits). Nothing here repaints at frame rate.
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        let (hid, close, min) = ctx.input(|i| {
+            let v = i.viewport();
+            let min = v.minimized == Some(true);
+            (min || v.occluded == Some(true), v.close_requested(), min)
+        });
+        // off the main thread (the UI test) there is no NSApplication to ask; under the hook a change is said, and
+        // the reads while the window is hidden counted
+        #[cfg(target_os = "macos")]
+        let app =
+            objc2::MainThreadMarker::new().map(objc2_app_kit::NSApplication::sharedApplication);
+        #[cfg(target_os = "macos")]
+        if let Some(app) = &app {
+            use objc2_app_kit::NSApplicationOcclusionState as O;
+            let h = !app.occlusionState().contains(O::Visible);
+            if hid {
+                self.hidreads = if self.hid { self.hidreads + 1 } else { 1 }
+            }
+            if HIDDEN.swap(h, Relaxed) != h && self.hook {
+                let s = if h { "all covered" } else { "visible" };
+                eprintln!("x5desk: window: AppKit says {s}")
+            }
+            let a = app.isHidden();
+            if a != self.apphid && self.hook {
+                let s = if a { "hidden" } else { "shown" };
+                eprintln!("x5desk: window: the app {s}")
+            }
+            self.apphid = a;
+        }
+        if self.hook && hid != self.hid {
+            #[cfg(target_os = "macos")]
+            let k = match (HIDDEN.load(Relaxed), hid) {
+                (true, true) => " (AppKit: all covered)".to_string(),
+                (false, true) => " (AppKit: visible)".to_string(),
+                (h, false) => format!(
+                    " (AppKit: {}; read {} times while hidden)",
+                    if h { "all covered" } else { "visible" },
+                    self.hidreads
+                ),
+            };
+            #[cfg(not(target_os = "macos"))]
+            let k = "";
+            let s = if hid { "hidden" } else { "shown again" };
+            eprintln!("x5desk: window: {s} after {} UI passes{k}", self.passes)
+        }
+        self.hid = hid;
+        self.visible.store(!hid, Relaxed);
+        // a window restored to ask is focused again once it is no longer minimised: winit's focus does nothing while
+        // it still is (macOS), and the restore and the first focus go out together; once, as each command repaints
+        if self.refocus && !min {
+            self.refocus = false;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            if self.hook {
+                eprintln!("x5desk: window: focused again once restored")
+            }
+        }
+        for a in inbox::take() {
+            match a {
+                inbox::Ask::Close => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+            }
+        }
+        if close && !MAY_CLOSE.load(Relaxed) && !self.work().is_empty() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            if min {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+                self.refocus = true;
+            }
+            #[cfg(target_os = "macos")]
+            if let Some(app) = &app {
+                // a hidden app's windows are ordered out, which `Focus` leaves so (the Dock's Quit does not unhide it)
+                if app.isHidden() {
+                    app.unhide(None)
+                }
+                // the Dock's Quit leaves another app in front, and a minimised window's `Focus` activates nothing
+                // (`activate` is macOS 14's; winit's `Focus` calls this one too)
+                #[allow(deprecated)]
+                app.activateIgnoringOtherApps(true);
+            }
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            self.quit.get_or_insert_default();
+            ctx.request_repaint();
+        }
+        let w = (self.quit.as_ref())
+            .is_some_and(|q| q.when)
+            .then(|| self.work());
+        if let Some(w) = w
+            && let Some(q) = &mut self.quit
+        {
+            if w.ran_out() {
+                q.out.get_or_insert_with(Instant::now);
+            }
+            match w.done(q.out) {
+                true => {
+                    self.quit = None;
+                    MAY_CLOSE.store(true, Relaxed);
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    if self.hook {
+                        eprintln!("x5desk: quit: the work is done; closing")
+                    }
+                }
+                false => ctx.request_repaint_after(Duration::from_millis(250)),
+            }
+        }
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
-        // off the main thread (the UI test) there is no NSApplication to ask
-        #[cfg(target_os = "macos")]
-        if let Some(m) = objc2::MainThreadMarker::new() {
-            use objc2_app_kit::{NSApplication, NSApplicationOcclusionState as O};
-            let o = NSApplication::sharedApplication(m).occlusionState();
-            HIDDEN.store(!o.contains(O::Visible), Relaxed);
-        }
+        self.passes += 1;
         if let Some(w) = &mut self.snap {
             w.tick(&ctx, &self.cam)
         }
@@ -1589,9 +1912,15 @@ impl eframe::App for App {
                 .map(|f| f.path().to_path_buf())
                 .collect()
         });
-        // what Finder, the Dock or `open` asked to open
+        // what Finder, the Dock or `open` asked to open (under the hook said)
         #[cfg(target_os = "macos")]
         let asked = finder::take();
+        #[cfg(target_os = "macos")]
+        if self.hook {
+            for p in &asked {
+                eprintln!("x5desk: finder: asked to open {}", p.display())
+            }
+        }
         #[cfg(not(target_os = "macos"))]
         let asked = Vec::new();
         let (ed, lib) = route(self.tab, &dropped, &asked);
@@ -1601,6 +1930,18 @@ impl eframe::App for App {
         if let Some(p) = lib {
             self.tab = Tab::Library;
             self.lib.open(p);
+        }
+        // under the hook: said once the Library is idle with what Finder opened (its first RAFT stitch done)
+        #[cfg(target_os = "macos")]
+        if self.hook {
+            if let Some(p) = lib.filter(|p| asked.contains(p)) {
+                self.fopen = Some(p.clone())
+            }
+            if self.lib.idle()
+                && let Some(p) = self.fopen.take()
+            {
+                eprintln!("x5desk: finder: {} shown, the Library idle", p.display())
+            }
         }
         self.lib.tick([self.cam.dest(), &self.exp.dest]);
         if self.cam.sink.is_none() {
@@ -1750,6 +2091,12 @@ impl eframe::App for App {
                     eprintln!("x5desk: frame: {e}");
                 }
             }
+            if self.exportfile.is_some() {
+                eprintln!(
+                    "x5desk: exportfile: queued, {} running or waiting",
+                    self.exp.busy()
+                )
+            }
             self.tab = Tab::Activity;
         }
         self.live.tick(match self.live.pick {
@@ -1817,9 +2164,10 @@ impl eframe::App for App {
                     self.tab = self.last[i]
                 }
             });
-        // the screen under the sheet takes no keys (the player's Space and arrows, typed into the sheet)
-        let keys =
-            (self.exp.sheet_open()).then(|| ctx.input_mut(|i| std::mem::take(&mut i.events)));
+        // the screen under the sheet or the quit question takes no keys (the player's Space and arrows, the Capture
+        // place's shutter, typed into the sheet; Escape is the question's)
+        let keys = (self.exp.sheet_open() || self.quit.is_some())
+            .then(|| ctx.input_mut(|i| std::mem::take(&mut i.events)));
         egui::CentralPanel::default_margins().show(ui, |ui| {
             match self.tab {
                 Tab::Library => match frame.wgpu_render_state() {
@@ -1896,7 +2244,36 @@ impl eframe::App for App {
         }
         if self.set.alert(&ctx) {
             AGAIN.store(true, Relaxed);
+            MAY_CLOSE.store(true, Relaxed);
             ctx.send_viewport_cmd(egui::ViewportCommand::Close)
+        }
+        // the quit question (`App::logic` raised it): its lines said and the hook's next answer given when it first
+        // shows, and when Quit when done's wait first shows
+        if let Some(w) = self.quit.is_some().then(|| self.work())
+            && let Some(q) = &mut self.quit
+        {
+            let waiting = q.when;
+            let hooked = match q.shown {
+                true => None,
+                false => {
+                    q.shown = true;
+                    self.qseen.get_or_insert_with(Instant::now);
+                    if self.hook {
+                        let s = if waiting { "waiting: " } else { "" };
+                        eprintln!("x5desk: quit: {s}{}", w.lines().join("; "))
+                    }
+                    // the wait offers no Quit when done
+                    let a = self.quitq.first().copied();
+                    let a = a.filter(|a| !(waiting && *a == quit::Answer::WhenDone));
+                    if a.is_some() && self.quitq.len() > 1 {
+                        self.quitq.remove(0);
+                    }
+                    a
+                }
+            };
+            if let Some(a) = quit::show(&ctx, &w, waiting).or(hooked) {
+                self.answer(&ctx, a)
+            }
         }
         // what the user last set in the Export sheet (its folder too) once it closed, and in the editor's sound
         // settings, once a slider's drag is over
@@ -1975,9 +2352,15 @@ impl eframe::App for App {
             && self.auto.is_none()
             && self.ed.ask.is_none()
             && self.exp.over(self.xover);
+        // under `askclose=` the screenshot shows the quit question, faded in
+        let shown =
+            !self.qshot || (self.qseen).is_some_and(|t| t.elapsed() >= Duration::from_millis(500));
         match &mut self.shot {
-            Some(s) if s.done.load(Relaxed) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
-            Some(s) if !s.sent && (ready || late) => {
+            Some(s) if s.done.load(Relaxed) => {
+                MAY_CLOSE.store(true, Relaxed);
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close)
+            }
+            Some(s) if !s.sent && ((ready && shown) || late) => {
                 let (p, d) = (s.path.clone(), s.done.clone());
                 ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(
                     egui::ScreenshotCallback::new(move |img| {
@@ -1994,6 +2377,7 @@ impl eframe::App for App {
                 ctx.request_repaint();
             }
             None if self.exit && (ready || late) => {
+                MAY_CLOSE.store(true, Relaxed);
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close)
             }
             _ => {}

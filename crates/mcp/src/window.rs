@@ -135,8 +135,10 @@ struct Me {
     wake: tokio::sync::Notify,
     /// the window's camera as its worker said last
     info: Mutex<Info>,
-    /// the window paused agents (applied to its host once it serves; set under `host`)
+    /// the window paused agents, the window quits once its running work ends (applied to its host once it serves;
+    /// set under `host`)
     paused: AtomicBool,
+    quitting: AtomicBool,
     /// the end began; its done signal until waited for
     ending: AtomicBool,
     done: Mutex<Option<mpsc::Receiver<()>>>,
@@ -169,6 +171,7 @@ impl Me {
             wake: tokio::sync::Notify::new(),
             info: Mutex::default(),
             paused: AtomicBool::new(false),
+            quitting: AtomicBool::new(false),
             ending: AtomicBool::new(false),
             done: Mutex::default(),
             serving: AtomicBool::new(false),
@@ -277,6 +280,16 @@ impl Hosting {
 
     pub fn paused(&self) -> bool {
         self.me.paused.load(Relaxed)
+    }
+
+    /// The window quits once its running work ends, or stays open after all ([`Host::quitting`]: agents' new calls
+    /// refused meanwhile, saying so), also before it hosts, as [`Hosting::pause`].
+    pub fn quitting(&self, on: bool) {
+        let g = self.me.host.lock().unwrap();
+        self.me.quitting.store(on, Relaxed);
+        if let Some(h) = &*g {
+            h.quitting(on)
+        }
     }
 
     /// Cancels every agents' job ([`Host::stop_jobs`]): how many.
@@ -870,9 +883,12 @@ async fn drive(me: Arc<Me>, o: Opts, a: Attach, ep: PathBuf) {
                                 return;
                             }
                             *g = Some(h.clone());
-                            // under the host's lock, as `Hosting::pause` sets it
+                            // under the host's lock, as `Hosting::pause` and `Hosting::quitting` set them
                             if me.paused.load(Relaxed) {
                                 h.pause(true)
+                            }
+                            if me.quitting.load(Relaxed) {
+                                h.quitting(true)
                             }
                         }
                         let c = match on {

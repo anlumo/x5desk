@@ -102,12 +102,12 @@ serde_json = "1"
 log = "0.4"
 
 # macOS, already in the tree through wgpu, cubecl and eframe (winit has the versions before): the files Finder asks
-# the app to open (`finder.rs`), whether it runs from a bundle (main.rs `icon`); App Nap and the IOKit registry are
-# cam's
+# the app to open and its Quit, rerouted (`finder.rs`: the app menu's item), whether it runs from a bundle (main.rs
+# `icon`); App Nap and the IOKit registry are cam's
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSAppleEventDescriptor", "NSAppleEventManager", "NSBundle", "NSNotification", "NSString", "NSURL"] }
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSMenu", "NSMenuItem"] }
 
 [dev-dependencies]
 # Already in the tree through eframe: the UI test runs its event loop off the main thread.

@@ -10,8 +10,8 @@
 #
 # This catalog holds the texts whose British spelling differs: colour, centre, grey, licence (the noun), analyse,
 # favourite, stabilise and stabilisation, minimise, authorise, cancelled; and British usage: number plates where US
-# English says license plates (a dataset's own name stays as it is), a box ticked where it is checked. The notes under
-# "#" say where each group is.
+# English says license plates (a dataset's own name stays as it is), a box ticked where it is checked, "any more"
+# where US English writes "anymore". The notes under "#" say where each group is.
 # Dates and times are no entries: the locale's forms are its line of LOCALES in app/src/l10n.rs; the weekdays' and
 # months' names (Monday, Mon, January, Jan) and AM and PM would be entries here, in a language that writes them
 # otherwise.
@@ -320,6 +320,10 @@
 
 < Preview the export's license plate blur on the paused frame (the export starts with it on)
 > Preview the export's number plate blur on the paused frame (the export starts with it on)
+
+# app/quit: British usage, "any more" in two words
+< Nothing is running anymore.
+> Nothing is running any more.
 
 # app/settings
 < Modes, settings and shutters x5desk has not run on an X5, and favorites

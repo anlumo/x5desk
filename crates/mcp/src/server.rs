@@ -73,6 +73,11 @@ const PAUSED_OK: [&str; 5] = ["status", "job_list", "job_status", "job_wait", "j
 const PAUSED: &str = "x5desk's window paused agents for now (the user lets them on again in its Activity pane); \
                       status, job_list, job_status, job_wait and job_cancel still answer";
 
+/// What the host of a window that quits once its running work ends answers the others ([`Host::quitting`]).
+const QUITTING: &str = "x5desk's window quits once its running work ends and refuses new calls until then; call \
+                        again once it closed (an agent's x5desk mcp takes over then); status, job_list, job_status, \
+                        job_wait and job_cancel still answer";
+
 impl Conn {
     pub fn new(host: Arc<Host>, client: &str, narrow: Option<Tiers>) -> Conn {
         Conn {
@@ -1091,6 +1096,7 @@ impl Conn {
                 }
             )
             .into();
+            host["window"] = json!({ "shown": w.shown.load(Relaxed) });
             cam["session"] = session(&s, sh).into();
         }
         // another host holds the kept files: this one's jobs end with it
@@ -1739,7 +1745,10 @@ impl ServerHandler for Conn {
         }
         // the window's own job tools whatever the tiers
         let free = self.privileged && matches!(name.as_str(), "job_list" | "job_cancel");
-        let paused = self.sh().paused.load(Relaxed) && !PAUSED_OK.contains(&name.as_str());
+        // paused, or the window quits: why
+        let quitting = self.sh().quitting.load(Relaxed);
+        let paused =
+            (quitting || self.sh().paused.load(Relaxed)) && !PAUSED_OK.contains(&name.as_str());
         // x5desk's window takes over (or, attached, closes): before anything else
         let gone = self.sh().yielding.load(Relaxed);
         let r = CALL.scope(call, async {
@@ -1748,7 +1757,7 @@ impl ServerHandler for Conn {
             let narrow = self.narrow.map_or(call, |n| n.and(call));
             match (t.has(d.tier), Some(narrow).filter(|n| !n.has(d.tier))) {
                 _ if gone => Err(format!("{name}: {}", self.sh().gone())),
-                _ if paused => Err(format!("{name}: {PAUSED}")),
+                _ if paused => Err(format!("{name}: {}", if quitting { QUITTING } else { PAUSED })),
                 _ if d.gpu && !gpu => Err(format!("{name}: {NO_GPU}")),
                 _ if free => self.run(&name, a, &ctx).await,
                 (true, _) => match self.held(d, &a) {

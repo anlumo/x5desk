@@ -1287,15 +1287,15 @@ format the SD card.
   before, attached 0.5 s). The Settings card still reads the tiers file strictly (`config::Watch::new`), against R7 (M4a
   ships the lenient reading for the tiers file): a line with a later x5desk's tier shows every tier off on the card, and
   a switch then writes only the switched tier (`enable_at` from none), dropping the rest; move the card to
-  `config::Watch::host` in stage 7, which edits the card (it changes app `settings::tests::tiers`). An agent's session
+  `config::Watch::host` in stage 7b, which edits the card (it changes app `settings::tests::tiers`). An agent's session
   is followed by the camera's serial across reconnects; the window's own connect ends it by its clock note, but one
   whose clock sync fails (or that sets no clock: no IANA zone, Windows) still counts as the agent's. The window's
   downloads count as verified copies only while the app runs (their sizes are not kept in its queue file).
   `camera_connect` leaves the album on a card the window shows (one that appeared while no camera was connected) and
-  says so in a note: stage 7 may show it in the Library. The window's App Nap hold per call (`Shared::call`) is not
+  says so in a note: stage 7b may show it in the Library. The window's App Nap hold per call (`Shared::call`) is not
   observable in tests; check it in the hidden-window runs (stage 9). `Host::stop_own` does not hold the camera writes'
   turn (it blocks, and may be called inside a runtime): an agent may start a recording between it and the window's
-  Disconnect; stage 7's Disconnect question should pause agents first (`Host::pause`). The attached end takes up to
+  Disconnect; stage 7b's Disconnect question should pause agents first (`Host::pause`). The attached end takes up to
   about 6.1 s (stop 3 s, lane 3 s by R5), more than the hand-back's `end_blocking(4 s)` (merged design §2): stage 3
   gives `window::END` (7 s) for it; since stage 4 the renders run in the helper child, ended beside those within
   `host::WORKER` (1 s; measured 0.12–0.15 s with an export running in the test's child, 0.09–0.13 s for the real
@@ -1303,9 +1303,10 @@ format the SD card.
   read cancelled without it, so about 3 s at worst), so they add nothing.
 - [ ] **M4 stage 3 left open** (the takeover, `endpoint::take`, `x5desk/yield`, `mcp::window::Hosting`). `on_exit` ends
   hosting with `window::END` (7 s, stage 5a), which lets the attached end finish; whether macOS tolerates that (plus the
-  exit's 5 s) at logout is unverified (a shorter bound, the merged design's 4 s, leaves the rest to the next host);
+  exit's 5 s) at logout is unverified (since stage 7a a logout's quit goes on to `terminate:` and `on_exit` with no
+  question; checked by hand in stage 9; a shorter bound, the merged design's 4 s, leaves the rest to the next host);
   `end_blocking` and `Hosting`'s drop block for up to the bound, on a runtime's thread too (the end then runs on a
-  thread of its own), so neither belongs in async code. Stage 7 shows `Hosting::state` (the Camera pane's text during
+  thread of its own), so neither belongs in async code. Stage 7b shows `Hosting::state` (the Camera pane's text during
   the wait, Activity's host line, "Take over now" = `take_now`; since stage 5b Settings' AI agents has a line of it,
   without buttons). A waiting window asks every 5 s over a new connection, so the busy host's `mcp.log` gets "endpoint N
   connected" and "gone" every 5 s for as long as its export runs. The window holds the election's lock from a yield's
@@ -1322,8 +1323,8 @@ format the SD card.
   leaves the host without one. A window that is a client (another window, an older `x5desk mcp`, one that did not
   answer, or did not end after it said it yields) asks again every 30 s, so a second window takes over once the first
   quits; each ask is a connection on the other's host (logged). One that could not host (the endpoint, its bind, its
-  host's start) asks again only on `Hosting::retry` (or `take_now`): stage 7 offers it beside the error; a headless host
-  still yields once to a window whose host then fails to start (its options are checked only by `Host::attach`).
+  host's start) asks again only on `Hosting::retry` (or `take_now`): stage 7b offers it beside the error; a headless
+  host still yields once to a window whose host then fails to start (its options are checked only by `Host::attach`).
   2026-07-28 clients get no `tools/list_changed` after a switch (they replay nothing; their `subscriptions/listen` ends
   with -32603). The takeover is unix-only: on Windows the window stays a client of the pipe's host (the host's side of
   `x5desk/yield` builds there).
@@ -1365,8 +1366,8 @@ format the SD card.
   goes only over a connection that answered once, so it fails then rather than run later as that host's client. A
   switch while Activity holds a connection is stage 6's `switch` window test (a download at a crawl). Activity reads
   only jobs kept in its dir: a window's host that keeps its files in memory (another process holds
-  `mcp-downloads.lock`) shows none there, as a headless host's, and says so nowhere yet (`Hosting::memory`: stage 7's
-  header). Settings' line says who hosts or why not, without stage 7's buttons (Take over now, Retry after a failure:
+  `mcp-downloads.lock`) shows none there, as a headless host's, and says so nowhere yet (`Hosting::memory`: stage 7b's
+  header). Settings' line says who hosts or why not, without stage 7b's buttons (Take over now, Retry after a failure:
   `Hosting::retry`), and while waiting not what for (`Busy`); it is read again each second while Settings shows (a
   repaint a second while the window hosts or tries to). The split endpoint is told by the window's own connect only:
   with its auto-connect off, the camera not plugged in for the app, or on Wi-Fi, it hosts beside the other host (its
@@ -1396,15 +1397,16 @@ format the SD card.
   follows (as before stage 5). The alert's restart is tested through `lostfile=` with a lost GPU that is not here (the
   hook's `lost=again` prints instead of `exec`; on this one-GPU Mac its button is off, the hook chooses all the same; a
   window started next takes over). `Info::held` is cleared when a Wi-Fi connect begins too, untested (that test would
-  open a network connection). Not covered by a test: Cmd-Q and a logout reaching `on_exit` (eframe's path, as before), a
-  window hidden or minimised while it hosts (stage 9's runs), the window tests on Linux (type-checked only here), the
-  split's detection on a real X5 (nusb's `Busy` behind `link::Error::in_use`: `nusb::Error` has no public constructor,
-  so `link::tests::in_use` covers the simulated camera's `ResourceBusy` only; stage 9: two processes, one holding the
-  X5, the second's connect gives `Info::held` on macOS, `kIOReturnExclusiveAccess` 0xe00002c5, and on Linux, `EBUSY`,
-  and a window on a split endpoint refuses to host), the end of the window's claim loop at `CLAIM` under a steady stream
-  of other reports (by reading: the deadline is checked before each wait), and no claim sent after `CLAIM` when the
-  loop's wait wakes late (by reading: the send checks the bound; `claim_late` would see one, but a late wake cannot be
-  made at will).
+  open a network connection). Not covered by a test: a real logout reaching `on_exit` (stage 7a's `reroute` sends the
+  window a logout's quit event, which does; Cmd-Q's key itself, pressed through the menu item by `askquit=`), a window
+  covered or on another Space while it hosts, App Nap (stage 9's runs; a minimised one is stage 7a's `hidden`), the
+  window tests on Linux (type-checked only here), the split's detection on a real X5 (nusb's `Busy` behind
+  `link::Error::in_use`: `nusb::Error` has no public constructor, so `link::tests::in_use` covers the simulated camera's
+  `ResourceBusy` only; stage 9: two processes, one holding the X5, the second's connect gives `Info::held` on macOS,
+  `kIOReturnExclusiveAccess` 0xe00002c5, and on Linux, `EBUSY`, and a window on a split endpoint refuses to host), the
+  end of the window's claim loop at `CLAIM` under a steady stream of other reports (by reading: the deadline is checked
+  before each wait), and no claim sent after `CLAIM` when the loop's wait wakes late (by reading: the send checks the
+  bound; `claim_late` would see one, but a late wake cannot be made at will).
 - [ ] **M4 stage 6 left open** (the switch tests, the shared fake card, the yielded proxy started again). The proxy's
   start again is unix-only (the takeover is too). On macOS (`current_exe`, a path) an x5desk replaced since the process
   started (an update during an agent's session) is not exec'd: said, and the process goes on in process with its device
@@ -1435,6 +1437,40 @@ format the SD card.
   client window), a 2026-07-28 client's `subscriptions/listen` again after a switch (the merged design's "B's
   re-listen"), and the switch tests on Linux (type-checked only; `window.rs`' `devices` reads `/proc/<pid>/fd` there,
   and `proxygpu` and `noexec` skip their device checks, said, where a software Vulkan opens no device file).
+- [ ] **M4 stage 7a left open** (the window's `logic` pass, its inbox, the quit question, macOS's Quit rerouted). Stage
+  7b's: Activity's Agents header (the host line with Take over now and Retry, Pause and Resume, Stop agents' jobs, the
+  recent calls, the in-memory note), the Disconnect question, the Camera pane's wait text, the Capture screen's "An
+  agent is taking a photo", the Library's `card_open` note, Settings' card on `config::Watch::host` with its buttons.
+  The question shows only while the window draws (a covered window is raised by `Focus`, which an X11 window manager may
+  refuse; Wayland cannot un-minimise a window, so there it shows once the user brings the window back; on macOS a hidden
+  app is unhidden and the app activated, and a restored window focused again once it shows), and Linux runs none of it
+  here (type-checked only). Not seen here (the screen locked through every stage 7a run): that the Dock's Quit on a
+  minimised x5desk, another app in front, brings the restored window to the front with the question
+  (`activateIgnoringOtherApps` and the second `Focus`; the `hidden` case checks only that the second `Focus` is sent):
+  stage 9 by hand. Not tried: a real logout, restart or shutdown (System Events' `log out` would quit the user's apps):
+  stage 9 checks by hand, x5desk hosting with an agent's export running, that logging out shows no question, is not held
+  up, and hands the endpoint back (and how long applicationWillTerminate is given), and that the Dock's Quit asks, also
+  with x5desk hidden (Cmd-H). A quit event from another process is tested only where sending one needs no consent prompt
+  (here it would: `AEDeterminePermissionToAutomateTarget` -1744), so the `reroute` case sends the window its own by pid
+  from its main thread's run loop (`aequit=`, through the Apple event manager); Cmd-Q's key is stood in for by the menu
+  item's own action (`askquit=`, pressed from the run loop as the key's is). A plain quit event is answered at once (the
+  question comes later), so a script's `quit` returns as if x5desk quit; kAEQuitAll counts as the session's end (the
+  header lists it with the session's reasons), an unknown reason asks. Without a test: the handler's fallback for an
+  event sent from another thread of the process (the close asked, AppKit untouched; nothing sends one now); the screen
+  under the question taking no keys (no hook types into the window); `x5desk: quit: answered` said after the answer took
+  effect (the race it closes is too short to show). `uses`' Camera-place flag is still set in UI frames only (the pass
+  could keep it current; unchanged). The occlusion probe's move into `logic` is checked by the passes' reads while the
+  window was hidden (`hidden`), not by what AppKit reports, which a locked screen leaves at "all covered": stage 9
+  checks a change while eframe draws nothing (a playing file behind another app's window, Cmd-H, the live outputs' pace)
+  by hand. A close within about 12 s of a file showing waits in the teardown for the player's first RAFT stitch (burn
+  tuning its kernels; `gpu::live` names `raft`) and can pass the exit's bound (`_exit(1)`, "teardown still runs
+  (raft)"): seen in stage 7a's `quitrtmp`, which now asks only once the Library is idle (`reroute`'s logout too waits
+  for that); the teardown and the RAFT worker are as before (not tried at the base). An untimed agent recording at Quit
+  when done or Quit now is stopped by the window's end (`host::WINDOW_STOPPING`, 3 s), as at any close; a timed one
+  whose stop keeps failing past its timer is waited for `quit::GRACE` (10 s), then left to that end too. `hiddenwd`
+  shows Quit when done's close made by a hidden window's logic pass, not the 250 ms look alone: the simulated camera's
+  worker wakes the hidden window about once a second anyway, so a wait without the look closed as fast there. The
+  question is not in Help yet.
 - [ ] **`server::render::tests::polls` is flaky under load** (found in M4 stage 3's review, the same at its base
   7137e6c): with five mcp test processes at once, more than the test-only `TRIM` (1 s) can pass between the fake GPU
   turning Ready and the first export, so the poller trims once early and the count reads 2. Wait for the first trim

@@ -744,8 +744,8 @@ async fn idle() {
 
 /// Exports of a host attached to x5desk's window wait while the window encodes: job_status says so (`window_encoding`
 /// and what it encodes), the watchdog leaves it past its quiet and grace periods, a still renders meanwhile, the quit
-/// question lists it, `job_cancel` ends a waiting export at once; once the window is done it goes to its lane and ends
-/// done.
+/// question lists it (held back), `job_cancel` ends a waiting export at once; once the window is done it goes to its
+/// lane (not held back any more) and ends done.
 #[tokio::test(flavor = "multi_thread")]
 async fn encoder() {
     let d = Dir::new("renc");
@@ -786,6 +786,7 @@ async fn encoder() {
     );
     let u = h.unfinished();
     assert!(u.renders.iter().any(|r| r.0 == x["job"]), "{u:?}");
+    assert_eq!(u.held, [bare(&x["job"])], "held back: {u:?}");
     let y = call(&c, "export", json!({ "path": rec(&d), "name": "y" }))
         .await
         .unwrap();
@@ -798,6 +799,9 @@ async fn encoder() {
     assert!(t.elapsed() < Duration::from_secs(1), "{:?}", t.elapsed());
     assert!(left(&v).is_empty(), "{:?}", left(&v));
     *flag.lock().unwrap() = None;
+    status(&c, &x["job"], 10.0, |v| !held(v)).await;
+    let u = h.unfinished();
+    assert!(u.held.is_empty(), "let go: {u:?}");
     let v = status(&c, &x["job"], 10.0, |v| v["finished"] == true).await;
     assert_eq!(
         (&v["state"], &v["frames_done"]),
