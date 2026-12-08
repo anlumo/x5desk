@@ -76,6 +76,8 @@ struct Window {
     /// end but by its own reads)
     notes: Arc<AtomicUsize>,
     deaf: Arc<AtomicBool>,
+    /// the host's album sources held back from the camera worker meanwhile
+    hold: Arc<AtomicBool>,
     /// the host's way to the camera worker and to the capture worker (through the counters)
     cam: Sender<Cmd>,
     cap: Sender<capture::Cmd>,
@@ -149,7 +151,8 @@ impl Window {
             Arc::new(AtomicBool::new(false)),
             Arc::new(AtomicBool::new(false)),
         );
-        let k3 = stuck.clone();
+        let (k3, hold) = (stuck.clone(), Arc::new(AtomicBool::new(false)));
+        let o3 = hold.clone();
         let (tx, s3, h3, m3, lock) = (
             w.tx.clone(),
             sent.clone(),
@@ -192,6 +195,9 @@ impl Window {
                     }
                 }
                 s3.lock().unwrap().push(n);
+                while matches!(c, Cmd::Source(_)) && o3.load(Relaxed) {
+                    std::thread::sleep(Duration::from_millis(10))
+                }
                 if matches!(c, Cmd::Connect { .. }) && f3.load(Relaxed) {
                     let _ = tx.send(Cmd::Connect { clock: true });
                 }
@@ -264,6 +270,7 @@ impl Window {
             stuck,
             notes,
             deaf,
+            hold,
             cam,
             cap,
             w: Some(w),
@@ -1231,6 +1238,254 @@ async fn stop_jobs() {
     assert!(h.unfinished().is_empty());
     assert_eq!(h.stop_jobs(), 0, "nothing left");
     assert!(log(&w).contains("x5desk's window stopped agents' jobs: 2"));
+    h.shutdown().await;
+}
+
+/// An agent's photo is being taken (`Host::shooting`, the window's Capture screen says so) from its shutter's ask
+/// until the camera answered it, not before nor after, and during its self-timer; another capture command (a mode
+/// switch, while the camera has yet to answer it) is none; the window's own photo, straight to its capture worker, is
+/// none either.
+#[tokio::test(flavor = "multi_thread")]
+async fn shooting() {
+    let w = Window::new("shooting", 50_000_000, 200_000);
+    let h = w.attach("read,local,camera,untested").await;
+    let c = connect(&h).await;
+    ok(&c, "camera_connect", json!({})).await;
+    let slow = |k, ms| {
+        let mut f = w.sim.fake.lock().unwrap();
+        f.slow.insert(k, Duration::from_millis(ms));
+    };
+    // the mode switch's answer slow: none while it waits for it
+    ok(&c, "capture_mode", json!({ "mode": "VIDEO_NORMAL" })).await;
+    slow(code::WRITE_SETTINGS, 1500);
+    let n = w.count(code::WRITE_SETTINGS);
+    let c2 = c.peer().clone();
+    let m =
+        tokio::spawn(
+            async move { ok(&c2, "capture_mode", json!({ "mode": "PHOTO_SINGLE" })).await },
+        );
+    assert!(until(5.0, || w.count(code::WRITE_SETTINGS) > n).await);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(!m.is_finished(), "the mode switch still waits");
+    assert!(!h.shooting(), "a mode switch");
+    m.await.unwrap();
+    slow(code::WRITE_SETTINGS, 0);
+    assert!(!h.shooting(), "a mode switch");
+    let slow = |ms| slow(code::TAKE_PHOTO, ms);
+    slow(1500);
+    let n = w.count(code::TAKE_PHOTO);
+    let _ = w.cw.tx.send(capture::Cmd::Shoot);
+    assert!(until(5.0, || w.count(code::TAKE_PHOTO) > n).await);
+    assert!(!h.shooting(), "the window's own photo");
+    // the camera answers the window's photo first: the agent's shutter waits its turn (the act lock is the host's)
+    tokio::time::sleep(Duration::from_millis(1700)).await;
+    let c2 = c.peer().clone();
+    let p =
+        tokio::spawn(async move { ok(&c2, "capture_photo", json!({ "self_timer": false })).await });
+    assert!(
+        until(5.0, || h.shooting()).await,
+        "the agent's shutter asked"
+    );
+    let t0 = Instant::now();
+    let p = p.await.unwrap();
+    assert!(p["file"].as_str().is_some(), "{p}");
+    assert!(
+        t0.elapsed() >= Duration::from_millis(500),
+        "it took the slow answer"
+    );
+    assert!(!h.shooting(), "answered");
+    slow(0);
+    // its self-timer: from its start, before the shutter is asked
+    ok(
+        &c,
+        "capture_set",
+        json!({ "key": "photography_self_timer", "value": 2 }),
+    )
+    .await;
+    let n = w.count(code::TAKE_PHOTO);
+    let c2 = c.peer().clone();
+    let p = tokio::spawn(async move { ok(&c2, "capture_photo", json!({})).await });
+    assert!(until(1.5, || h.shooting()).await, "during the self-timer");
+    assert_eq!(w.count(code::TAKE_PHOTO), n, "the shutter not asked yet");
+    let p = p.await.unwrap();
+    assert_eq!(p["self_timer_s"], 2, "{p}");
+    assert!(!h.shooting(), "answered");
+    h.shutdown().await;
+}
+
+/// The card an agent's `card_open` showed (`Host::opened`: the window's Library says so): none for a card the camera
+/// worker showed by itself (mounted while no camera is connected); the card once an agent opened it, also when the
+/// album showed it already; none after its `card_close`, once the window's own pick shows another source, and when the
+/// window shows that card again itself.
+#[tokio::test(flavor = "multi_thread")]
+async fn opened() {
+    let w = Window::new("opened", 50_000_000, 200_000);
+    let h = w.attach("read,local,camera").await;
+    let c = connect(&h).await;
+    let card = w.sim.card.clone();
+    let shown = |p: Option<&Path>| w.seen.lock().unwrap().info.src.as_deref() == p;
+    let both = |p: Option<&Path>| shown(p) && h.with(|s| s.info.src.as_deref() == p);
+    w.watch().await;
+    assert!(
+        until(5.0, || both(Some(&card))).await,
+        "shown by the worker"
+    );
+    assert_eq!(h.opened(), None, "the worker's own");
+    let path = card.display().to_string();
+    ok(&c, "card_open", json!({ "path": path })).await;
+    assert_eq!(h.opened().as_deref(), Some(card.as_path()), "shown already");
+    ok(&c, "card_close", json!({})).await;
+    assert_eq!(h.opened(), None);
+    ok(&c, "card_open", json!({ "path": path })).await;
+    assert_eq!(h.opened().as_deref(), Some(card.as_path()));
+    // the window's own picks: the camera's album, then that card again
+    let _ = w.tx.send(Cmd::Source(None));
+    assert!(until(5.0, || both(None)).await);
+    assert_eq!(h.opened(), None, "the window's pick");
+    let _ = w.tx.send(Cmd::Source(Some(card.clone())));
+    assert!(until(5.0, || both(Some(&card))).await);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(h.opened(), None, "the window's own again");
+    h.shutdown().await;
+}
+
+/// An agent's `card_open` while the album shows that card still, but the window's pick of another source, sent
+/// before it, has yet to come back: the card is the agent's once the worker shows it after that pick (here the
+/// agent's source is held back from the worker until the window's pick came back, as a busy worker would order them).
+#[tokio::test(flavor = "multi_thread")]
+async fn opened_late() {
+    let w = Window::new("openlate", 50_000_000, 200_000);
+    let h = w.attach("read,local,camera").await;
+    let c = connect(&h).await;
+    let card = w.sim.card.clone();
+    let shown = |p: Option<&Path>| w.seen.lock().unwrap().info.src.as_deref() == p;
+    let both = |p: Option<&Path>| shown(p) && h.with(|s| s.info.src.as_deref() == p);
+    w.watch().await;
+    assert!(until(5.0, || both(Some(&card))).await);
+    assert_eq!(h.opened(), None);
+    w.hold.store(true, Relaxed);
+    let path = card.display().to_string();
+    // answered at once: the album shows that card
+    ok(&c, "card_open", json!({ "path": path })).await;
+    let _ = w.tx.send(Cmd::Source(None));
+    assert!(until(5.0, || both(None)).await, "the window's pick");
+    assert_eq!(h.opened().as_deref(), Some(card.as_path()), "not seen yet");
+    w.hold.store(false, Relaxed);
+    assert!(until(5.0, || both(Some(&card))).await, "the agent's");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(
+        h.opened().as_deref(),
+        Some(card.as_path()),
+        "the agent's card"
+    );
+    let _ = w.tx.send(Cmd::Source(None));
+    assert!(until(5.0, || both(None)).await);
+    assert_eq!(h.opened(), None, "the window's pick after it");
+    h.shutdown().await;
+}
+
+/// `Host::stop_own` one at a time (the window's Stop agents' jobs and its Disconnect question can overlap): a second
+/// call while the first waits for the camera's slow answer to its stop sends no stop of its own and finds nothing
+/// left to stop; the first stopped the recording.
+#[tokio::test(flavor = "multi_thread")]
+async fn stop_once() {
+    let w = Window::new("stoponce", 50_000_000, 200_000);
+    let h = w.attach("read,local,camera").await;
+    let c = connect(&h).await;
+    ok(&c, "camera_connect", json!({})).await;
+    ok(&c, "capture_mode", json!({ "mode": "VIDEO_NORMAL" })).await;
+    ok(&c, "capture_record", json!({ "action": "start" })).await;
+    assert!(until(5.0, || h.with(mcp::host::capturing)).await);
+    let stops = w.count(code::STOP_RECORDING);
+    (w.sim.fake.lock().unwrap().slow).insert(code::STOP_RECORDING, Duration::from_millis(1500));
+    let (h1, h2) = (h.clone(), h.clone());
+    let a = tokio::task::spawn_blocking(move || h1.stop_own());
+    assert!(until(5.0, || w.count(code::STOP_RECORDING) > stops).await);
+    let b = tokio::task::spawn_blocking(move || h2.stop_own());
+    let (a, b) = (a.await.unwrap(), b.await.unwrap());
+    w.sim.fake.lock().unwrap().slow.clear();
+    assert!(
+        a.as_deref()
+            .is_some_and(|l| l.starts_with("stopped the recording this host started")),
+        "{a:?}"
+    );
+    assert_eq!(b, None, "nothing left to stop");
+    assert_eq!(w.count(code::STOP_RECORDING), stops + 1, "one stop");
+    assert!(!log(&w).contains("may still run"), "{}", log(&w));
+    h.shutdown().await;
+}
+
+/// The attached end while a stop of the window's (`Host::stop_own`) still waits for the camera's answer, here 7 s
+/// late: the end waits for it only within its own bound (`host::WINDOW_STOPPING`), sends no stop of its own and says
+/// so, so the end stays within its bound (`window::END`); the window's stop gives up after its own 5.5 s.
+#[tokio::test(flavor = "multi_thread")]
+async fn stop_end() {
+    let w = Window::new("stopend", 50_000_000, 200_000);
+    let h = w.attach("read,local,camera").await;
+    let c = connect(&h).await;
+    ok(&c, "camera_connect", json!({})).await;
+    ok(&c, "capture_mode", json!({ "mode": "VIDEO_NORMAL" })).await;
+    ok(&c, "capture_record", json!({ "action": "start" })).await;
+    assert!(until(5.0, || h.with(mcp::host::capturing)).await);
+    let stops = w.count(code::STOP_RECORDING);
+    (w.sim.fake.lock().unwrap().slow).insert(code::STOP_RECORDING, Duration::from_secs(7));
+    let h1 = h.clone();
+    let a = tokio::task::spawn_blocking(move || h1.stop_own());
+    assert!(until(5.0, || w.count(code::STOP_RECORDING) > stops).await);
+    let t0 = Instant::now();
+    h.shutdown().await;
+    let took = t0.elapsed();
+    let a = a.await.unwrap();
+    w.sim.fake.lock().unwrap().slow.clear();
+    assert!(
+        took < mcp::host::WINDOW_STOPPING + Duration::from_secs(1),
+        "{took:?}"
+    );
+    assert_eq!(
+        w.count(code::STOP_RECORDING),
+        stops + 1,
+        "no stop of the end's own"
+    );
+    let l = log(&w);
+    assert!(
+        l.contains(
+            "the recording this host started may still run: an earlier stop of it had no outcome within 2.5 s"
+        ),
+        "{l}"
+    );
+    assert!(
+        a.as_deref()
+            .is_some_and(|l| l.ends_with("no answer to its stop within 5 s")),
+        "{a:?}"
+    );
+}
+
+/// An agent's delete on the camera (`Host::deleting`: x5desk's window's Camera place says so): how many files, from
+/// its ask until its outcome came (the camera's answer slow here); none before and after, nor for the window's own.
+#[tokio::test(flavor = "multi_thread")]
+async fn deleting() {
+    let w = Window::new("deleting", 50_000_000, 200_000);
+    let h = w.attach("read,local,camera,delete").await;
+    let c = connect(&h).await;
+    ok(&c, "camera_connect", json!({})).await;
+    (w.sim.fake.lock().unwrap().slow).insert(code::DELETE_FILES, Duration::from_millis(1500));
+    // the window's own
+    let lrv = "/DCIM/Camera01/LRV_20260503_190639_01_710.lrv".to_string();
+    let _ = w.tx.send(Cmd::Delete(vec![lrv]));
+    assert!(until(5.0, || h.with(|s| s.info.acting)).await);
+    assert_eq!(h.deleting(), None, "the window's own");
+    assert!(until(10.0, || h.with(|s| !s.info.acting)).await);
+    assert_eq!(h.deleting(), None);
+    let k = key(&c, "IMG_20260116_175112_00_621.jpg").await;
+    let c2 = c.peer().clone();
+    let d = tokio::spawn(async move { ok(&c2, "camera_delete", json!({ "keys": [k] })).await });
+    assert!(until(5.0, || h.deleting().is_some()).await, "the agent's");
+    // the item's two files
+    assert_eq!(h.deleting(), Some(2));
+    let r = d.await.unwrap();
+    assert_eq!(r["note"], "deleted 2 of 2 files", "{r}");
+    assert_eq!(h.deleting(), None, "its outcome came");
+    w.sim.fake.lock().unwrap().slow.clear();
     h.shutdown().await;
 }
 

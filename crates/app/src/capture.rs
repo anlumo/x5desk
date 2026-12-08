@@ -6,7 +6,8 @@
 //! worker's session (`camera::Tap`). On an X5 (fw v1.13.21, `tests::real_writes` / `real_ilog`) these ran, each read
 //! back: switches to the modes in [`conf::SWITCHED`], the settings in [`conf::CHECKED`], the photo and the normal video
 //! shutter, highlight marks. The screen marks the rest "untested". The header, the not-connected state and the
-//! camera's details are the Camera screen's (`camera.rs`), which draws these pieces.
+//! camera's details are the Camera screen's (`camera.rs`), which draws these pieces. While an agent takes a photo
+//! through this window's agents' host, the window says so here ([`Capture::agent`], under the shutter).
 
 use crate::{
     camera::{self, Taps},
@@ -126,6 +127,10 @@ pub struct Capture {
     /// the test hook sent its mode switch (1), its shutter (2)
     went: u8,
     done: bool,
+    /// what an agent does with the camera now, as the window sets it ("An agent is taking a photo"), and as the
+    /// shutter drew it in the last pass (the test hook says it)
+    pub agent: Option<String>,
+    pub drew: Option<String>,
 }
 
 impl Capture {
@@ -168,6 +173,8 @@ impl Capture {
             hook,
             went: 0,
             done: false,
+            agent: None,
+            drew: None,
         }
     }
 
@@ -1239,6 +1246,10 @@ impl Capture {
         }
         if let Some(r) = &timer {
             self.setting(ui, r);
+        }
+        if let Some(a) = &self.agent {
+            viewer::text(ui, a, 12.0, AMBER);
+            self.drew = Some(a.clone());
         }
         if low {
             viewer::text(

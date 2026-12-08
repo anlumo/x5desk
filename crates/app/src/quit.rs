@@ -143,14 +143,12 @@ pub struct Ask {
     pub out: Option<Instant>,
 }
 
-/// Draws the question over the window with work `w`'s lines; while Quit when done waits (`waiting`), its text and
-/// Quit now and Cancel. Drawn again each second while it shows, so an export's share and a recording's time stay
-/// current whatever else repaints. The answer pressed (Escape or a click outside: Cancel).
-pub fn show(ctx: &egui::Context, w: &Work, waiting: bool) -> Option<Answer> {
-    ctx.request_repaint_after(Duration::from_secs(1));
-    let mut a = None;
-    let width = (ctx.content_rect().width() - 48.0).clamp(280.0, 480.0);
-    let frame = egui::Frame::new()
+/// The questions' backdrop (this one's, and `confirm.rs`'s).
+pub const BACKDROP: egui::Color32 = egui::Color32::from_rgba_unmultiplied_const(8, 9, 10, 199);
+
+/// The questions' frame, the lost GPU alert's look.
+pub fn frame() -> egui::Frame {
+    egui::Frame::new()
         .fill(SURFACE)
         .stroke((1.0, LINE))
         .corner_radius(14)
@@ -160,10 +158,19 @@ pub fn show(ctx: &egui::Context, w: &Work, waiting: bool) -> Option<Answer> {
             blur: 64,
             spread: 0,
             color: egui::Color32::from_black_alpha(128),
-        });
+        })
+}
+
+/// Draws the question over the window with work `w`'s lines; while Quit when done waits (`waiting`), its text and
+/// Quit now and Cancel. Drawn again each second while it shows, so an export's share and a recording's time stay
+/// current whatever else repaints. The answer pressed (Escape or a click outside: Cancel).
+pub fn show(ctx: &egui::Context, w: &Work, waiting: bool) -> Option<Answer> {
+    ctx.request_repaint_after(Duration::from_secs(1));
+    let mut a = None;
+    let width = (ctx.content_rect().width() - 48.0).clamp(280.0, 480.0);
     let m = egui::Modal::new(egui::Id::unique("quit question"))
-        .backdrop_color(egui::Color32::from_rgba_unmultiplied(8, 9, 10, 199))
-        .frame(frame)
+        .backdrop_color(BACKDROP)
+        .frame(frame())
         .show(ctx, |ui| {
             ui.set_width(width);
             ui.spacing_mut().item_spacing.y = 6.0;

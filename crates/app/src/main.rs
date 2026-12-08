@@ -155,7 +155,9 @@
 //! `X5DESK_TEST=mcp-sim-dir=<dir>`, a session holding `<dir>/usb.lock`; `drate=` its rate per connection, default 8),
 //! `close=<file>` (the window closes once that file exists, looked for every 100 ms, also while it is hidden: with no
 //! quit question, as every close of the hook's), `takenow=<file>` (the window's hosting takes over now, as "Take over
-//! now" would, once that file exists, looked for every 100 ms). Quit: `askclose=<file>` (once that file exists, a close
+//! now" would, once that file exists, looked for every 100 ms, and the window waits for a busy host, looked at every
+//! 50 ms up to 30 s: `x5desk: takenow=<file>: taking over now`, else `… the window does not wait: <state>` and
+//! nothing). Quit: `askclose=<file>` (once that file exists, a close
 //! as by the window's close button, through the window's inbox: the quit question may come first; with `X5DESK_SHOT`
 //! the screenshot waits until the question has shown for half a second), `askquit=<file>` (macOS: the app menu's Quit
 //! pressed as Cmd-Q presses it, from the main thread's run loop, once that file exists), `hide=<file>` (macOS: the app
@@ -174,7 +176,25 @@
 //! it shows again also how often its pass read that while the window was hidden, `(AppKit: visible; read <k> times
 //! while hidden)`, and `x5desk: window: AppKit says all covered|visible` when that changes, `x5desk: window: the app
 //! hidden|shown` when the app's Cmd-H state does), and a window restored to ask focused once it shows (`x5desk: window:
-//! focused again once restored`).
+//! focused again once restored`). Agents' parts: `press=<file>` (each time that file appears, the buttons it names,
+//! one per word, pressed in that order as clicks on them, one a UI pass: Activity's Agents header `take`, `retry`,
+//! `pause`, `resume`, `stop`, `log`, its Stop confirmation's `stop-yes`, `stop-no`, Settings' AI agents line's `take`,
+//! `retry`, the Camera place's `disconnect` and its question's `disc-yes`, `disc-no`, the Library's `back`; `x5desk:
+//! press: <name>` once taken, `… <name>: not shown` when no button of that pass took it; the file then removed: write
+//! it whole, by a rename), `mslow=<code>/<ms>` (the window's simulated camera, `msim=`, answers that request code of
+//! `link::code`, e.g. 3 for a photo, so many ms later), `shotgate=<file>` (with `X5DESK_SHOT` the screenshot waits
+//! until that file exists); what they say on stderr when it changes: Activity's header as drawn while it shows
+//! (`x5desk: activity: head: <its texts and buttons in drawing order, joined by " | ">`, `Head::drew`), the Camera
+//! place's wait text and the Capture screen's agent's photo as drawn while the Camera place shows (`x5desk: camera:
+//! wait: <text>`, `x5desk: capture: agent: <text>`, `… none` once gone), the Library's note on an agent's card as drawn
+//! (`x5desk: library: note: <text>`), the questions (`x5desk: activity: stop asked: <text> <lines joined by "; ">`, `…
+//! stop answered yes|no`, `… stop: agents paused` once its yes paused them, `… stopped agents' jobs: <n>; their
+//! recording: <what came of it>`; `x5desk: disconnect: asked: <text>`, `… answered yes|no`, `… agents paused` once its
+//! yes paused them, `… the agent's recording: <what came of it>; disconnecting`, `… withdrawn: <why>` when its camera
+//! is no longer connected or the recording ended, `… pressed again: the agent's recording is being stopped` for a
+//! Disconnect while its yes still stops it), the Camera place's chip on an agent's delete as drawn (`x5desk: camera:
+//! deleting: <text>`, `… none` once gone), and Show log's file, said instead of shown in a file manager (`x5desk:
+//! activity: show log: <path>`).
 // wgpu's types nest deeper than 128 when checked for Send / Sync (rust-lang/rust#159228)
 #![recursion_limit = "256"]
 
@@ -186,6 +206,8 @@ mod bt;
 mod camera;
 mod capture;
 mod clip;
+#[cfg(unix)]
+mod confirm;
 mod editor;
 mod export;
 mod feed;
@@ -202,6 +224,7 @@ mod movie;
 mod photo;
 mod player;
 mod png;
+mod press;
 mod quit;
 mod replay;
 mod settings;
@@ -348,6 +371,12 @@ pub struct Test {
     pub quitq: Vec<quit::Answer>,
     /// Activity's agents' rows on stderr when they change (`arows`)
     pub arows: bool,
+    /// buttons of the window's agents' parts pressed by name each time this file appears (`press=`, `press.rs`)
+    pub press: Option<PathBuf>,
+    /// the window's simulated camera (`msim=`) answers this request code so many ms later (`mslow=`)
+    pub mslow: Option<(u16, u64)>,
+    /// the screenshot waits until this file exists (`shotgate=`)
+    pub shotgate: Option<PathBuf>,
     /// the lost GPU alert's choice made once this file exists (`lostfile=`)
     pub lostfile: Option<PathBuf>,
 }
@@ -558,6 +587,12 @@ impl Test {
                 "aeopen" => t.aeopen = Some(v.into()),
                 "quitq" => t.quitq = v.split('+').filter_map(quit::Answer::parse).collect(),
                 "arows" => t.arows = true,
+                "press" => t.press = Some(v.into()),
+                "mslow" => {
+                    let (c, ms) = v.split_once('/').unwrap_or((v, ""));
+                    t.mslow = c.parse().ok().zip(ms.parse().ok())
+                }
+                "shotgate" => t.shotgate = Some(v.into()),
                 "lostfile" => t.lostfile = Some(v.into()),
                 // main's, before the MCP dispatch
                 "zoom" => t.zoom = v.parse().ok(),
@@ -1127,6 +1162,21 @@ struct App {
     /// under the hook's `askclose=` the screenshot shows the quit question: when that first showed
     qshot: bool,
     qseen: Option<Instant>,
+    /// the hook's screenshot waits for this file (`shotgate=`)
+    shotgate: Option<PathBuf>,
+    /// Activity's Stop agents' jobs asks (and whether it showed); the Camera place's Disconnect asks, an agent's
+    /// recording that long running (`confirm.rs`)
+    stop: Option<bool>,
+    disc: Option<(Duration, bool)>,
+    /// the Disconnect question's yes stops the agent's recording, then disconnects: Disconnect asks nothing more
+    /// meanwhile
+    #[cfg(unix)]
+    discing: Arc<AtomicBool>,
+    /// this zone's offset from UTC (the recent calls' times) and when it was looked up (again after a minute)
+    #[cfg(unix)]
+    zone: Option<(Instant, i64)>,
+    /// under the hook: what the window's agents' parts said last on stderr, by key ([`App::say`])
+    said: std::collections::HashMap<&'static str, String>,
     /// UI passes drawn so far; whether the window is hidden (minimised or covered, as eframe knows it), as said last
     /// under the hook, and as agents' `status` reads it (`visible`: shown); a window restored to ask is focused once
     /// it shows (`App::logic`)
@@ -1309,6 +1359,10 @@ impl App {
                 .map_err(|e| eprintln!("x5desk: msim={}: {e}", d.display()))
                 .ok()
         });
+        // `mslow=`: its answer to one request code comes so much later (an agent's photo that takes a while)
+        if let (Some(s), Some((c, ms))) = (&msim, test.as_ref().and_then(|t| t.mslow)) {
+            (s.fake.lock().unwrap().slow).insert(c, Duration::from_millis(ms));
+        }
         let sim = match &msim {
             Some(s) => Some(s.connect()),
             None => rep.clone().map(replay::connect),
@@ -1490,8 +1544,13 @@ impl App {
         #[cfg(unix)]
         let (hosting, unhosted) = hosted(hosting, unhosted);
         #[cfg(unix)]
-        if hosting.is_none() {
-            cam.tap.lock().unwrap().defer = false
+        match &hosting {
+            None => cam.tap.lock().unwrap().defer = false,
+            // what shows its state (the Camera place's wait text) repaints as it changes
+            Some(h) => {
+                let c = cc.egui_ctx.clone();
+                h.on_change(move || c.request_repaint())
+            }
         }
         // the hook's endpoint is `X5DESK_MCP_ENDPOINT` alone; while this window hosts, Activity reaches its host over
         // the window's own connection
@@ -1587,7 +1646,8 @@ impl App {
                 });
             }
         }
-        // `takenow=`: the hosting's "Take over now" once the file is there (stage 7's button stands in for it)
+        // `takenow=`: the hosting's "Take over now" once the file is there and the window waits (up to 30 s more), as
+        // the Agents header's button does only then
         #[cfg(unix)]
         if let (Some(p), Some(h)) = (test.as_ref().and_then(|t| t.takenow.clone()), &hosting) {
             let l = h.handle();
@@ -1595,12 +1655,40 @@ impl App {
                 while !p.exists() {
                     std::thread::sleep(Duration::from_millis(100))
                 }
-                eprintln!("x5desk: takenow={}: taking over now", p.display());
+                let t = Instant::now();
+                let waits = || matches!(l.state(), mcp::window::HostSt::Waiting { .. });
+                while !waits() && t.elapsed() < Duration::from_secs(30) {
+                    std::thread::sleep(Duration::from_millis(50))
+                }
+                match waits() {
+                    true => eprintln!("x5desk: takenow={}: taking over now", p.display()),
+                    false => eprintln!(
+                        "x5desk: takenow={}: the window does not wait: {:?}",
+                        p.display(),
+                        l.state()
+                    ),
+                }
                 l.take_now();
+            });
+        }
+        // `press=`: each time the file appears, the buttons it names pressed (`press.rs`); the file then removed
+        if let Some(p) = test.as_ref().and_then(|t| t.press.clone()) {
+            let c = cc.egui_ctx.clone();
+            std::thread::spawn(move || {
+                loop {
+                    if let Ok(s) = std::fs::read_to_string(&p) {
+                        _ = std::fs::remove_file(&p);
+                        let v: Vec<String> = s.split_whitespace().map(String::from).collect();
+                        eprintln!("x5desk: press={}: {}", p.display(), v.join(" "));
+                        press::push(&c, v)
+                    }
+                    std::thread::sleep(Duration::from_millis(100))
+                }
             });
         }
         let quitq = test.as_ref().map_or(vec![], |t| t.quitq.clone());
         let qshot = test.as_ref().is_some_and(|t| t.askclose.is_some());
+        let shotgate = test.as_ref().and_then(|t| t.shotgate.clone());
         let mut lib = library::Library::new(&g, &cx, &cc.egui_ctx, still, thumbs, test);
         for p in cam.done() {
             lib.downloaded(&p);
@@ -1662,6 +1750,14 @@ impl App {
             quitq,
             qshot,
             qseen: None,
+            shotgate,
+            stop: None,
+            disc: None,
+            #[cfg(unix)]
+            discing: Arc::default(),
+            #[cfg(unix)]
+            zone: None,
+            said: Default::default(),
             passes: 0,
             hid: false,
             visible,
@@ -1729,6 +1825,273 @@ impl App {
         }
         if self.hook {
             eprintln!("x5desk: quit: answered {}", a.name())
+        }
+    }
+
+    /// Under the hook: what the window's agents' part `key` says now (`s`; none: nothing), on stderr when it changed
+    /// (`x5desk: <key>: <s>`, `… none` once it said something).
+    fn say(&mut self, key: &'static str, s: Option<String>) {
+        if !self.hook {
+            return;
+        }
+        let was = self.said.get(key);
+        let s = match (s, was) {
+            (Some(s), _) => s,
+            (None, Some(_)) => "none".into(),
+            (None, None) => return,
+        };
+        if was != Some(&s) {
+            eprintln!("x5desk: {key}: {s}");
+            self.said.insert(key, s);
+        }
+    }
+
+    /// What the shown place says of agents, set before it draws (unix: this window's hosting, or why it has none):
+    /// Activity's Agents header while it shows (under the Agents filter, again each second; under All while agents
+    /// are paused), the button beside Settings' AI agents line, the Camera place's agent's recording (its Disconnect
+    /// asks then), its agent's delete, what the takeover waits for and the Capture screen's agent's photo (looked at
+    /// every 500 ms while the Camera place shows something of agents' or agents are connected to the camera's session;
+    /// the wait's text as the hosting's state changes, [`mcp::window::Hosting::on_change`]), the card an agent opened
+    /// (the Library's note, while its album shows a card); the header said under the hook (the Camera place's and the
+    /// Library's texts as drawn, after the panel). The hosting's state read only where it shows.
+    #[cfg(unix)]
+    fn agents_state(&mut self, ctx: &egui::Context) {
+        use activity::head;
+        use mcp::window::HostSt;
+        let h = self.hosting.as_ref();
+        match self.tab {
+            Tab::Activity => {
+                let agents = self.act.show == Some(activity::Kind::Agent);
+                let off = match self.zone {
+                    Some((at, o)) if at.elapsed() < Duration::from_secs(60) => o,
+                    _ => {
+                        let o = cam::camera::clock().2 as i64;
+                        self.zone = Some((Instant::now(), o));
+                        o
+                    }
+                };
+                self.act.head = match h {
+                    Some(h) if agents || (self.act.show.is_none() && h.paused()) => {
+                        let st = h.state();
+                        Some(head::Head {
+                            line: head::line(&st, h.can_retry()),
+                            hosts: matches!(st, HostSt::Hosting { .. }),
+                            paused: h.paused(),
+                            memory: h.memory(),
+                            calls: h.calls(),
+                            log: h.log(),
+                            off,
+                            drew: vec![],
+                        })
+                    }
+                    Some(_) => None,
+                    _ => self
+                        .unhosted
+                        .as_deref()
+                        .filter(|_| agents)
+                        .map(|w| head::Head {
+                            line: head::none(w),
+                            hosts: false,
+                            paused: false,
+                            memory: None,
+                            calls: vec![],
+                            log: None,
+                            off,
+                            drew: vec![],
+                        }),
+                };
+                if h.is_some() && agents {
+                    ctx.request_repaint_after(Duration::from_secs(1))
+                }
+            }
+            Tab::Settings => {
+                self.set.hosts_act = h.and_then(|h| head::line(&h.state(), h.can_retry()).act)
+            }
+            Tab::Camera => {
+                let st = h.map(|h| h.state());
+                let hosts = matches!(st, Some(HostSt::Hosting { .. }));
+                let h = h.filter(|_| hosts);
+                self.cam.agent_rec = h.and_then(|h| h.recording()).map(|r| r.since);
+                self.cam.wait = match &st {
+                    Some(HostSt::Waiting { busy }) => Some(head::camera(busy)),
+                    _ => None,
+                };
+                self.cam.agent_del = h.and_then(|h| h.deleting()).map(|n| match n {
+                    1 => t("An agent is deleting 1 file").into(),
+                    n => tr!("An agent is deleting {n} files", n),
+                });
+                let photo = h.is_some_and(|h| h.shooting());
+                self.cap.agent = photo.then(|| t("An agent is taking a photo").into());
+                // what can change here unasked: an agent's recording, delete or photo (one shown, or agents connected
+                // while the camera is: they need it); the wait's text repaints as the state changes
+                let on = self.cam.info.conn == camera::Conn::On;
+                let clients = on && matches!(st, Some(HostSt::Hosting { clients }) if clients > 0);
+                let shown = self.cam.agent_rec.is_some() || self.cam.agent_del.is_some() || photo;
+                if clients || shown {
+                    ctx.request_repaint_after(Duration::from_millis(500))
+                }
+            }
+            // only while the album shows a card (the note is on that card)
+            Tab::Library => {
+                let card = self.cam.card().is_some();
+                self.cam.agent_card = h.filter(|_| card).and_then(|h| h.card())
+            }
+            _ => {}
+        }
+    }
+
+    #[cfg(not(unix))]
+    fn agents_state(&mut self, _: &egui::Context) {}
+
+    /// What was pressed of agents' parts this pass, and their questions (`confirm.rs`), drawn before the quit question
+    /// (which stays on top): the host line's Take over now and Retry (Activity's, Settings'; only in the state that
+    /// offers them, as it is now), Pause and Resume (in memory), Stop agents' jobs (asked first; then agents paused,
+    /// their renders and downloads cancelled, an agent's recording stopped on a thread of its own), Show log (under
+    /// the hook said instead), the Camera place's Disconnect while an agent's recording runs (asked first; then agents
+    /// paused, that recording stopped, then the camera disconnected, on a thread of its own; the host refuses a call
+    /// that would begin a job or a recording once paused, also one already under way: nothing of agents' runs on
+    /// after them; Disconnect pressed again meanwhile asks nothing, the yes's Disconnect follows). The Disconnect
+    /// question goes once its camera is not connected (an unplug), or once the recording ended (then the Disconnect
+    /// asked for goes as without one). Retry only while it can act ([`mcp::window::Hosting::can_retry`]). Said under
+    /// the hook.
+    #[cfg(unix)]
+    fn agents_acts(&mut self, ctx: &egui::Context) {
+        use activity::head::{Act, HostAct};
+        use mcp::window::HostSt;
+        let disc = std::mem::take(&mut self.cam.disc);
+        let Some(h) = &self.hosting else {
+            (self.stop, self.disc) = (None, None);
+            return;
+        };
+        // the state may have moved on since the button was drawn
+        let host = |a: HostAct| match (a, h.state()) {
+            (HostAct::Take, HostSt::Waiting { .. }) => h.take_now(),
+            (HostAct::Retry, HostSt::Failed(_)) if h.can_retry() => h.retry(),
+            _ => {}
+        };
+        if let Some(a) = self.set.hosts_hit.take() {
+            host(a)
+        }
+        match self.act.hit.take() {
+            Some(Act::Host(a)) => host(a),
+            Some(Act::Pause) => h.pause(true),
+            Some(Act::Resume) => h.pause(false),
+            Some(Act::Stop) => self.stop = Some(false),
+            Some(Act::Log) => match (h.log(), self.hook) {
+                (Some(p), true) => eprintln!("x5desk: activity: show log: {}", p.display()),
+                (Some(p), false) => self.act.err = export::reveal(&p).err(),
+                (None, _) => {}
+            },
+            None => {}
+        }
+        // the recording may have ended meanwhile: Disconnect as without one; nothing while a yes still stops it (its
+        // Disconnect follows)
+        if disc {
+            match (self.discing.load(Relaxed), h.recording()) {
+                (true, _) => {
+                    if self.hook {
+                        eprintln!(
+                            "x5desk: disconnect: pressed again: the agent's recording is being stopped"
+                        )
+                    }
+                }
+                (false, Some(r)) => self.disc = Some((r.since, false)),
+                (false, None) => drop(self.cam.cmds().send(camera::Cmd::Disconnect)),
+            }
+        }
+        if let Some(shown) = self.stop {
+            let a = confirm::stop(&h.unfinished());
+            if !shown && self.hook {
+                eprintln!(
+                    "x5desk: activity: stop asked: {} {}",
+                    a.intro,
+                    a.lines.join("; ")
+                )
+            }
+            self.stop = Some(true);
+            if let Some(yes) = confirm::show(ctx, &a) {
+                self.stop = None;
+                if self.hook {
+                    let s = if yes { "yes" } else { "no" };
+                    eprintln!("x5desk: activity: stop answered {s}")
+                }
+                if yes {
+                    h.pause(true);
+                    if self.hook && h.paused() {
+                        eprintln!("x5desk: activity: stop: agents paused")
+                    }
+                    let n = h.stop_jobs();
+                    let (l, hook) = (h.handle(), self.hook);
+                    std::thread::spawn(move || {
+                        let r = l.stop_own();
+                        if hook {
+                            let r = r.as_deref().unwrap_or("none");
+                            eprintln!(
+                                "x5desk: activity: stopped agents' jobs: {n}; their recording: {r}"
+                            )
+                        }
+                    });
+                }
+            }
+        }
+        // the question's premise gone: the camera not connected, or the agent's recording ended (Disconnect then)
+        if self.disc.is_some() {
+            let gone = match (self.cam.info.conn == camera::Conn::On, h.recording()) {
+                (false, _) => Some("the camera is not connected"),
+                (true, None) => {
+                    let _ = self.cam.cmds().send(camera::Cmd::Disconnect);
+                    Some("the agent's recording ended; disconnecting")
+                }
+                (true, Some(_)) => None,
+            };
+            if let Some(w) = gone {
+                self.disc = None;
+                if self.hook {
+                    eprintln!("x5desk: disconnect: withdrawn: {w}")
+                }
+            }
+        }
+        if let Some((since, shown)) = self.disc {
+            let since = h.recording().map_or(since, |r| r.since);
+            let a = confirm::disconnect(since);
+            if !shown && self.hook {
+                eprintln!("x5desk: disconnect: asked: {}", a.intro)
+            }
+            self.disc = Some((since, true));
+            if let Some(yes) = confirm::show(ctx, &a) {
+                self.disc = None;
+                if self.hook {
+                    let s = if yes { "yes" } else { "no" };
+                    eprintln!("x5desk: disconnect: answered {s}")
+                }
+                if yes {
+                    h.pause(true);
+                    if self.hook && h.paused() {
+                        eprintln!("x5desk: disconnect: agents paused")
+                    }
+                    let (l, tx, hook) = (h.handle(), self.cam.cmds(), self.hook);
+                    let busy = self.discing.clone();
+                    busy.store(true, Relaxed);
+                    std::thread::spawn(move || {
+                        let r = l.stop_own();
+                        if hook {
+                            let r = r.as_deref().unwrap_or("none");
+                            eprintln!(
+                                "x5desk: disconnect: the agent's recording: {r}; disconnecting"
+                            )
+                        }
+                        let _ = tx.send(camera::Cmd::Disconnect);
+                        busy.store(false, Relaxed);
+                    });
+                }
+            }
+        }
+    }
+
+    #[cfg(not(unix))]
+    fn agents_acts(&mut self, _: &egui::Context) {
+        if std::mem::take(&mut self.cam.disc) {
+            let _ = self.cam.cmds().send(camera::Cmd::Disconnect);
         }
     }
 }
@@ -1890,6 +2253,8 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.passes += 1;
+        // the hook's next button to press by name (`press=`)
+        press::begin(&ctx);
         if let Some(w) = &mut self.snap {
             w.tick(&ctx, &self.cam)
         }
@@ -1979,6 +2344,8 @@ impl eframe::App for App {
                 ctx.request_repaint_after(Duration::from_secs(1))
             }
         }
+        // what the shown place says of agents (Activity's header, Settings' button, the Camera place's)
+        self.agents_state(&ctx);
         self.ed.tick(self.tab == Tab::Editor);
         // the Effects tab: the selected clip's recording, a finished tracking and auto framing run of it (the
         // editor's, else the Viewer's)
@@ -2164,10 +2531,14 @@ impl eframe::App for App {
                     self.tab = self.last[i]
                 }
             });
-        // the screen under the sheet or the quit question takes no keys (the player's Space and arrows, the Capture
-        // place's shutter, typed into the sheet; Escape is the question's)
-        let keys = (self.exp.sheet_open() || self.quit.is_some())
+        // the screen under the sheet or a question (the quit question, Stop agents' jobs, the Disconnect question)
+        // takes no keys (the player's Space and arrows, the Capture place's shutter, typed into the sheet; Escape is
+        // the question's)
+        let asks = self.quit.is_some() || self.stop.is_some() || self.disc.is_some();
+        let keys = (self.exp.sheet_open() || asks)
             .then(|| ctx.input_mut(|i| std::mem::take(&mut i.events)));
+        // what the Camera place draws of agents this pass
+        (self.cam.drew_wait, self.cam.drew_del, self.cap.drew) = (None, None, None);
         egui::CentralPanel::default_margins().show(ui, |ui| {
             match self.tab {
                 Tab::Library => match frame.wgpu_render_state() {
@@ -2229,6 +2600,24 @@ impl eframe::App for App {
         if let Some(e) = keys {
             ctx.input_mut(|i| i.events = e);
         }
+        // as drawn (said under the hook): Activity's Agents header, the Library's note on a card an agent opened, the
+        // Camera place's wait text and agent's delete, the Capture screen's agent's photo
+        match self.tab {
+            Tab::Activity if self.hook => {
+                let h = self.act.head.as_ref().map(|h| h.drew.join(" | "));
+                self.say("activity: head", h.filter(|s| !s.is_empty()))
+            }
+            Tab::Library => {
+                let n = self.lib.note().map(String::from);
+                self.say("library: note", n)
+            }
+            Tab::Camera => {
+                self.say("camera: wait", self.cam.drew_wait.clone());
+                self.say("camera: deleting", self.cam.drew_del.clone());
+                self.say("capture: agent", self.cap.drew.clone());
+            }
+            _ => {}
+        }
         self.exp.sheet(&ctx);
         // the test hook's choice in the lost GPU alert, once its file exists
         if let Some((p, c)) = &self.lostfile {
@@ -2247,6 +2636,8 @@ impl eframe::App for App {
             MAY_CLOSE.store(true, Relaxed);
             ctx.send_viewport_cmd(egui::ViewportCommand::Close)
         }
+        // what was pressed of agents' parts, their questions (under the quit question)
+        self.agents_acts(&ctx);
         // the quit question (`App::logic` raised it): its lines said and the hook's next answer given when it first
         // shows, and when Quit when done's wait first shows
         if let Some(w) = self.quit.is_some().then(|| self.work())
@@ -2352,9 +2743,10 @@ impl eframe::App for App {
             && self.auto.is_none()
             && self.ed.ask.is_none()
             && self.exp.over(self.xover);
-        // under `askclose=` the screenshot shows the quit question, faded in
-        let shown =
-            !self.qshot || (self.qseen).is_some_and(|t| t.elapsed() >= Duration::from_millis(500));
+        // under `askclose=` the screenshot shows the quit question, faded in; under `shotgate=` it waits for that file
+        let shown = (!self.qshot
+            || (self.qseen).is_some_and(|t| t.elapsed() >= Duration::from_millis(500)))
+            && self.shotgate.as_ref().is_none_or(|p| p.exists());
         match &mut self.shot {
             Some(s) if s.done.load(Relaxed) => {
                 MAY_CLOSE.store(true, Relaxed);
@@ -2385,6 +2777,8 @@ impl eframe::App for App {
         if self.shot.is_some() || self.exit {
             ctx.request_repaint_after(Duration::from_millis(20));
         }
+        // a name the hook asked to press that no button of this pass took
+        press::end();
         // last, holding no lock the workers take (they finish what they submit, then wait for the retry), and in the
         // pass egui paints: a discarded pass drops its shapes before the paint
         if !ctx.will_discard()

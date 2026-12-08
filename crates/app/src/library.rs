@@ -35,7 +35,7 @@ mod browse;
 mod find;
 
 pub use browse::Src;
-pub(crate) use browse::{dated, hm2, long, stamp};
+pub(crate) use browse::{dated, hm2, long, secs, stamp};
 
 /// How often the lists' files are looked for.
 const LOOK: Duration = Duration::from_secs(2);
@@ -429,6 +429,14 @@ impl Library {
             && self.photo.as_ref().is_none_or(|p| p.idle())
             && self.movie.as_ref().is_none_or(|m| m.idle())
             && (!b.shown || b.rev > 0 && !b.busy() && self.find.as_ref().is_none_or(|f| f.done()))
+    }
+
+    /// The note on a card an agent opened, as the browser drew it last (the test hook says it).
+    pub fn note(&self) -> Option<&str> {
+        self.br
+            .note
+            .as_deref()
+            .filter(|_| self.br.shown && !self.viewing)
     }
 
     /// The browser, or the open item (`viewing`) with its bar: the way back, Export…, the grabs, its files. `cam`: the
@@ -844,7 +852,8 @@ mod tests {
 
     /// A card's tiles in the browser: a flat photo's thumbnail (square, or wider than 2:1) keeps its aspect centred in
     /// the 2:1 box, a 360 one fills it; a double click opens a photo from the card as it does a video, in place of the
-    /// browser; the way back shows the browser again.
+    /// browser; the way back shows the browser again. A card the camera worker showed by itself has no agent's note;
+    /// one the window's host says an agent opened has it while the album shows that card.
     #[test]
     fn tiles() {
         use crate::{
@@ -896,10 +905,12 @@ mod tests {
             t += 0.05;
             frame(l, c, &rs, t, ev)
         };
-        // the album's source shows the card as the Card source
+        // the album's source shows the card as the Card source; one the camera worker showed by itself (no agent's
+        // card_open, as the window's host says) has no note
         l.br.src = Src::Album;
         step(&mut l, &mut c, vec![]);
         assert_eq!(l.br.src, Src::Card);
+        assert_eq!((l.note(), &c.agent_card), (None, &None));
         let o = step(&mut l, &mut c, vec![]);
         let mut m = vec![];
         o.shapes.iter().for_each(|x| meshes(&x.shape, &mut m));
@@ -941,5 +952,23 @@ mod tests {
             !l.viewing && l.photo.is_some(),
             "the browser again, the photo still open"
         );
+        // the card an agent opened, as the window's host says: the note while the album shows that card, none for
+        // another
+        c.agent_card = Some(card.clone());
+        step(&mut l, &mut c, vec![]);
+        let n = l.note().map(String::from);
+        assert_eq!(
+            n.as_deref(),
+            Some(
+                format!(
+                    "An agent opened card {} · Back to the camera",
+                    card.display()
+                )
+                .as_str()
+            )
+        );
+        c.agent_card = Some(d.join("other"));
+        step(&mut l, &mut c, vec![]);
+        assert_eq!(l.note(), None);
     }
 }

@@ -835,3 +835,367 @@ fn cancel_after_an_answer() {
     drop(a);
     let _ = std::fs::remove_dir_all(&d);
 }
+
+/// The Agents header's host line for each state of this window's hosting: while it hosts, with what it lends agents
+/// and their count; while a headless host finishes its jobs first, with what for (an export's share, a still's, how
+/// many renders, its recording with its time and timer, a delete, a timed recording's start, several of them) and
+/// Take over now; another window, an older x5desk mcp, the split endpoint (danger, mcp's reason as tooltip), another
+/// host that stays; a failure with Retry, none where Retry cannot act (its takeover's task ended); the passing
+/// states; without a hosting, why. The Camera place's wait text.
+#[cfg(unix)]
+#[test]
+fn head_lines() {
+    use head::{HostAct, line};
+    use mcp::{endpoint, window::HostSt::*};
+    let l = |st| {
+        let x = line(&st, true);
+        (x.text, x.bad, x.act)
+    };
+    let ok = |s: &str, a| (s.to_string(), false, a);
+    assert_eq!(
+        l(Hosting { clients: 2 }),
+        ok(
+            "Agents work through this window: its camera session and GPU (2 connected)",
+            None
+        )
+    );
+    let busy = |renders: Vec<(&str, f64)>| endpoint::Busy {
+        renders: (renders.into_iter().enumerate())
+            .map(|(i, (k, x))| (format!("h-{i}"), k.to_string(), x))
+            .collect(),
+        recording: None,
+        deleting: false,
+        timed: false,
+        lent: true,
+        retry: Duration::from_secs(5),
+    };
+    let take = Some(HostAct::Take);
+    assert_eq!(
+        l(Waiting {
+            busy: busy(vec![("export", 0.423)])
+        }),
+        ok(
+            "An agent's x5desk mcp is finishing an export (42 %); this window takes over then",
+            take
+        )
+    );
+    let w = |b: &endpoint::Busy| head::wait(b);
+    assert_eq!(w(&busy(vec![("still", 0.1)])), "a still (10 %)");
+    assert_eq!(w(&busy(vec![("still", 0.1), ("export", 0.0)])), "2 renders");
+    assert_eq!(w(&busy(vec![])), "its jobs");
+    let mut b = busy(vec![]);
+    b.recording = Some((74.0, None));
+    assert_eq!(w(&b), "its recording (1:14)");
+    b.recording = Some((74.0, Some(46.0)));
+    assert_eq!(w(&b), "its recording (1:14, its timer stops it in 0:46)");
+    let mut b = busy(vec![("export", 0.5)]);
+    (b.deleting, b.timed) = (true, true);
+    assert_eq!(
+        w(&b),
+        "an export (50 %), a delete on the camera and a timed recording's start"
+    );
+    b.timed = false;
+    assert_eq!(w(&b), "an export (50 %) and a delete on the camera");
+    assert_eq!(
+        head::camera(&busy(vec![("export", 0.5)])),
+        "An agent's x5desk mcp has the camera while it finishes an export (50 %); this window takes it over then"
+    );
+    for why in [endpoint::WINDOW, endpoint::ANOTHER] {
+        assert_eq!(
+            l(Client { why: why.into() }),
+            ok(
+                "Another x5desk window hosts agents; this one takes over once it closes",
+                None
+            )
+        );
+    }
+    assert_eq!(
+        l(Client {
+            why: mcp::window::OLD.into()
+        }),
+        ok(
+            "An older x5desk mcp hosts agents and cannot hand them to this window; restart the agent's session",
+            None
+        )
+    );
+    let why = format!(
+        "{}; it hosts them once its own camera is connected",
+        mcp::window::SPLIT
+    );
+    let x = line(&Client { why: why.clone() }, true);
+    assert!(x.bad && x.tip == Some(why) && x.act.is_none(), "{x:?}");
+    assert_eq!(
+        l(Client {
+            why: mcp::window::DROPPED.into()
+        }),
+        ok(
+            "An agent's x5desk mcp hosts: the x5desk mcp that hosts closed the connection without answering; this \
+             window asks again every 30 s",
+            None
+        )
+    );
+    let e = "the agents' endpoint: No such file or directory (os error 2)";
+    assert_eq!(
+        l(Failed(e.into())),
+        (
+            format!("This window hosts no agents: {e}"),
+            true,
+            Some(HostAct::Retry)
+        )
+    );
+    let gone = "the window's host ended with its camera worker";
+    assert_eq!(
+        line(&Failed(gone.into()), false).act,
+        None,
+        "Retry cannot act"
+    );
+    assert_eq!(
+        l(Starting),
+        ok("This window is taking the agents over", None)
+    );
+    assert_eq!(l(Ending), ok("This window hands the agents back", None));
+    let n = head::none(e);
+    assert_eq!(
+        (n.text, n.bad, n.act),
+        (format!("This window hosts no agents: {e}"), true, None)
+    );
+}
+
+/// The Agents header as drawn (its texts and buttons in the AccessKit tree, in order, which are what the header kept
+/// of the pass for the test hook, `Head::drew`): while this window hosts, Pause agents while this window is open (or
+/// Resume and what pausing does, while paused), Stop agents' jobs, the lasting stop, the recent calls newest first
+/// with their times, Show log; the memory note; while another hosts its line, Take over now and Show log, none of
+/// Pause, Stop and the calls; Retry beside the host line after a failure; without a hosting its line alone. Each
+/// button pressed gives its own act; under All only that agents are paused, with Resume.
+#[test]
+fn head_shows() {
+    use head::{Act, Head, HostAct, Line};
+    let s = 12 * 3600 + 34 * 60 + 56;
+    let (at, when) = (
+        UNIX_EPOCH + Duration::from_secs(s),
+        crate::library::secs(crate::library::stamp(s as i64)),
+    );
+    let calls = [
+        "endpoint 1 status {} ok 1 ms",
+        "endpoint 1 file_info {\"path\":\"/[redacted].insv\"} error: x 2 ms",
+    ];
+    let mut h = Head {
+        line: Line {
+            text: "Agents work through this window: its camera session and GPU (1 connected)"
+                .into(),
+            tip: None,
+            bad: false,
+            act: None,
+        },
+        hosts: true,
+        paused: false,
+        memory: None,
+        calls: calls.iter().map(|c| (at, c.to_string())).collect(),
+        log: Some("/a/mcp.log".into()),
+        off: 0,
+        drew: vec![],
+    };
+    let raw = |ev: Vec<egui::Event>| egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(900.0, 900.0),
+        )),
+        events: ev,
+        ..Default::default()
+    };
+    let draw = |ctx: &egui::Context, h: &mut Head, all: bool, ev: Vec<egui::Event>| {
+        let mut a = None;
+        let mut o = ctx.run_ui(raw(ev), |ui| {
+            a = match all {
+                false => h.ui(ui),
+                true => h.paused_ui(ui),
+            }
+        });
+        o.textures_delta.clear();
+        (
+            a,
+            o.platform_output.accesskit_update.expect("AccessKit is on"),
+        )
+    };
+    // what a first pass draws (a context of its own: no tooltip of an earlier pass's pointer), in tree order: the
+    // labels' texts and the buttons' labels; the same as the header kept of it
+    let drawn = |h: &mut Head, all: bool| {
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx);
+        ctx.enable_accesskit();
+        let (_, u) = draw(&ctx, h, all, vec![]);
+        let m: HashMap<_, _> = u.nodes.iter().map(|(i, x)| (*i, x)).collect();
+        let (mut v, mut st) = (vec![], vec![u.tree.expect("its root").root]);
+        while let Some(i) = st.pop() {
+            let Some(x) = m.get(&i) else { continue };
+            match x.role() {
+                egui::Role::Label => v.extend(x.value().map(String::from)),
+                egui::Role::Button => v.extend(x.label().map(String::from)),
+                _ => {}
+            }
+            st.extend(x.children().iter().rev())
+        }
+        assert_eq!(v, h.drew, "as kept for the hook");
+        v
+    };
+    let lasting = "For a lasting stop, switch the tiers off in Settings › AI agents.";
+    let paused =
+        "Paused while this window is open: agents' new calls are refused, what runs goes on.";
+    let newest = [format!("{when}{}", calls[1]), format!("{when}{}", calls[0])];
+    let line = h.line.text.clone();
+    assert_eq!(
+        drawn(&mut h, false),
+        [
+            "AGENTS",
+            &line,
+            "Pause agents while this window is open",
+            "Stop agents' jobs",
+            lasting,
+            "RECENT CALLS",
+            "Show log",
+            &newest[0],
+            &newest[1],
+        ]
+    );
+    // the buttons drawn, by label and centre, and what a click on one gives
+    let ctx = egui::Context::default();
+    crate::theme::apply(&ctx);
+    ctx.enable_accesskit();
+    let pass = |h: &mut Head, all: bool, ev: Vec<egui::Event>| {
+        let (a, u) = draw(&ctx, h, all, ev);
+        let btns: Vec<(String, egui::Pos2)> = (u.nodes.iter())
+            .filter(|(_, x)| x.role() == egui::Role::Button)
+            .filter_map(|(_, x)| {
+                let b = x.bounds()?;
+                let m = egui::pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32);
+                Some((x.label()?.to_string(), m))
+            })
+            .collect();
+        (a, btns)
+    };
+    let click = |h: &mut Head, all: bool, label: &str| {
+        let (_, b) = pass(h, all, vec![]);
+        let names: Vec<&str> = b.iter().map(|x| x.0.as_str()).collect();
+        let Some(m) = b.iter().find(|x| x.0 == label).map(|x| x.1) else {
+            return (None, names.join(", "));
+        };
+        let e = |pressed| egui::Event::PointerButton {
+            pos: m,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        let got = [egui::Event::PointerMoved(m), e(true), e(false)]
+            .into_iter()
+            .filter_map(|x| pass(h, all, vec![x]).0)
+            .collect::<Vec<_>>();
+        assert!(got.len() <= 1, "{got:?}");
+        (got.first().copied(), names.join(", "))
+    };
+    assert_eq!(
+        click(&mut h, false, "Pause agents while this window is open").0,
+        Some(Act::Pause)
+    );
+    assert_eq!(click(&mut h, false, "Stop agents' jobs").0, Some(Act::Stop));
+    assert_eq!(click(&mut h, false, "Show log").0, Some(Act::Log));
+    let (none, names) = click(&mut h, false, "Take over now");
+    assert!(none.is_none() && !names.contains("Resume"), "{names}");
+    h.paused = true;
+    assert_eq!(click(&mut h, false, "Resume").0, Some(Act::Resume));
+    assert_eq!(
+        drawn(&mut h, false),
+        [
+            "AGENTS",
+            &line,
+            "Resume",
+            "Stop agents' jobs",
+            paused,
+            lasting,
+            "RECENT CALLS",
+            "Show log",
+            &newest[0],
+            &newest[1],
+        ]
+    );
+    assert_eq!(
+        click(&mut h, true, "Resume").0,
+        Some(Act::Resume),
+        "under All"
+    );
+    assert_eq!(
+        drawn(&mut h, true),
+        ["Agents are paused while this window is open", "Resume"]
+    );
+    // another hosts: its line, its button and Show log (the agents' log is that host's too), as the window fills it
+    h = Head {
+        line: Line {
+            text:
+                "An agent's x5desk mcp is finishing an export (42 %); this window takes over then"
+                    .into(),
+            tip: None,
+            bad: false,
+            act: Some(HostAct::Take),
+        },
+        hosts: false,
+        paused: false,
+        memory: None,
+        calls: vec![],
+        log: Some("/a/mcp.log".into()),
+        off: 0,
+        drew: vec![],
+    };
+    let line = h.line.text.clone();
+    assert_eq!(
+        drawn(&mut h, false),
+        ["AGENTS", &line, "Take over now", "Show log"]
+    );
+    let (a, names) = click(&mut h, false, "Take over now");
+    assert_eq!(
+        (a, names.as_str()),
+        (Some(Act::Host(HostAct::Take)), "Take over now, Show log")
+    );
+    h.line.act = Some(HostAct::Retry);
+    assert_eq!(drawn(&mut h, false), ["AGENTS", &line, "Retry", "Show log"]);
+    assert_eq!(
+        click(&mut h, false, "Retry").0,
+        Some(Act::Host(HostAct::Retry))
+    );
+    // a host that keeps agents' jobs in memory, no call yet
+    (h.line.act, h.hosts) = (None, true);
+    h.memory = Some("/c/mcp-downloads.lock: another host holds the download queue".into());
+    assert_eq!(
+        drawn(&mut h, false),
+        [
+            "AGENTS",
+            &line,
+            "Pause agents while this window is open",
+            "Stop agents' jobs",
+            lasting,
+            "This window's host keeps agents' jobs in memory, so Activity lists none of them and they end with it: \
+             /c/mcp-downloads.lock: another host holds the download queue",
+            "RECENT CALLS",
+            "Show log",
+            "No calls yet",
+        ]
+    );
+    // no hosting: why, alone
+    h = Head {
+        line: Line {
+            text: "This window hosts no agents: why".into(),
+            tip: None,
+            bad: true,
+            act: None,
+        },
+        hosts: false,
+        paused: false,
+        memory: None,
+        calls: vec![],
+        log: None,
+        off: 0,
+        drew: vec![],
+    };
+    assert_eq!(
+        drawn(&mut h, false),
+        ["AGENTS", "This window hosts no agents: why"]
+    );
+}

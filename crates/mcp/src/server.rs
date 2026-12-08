@@ -78,6 +78,18 @@ const QUITTING: &str = "x5desk's window quits once its running work ends and ref
                         again once it closed (an agent's x5desk mcp takes over then); status, job_list, job_status, \
                         job_wait and job_cancel still answer";
 
+/// Why agents' new work is refused now: the window quits ([`QUITTING`]) or paused them ([`PAUSED`]). A call looks
+/// when it comes, and again where its job or recording begins (a render's reservation and a download's registration
+/// under `jobs`, a recording's start under `st`), which the window's Stop agents' jobs and its Disconnect question read
+/// after they paused agents: a call past its first look then begins nothing they miss.
+fn held_off(sh: &Shared) -> Option<&'static str> {
+    match (sh.quitting.load(Relaxed), sh.paused.load(Relaxed)) {
+        (true, _) => Some(QUITTING),
+        (_, true) => Some(PAUSED),
+        _ => None,
+    }
+}
+
 impl Conn {
     pub fn new(host: Arc<Host>, client: &str, narrow: Option<Tiers>) -> Conn {
         Conn {
@@ -1207,16 +1219,27 @@ impl Conn {
         };
         let root =
             root.ok_or_else(|| format!("{}: not a mounted X5 card; card_list lists them", a.path))?;
+        // this host's from here, while the album shows it (x5desk's window says so); seen once the worker reports it
+        // after this (it reports each source it is sent): the album may show it still while the window's pick of
+        // another source, sent before this, has yet to come back
+        sh.st.lock().unwrap().opened = Some((root.clone(), false));
         sh.cmd(Cmd::Source(Some(root.clone())));
         let n = sh.until(10.0, |s| {
             (s.info.src.as_ref() == Some(&root)).then(|| s.album.as_ref().map(Vec::len))?
         });
         match n.await {
             Some(n) => ok(json!({ "album_source": root.display().to_string(), "items": n })),
-            None => Err(format!(
-                "{}: the card was not listed within 10 s",
-                root.display()
-            )),
+            None => {
+                // never shown: not this host's
+                let mut s = sh.st.lock().unwrap();
+                if s.opened.as_ref().is_some_and(|o| o.0 == root && !o.1) {
+                    s.opened = None
+                }
+                Err(format!(
+                    "{}: the card was not listed within 10 s",
+                    root.display()
+                ))
+            }
         }
     }
 
@@ -1228,10 +1251,14 @@ impl Conn {
         if sh.st.lock().unwrap().deleting.is_some() {
             return Err("a delete runs on the camera: the album shows its outcome first".into());
         }
-        if sh.st.lock().unwrap().info.src.is_none() {
-            return ok(
-                json!({ "album_source": "camera", "note": "the album showed the camera already" }),
-            );
+        {
+            let mut s = sh.st.lock().unwrap();
+            s.opened = None;
+            if s.info.src.is_none() {
+                return ok(
+                    json!({ "album_source": "camera", "note": "the album showed the camera already" }),
+                );
+            }
         }
         sh.cmd(Cmd::Source(None));
         match sh.until(10.0, |s| s.info.src.is_none().then_some(())).await {
@@ -1399,6 +1426,10 @@ impl Conn {
         let h = {
             // the jobs before the queue, both held until the job is in: a cancel meanwhile sees it with its files
             let mut jobs = sh.jobs.lock().unwrap();
+            // paused (or quitting) since the call came: the window's Stop reads the jobs after its pause
+            if let Some(w) = held_off(sh) {
+                return Err(w.into());
+            }
             let mut q = sh.q.lock().unwrap();
             let mut taken = HashSet::new();
             // every item placed before any is queued: a refused one queues nothing
@@ -1556,6 +1587,7 @@ impl Conn {
         // the camera's files in the album, not a card's; the window's album stays where the user put it
         let card = sh.st.lock().unwrap().info.src.clone();
         if card.is_some() && sh.win.is_none() {
+            sh.st.lock().unwrap().opened = None;
             sh.cmd(Cmd::Source(None));
             sh.until(5.0, |s| s.info.src.is_none().then_some(())).await;
         }
@@ -1746,9 +1778,7 @@ impl ServerHandler for Conn {
         // the window's own job tools whatever the tiers
         let free = self.privileged && matches!(name.as_str(), "job_list" | "job_cancel");
         // paused, or the window quits: why
-        let quitting = self.sh().quitting.load(Relaxed);
-        let paused =
-            (quitting || self.sh().paused.load(Relaxed)) && !PAUSED_OK.contains(&name.as_str());
+        let off = held_off(self.sh()).filter(|_| !PAUSED_OK.contains(&name.as_str()));
         // x5desk's window takes over (or, attached, closes): before anything else
         let gone = self.sh().yielding.load(Relaxed);
         let r = CALL.scope(call, async {
@@ -1757,7 +1787,7 @@ impl ServerHandler for Conn {
             let narrow = self.narrow.map_or(call, |n| n.and(call));
             match (t.has(d.tier), Some(narrow).filter(|n| !n.has(d.tier))) {
                 _ if gone => Err(format!("{name}: {}", self.sh().gone())),
-                _ if paused => Err(format!("{name}: {}", if quitting { QUITTING } else { PAUSED })),
+                _ if off.is_some() => Err(format!("{name}: {}", off.unwrap_or_default())),
                 _ if d.gpu && !gpu => Err(format!("{name}: {NO_GPU}")),
                 _ if free => self.run(&name, a, &ctx).await,
                 (true, _) => match self.held(d, &a) {

@@ -19,6 +19,13 @@
 //! and imports through the download queue. The album shows in the Library's browser (`library::browse`), which draws
 //! it through the album's state and actions here: its items, thumbnail textures, download, delete, favorite and the
 //! confirmations.
+//!
+//! While this window hosts agents (unix), the window tells the screen what of theirs it shows: an agent's recording on
+//! the window's camera ([`Cam::agent_rec`]: Disconnect then asks first, [`Cam::disc`], and the window stops that
+//! recording before it disconnects), while the window waits to take agents over, what for ([`Cam::wait`], said in the
+//! not-connected state), an agent's delete on the camera ([`Cam::agent_del`], a chip in the header), and the card an
+//! agent's `card_open` showed in the album as the window's host says ([`Cam::agent_card`]: the Library's note while the
+//! album shows it; a card the worker shows by itself, mounted while no camera is connected, is none).
 
 use crate::{
     activity::{Act, Row, mmss, short},
@@ -290,6 +297,19 @@ pub struct Cam {
     pub import: bool,
     /// the queue's entries finished before today, as this start found them (Activity's Earlier while unchanged)
     old: HashMap<PathBuf, St>,
+    /// the window sets these: the card an agent's `card_open` showed (its host's word: the Library's note while the
+    /// album shows it), an agent's recording runs on its camera (how long since it began), what its takeover waits for
+    /// (while the camera is not connected), an agent's delete on the camera ("An agent is deleting 9 files", while
+    /// connected); Disconnect pressed while an agent records (the window asks)
+    pub agent_card: Option<PathBuf>,
+    pub agent_rec: Option<Duration>,
+    pub wait: Option<String>,
+    pub agent_del: Option<String>,
+    pub disc: bool,
+    /// the wait text as the not-connected state drew it in the last pass, the delete's as the header did (the test
+    /// hook says them)
+    pub drew_wait: Option<String>,
+    pub drew_del: Option<String>,
 }
 
 /// The bar's camera state, and the rail's camera chip's tooltip. A mounted disk of the camera's own is the X5 in U-disk
@@ -500,6 +520,13 @@ impl Cam {
             real: true,
             import: false,
             old: HashMap::new(),
+            agent_card: None,
+            agent_rec: None,
+            wait: None,
+            agent_del: None,
+            disc: false,
+            drew_wait: None,
+            drew_del: None,
         }
     }
 
@@ -969,6 +996,13 @@ impl Cam {
                     let s: String = n.chars().take(40).collect();
                     chip(ui, Lead::No, &s, DANGER, &n)
                 }
+                // an agent's delete through this window's host (the camera's other writes wait for it)
+                if let Some(s) = &self.agent_del {
+                    let tip =
+                        "Through this window: the camera's other changes wait until it is done";
+                    chip(ui, Lead::No, s, AMBER, tip);
+                    self.drew_del = Some(s.clone())
+                }
             }
             // at the right: on this row, or right-aligned on the next one when it doesn't fit
             let items = ["Live preview", "Webcam Mode"];
@@ -1020,10 +1054,15 @@ impl Cam {
                     };
                 }
             }
+            // Disconnect while an agent's recording runs on this camera: the window asks first
             if let Some(s) = b
-                && btn(ui, None, s, false, false, None, true).clicked()
+                && (btn(ui, None, s, false, false, None, true).clicked()
+                    || (s == "Disconnect" && crate::press::hit("disconnect")))
             {
-                let _ = self.w.tx.send(Cmd::Disconnect);
+                match (s, self.agent_rec) {
+                    ("Disconnect", Some(_)) => self.disc = true,
+                    _ => drop(self.w.tx.send(Cmd::Disconnect)),
+                }
             }
         });
     }
@@ -1054,12 +1093,15 @@ impl Cam {
             (_, Some(Plug::Other)) => "Camera in another USB mode",
             _ => "No camera connected",
         });
-        let s = match (i.conn, i.plug) {
-            (Conn::Off, Some(Plug::App)) => {
+        let (s, waits) = match (i.conn, i.plug, &self.wait) {
+            // this window waits to take agents over: what for
+            (Conn::Off, _, Some(w)) => (w.clone(), true),
+            (Conn::Off, Some(Plug::App), _) => (
                 t("The X5 is on USB in app mode: connect for its live preview, modes and settings.")
-                    .into()
-            }
-            _ => status(i),
+                    .into(),
+                false,
+            ),
+            _ => (status(i), false),
         };
         let err = self
             .note
@@ -1084,6 +1126,7 @@ impl Cam {
                         tile(ui, 48.0);
                         ui.label(egui::RichText::new(title).font(semibold(20.0)).color(TEXT));
                         viewer::text(ui, &s, 13.0, SECOND);
+                        self.drew_wait = waits.then(|| s.clone());
                         if let Some((e, _)) = &err {
                             viewer::text(ui, e, 13.0, DANGER);
                         }

@@ -98,6 +98,35 @@
 //!   `aeopen=`) still reaches the window; once the Library is idle with that file, one whose reason is a logout goes
 //!   on without asking (`on_exit`'s hand-back).
 //!
+//! Stage 7b's cases press the window's buttons by name (the hook's `press=`) and read what its agents' parts say on
+//! stderr, as drawn (`x5desk: activity: head: …`, `camera: wait: …`, `capture: agent: …`, `library: note: …`):
+//! - `head`: Activity's Agents header while the window hosts (its line with the agents counted, Pause, Stop agents'
+//!   jobs, the lasting stop, the recent calls, Show log, in that order; no memory note, its kept files its own); a
+//!   call with a marker password in its arguments shown scrubbed and the marker nowhere in the window's output (R6);
+//!   Pause refuses the agent's export in Pause's words, Resume lets it on, neither writes the tiers file or the
+//!   window's config; Show log names the agents' log.
+//! - `headstop`: Stop agents' jobs asks first, listing an agent's export, recording and slow download; Cancel leaves
+//!   them; Stop pauses agents (said before the rest), cancels the export and the download, stops the recording (its
+//!   clip on the card), and writes neither the tiers file nor the window's config.
+//! - `headtake`: a headless host's export makes the window wait: the header says what for, with Take over now
+//!   (Settings' line too, `cardtake`); pressed, the export ends with `host::TOOK` and the window hosts.
+//! - `headretry`: the endpoint's dir missing, the window cannot host, with Retry (header and `cardretry`); nothing
+//!   asks again by itself; once the dir is made, Retry hosts.
+//! - `headmem`: the agents' kept files held by another process (the test): the header's memory note.
+//! - `headshot`: a screenshot of the header, paused and with a call (`X5DESK_SHOT`, gated by `shotgate=`).
+//! - `disc`: with an agent's recording on the window's camera Disconnect asks; Cancel leaves it recording and
+//!   connected; Stop it and disconnect pauses agents (said before the stop), stops the recording (its clip on the
+//!   card), then disconnects; without one (`disc-none`) Disconnect asks nothing.
+//! - `discend`: the question withdrawn once the agent's own stop ended the recording: the Disconnect goes as without
+//!   one, agents not paused.
+//! - `discshot`: a screenshot of the Disconnect question; the screenshot's close asks nothing.
+//! - `waittext`: a headless host records, so the window waits without the camera: the Camera place says so and what
+//!   for, its time drawn for each of the window's asks but the latest, with no input, until the window took over.
+//! - `photo`: the Capture screen says an agent is taking a photo while its shutter's answer is slow (`mslow=`).
+//! - `cardnote`: a card mounted at the start (`mount=`) that the camera worker shows by itself has no note, without
+//!   hosting and without a camera (`cardmount`: no `msim=`, no USB bus) and while hosting; an agent's `card_open` of
+//!   the simulated camera's card: the Library's note, Back to the camera.
+//!
 //! Not libtest (`harness = false`), as the Syphon test: the cases run one after another (each opens the GPU: a window
 //! and a render worker), and where no display exists (no GUI session on macOS, no `DISPLAY` on Linux) it says so and
 //! passes. It reads libtest's arguments as one test named `window` would ([`wanted`]); `X5_WINDOW_CASES=<name>,…` runs
@@ -199,6 +228,7 @@ mod unix {
             ("switch", switch),
             ("natural", natural),
             ("takenow", take_now),
+            ("takeearly", take_early),
             ("records", records),
             ("lease", lease),
             ("force", force),
@@ -213,6 +243,20 @@ mod unix {
             ("hidden", hidden),
             ("hiddenwd", hidden_wait),
             ("reroute", reroute),
+            ("head", head),
+            ("headstop", head_stop),
+            ("headtake", head_take),
+            ("headretry", head_retry),
+            ("headmem", head_memory),
+            ("headshot", head_shot),
+            ("disc", disc),
+            ("discagain", disc_again),
+            ("discend", disc_end),
+            ("discshot", disc_shot),
+            ("waittext", wait_text),
+            ("photo", photo),
+            ("deleting", deleting),
+            ("cardnote", card_note),
         ] {
             if !want(name) {
                 continue;
@@ -2536,6 +2580,41 @@ mod unix {
         assert!(a.close().success(), "{}", a.stderr());
     }
 
+    /// "Take over now" asked before the window waits (the hook's `takenow` file there from its start, while it still
+    /// takes over): the press waits for the window's wait for A's export, then A yields at once, the export ended with
+    /// `host::TOOK`. A press while the window does not wait does nothing (`Hosting::take_now`): one that came early
+    /// would be lost.
+    fn take_early() {
+        let t = Tmp::new("takeearly");
+        let d = t.d.clone();
+        let src = long(&d);
+        let ep = t.sock("e1");
+        let mut a = t.mcp(&ep, &d, false);
+        a.kind("headless", 30.0);
+        let j = exporting(&mut a, &src);
+        let go = t.t.join("go");
+        std::fs::write(&go, b"").unwrap();
+        let more = format!(",takenow={}", go.display());
+        let mut w = t.window_with("takeearly", &ep, &d, &d, &more);
+        let o = w.said("x5desk: takenow=", 60.0);
+        assert!(o.contains(": taking over now"), "{o}");
+        assert!(
+            log(&d).contains(&format!("{WAITS} (1 renders)")),
+            "{}",
+            log(&d)
+        );
+        a.kind("window", 30.0);
+        let v = a.ok("job_status", json!({ "job": j }));
+        assert_eq!(
+            (&v["state"], &v["note"]),
+            (&json!("cancelled"), &json!(mcp::host::TOOK)),
+            "{v}"
+        );
+        assert!(w.close().success(), "{}", w.out());
+        a.kind("headless", 20.0);
+        assert!(a.close().success(), "{}", a.stderr());
+    }
+
     /// A records (an agent's recording on its session): the window waits without the camera lent (A's session kept,
     /// the window not connecting) over several asks; once the recording stopped A yields at the next ask and the window
     /// connects with the clock, its album listing A's new clip (one fake card).
@@ -3625,6 +3704,830 @@ mod unix {
     #[cfg(not(target_os = "macos"))]
     fn reroute() {
         println!("  macOS only");
+    }
+
+    /// Presses the window's buttons `names` by name (the hook's `press=<t>/press`), one after another: each written
+    /// once the hook took the last one (a rename: whole), and waited for until the window says it was taken.
+    fn press(t: &Tmp, w: &Win, names: &[&str]) {
+        let (p, tmp) = (t.t.join("press"), t.t.join("press.tmp"));
+        for n in names {
+            assert!(until(10.0, || !p.exists()), "the last press not taken");
+            let said = format!("x5desk: press: {n}\n");
+            let before = w.out().matches(&said).count();
+            std::fs::write(&tmp, n).unwrap();
+            std::fs::rename(&tmp, &p).unwrap();
+            let ok = until(15.0, || w.out().matches(&said).count() > before);
+            assert!(ok, "{n} not pressed:\n{}", w.out());
+        }
+    }
+
+    /// The hook's `press=` token for case `t`.
+    fn presses(t: &Tmp) -> String {
+        format!(",press={}", t.t.join("press").display())
+    }
+
+    /// What Pause, Resume and Stop agents' jobs must leave as it was (they hold in memory only): the agents' tiers
+    /// file (`<agents>/mcp`) and every file under the case's config dir, with their bytes.
+    fn kept(t: &Tmp) -> Vec<(PathBuf, Option<Vec<u8>>)> {
+        fn walk(d: &Path, v: &mut Vec<(PathBuf, Option<Vec<u8>>)>) {
+            let Ok(r) = std::fs::read_dir(d) else { return };
+            for e in r.flatten() {
+                match e.file_type().is_ok_and(|f| f.is_dir()) {
+                    true => walk(&e.path(), v),
+                    false => v.push((e.path(), std::fs::read(e.path()).ok())),
+                }
+            }
+        }
+        let mut v = vec![(t.d.join("mcp"), std::fs::read(t.d.join("mcp")).ok())];
+        walk(&t.t.join("cfg"), &mut v);
+        v.sort();
+        v
+    }
+
+    /// The Agents header as the window drew it last (`x5desk: activity: head: …`, its texts and buttons in drawing
+    /// order joined by ` | `).
+    fn head_of(w: &Win) -> String {
+        let o = w.out();
+        let mut l = o
+            .lines()
+            .filter_map(|l| l.strip_prefix("x5desk: activity: head: "));
+        l.next_back().unwrap_or_default().to_string()
+    }
+
+    /// The Agents header's lines once they hold `s` (up to `secs`).
+    fn heads(w: &Win, s: &str, secs: f64) -> String {
+        assert!(
+            until(secs, || head_of(w).contains(s)),
+            "no {s:?} in the header: {}\n{}",
+            head_of(w),
+            w.out()
+        );
+        head_of(w)
+    }
+
+    /// Activity's Agents header while the window hosts (stage 7b), as drawn: its host line with the agents counted and
+    /// what the window lends them, Pause agents while this window is open, Stop agents' jobs, the lasting stop, the
+    /// recent calls, Show log, no memory note (the kept files its host's own); an agent's call among the recent calls
+    /// with a marker password put through its arguments shown scrubbed (R6: the calls are the log's scrubbed lines),
+    /// the marker nowhere in the window's output; Pause refuses the agent's new export in Pause's words (the job tools
+    /// still answer) and the header says it is paused, Resume lets the agent on again, both in memory only (the tiers
+    /// file and the window's config as they were); Show log names the agents' log (said under the hook instead of
+    /// opening a file manager).
+    fn head() {
+        let t = Tmp::new("head");
+        let d = t.d.clone();
+        let src = synth(&d);
+        let ep = t.sock("e1");
+        let more = format!(",activity=agents{}", presses(&t));
+        let mut w = t.window_with("head", &ep, &d, &d, &more);
+        assert!(until(60.0, || ep.exists()), "no socket:\n{}", w.out());
+        let host = "Agents work through this window: its camera session and GPU";
+        heads(&w, &format!("{host} (0 connected)"), 60.0);
+        let mut a = t.mcp(&ep, &d, false);
+        a.kind("window", 30.0);
+        let h = heads(&w, &format!("{host} (1 connected)"), 30.0);
+        assert!(
+            h.starts_with(&format!(
+                "AGENTS | {host} (1 connected) | Pause agents while this window is open | Stop agents' jobs | For a \
+                 lasting stop, switch the tiers off in Settings › AI agents. | RECENT CALLS | Show log | "
+            )),
+            "{h}"
+        );
+        assert!(
+            !h.contains("keeps agents' jobs in memory"),
+            "its kept files its own: {h}"
+        );
+        let p = format!("/{}.insv", mcp::sim::MARKER);
+        error(&a.call("file_info", json!({ "path": p })));
+        let h = heads(&w, " file_info ", 30.0);
+        assert!(
+            h.contains("file_info {\"path\":\"/[redacted].insv\"} error: ")
+                && !h.contains(mcp::sim::MARKER),
+            "{h}"
+        );
+        // paused: the agent's export refused, the job tools answered; resumed: it goes; in memory only
+        let files = kept(&t);
+        press(&t, &w, &["pause"]);
+        heads(
+            &w,
+            "Resume | Stop agents' jobs | Paused while this window is open: agents' new calls are refused, what runs \
+             goes on.",
+            10.0,
+        );
+        assert_eq!(kept(&t), files, "Pause wrote nothing");
+        let x = json!({ "path": src, "preset": "pano57", "raft": false, "stabilisation": "off" });
+        let e = error(&a.call_in("export", x.clone(), 30));
+        assert!(e.contains("paused agents") && e.contains("Activity"), "{e}");
+        a.ok("job_list", json!({}));
+        press(&t, &w, &["resume"]);
+        heads(&w, "Pause agents while this window is open", 10.0);
+        assert_eq!(kept(&t), files, "Pause and Resume wrote nothing");
+        let j = a.ok_in("export", x, 120)["job"].clone();
+        a.ok("job_cancel", json!({ "job": j }));
+        press(&t, &w, &["log"]);
+        w.said(
+            &format!(
+                "x5desk: activity: show log: {}\n",
+                d.join("mcp.log").display()
+            ),
+            10.0,
+        );
+        assert!(w.close().success(), "{}", w.out());
+        assert!(!w.out().contains(mcp::sim::MARKER), "{}", w.out());
+        assert!(a.close().success(), "{}", a.stderr());
+    }
+
+    /// Stop agents' jobs (stage 7b): with an agent's export, its slow download and its recording running, Stop asks
+    /// first, listing them; Cancel leaves all three running; Stop pauses agents first (their calls refused but the
+    /// job tools; the header says so), then cancels the export and the download and stops the recording (its clip on
+    /// the card); in memory only (the tiers file and the window's config as they were).
+    fn head_stop() {
+        let t = Tmp::new("headstop");
+        let d = t.d.clone();
+        let src = long(&d);
+        let file = src.file_stem().unwrap().to_string_lossy().to_string();
+        let ep = t.sock("e1");
+        let more = format!(",activity=agents,drate=0.02{}", presses(&t));
+        let mut w = t.window_with("headstop", &ep, &d, &d, &more);
+        assert!(until(60.0, || ep.exists()), "no socket:\n{}", w.out());
+        let mut a = t.mcp(&ep, &d, false);
+        a.kind("window", 30.0);
+        let j = exporting(&mut a, &src);
+        let k = key(&mut a, "VID_20260116_152935_00_603.insv");
+        let jd = a.ok("album_download", json!({ "keys": [k] }))["job"].clone();
+        a.until(&jd, 30, |v| v["done_bytes"].as_u64().is_some_and(|b| b > 0));
+        a.ok("capture_mode", json!({ "mode": "VIDEO_NORMAL" }));
+        let before = album_keys(&mut a);
+        assert_eq!(
+            a.ok("capture_record", json!({ "action": "start" }))["capturing"],
+            true
+        );
+        heads(&w, "Stop agents' jobs", 30.0);
+        let files = kept(&t);
+        press(&t, &w, &["stop", "stop-no"]);
+        let o = w.said("x5desk: activity: stop answered no", 10.0);
+        let q = (o.lines())
+            .find_map(|l| l.strip_prefix("x5desk: activity: stop asked: "))
+            .unwrap();
+        println!("  asked: {q}");
+        assert!(
+            q.starts_with(
+                "This cancels agents' renders and downloads and stops a recording an agent started"
+            ) && q.contains(&format!("An agent's export {file}_pano57.mp4: "))
+                && q.contains("; A recording an agent started: 0:")
+                && q.ends_with("; An agent's download: its partial file kept"),
+            "{q}"
+        );
+        assert_eq!(a.ok("job_status", json!({ "job": j }))["state"], "running");
+        assert_eq!(a.ok("job_status", json!({ "job": jd }))["finished"], false);
+        assert_eq!(a.ok("capture_status", json!({}))["capturing"], true);
+        press(&t, &w, &["stop", "stop-yes"]);
+        let o = w.said(
+            "x5desk: activity: stopped agents' jobs: 2; their recording: ",
+            20.0,
+        );
+        let r = (o.lines())
+            .find_map(|l| {
+                l.strip_prefix("x5desk: activity: stopped agents' jobs: 2; their recording: ")
+            })
+            .unwrap();
+        assert!(
+            r.starts_with("stopped the recording this host started: "),
+            "{r}"
+        );
+        let at = |s: &str| o.find(s).unwrap_or_else(|| panic!("no {s:?}:\n{o}"));
+        assert!(
+            at("x5desk: activity: stop answered yes") < at("x5desk: activity: stop: agents paused")
+                && at("x5desk: activity: stop: agents paused")
+                    < at("x5desk: activity: stopped agents' jobs"),
+            "paused first: {o}"
+        );
+        for x in [&j, &jd] {
+            let v = a.until(x, 20, |v| v["finished"] == true);
+            assert_eq!(v["state"], "cancelled", "{v}");
+        }
+        let s = a.ok("status", json!({}));
+        assert_eq!(s["camera"]["recording"], false, "{s}");
+        let e = error(&a.call("camera_status", json!({})));
+        assert!(e.contains("paused agents"), "{e}");
+        heads(
+            &w,
+            "Resume | Stop agents' jobs | Paused while this window is open",
+            10.0,
+        );
+        assert_eq!(kept(&t), files, "Stop and its Pause wrote nothing");
+        assert!(w.close().success(), "{}", w.out());
+        a.kind("headless", 20.0);
+        assert_eq!(a.ok("camera_connect", json!({}))["connection"], "on");
+        let after = album_keys(&mut a);
+        let new: Vec<_> = after.iter().filter(|k| !before.contains(k)).collect();
+        assert_eq!(new.len(), 1, "the recording's clip on the card: {new:?}");
+        assert!(a.close().success(), "{}", a.stderr());
+    }
+
+    /// Take over now from the Agents header, and from Settings' AI agents line (stage 7b): a headless host runs an
+    /// agent's export, so the window waits: the header says what for (the export and its share), with Take over now
+    /// (Settings' line, with the button); pressed, the export ends with `host::TOOK` and the window hosts.
+    fn head_take() {
+        for (name, more) in [
+            ("headtake", ",activity=agents"),
+            ("cardtake", ",settings=agents"),
+        ] {
+            let t = Tmp::new(name);
+            let d = t.d.clone();
+            let src = long(&d);
+            let ep = t.sock("e1");
+            let mut a = t.mcp(&ep, &d, false);
+            a.kind("headless", 30.0);
+            let j = exporting(&mut a, &src);
+            let more = format!("{more}{}", presses(&t));
+            let mut w = t.window_with(name, &ep, &d, &d, &more);
+            match name {
+                "headtake" => {
+                    let h = heads(&w, "An agent's x5desk mcp is finishing an export (", 60.0);
+                    assert!(
+                        h.contains(" %); this window takes over then | Take over now"),
+                        "{h}"
+                    );
+                }
+                _ => drop(w.said(
+                    "x5desk: settings: agents: An agent's x5desk mcp finishes its jobs first; this window hosts \
+                     agents then\n",
+                    60.0,
+                )),
+            }
+            assert!(
+                until(60.0, || log(&d).contains(&format!("{WAITS} (1 renders)"))),
+                "{}",
+                log(&d)
+            );
+            press(&t, &w, &["take"]);
+            let t0 = Instant::now();
+            a.kind("window", 30.0);
+            println!("  {name}: taken over {} after the press", secs(t0));
+            let v = a.ok("job_status", json!({ "job": j }));
+            assert_eq!(
+                (&v["state"], &v["note"]),
+                (&json!("cancelled"), &json!(mcp::host::TOOK)),
+                "{v}"
+            );
+            if name == "headtake" {
+                heads(&w, "Agents work through this window", 30.0);
+            }
+            assert!(w.close().success(), "{}", w.out());
+            a.kind("headless", 20.0);
+            assert!(a.close().success(), "{}", a.stderr());
+        }
+    }
+
+    /// Retry after a failure, from the Agents header and from Settings' AI agents line (stage 7b): the endpoint's dir
+    /// missing, the window cannot host and says why, with Retry; the dir made, Retry hosts (nothing asks again by
+    /// itself after a failure), and an agent's client reaches the window's host.
+    fn head_retry() {
+        for (name, more) in [
+            ("headretry", ",activity=agents"),
+            ("cardretry", ",settings=agents"),
+        ] {
+            let t = Tmp::new(name);
+            let d = t.d.clone();
+            let no = t.t.join("no");
+            let ep = no.join("e1.sock");
+            let more = format!("{more}{}", presses(&t));
+            let mut w = t.window_with(name, &ep, &d, &d, &more);
+            let bad = "This window hosts no agents: ";
+            match name {
+                "headretry" => {
+                    let h = heads(&w, bad, 60.0);
+                    assert!(h.contains(" | Retry"), "{h}");
+                }
+                _ => drop(w.said(&format!("x5desk: settings: agents: {bad}"), 60.0)),
+            }
+            // nothing asks again by itself
+            std::fs::create_dir(&no).unwrap();
+            std::fs::set_permissions(&no, std::fs::Permissions::from_mode(0o700)).unwrap();
+            std::thread::sleep(Duration::from_secs(2));
+            assert!(!ep.exists(), "hosting without Retry:\n{}", w.out());
+            press(&t, &w, &["retry"]);
+            match name {
+                "headretry" => drop(heads(
+                    &w,
+                    "Agents work through this window: its camera session and GPU (0 connected)",
+                    60.0,
+                )),
+                _ => drop(w.said(
+                    "x5desk: settings: agents: Agents work through this window: 0 agents connected\n",
+                    60.0,
+                )),
+            }
+            let mut a = t.mcp(&ep, &d, false);
+            a.kind("window", 30.0);
+            assert!(w.close().success(), "{}", w.out());
+            a.kind("headless", 20.0);
+            assert!(a.close().success(), "{}", a.stderr());
+        }
+    }
+
+    /// The memory note (stage 7b): another process holds the agents' kept files (here the test, their lock), so the
+    /// window's host keeps agents' jobs in memory once its wait for them ran out; the header says so, and why.
+    fn head_memory() {
+        let t = Tmp::new("headmem");
+        let d = t.d.clone();
+        let ep = t.sock("e1");
+        let l = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(d.join("mcp-downloads.lock"))
+            .unwrap();
+        l.lock().unwrap();
+        let mut w = t.window_with("headmem", &ep, &d, &d, ",activity=agents");
+        let h = heads(
+            &w,
+            "This window's host keeps agents' jobs in memory, so Activity lists none of them and they end with it: ",
+            60.0,
+        );
+        assert!(h.contains("another host holds the download queue"), "{h}");
+        assert!(w.close().success(), "{}", w.out());
+        drop(l);
+    }
+
+    /// A screenshot of the Agents header (stage 7b, `X5DESK_SHOT`): agents paused, an agent's call among the recent
+    /// calls, taken once the header said so (the hook's `shotgate=`).
+    fn head_shot() {
+        let t = Tmp::new("headshot");
+        let d = t.d.clone();
+        let ep = t.sock("e1");
+        let (png, gate) = (t.t.join("h.png"), t.t.join("gate"));
+        let env = [("X5DESK_SHOT", png.as_os_str())];
+        let more = format!(
+            ",activity=agents,shotgate={}{}",
+            gate.display(),
+            presses(&t)
+        );
+        let mut w = t.window_env("headshot", Some(&ep), &d, &d, &more, &[], &env);
+        assert!(until(60.0, || ep.exists()), "no socket:\n{}", w.out());
+        let mut a = t.mcp(&ep, &d, false);
+        a.kind("window", 30.0);
+        a.ok("camera_status", json!({}));
+        heads(&w, " camera_status {} ok ", 30.0);
+        // ready for its screenshot long since by then: only the gate holds it
+        std::thread::sleep(Duration::from_secs(3));
+        press(&t, &w, &["pause"]);
+        heads(
+            &w,
+            "Resume | Stop agents' jobs | Paused while this window is open",
+            10.0,
+        );
+        std::fs::write(&gate, b"").unwrap();
+        let x = w.wait(Duration::from_secs(60) + END);
+        let o = w.out();
+        assert!(x.success(), "{x:?}:\n{o}");
+        let at = |s: &str| o.find(s).unwrap_or_else(|| panic!("no {s:?}:\n{o}"));
+        assert!(
+            at("| Resume | Stop agents' jobs | Paused while") < at("x5desk: screenshot "),
+            "the header said it paused first: {o}"
+        );
+        shot(&o, &png, "headshot");
+        assert!(a.close().success(), "{}", a.stderr());
+    }
+
+    /// The screenshot the window said it took (`x5desk: screenshot W × H → <png>`): the PNG there, of that size; kept
+    /// as `<X5_WINDOW_SHOTS>/<name>.png` when that is set.
+    fn shot(o: &str, png: &Path, name: &str) {
+        let l = (o.lines())
+            .find_map(|l| l.strip_prefix("x5desk: screenshot "))
+            .unwrap_or_else(|| panic!("no screenshot:\n{o}"));
+        let (wh, p) = l.split_once(" → ").unwrap();
+        let (sw, sh) = wh.split_once(" × ").unwrap();
+        assert_eq!(Path::new(p), png, "{o}");
+        let b = std::fs::read(png).unwrap();
+        assert_eq!(&b[1..4], b"PNG");
+        let dim = |i: usize| u32::from_be_bytes(b[i..i + 4].try_into().unwrap());
+        assert_eq!(
+            (dim(16), dim(20)),
+            (sw.parse().unwrap(), sh.parse().unwrap())
+        );
+        println!("  {name}'s screenshot: {wh}");
+        if let Some(k) = std::env::var_os("X5_WINDOW_SHOTS") {
+            let k = Path::new(&k).join(format!("{name}.png"));
+            std::fs::copy(png, &k).unwrap();
+            println!("  kept as {}", k.display());
+        }
+    }
+
+    /// The Disconnect question (stage 7b, R2): with an agent's recording running on the window's camera, the Camera
+    /// place's Disconnect asks first; Cancel leaves it recording and connected; Stop it and disconnect pauses agents
+    /// (said before the stop), stops the recording (its clip on the card), then disconnects. Without an agent's
+    /// recording Disconnect asks nothing, as before.
+    fn disc() {
+        for rec in [true, false] {
+            let name = if rec { "disc" } else { "disc-none" };
+            let t = Tmp::new(name);
+            let d = t.d.clone();
+            let ep = t.sock("e1");
+            let more = format!(",camera=settings{}", presses(&t));
+            let mut w = t.window_with(name, &ep, &d, &d, &more);
+            assert!(until(60.0, || ep.exists()), "no socket:\n{}", w.out());
+            let mut a = t.mcp(&ep, &d, false);
+            a.kind("window", 30.0);
+            let conn = |a: &mut Kid| a.ok("status", json!({}))["camera"]["connection"].clone();
+            assert!(
+                until(30.0, || conn(&mut a) == "on"),
+                "the window's own camera"
+            );
+            if !rec {
+                press(&t, &w, &["disconnect"]);
+                assert!(until(10.0, || conn(&mut a) == "off"), "disconnected");
+                assert!(
+                    !w.out().contains("x5desk: disconnect: asked"),
+                    "{}",
+                    w.out()
+                );
+                a.ok("camera_status", json!({}));
+                assert!(w.close().success(), "{}", w.out());
+                assert!(a.close().success(), "{}", a.stderr());
+                continue;
+            }
+            a.ok("capture_mode", json!({ "mode": "VIDEO_NORMAL" }));
+            let before = album_keys(&mut a);
+            assert_eq!(
+                a.ok("capture_record", json!({ "action": "start" }))["capturing"],
+                true
+            );
+            press(&t, &w, &["disconnect"]);
+            let o = w.said("x5desk: disconnect: asked: ", 10.0);
+            let q = o
+                .lines()
+                .find_map(|l| l.strip_prefix("x5desk: disconnect: asked: "));
+            println!("  asked: {q:?}");
+            assert!(
+                q.is_some_and(|q| q.starts_with("An agent's recording runs on it (0:")
+                    && q.ends_with("). Disconnecting stops that recording first, and pauses agents until Resume in \
+                                    Activity.")),
+                "{o}"
+            );
+            press(&t, &w, &["disc-no"]);
+            w.said("x5desk: disconnect: answered no", 10.0);
+            std::thread::sleep(Duration::from_secs(1));
+            assert_eq!(a.ok("capture_status", json!({}))["capturing"], true);
+            assert_eq!(conn(&mut a), "on");
+            press(&t, &w, &["disconnect", "disc-yes"]);
+            let o = w.said("; disconnecting", 20.0);
+            let r = (o.lines())
+                .find_map(|l| l.strip_prefix("x5desk: disconnect: the agent's recording: "))
+                .unwrap();
+            assert!(
+                r.starts_with("stopped the recording this host started: "),
+                "{r}"
+            );
+            let at = |s: &str| o.find(s).unwrap_or_else(|| panic!("no {s:?}:\n{o}"));
+            assert!(
+                at("x5desk: disconnect: answered yes") < at("x5desk: disconnect: agents paused")
+                    && at("x5desk: disconnect: agents paused")
+                        < at("x5desk: disconnect: the agent's recording"),
+                "paused first: {o}"
+            );
+            assert!(until(10.0, || conn(&mut a) == "off"), "disconnected");
+            assert_eq!(a.ok("status", json!({}))["camera"]["recording"], false);
+            let e = error(&a.call("camera_status", json!({})));
+            assert!(e.contains("paused agents"), "agents paused: {e}");
+            assert!(w.close().success(), "{}", w.out());
+            a.kind("headless", 20.0);
+            assert_eq!(a.ok("camera_connect", json!({}))["connection"], "on");
+            assert_eq!(a.ok("capture_status", json!({}))["capturing"], false);
+            let after = album_keys(&mut a);
+            let new: Vec<_> = after.iter().filter(|k| !before.contains(k)).collect();
+            assert_eq!(new.len(), 1, "the recording's clip on the card: {new:?}");
+            assert!(a.close().success(), "{}", a.stderr());
+        }
+    }
+
+    /// The Disconnect question's yes stops the agent's recording before it disconnects (the camera's answer to the
+    /// stop 3 s late here, `mslow=`): Disconnect pressed again meanwhile asks nothing more; one stop (the recording
+    /// stopped, no failed second stop in the log), then the camera disconnected.
+    fn disc_again() {
+        let t = Tmp::new("discagain");
+        let d = t.d.clone();
+        let ep = t.sock("e1");
+        let more = format!(",camera=settings,mslow=5/3000{}", presses(&t));
+        let mut w = t.window_with("discagain", &ep, &d, &d, &more);
+        assert!(until(60.0, || ep.exists()), "no socket:\n{}", w.out());
+        let mut a = t.mcp(&ep, &d, false);
+        a.kind("window", 30.0);
+        let conn = |a: &mut Kid| a.ok("status", json!({}))["camera"]["connection"].clone();
+        assert!(
+            until(30.0, || conn(&mut a) == "on"),
+            "the window's own camera"
+        );
+        a.ok("capture_mode", json!({ "mode": "VIDEO_NORMAL" }));
+        assert_eq!(
+            a.ok("capture_record", json!({ "action": "start" }))["capturing"],
+            true
+        );
+        press(&t, &w, &["disconnect", "disc-yes"]);
+        w.said("x5desk: disconnect: agents paused", 10.0);
+        press(&t, &w, &["disconnect"]);
+        w.said(
+            "x5desk: disconnect: pressed again: the agent's recording is being stopped",
+            10.0,
+        );
+        let o = w.said("; disconnecting", 20.0);
+        let r = (o.lines())
+            .find_map(|l| l.strip_prefix("x5desk: disconnect: the agent's recording: "))
+            .unwrap();
+        assert!(
+            r.starts_with("stopped the recording this host started: "),
+            "{r}"
+        );
+        assert!(until(10.0, || conn(&mut a) == "off"), "disconnected");
+        std::thread::sleep(Duration::from_secs(1));
+        let o = w.out();
+        assert_eq!(o.matches("x5desk: disconnect: asked: ").count(), 1, "{o}");
+        assert_eq!(o.matches("; disconnecting").count(), 1, "{o}");
+        assert!(!log(&d).contains("may still run"), "{}", log(&d));
+        assert!(w.close().success(), "{}", w.out());
+        assert!(a.close().success(), "{}", a.stderr());
+    }
+
+    /// A screenshot of the Disconnect question (stage 7b, `X5DESK_SHOT`): an agent's recording running, Disconnect
+    /// pressed, taken once the question has shown for half a second (the hook's `shotgate=`); the screenshot's close
+    /// asks nothing more (no quit question: the hook's closes go through).
+    fn disc_shot() {
+        let t = Tmp::new("discshot");
+        let d = t.d.clone();
+        let ep = t.sock("e1");
+        let (png, gate) = (t.t.join("d.png"), t.t.join("gate"));
+        let env = [("X5DESK_SHOT", png.as_os_str())];
+        let more = format!(
+            ",camera=settings,shotgate={}{}",
+            gate.display(),
+            presses(&t)
+        );
+        let mut w = t.window_env("discshot", Some(&ep), &d, &d, &more, &[], &env);
+        assert!(until(60.0, || ep.exists()), "no socket:\n{}", w.out());
+        let mut a = t.mcp(&ep, &d, false);
+        a.kind("window", 30.0);
+        a.ok("capture_mode", json!({ "mode": "VIDEO_NORMAL" }));
+        assert_eq!(
+            a.ok("capture_record", json!({ "action": "start" }))["capturing"],
+            true
+        );
+        // ready for its screenshot long since by then: only the gate holds it
+        std::thread::sleep(Duration::from_secs(3));
+        press(&t, &w, &["disconnect"]);
+        w.said("x5desk: disconnect: asked: ", 10.0);
+        std::thread::sleep(Duration::from_millis(600));
+        std::fs::write(&gate, b"").unwrap();
+        let x = w.wait(Duration::from_secs(60) + END);
+        let o = w.out();
+        assert!(x.success(), "{x:?}:\n{o}");
+        assert!(!o.contains("x5desk: disconnect: answered"), "{o}");
+        assert!(asked(&o).is_empty(), "no quit question: {o}");
+        let at = |s: &str| o.find(s).unwrap_or_else(|| panic!("no {s:?}:\n{o}"));
+        assert!(
+            at("x5desk: disconnect: asked: ") < at("x5desk: screenshot "),
+            "the question shows first: {o}"
+        );
+        shot(&o, &png, "discshot");
+        a.kind("headless", 20.0);
+        assert!(a.close().success(), "{}", a.stderr());
+    }
+
+    /// The Camera place's text while the window waits to take over (stage 7b): a headless host records, so it keeps
+    /// the camera and the window waits; the not-connected Camera place says that host has the camera and what it
+    /// finishes, its recording's time following that host's answers with no input, one drawn for each of the window's
+    /// asks but the latest (the window repaints as its hosting's state changes); once the recording stopped the window
+    /// takes over and connects, and the text is gone.
+    fn wait_text() {
+        let t = Tmp::new("waittext");
+        let d = t.d.clone();
+        let ep = t.sock("e1");
+        let mut a = t.mcp(&ep, &d, false);
+        a.kind("headless", 30.0);
+        assert_eq!(a.ok("camera_connect", json!({}))["connection"], "on");
+        a.ok("capture_mode", json!({ "mode": "VIDEO_NORMAL" }));
+        assert_eq!(
+            a.ok("capture_record", json!({ "action": "start" }))["capturing"],
+            true
+        );
+        let mut w = t.window_with("waittext", &ep, &d, &d, ",camera=settings");
+        let pre = "x5desk: camera: wait: An agent's x5desk mcp has the camera while it finishes its recording (0:";
+        w.said(pre, 60.0);
+        // each ask of the window's (the busy host says `endpoint <n> connected`, every 5 s) answered with the
+        // recording's time then, drawn as the hosting's state changes with no input: a time drawn for each ask but
+        // the latest, perhaps not answered yet (without the wake the window draws only on its own repaints, at 10 s
+        // and 20 s of its run here, and falls behind)
+        let asks = |d: &Path| {
+            (log(d).lines())
+                .filter(|l| l.contains(" endpoint ") && l.ends_with(" connected"))
+                .count()
+        };
+        let times = |w: &Win| {
+            let o = w.out();
+            let v: std::collections::HashSet<String> = (o.lines())
+                .filter_map(|l| l.strip_prefix(pre).map(String::from))
+                .collect();
+            v.len()
+        };
+        assert!(until(90.0, || asks(&d) >= 8), "{}", log(&d));
+        let n = asks(&d);
+        let k = times(&w);
+        assert!(k + 1 >= n, "{k} times drawn for {n} asks:\n{}", w.out());
+        a.ok("capture_record", json!({ "action": "stop" }));
+        a.kind("window", 30.0);
+        w.said("x5desk: camera: wait: none", 30.0);
+        assert!(w.close().success(), "{}", w.out());
+        a.kind("headless", 20.0);
+        assert!(a.close().success(), "{}", a.stderr());
+    }
+
+    /// The Capture screen's "An agent is taking a photo" (stage 7b, R2): the window's simulated camera answers the
+    /// shutter 2.5 s late (`mslow=`); while an agent's `capture_photo` waits for it the screen says so, and once the
+    /// photo is taken no more.
+    fn photo() {
+        let t = Tmp::new("photo");
+        let d = t.d.clone();
+        let ep = t.sock("e1");
+        let mut w = t.window_with("photo", &ep, &d, &d, ",capture,mslow=3/2500");
+        assert!(until(60.0, || ep.exists()), "no socket:\n{}", w.out());
+        let mut a = t.mcp(&ep, &d, false);
+        a.kind("window", 30.0);
+        a.ok("capture_mode", json!({ "mode": "PHOTO_SINGLE" }));
+        assert!(!w.out().contains("x5desk: capture: agent:"), "{}", w.out());
+        let p = json!({ "name": "capture_photo", "arguments": { "self_timer": false } });
+        let id = a.request("tools/call", p);
+        w.said("x5desk: capture: agent: An agent is taking a photo\n", 20.0);
+        let r = a.answer(id, 30);
+        assert_eq!(r["result"]["isError"], false, "{r}");
+        assert!(data(&r)["file"].as_str().is_some(), "{r}");
+        w.said("x5desk: capture: agent: none\n", 10.0);
+        assert!(w.close().success(), "{}", w.out());
+        assert!(a.close().success(), "{}", a.stderr());
+    }
+
+    /// The Camera place's chip on an agent's delete (stage 7b, R2): the window's simulated camera answers the delete
+    /// 3 s late (`mslow=`); while the agent's `camera_delete` of an item of two files waits for it the header says "An
+    /// agent is deleting 2 files", and once its outcome came no more.
+    fn deleting() {
+        let t = Tmp::new("deleting");
+        let d = t.d.clone();
+        std::fs::write(d.join("mcp"), "tiers = read,local,camera,delete\n").unwrap();
+        let ep = t.sock("e1");
+        let mut w = t.window_with("deleting", &ep, &d, &d, ",camera=settings,mslow=12/3000");
+        assert!(until(60.0, || ep.exists()), "no socket:\n{}", w.out());
+        let mut a = t.mcp(&ep, &d, false);
+        a.kind("window", 30.0);
+        let conn = |a: &mut Kid| a.ok("status", json!({}))["camera"]["connection"].clone();
+        assert!(
+            until(30.0, || conn(&mut a) == "on"),
+            "the window's own camera"
+        );
+        assert!(
+            !w.out().contains("x5desk: camera: deleting:"),
+            "{}",
+            w.out()
+        );
+        let k = key(&mut a, "IMG_20260116_175112_00_621.jpg");
+        let p = json!({ "name": "camera_delete", "arguments": { "keys": [k] } });
+        let id = a.request("tools/call", p);
+        w.said(
+            "x5desk: camera: deleting: An agent is deleting 2 files\n",
+            20.0,
+        );
+        let r = a.answer(id, 60);
+        assert_eq!(r["result"]["isError"], false, "{r}");
+        assert_eq!(data(&r)["note"], "deleted 2 of 2 files", "{r}");
+        w.said("x5desk: camera: deleting: none\n", 10.0);
+        assert!(w.close().success(), "{}", w.out());
+        assert!(a.close().success(), "{}", a.stderr());
+    }
+
+    /// The Library's note on a card an agent opened (stage 7b), as the window's host says (its `card_open`), never for
+    /// a card the camera worker shows by itself: first a window without an endpoint (no hosting) and without a camera
+    /// (no `msim=`, no `realcam`: no USB bus) with a card mounted at the start (`mount=`), which the album shows with
+    /// no note; then the hosting window with the simulated camera's fake card mounted: no note while the camera worker
+    /// shows the card by itself, nor once the camera connected; the agent's `card_open` of it: the note, with Back to
+    /// the camera; pressed, the album shows the camera's files again and the note is gone.
+    fn card_note() {
+        {
+            let t = Tmp::new("cardmount");
+            let card = t.t.join("card");
+            std::fs::create_dir_all(card.join("DCIM/Camera01")).unwrap();
+            let close = t.t.join("close");
+            let test = format!(
+                "lib=album,mount={},close={}",
+                card.display(),
+                close.display()
+            );
+            let log = t.t.join("cardmount.log");
+            let f = std::fs::File::create(&log).unwrap();
+            let mut c = t.cmd(Path::new(""), &test);
+            c.env_remove("X5DESK_MCP_ENDPOINT")
+                .stdin(Stdio::null())
+                .stdout(f.try_clone().unwrap())
+                .stderr(f);
+            let c = c.spawn().unwrap();
+            println!("  window cardmount: pid {}", c.id());
+            let mut w = Win { c, log, close };
+            w.said("x5desk: album of 0 items listed", 60.0);
+            std::thread::sleep(Duration::from_secs(2));
+            assert!(!w.out().contains("x5desk: library: note:"), "{}", w.out());
+            assert!(w.close().success(), "{}", w.out());
+        }
+        let t = Tmp::new("cardnote");
+        let d = t.d.clone();
+        let ep = t.sock("e1");
+        let more = format!(
+            ",lib=album,mount={}{}",
+            d.join("card").display(),
+            presses(&t)
+        );
+        let mut w = t.window_with("cardnote", &ep, &d, &d, &more);
+        assert!(until(60.0, || ep.exists()), "no socket:\n{}", w.out());
+        let mut a = t.mcp(&ep, &d, false);
+        a.kind("window", 30.0);
+        let mut cards = json!([]);
+        assert!(
+            until(20.0, || {
+                cards = a.ok("card_list", json!({}))["cards"].clone();
+                cards.as_array().is_some_and(|c| !c.is_empty())
+            }),
+            "the mounted card: {cards}"
+        );
+        let conn = |a: &mut Kid| a.ok("status", json!({}))["camera"]["connection"].clone();
+        assert!(until(30.0, || conn(&mut a) == "on"), "the window's camera");
+        let l = a.ok("card_list", json!({}));
+        println!(
+            "  the album shows {} before the agent's card_open",
+            l["album_source"]
+        );
+        std::thread::sleep(Duration::from_secs(1));
+        assert!(
+            !w.out().contains("x5desk: library: note:"),
+            "no note before the agent's card_open:\n{}",
+            w.out()
+        );
+        let root = cards[0]["root"].clone();
+        a.ok("card_open", json!({ "path": root }));
+        let o = w.said("x5desk: library: note: An agent opened card ", 20.0);
+        let n = (o.lines())
+            .find_map(|l| l.strip_prefix("x5desk: library: note: "))
+            .unwrap();
+        println!("  note: {n}");
+        assert!(n.ends_with(" · Back to the camera"), "{n}");
+        press(&t, &w, &["back"]);
+        w.said("x5desk: library: note: none", 10.0);
+        assert!(
+            until(10.0, || a.ok("card_list", json!({}))["album_source"]
+                == "camera"),
+            "the camera's album"
+        );
+        assert!(w.close().success(), "{}", w.out());
+        assert!(a.close().success(), "{}", a.stderr());
+    }
+
+    /// The Disconnect question withdrawn once its premise is gone (stage 7b): asked while an agent's recording runs on
+    /// the window's camera, the agent's own stop ends that recording meanwhile; the question goes and the Disconnect
+    /// asked for goes as without one, agents not paused.
+    fn disc_end() {
+        let t = Tmp::new("discend");
+        let d = t.d.clone();
+        let ep = t.sock("e1");
+        let more = format!(",camera=settings{}", presses(&t));
+        let mut w = t.window_with("discend", &ep, &d, &d, &more);
+        assert!(until(60.0, || ep.exists()), "no socket:\n{}", w.out());
+        let mut a = t.mcp(&ep, &d, false);
+        a.kind("window", 30.0);
+        let conn = |a: &mut Kid| a.ok("status", json!({}))["camera"]["connection"].clone();
+        assert!(
+            until(30.0, || conn(&mut a) == "on"),
+            "the window's own camera"
+        );
+        a.ok("capture_mode", json!({ "mode": "VIDEO_NORMAL" }));
+        assert_eq!(
+            a.ok("capture_record", json!({ "action": "start" }))["capturing"],
+            true
+        );
+        press(&t, &w, &["disconnect"]);
+        w.said("x5desk: disconnect: asked: ", 10.0);
+        // the camera disconnected at once: the stop's answer waits out its look for the clip in the album (10 s)
+        let t0 = Instant::now();
+        let r = a.ok("capture_record", json!({ "action": "stop" }));
+        println!("  the agent's stop answered after {}: {r}", secs(t0));
+        w.said(
+            "x5desk: disconnect: withdrawn: the agent's recording ended; disconnecting\n",
+            10.0,
+        );
+        assert!(until(10.0, || conn(&mut a) == "off"), "disconnected");
+        a.ok("camera_status", json!({}));
+        let o = w.out();
+        assert!(
+            !o.contains("x5desk: disconnect: answered") && !o.contains("agents paused"),
+            "{o}"
+        );
+        assert!(w.close().success(), "{}", w.out());
+        assert!(a.close().success(), "{}", a.stderr());
     }
 
     /// Apple events to a process the test started (macOS).

@@ -10,6 +10,7 @@
 //! them, sizes in decimal units.
 
 use crate::{
+    activity::head::HostAct,
     album,
     camera::Cam,
     editor::doc,
@@ -720,37 +721,48 @@ const CHEVRON: &str = "M6 9l6 6 6-6";
 /// The design's warning sign.
 const WARN: &str = "M12 3.5l9.5 16.5h-19z M12 10v4.5 M12 17.2v.3";
 
-/// What agents may do: the tiers file of `mcp::config` (`<config>/x5desk/mcp`), read with its [`config::Watch`]
-/// (again when the file changes: `x5desk mcp enable` in a terminal) and written with `enable_at`, as `x5desk mcp
-/// enable` and `disable` write it; without a file (a test hook's run without `agents=`) only on the page.
+/// What agents may do: the tiers file of `mcp::config` (`<config>/x5desk/mcp`), read as a host reads it
+/// ([`config::Watch::host`]: a tier name this x5desk does not know, a later x5desk's, is skipped and said, the others
+/// count; again when the file changes: `x5desk mcp enable` in a terminal) and written as `x5desk mcp enable` writes it
+/// (the `tiers` line whole, the file's other lines kept), the names it does not know kept in the line; without a file
+/// (a test hook's run without `agents=`) only on the page.
 struct Mcp {
     file: Option<PathBuf>,
     watch: Option<config::Watch>,
     on: Tiers,
+    /// the tier names the file holds that this x5desk does not know
+    unknown: Vec<String>,
     /// why the last write failed
     err: Option<String>,
 }
 
 impl Mcp {
     fn new(file: Option<PathBuf>) -> Mcp {
-        let watch = (file.clone()).map(|f| config::Watch::new(config::Source::File(f), None));
+        let watch = (file.clone()).map(|f| config::Watch::host(config::Source::File(f), None));
         let on = watch.as_ref().map_or(Tiers::NONE, |w| w.tiers());
+        let unknown = watch.as_ref().map_or(vec![], |w| w.unknown().to_vec());
         Mcp {
             file,
             watch,
             on,
+            unknown,
             err: None,
         }
     }
 
     /// The file read again if it changed.
     fn poll(&mut self) {
-        if let Some(t) = self.watch.as_mut().and_then(|w| w.poll()) {
+        let Some(w) = self.watch.as_mut() else { return };
+        if let Some(t) = w.poll() {
             self.on = t
+        }
+        if w.unknown() != self.unknown {
+            self.unknown = w.unknown().to_vec()
         }
     }
 
-    /// `t` switched: the set written whole (the file's other lines kept), as `enable` writes it.
+    /// `t` switched: the `tiers` line written whole (the file's other lines kept), as `enable` writes it, with the
+    /// names this x5desk does not know kept at its end; then read back as a host reads it.
     fn flip(&mut self, t: Tier) {
         let n = (Tier::ALL.into_iter())
             .filter(|x| self.on.has(*x) != (*x == t))
@@ -759,8 +771,13 @@ impl Mcp {
             self.on = n;
             return;
         };
-        match config::enable_at(f, n) {
-            Ok(n) => (self.on, self.err) = (n, None),
+        let line: Vec<String> = (n.iter().map(|x| x.name().to_string()))
+            .chain(self.unknown.iter().cloned())
+            .collect();
+        let r = config::set(f, "tiers", &line.join(","))
+            .and_then(|_| std::fs::read_to_string(f).map(|s| config::parse_lax(&s)));
+        match r {
+            Ok((n, u)) => (self.on, self.unknown, self.err) = (n, u, None),
             Err(e) => self.err = Some(format!("{}: {e}", f.display())),
         }
     }
@@ -803,8 +820,11 @@ pub struct Settings {
     go: Option<usize>,
     /// the GPU lost last time (Graphics says it; the alert asks)
     pub lost: Option<Gone>,
-    /// who hosts agents, or why this window does not (AI agents says it; the window sets it while the page shows)
+    /// who hosts agents, or why this window does not (AI agents says it; the window sets it while the page shows),
+    /// the button beside it (Take over now, Retry), and that button pressed
     pub hosts: Option<Hosts>,
+    pub hosts_act: Option<HostAct>,
+    pub hosts_hit: Option<HostAct>,
 }
 
 type Usage = (usize, u64);
@@ -1223,6 +1243,8 @@ impl Settings {
             go,
             lost: None,
             hosts: None,
+            hosts_act: None,
+            hosts_hit: None,
         }
     }
 
@@ -1759,6 +1781,13 @@ impl Settings {
                 if let Some(tip) = &h.tip {
                     r.on_hover_text(tip);
                 }
+                // Take over now while an agent's x5desk mcp finishes its jobs first, Retry after a failure
+                if let Some(a) = self.hosts_act
+                    && (btn(ui, None, a.label(), false, false, None, true).clicked()
+                        || crate::press::hit(a.name()))
+                {
+                    self.hosts_hit = Some(a)
+                }
             }
             note(
                 ui,
@@ -1793,6 +1822,14 @@ impl Settings {
                 }
                 if let Some(e) = &self.mcp.err {
                     ui.add(Label::new(RichText::new(e).size(12.0).color(DANGER)).wrap());
+                }
+                if !self.mcp.unknown.is_empty() {
+                    let s = tr!(
+                        "The tiers file also names {names}, which this x5desk does not know (a later x5desk's): \
+                         left off here, kept in the file",
+                        names = self.mcp.unknown.join(", ")
+                    );
+                    ui.add(Label::new(RichText::new(s).size(12.0).color(SECOND)).wrap());
                 }
             });
             note(
@@ -2139,9 +2176,10 @@ mod tests {
         std::fs::remove_dir_all(&d).unwrap();
     }
 
-    /// AI agents' tiers: read from the tiers file with mcp's reader (none when it is missing or its line doesn't
-    /// parse), a switch writing the set whole through mcp's `enable_at` (its other lines kept, a bad line replaced),
-    /// a change from elsewhere (`x5desk mcp enable`) picked up; without a file only on the page.
+    /// AI agents' tiers: read from the tiers file as a host reads it (none when it is missing; a name this x5desk does
+    /// not know, a later one's, left off and said), a switch writing the line whole as `enable` does (the file's other
+    /// lines kept, the names it does not know kept in the line), a change from elsewhere (`x5desk mcp enable`) picked
+    /// up; without a file only on the page.
     #[test]
     fn tiers() {
         let d = tmp("tiers");
@@ -2155,21 +2193,28 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&f).unwrap(), "tiers = read,local\n");
         m.flip(Tier::Read);
         assert_eq!(std::fs::read_to_string(&f).unwrap(), "tiers = local\n");
-        // a file that doesn't parse: nothing on; a switch writes the line anew, the others stay
-        std::fs::write(&f, "id = keep\ntiers = read,all\n").unwrap();
+        // a tier this x5desk does not know (a later one's): the others on, that one said; a switch keeps the other
+        // tiers and that name, and the file's other lines
+        std::fs::write(&f, "id = keep\ntiers = read,later,local\n").unwrap();
         let mut m = Mcp::new(Some(f.clone()));
-        assert_eq!(m.on, Tiers::NONE);
+        let on = |m: &Mcp| (m.on.to_string(), m.unknown.join(","));
+        assert_eq!(on(&m), ("read,local".into(), "later".into()));
         m.flip(Tier::Camera);
         let s = std::fs::read_to_string(&f).unwrap();
         assert_eq!(
-            (config::parse(&s), config::get(&s, "id")),
-            (m.on, Some("keep"))
+            (config::get(&s, "tiers"), config::get(&s, "id")),
+            (Some("read,local,camera,later"), Some("keep"))
         );
-        assert_eq!(m.on.to_string(), "camera");
+        assert_eq!(on(&m), ("read,local,camera".into(), "later".into()));
+        m.flip(Tier::Read);
+        m.flip(Tier::Local);
+        let s = std::fs::read_to_string(&f).unwrap();
+        assert_eq!(config::get(&s, "tiers"), Some("camera,later"));
+        assert_eq!(on(&m), ("camera".into(), "later".into()));
         // `x5desk mcp enable`'s write
         config::enable_at(&f, Tiers::parse("read,delete").unwrap()).unwrap();
         m.poll();
-        assert_eq!(m.on.to_string(), "read,delete");
+        assert_eq!(on(&m), ("read,delete".into(), String::new()));
         config::enable_at(&f, Tiers::NONE).unwrap();
         m.poll();
         assert_eq!(m.on, Tiers::NONE);
@@ -2494,7 +2539,7 @@ mod tests {
     /// AI agents says that agents work through this window while it is open, then draws the line on its hosting (the
     /// text colour while it hosts; the danger colour for the split endpoint, mcp's reason as its tooltip on hover) and
     /// the note that Auto-connect also reconnects an agent's session; no line while it has none (a window that hosts
-    /// nothing of its own).
+    /// nothing of its own); the note on a tier name the tiers file holds that this x5desk does not know.
     #[cfg(unix)]
     #[test]
     fn agents_card() {
@@ -2572,5 +2617,16 @@ mod tests {
         // hovered: its tooltip (an area sized in a pass of its own first)
         let tip = (0..4).any(|_| find(&texts(frame(&mut s, Some(r.center()))), &why).is_some());
         assert!(tip, "no tooltip with mcp's reason");
+        // a tiers file naming a tier this x5desk does not know (a later one's): said under the switches
+        let later = "The tiers file also names later, which this x5desk does not know (a later x5desk's): left off \
+                     here, kept in the file";
+        assert!(!texts(frame(&mut s, None)).iter().any(|x| x.0 == later));
+        let d = tmp("agentscard");
+        let f = d.join("mcp");
+        std::fs::write(&f, "tiers = read,later\n").unwrap();
+        s.mcp = Mcp::new(Some(f));
+        let v = texts(frame(&mut s, None));
+        assert_eq!(find(&v, later).map(|x| x.1), Some(SECOND), "{v:?}");
+        std::fs::remove_dir_all(&d).unwrap();
     }
 }

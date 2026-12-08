@@ -113,7 +113,8 @@ pub enum HostSt {
     /// said it yields but did not end): asked again later
     Client { why: String },
     /// the window cannot host (the endpoint, its bind, the host's start): tried again only when told to
-    /// ([`Hosting::retry`], [`Hosting::take_now`]); not at all once its takeover's task panicked
+    /// ([`Hosting::retry`]); not at all once its takeover's task panicked or its served host ended
+    /// ([`Hosting::can_retry`])
     Failed(String),
     /// the window's end began: the endpoint handed back
     Ending,
@@ -130,9 +131,12 @@ struct Me {
     stop: CancellationToken,
     /// the end: a takeover under way gives up ([`Ask::stop`])
     halt: Arc<AtomicBool>,
-    /// "Take over now": the next ask forces
+    /// "Take over now": the next ask forces; set only while `Waiting` and dropped as the state leaves it (both under
+    /// `st`: [`take_now`], [`Me::set`])
     force: AtomicBool,
     wake: tokio::sync::Notify,
+    /// told each time the state changes ([`Hosting::on_change`]: the window's repaint)
+    told: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
     /// the window's camera as its worker said last
     info: Mutex<Info>,
     /// the window paused agents, the window quits once its running work ends (applied to its host once it serves;
@@ -169,6 +173,7 @@ impl Me {
             halt: Arc::default(),
             force: AtomicBool::new(false),
             wake: tokio::sync::Notify::new(),
+            told: Mutex::default(),
             info: Mutex::default(),
             paused: AtomicBool::new(false),
             quitting: AtomicBool::new(false),
@@ -182,28 +187,47 @@ impl Me {
         }
     }
 
-    /// Its state, unless the end began (its state stays). Why the window does not host (another hosts, it cannot)
-    /// said on stderr and in its agents' log, once until the reason changes or it serves.
+    /// Its state, unless the end began (its state stays): a Take over now not yet asked with dropped unless it still
+    /// waits; the window told when it changed ([`Hosting::on_change`]). Why the window does not host (another hosts,
+    /// it cannot) said on stderr and in its agents' log, once until the reason changes or it serves.
     fn set(&self, st: HostSt) {
         let why = match &st {
             HostSt::Client { why } | HostSt::Failed(why) => Some(why.clone()),
             _ => None,
         };
-        {
+        let changed = {
             let mut g = self.st.lock().unwrap();
             if self.ending.load(Relaxed) {
                 return;
             }
-            *g = st
-        }
-        let mut s = self.said.lock().unwrap();
-        if let Some(why) = why
-            && s.as_ref() != Some(&why)
+            // under `st`, as `take_now` sets it: a press as the state moves on leaves nothing for a later ask
+            if !matches!(st, HostSt::Waiting { .. }) {
+                self.force.store(false, Relaxed)
+            }
+            let old = std::mem::replace(&mut *g, st);
+            old != *g
+        };
         {
-            eprintln!("x5desk: agents: {why}");
-            self.log
-                .line(&format!("x5desk's window does not host: {why}"));
-            *s = Some(why)
+            let mut s = self.said.lock().unwrap();
+            if let Some(why) = why
+                && s.as_ref() != Some(&why)
+            {
+                eprintln!("x5desk: agents: {why}");
+                self.log
+                    .line(&format!("x5desk's window does not host: {why}"));
+                *s = Some(why)
+            }
+        }
+        if changed {
+            self.tell()
+        }
+    }
+
+    /// The window told the state changed ([`Hosting::on_change`]); no lock of its is held meanwhile.
+    fn tell(&self) {
+        let f = self.told.lock().unwrap().clone();
+        if let Some(f) = f {
+            f()
         }
     }
 }
@@ -248,15 +272,29 @@ impl Hosting {
     }
 
     /// "Take over now": the busy host is asked again at once, with `force` (its renders cancelled, its recording
-    /// stopped).
+    /// stopped); only while the window waits for it ([`HostSt::Waiting`]), else nothing.
     pub fn take_now(&self) {
         take_now(&self.me)
     }
 
-    /// Asks again at once, without `force`: after the window could not host ([`HostSt::Failed`]), or while it waits
-    /// or another hosts.
+    /// Asks again at once, without `force` (a Take over now not yet asked with is dropped): after the window could not
+    /// host ([`HostSt::Failed`]), or while it waits or another hosts; nothing once its takeover's task ended
+    /// ([`Hosting::can_retry`]).
     pub fn retry(&self) {
+        self.me.force.store(false, Relaxed);
         self.me.wake.notify_one()
+    }
+
+    /// Whether [`Hosting::retry`] can do anything: its takeover's task still runs (not once its host served, as a
+    /// `Failed` after the host ended with its camera worker; not after a panic of that task, nor once the end began).
+    pub fn can_retry(&self) -> bool {
+        (self.me.driver.lock().unwrap().as_ref()).is_some_and(|d| !d.is_finished())
+    }
+
+    /// `f` called (on a thread of the hosting's) each time its state changes, as [`Hosting::state`] gives it, but
+    /// for the host's clients and its end with the camera worker: the window repaints what shows it.
+    pub fn on_change(&self, f: impl Fn() + Send + Sync + 'static) {
+        *self.me.told.lock().unwrap() = Some(Arc::new(f))
     }
 
     pub(crate) fn host(&self) -> Option<Arc<Host>> {
@@ -312,9 +350,31 @@ impl Hosting {
         self.host().and_then(|h| h.recording())
     }
 
-    /// Stops that recording ([`Host::stop_own`], blocking up to 5 s).
+    /// Stops that recording ([`Host::stop_own`], blocking up to [`crate::host::STOPPING`] and the stop's answer after
+    /// it: 5.5 s, a stop under way waited for within it; a second stop sent only if that one failed).
     pub fn stop_own(&self) -> Option<String> {
         self.host().and_then(|h| h.stop_own())
+    }
+
+    /// Whether an agent's photo is being taken through the window's host ([`Host::shooting`]).
+    pub fn shooting(&self) -> bool {
+        self.host().is_some_and(|h| h.shooting())
+    }
+
+    /// How many files an agent's delete on the camera deletes, while it runs through the window's host
+    /// ([`Host::deleting`]).
+    pub fn deleting(&self) -> Option<usize> {
+        self.host().and_then(|h| h.deleting())
+    }
+
+    /// The card an agent's `card_open` showed in the album through the window's host ([`Host::opened`]).
+    pub fn card(&self) -> Option<PathBuf> {
+        self.host().and_then(|h| h.opened())
+    }
+
+    /// The agents' log the window's host writes (`mcp.log` in `Opts::dir`, else the user's); none: nowhere.
+    pub fn log(&self) -> Option<PathBuf> {
+        self.me.log.path().map(PathBuf::from)
     }
 
     /// A connection to the window's host served as its own client `window` ([`Host::serve_window`]: its job tools
@@ -450,6 +510,15 @@ impl Local {
         }
     }
 
+    /// Stops the recording an agent started through the window's host ([`Hosting::stop_own`], blocking up to 5.5 s,
+    /// the wait for a stop under way included: on a thread of the window's own, its Stop agents' jobs and its
+    /// Disconnect question); none once the hosting is gone or it hosts none. The host is held meanwhile (an end in
+    /// between goes on, this stop with it).
+    pub fn stop_own(&self) -> Option<String> {
+        let h = self.me.upgrade()?.host.lock().unwrap().clone()?;
+        h.stop_own()
+    }
+
     /// Which way the window's host is reached now ([`Way`]). `bound` read first: the window stores its host before it
     /// clears `bound` ([`Me::bound`]), so a look that sees the clear sees the host, never the endpoint while it serves.
     pub fn way(&self) -> Way {
@@ -482,10 +551,16 @@ pub enum Way {
     Endpoint,
 }
 
-/// [`Hosting::take_now`].
+/// [`Hosting::take_now`]: only while the window waits for a busy host, set under `st` as [`Me::set`] drops it when
+/// the state leaves `Waiting` (a press that comes as the state moves on leaves no `force` for a later ask, a Retry's
+/// or one after a split).
 fn take_now(me: &Me) {
-    me.force.store(true, Relaxed);
-    me.wake.notify_one()
+    let g = me.st.lock().unwrap();
+    if matches!(*g, HostSt::Waiting { .. }) && !me.serving.load(Relaxed) {
+        me.force.store(true, Relaxed);
+        drop(g);
+        me.wake.notify_one()
+    }
 }
 
 /// [`Hosting::state`].
@@ -774,7 +849,7 @@ async fn looks(me: &Arc<Me>, ep: &std::path::Path) -> bool {
 
 /// While split: whether the window's camera comes on within `w` (the user's Connect, a replug's auto-connect: the
 /// window tries no claim of its own on a camera another process holds), read from a copy of its worker's reports; not
-/// when told to ask again meanwhile ([`Hosting::retry`], [`Hosting::take_now`]) nor once the end began.
+/// when told to ask again meanwhile ([`Hosting::retry`]) nor once the end began.
 async fn comes_on(me: &Arc<Me>, a: &Attach, w: Duration) -> bool {
     let gone = Arc::new(AtomicBool::new(false));
     let (me2, cam, g) = (me.clone(), a.cam.clone(), gone.clone());
@@ -865,6 +940,7 @@ async fn drive(me: Arc<Me>, o: Opts, a: Attach, ep: PathBuf) {
                 if me.stop.is_cancelled() {
                     return;
                 }
+                // a Take over now pressed while this ask went: nothing left to force (`Me::set` drops it)
                 me.set(HostSt::Starting);
                 // the backend of a host that ended before it served ended with it
                 if let Some(r) = &o.backend.render {
@@ -911,6 +987,8 @@ async fn drive(me: Arc<Me>, o: Opts, a: Attach, ep: PathBuf) {
                                     *me.accept.lock().unwrap() = Some(x);
                                     me.serving.store(true, Relaxed);
                                     *me.said.lock().unwrap() = None;
+                                    drop(g);
+                                    me.tell();
                                     return;
                                 }
                                 // never served: the socket goes, then its end, where the window's end finds it

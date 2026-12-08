@@ -152,7 +152,8 @@ pub fn get<'a>(text: &'a str, key: &str) -> Option<&'a str> {
         .next_back()
 }
 
-/// The tiers a config text enables: none unless its `tiers` line parses (the Settings card's reading).
+/// The tiers a config text enables: none unless its `tiers` line parses (the strict reading: [`load`], which
+/// `x5desk mcp enable` reads its write back with; hosts and the Settings card read with [`parse_lax`]).
 pub fn parse(text: &str) -> Tiers {
     get(text, "tiers")
         .and_then(|v| Tiers::parse(v).ok())
@@ -301,13 +302,14 @@ pub struct Watch {
     now: Tiers,
     /// a host's reading: names this x5desk does not know skipped ([`parse_lax`]), else a line with one enables nothing
     lax: bool,
-    /// tier names the last read skipped, not yet taken ([`Watch::skipped`])
+    /// tier names the last read skipped, not yet taken ([`Watch::skipped`]); the same, kept ([`Watch::unknown`])
     skip: Vec<String>,
+    names: Vec<String>,
 }
 
 impl Watch {
     /// Reads the source once; `narrow`: the command line's `--tiers`. A line naming a tier this x5desk does not know
-    /// enables nothing (the Settings card's reading).
+    /// enables nothing (the strict reading, [`parse`]'s; hosts and the Settings card read with [`Watch::host`]).
     pub fn new(src: Source, narrow: Option<Tiers>) -> Watch {
         Watch::with(src, narrow, false)
     }
@@ -326,6 +328,7 @@ impl Watch {
             now: Tiers::NONE,
             lax,
             skip: vec![],
+            names: vec![],
         };
         w.poll();
         w
@@ -334,6 +337,12 @@ impl Watch {
     /// The enabled set as last read.
     pub fn tiers(&self) -> Tiers {
         self.now
+    }
+
+    /// The tier names the file's last read skipped ([`Watch::host`]'s reading), as long as it holds them: what the
+    /// Settings card says and keeps in the file when it switches a tier.
+    pub fn unknown(&self) -> &[String] {
+        &self.names
     }
 
     /// The tier names the file's last read skipped (a later x5desk's), once: a warning for the log.
@@ -365,6 +374,7 @@ impl Watch {
                 match self.lax {
                     true => {
                         let (t, skip) = load_lax(p);
+                        self.names.clone_from(&skip);
                         self.skip = skip;
                         t
                     }
@@ -471,10 +481,10 @@ mod tests {
         assert_eq!(w.poll(), None, "gone: none, as before");
         let mut f = Watch::new(Source::Fixed(Tiers::SIM), None);
         assert_eq!((f.tiers(), f.poll()), (Tiers::SIM, None));
-        // a later x5desk's tier: nothing for the card's reading, the others for a host's, said once
+        // a later x5desk's tier: nothing for the strict reading, the others for a host's, said once
         std::fs::write(&p, "tiers = read,later\n").unwrap();
-        let mut card = Watch::new(Source::File(p.clone()), None);
-        assert_eq!((card.tiers(), card.skipped()), (Tiers::NONE, None));
+        let mut strict = Watch::new(Source::File(p.clone()), None);
+        assert_eq!((strict.tiers(), strict.skipped()), (Tiers::NONE, None));
         let mut host = Watch::host(Source::File(p.clone()), None);
         assert_eq!(host.tiers().to_string(), "read");
         assert!(
@@ -483,6 +493,31 @@ mod tests {
         );
         assert_eq!(host.skipped(), None);
         std::fs::remove_file(&p).unwrap();
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// A host's reading keeps the names it skipped for as long as the file holds them (the Settings card's note and
+    /// its writes), also once they were said; none for the strict reading.
+    #[test]
+    fn unknown() {
+        let d = std::env::temp_dir().join(format!("x5desk-mcp-unknown-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let p = d.join("mcp");
+        std::fs::write(&p, "tiers = read,later,local\n").unwrap();
+        let mut w = Watch::host(Source::File(p.clone()), None);
+        assert_eq!(w.unknown(), ["later"]);
+        assert!(w.skipped().is_some());
+        assert_eq!((w.poll(), w.unknown()), (None, &["later".to_string()][..]));
+        assert!(
+            Watch::new(Source::File(p.clone()), None)
+                .unknown()
+                .is_empty()
+        );
+        // the set unchanged, the name gone: read again (another length)
+        std::fs::write(&p, "tiers = read,local\n").unwrap();
+        assert_eq!(w.poll(), None);
+        assert!(w.unknown().is_empty(), "{:?}", w.unknown());
         std::fs::remove_dir_all(&d).unwrap();
     }
 

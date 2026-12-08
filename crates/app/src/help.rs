@@ -279,7 +279,9 @@ fn guide(p: Page) -> Guide {
                     "Cards",
                     "When the X5 is plugged in as a USB disk (mass storage) or its card is in a reader, and the \
                      desktop mounts it, it shows under Card reader. Import copies the picked items into the download \
-                     folder; an interrupted import resumes. Open from the card shows one where it is.",
+                     folder; an interrupted import resumes. Open from the card shows one where it is. When an agent \
+                     opens a card through this window, the Library shows it and says so (not for a card it shows by \
+                     itself); Back to the camera shows the camera's files again.",
                 ),
                 (
                     "Picture search",
@@ -539,6 +541,17 @@ fn guide(p: Page) -> Guide {
                     "The camera's album and a mounted card show in the Library; their downloads and imports run in \
                      Activity.",
                 ),
+                (
+                    "Agents and the camera",
+                    "While agents work through this window they share its camera. Disconnect while a recording an \
+                     agent started runs asks first: Stop it and disconnect pauses agents until Resume in Activity, \
+                     stops that recording, then disconnects; Cancel leaves it all as it was. If the recording ends \
+                     while it asks, x5desk disconnects as asked. Unplugging the camera cannot ask: the recording runs \
+                     on in the camera. While an agent takes a photo, its self-timer too, the shutter says so; while \
+                     an agent deletes files on the camera, the bar with its battery and card says how many. While an \
+                     agent's own x5desk mcp still has the camera, finishing a job, the screen says so; this window \
+                     takes the camera over once it is done.",
+                ),
             ],
         ),
         Page::Stream => (
@@ -624,6 +637,25 @@ fn guide(p: Page) -> Guide {
                      Settings › AI agents.",
                 ),
                 (
+                    "Agents",
+                    "At the top of Agents: who hosts agents (this window, with its camera session and GPU, and how \
+                     many are connected; an agent's x5desk mcp finishing a job first, with Take over now, which \
+                     cancels that job; Retry after this window could not host). Pause agents while this window is open \
+                     refuses their new requests until Resume, while what runs goes on; to stop them for good, switch \
+                     their tiers off in Settings › AI agents. Stop agents' jobs asks first, then pauses agents, \
+                     cancels their renders and downloads (a download keeps what it fetched) and stops a recording an \
+                     agent started; nothing an agent asked for just before begins after that. Recent calls lists the \
+                     last 20 requests to this window's host, agents' and your own Cancel in Activity, passwords \
+                     masked; Show log shows the agents' log file.",
+                ),
+                (
+                    "Quitting",
+                    "Closing x5desk while your exports, or an agent's render or recording, still run asks first and \
+                     lists them: Quit when done (agents get no new requests meanwhile, and x5desk quits once they \
+                     end), Quit now (they end, your exports too) or Cancel. Agents' downloads go on when an agent \
+                     next uses x5desk.",
+                ),
+                (
                     "Where files go",
                     "At the side: where downloads, exports and agents' files go, Change the download folder…, and \
                      the download folder's disk with its free space. Each export can go elsewhere: Save as, in the \
@@ -681,8 +713,11 @@ fn guide(p: Page) -> Guide {
                 (
                     "AI agents",
                     "What an agent may do through x5desk mcp, tier by tier (read, local, camera, delete, untested), \
-                     as x5desk mcp enable sets it; a server running picks a change up within 2 s. Copy gives the \
-                     command that adds x5desk to Claude Code.",
+                     as x5desk mcp enable sets it; a server running picks a change up within 2 s. A tier a later \
+                     x5desk wrote that this one does not know is named and left as it is. While this window is open \
+                     agents work through it; the line under the text says who hosts them, with Take over now while an \
+                     agent's x5desk mcp finishes a job first and Retry after this window could not host. Copy gives \
+                     the command that adds x5desk to Claude Code.",
                 ),
                 #[cfg(not(target_os = "macos"))]
                 (

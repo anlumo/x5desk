@@ -79,12 +79,19 @@ x5desk is a personal project. It is not affiliated with, endorsed by or supporte
   prints Claude Desktop's entry). While the x5desk window is open (Linux and macOS), agents work through it and share
   its camera, their renders in a helper process rather than on the window's GPU; when it closes, an agent's
   `x5desk mcp` takes over. Settings › AI agents says who hosts them: if another program holds the camera when the
-  window starts, the window hosts agents once its own camera is connected. Closing the window while an agent's render
-  or recording runs asks first, listing them: Quit when done (agents get no new jobs meanwhile, and the window closes
-  once they end; an agent's export waiting for your RTMP stream, which ends only with the window, isn't waited for),
-  Quit now (renders canceled, the recording stopped) or Cancel; agents' downloads go on when an agent next uses x5desk.
-  On macOS Cmd-Q and the Dock's Quit ask the same way; logging out, restarting or shutting down doesn't ask (x5desk
-  hands the agents over and quits).
+  window starts, the window hosts agents once its own camera is connected; while an agent's `x5desk mcp` finishes a
+  job first, Take over now cancels it, and after a failure Retry tries again. In Activity, Agents shows the same at the
+  top, with Pause agents while this window is open and Resume (switch tiers off in Settings for a lasting stop), Stop
+  agents' jobs (it asks first, then pauses agents, cancels their renders and downloads and stops a recording an agent
+  started), the recent calls (agents' and your own Cancel) and Show log. Disconnecting the camera while an agent's
+  recording runs on it asks first, then pauses agents and stops that recording before it disconnects (if the recording
+  ends while it asks, it just disconnects). The Camera place says when an agent is taking a photo or deleting files on
+  the camera, and the Library says when an agent opened a card, with Back to the camera. Closing the window while an
+  agent's render or recording runs asks first, listing them: Quit when done (agents get no new jobs meanwhile, and the
+  window closes once they end; an agent's export waiting for your RTMP stream, which ends only with the window, isn't
+  waited for), Quit now (renders canceled, the recording stopped) or Cancel; agents' downloads go on when an agent next
+  uses x5desk. On macOS Cmd-Q and the Dock's Quit ask the same way; logging out, restarting or shutting down doesn't
+  ask (x5desk hands the agents over and quits).
 
 The app's Help has a page for each place, with its keys. Settings x5desk has not been run with on a real X5 are marked
 untested in the app. `ARCHITECTURE.md` describes the code, `TODO.md` what is open.

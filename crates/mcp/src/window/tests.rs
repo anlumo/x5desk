@@ -2014,6 +2014,99 @@ async fn yield_reserve() {
     assert!(until(5.0, || h.is_closed()).await);
 }
 
+/// The window's Stop agents' jobs (Pause, then `stop_jobs`) against an export whose call passed its first look before
+/// the pause: refused where it reserves, so nothing of it runs after the Stop.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn pause_reserve() {
+    let d = Dir::new("presv");
+    let f = fake();
+    *f.gpu.lock().unwrap() = GpuSt::Ready(info());
+    let h = headless(&d, Some(&f)).await;
+    let c = Arc::new(client(&h).await);
+    // the export held in the backend's check
+    let (tx, rx) = mpsc::channel();
+    *f.gate.lock().unwrap() = Some(rx);
+    let (c2, p) = (c.clone(), d.0.join(REC).display().to_string());
+    let r = tokio::spawn(async move { call(&c2, "export", json!({ "path": p })).await });
+    assert!(until(5.0, || f.checks.load(SeqCst) > 0).await);
+    h.pause(true);
+    assert_eq!(h.stop_jobs(), 0, "none reserved yet");
+    tx.send(()).unwrap();
+    let e = r.await.unwrap().unwrap_err();
+    assert!(e.contains("paused agents"), "{e}");
+    assert!(f.runs.lock().unwrap().is_empty(), "no render");
+    assert!(h.unfinished().renders.is_empty());
+    h.shutdown().await;
+}
+
+/// The same for an agent's download whose call passed its first look before the pause: refused where it registers
+/// (under `jobs`, which the Stop reads after its pause), so no download runs on after the Stop.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn pause_download() {
+    let d = Dir::new("pdl");
+    let h = headless(&d, None).await;
+    let c = Arc::new(client(&h).await);
+    call(&c, "camera_connect", json!({})).await.unwrap();
+    let l = call(&c, "album_list", json!({ "limit": 500 }))
+        .await
+        .unwrap();
+    let k = l["items"][0]["key"].clone();
+    // the jobs held on a thread: the download's call waits where it registers
+    let (sh, (held, is_held), (go, wait)) = (h.sh.clone(), mpsc::channel(), mpsc::channel::<()>());
+    let t = std::thread::spawn(move || {
+        let _g = sh.jobs.lock().unwrap();
+        held.send(()).unwrap();
+        let _ = wait.recv();
+    });
+    is_held.recv().unwrap();
+    let c2 = c.clone();
+    let r = tokio::spawn(async move { call(&c2, "album_download", json!({ "keys": [k] })).await });
+    assert!(until(5.0, || h.sh.calls.load(SeqCst) > 0).await);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    h.pause(true);
+    go.send(()).unwrap();
+    t.join().unwrap();
+    let e = r.await.unwrap().unwrap_err();
+    assert!(e.contains("paused agents"), "{e}");
+    assert_eq!(h.unfinished().downloads, 0, "no download of it");
+    assert_eq!(h.stop_jobs(), 0);
+    h.shutdown().await;
+}
+
+/// The window's Disconnect question (Pause, then `stop_own`) against a recording whose call passed its first look
+/// before the pause and waits for the camera's turn: refused once its turn comes (under `st`, where the stop reads
+/// it), so none runs on after the Disconnect.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn pause_record() {
+    let d = Dir::new("prec");
+    let h = headless(&d, None).await;
+    let c = Arc::new(client(&h).await);
+    call(&c, "camera_connect", json!({})).await.unwrap();
+    call(&c, "capture_mode", json!({ "mode": "VIDEO_NORMAL" }))
+        .await
+        .unwrap();
+    let g = h.sh.act.lock().await;
+    let c2 = c.clone();
+    let rec =
+        tokio::spawn(
+            async move { call(&c2, "capture_record", json!({ "action": "start" })).await },
+        );
+    assert!(until(5.0, || h.sh.calls.load(SeqCst) > 0).await);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    h.pause(true);
+    let r = tokio::task::block_in_place(|| h.stop_own());
+    assert_eq!(r, None, "none started yet");
+    drop(g);
+    let e = rec.await.unwrap().unwrap_err();
+    assert!(e.contains("paused agents"), "{e}");
+    assert!(h.recording().is_none());
+    let starts = (h.sim().unwrap().fake.lock().unwrap().log.iter())
+        .filter(|(_, c, _)| *c == code::START_RECORDING)
+        .count();
+    assert_eq!(starts, 0, "no recording started");
+    h.shutdown().await;
+}
+
 /// Hosting's wrappers of its host's methods: their defaults before it hosts; then an agent's export and recording
 /// through the window's host as Activity reads them, the recording's stop and the window's Stop.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -2041,12 +2134,20 @@ async fn wraps() {
     let hs = Hosting::start(o, w.attach(), d.sock()).unwrap();
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(hs.state(), HostSt::Starting);
+    // Take over now only while it waits: nothing kept for a later ask
+    hs.take_now();
+    assert!(!hs.me.force.load(SeqCst), "not while it starts");
     assert!(hs.unfinished().is_empty() && hs.calls().is_empty());
     assert_eq!((hs.memory(), hs.recording()), (None, None));
     assert_eq!((hs.stop_jobs(), hs.stop_own()), (0, None));
     drop(l);
     let hosting = || matches!(hs.state(), HostSt::Hosting { .. });
     assert!(until(10.0, hosting).await, "{:?}", hs.state());
+    hs.take_now();
+    assert!(!hs.me.force.load(SeqCst), "not while it hosts");
+    hs.me.force.store(true, SeqCst);
+    hs.retry();
+    assert!(!hs.me.force.load(SeqCst), "Retry drops it");
     let s = tokio::net::UnixStream::connect(d.sock()).await.unwrap();
     let a = ().serve(s).await.unwrap();
     let j = export(&a, &d, &f).await;
@@ -2079,6 +2180,83 @@ async fn wraps() {
     assert_eq!(hs.stop_jobs(), 1);
     assert!(f.run(0).stop.load(SeqCst), "the render told to stop");
     drop(a);
+    let (done, _) = end(hs, END).await;
+    assert!(done);
+}
+
+/// Take over now is kept only while the window waits: set while `Waiting`, dropped as the state leaves it, both
+/// under `st` (a press as the takeover's task moves on, here a `set` right after it, leaves nothing for a later ask:
+/// a split's, or a re-ask's that finds a busy host again); kept across the next ask's `Waiting`. The window is told of
+/// each change of state ([`Hosting::on_change`]), not of the same state again.
+#[test]
+fn force_kept() {
+    let me = me();
+    let n = Arc::new(AtomicUsize::new(0));
+    let n2 = n.clone();
+    *me.told.lock().unwrap() = Some(Arc::new(move || {
+        n2.fetch_add(1, SeqCst);
+    }));
+    take_now(&me);
+    assert!(!me.force.load(SeqCst), "not while it starts");
+    let w = HostSt::Waiting {
+        busy: Busy::default(),
+    };
+    me.set(w.clone());
+    assert_eq!(n.load(SeqCst), 1, "told");
+    take_now(&me);
+    assert!(me.force.load(SeqCst));
+    me.set(w.clone());
+    assert!(me.force.load(SeqCst), "kept while it waits");
+    assert_eq!(n.load(SeqCst), 1, "the same state: not told");
+    for st in [
+        HostSt::Starting,
+        HostSt::Client { why: "x".into() },
+        HostSt::Failed("y".into()),
+    ] {
+        me.set(w.clone());
+        take_now(&me);
+        me.set(st.clone());
+        assert!(!me.force.load(SeqCst), "{st:?}");
+    }
+    assert_eq!(n.load(SeqCst), 6, "told of each change");
+    take_now(&me);
+    assert!(
+        !me.force.load(SeqCst),
+        "not after a failure: Retry asks again"
+    );
+    me.ending.store(true, SeqCst);
+    me.set(w);
+    assert_eq!(n.load(SeqCst), 6, "not once the end began");
+}
+
+/// Retry offered only where it can act ([`Hosting::can_retry`]): after the window's host could not start (the
+/// takeover's task waits to be told to ask again), not once the window's host serves (that task ended), nor after that
+/// host ended with the window's camera worker (`Failed`, which no Retry ends).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn can_retry() {
+    let d = Dir::new("canretry");
+    let w = Win::new(&d, false).await;
+    let o = Opts {
+        allow: vec![d.0.join("gone")],
+        ..wopts(&d)
+    };
+    let hs = Hosting::start(o, w.attach(), d.sock()).unwrap();
+    let failed = || matches!(hs.state(), HostSt::Failed(e) if e.contains("--allow-dir"));
+    assert!(until(30.0, failed).await, "{:?}", hs.state());
+    assert!(hs.can_retry(), "its host could not start");
+    let (done, _) = end(hs, END).await;
+    assert!(done);
+
+    let d = Dir::new("canretry2");
+    let w = Win::new(&d, false).await;
+    let hs = start(&d, &w);
+    let hosting = || matches!(hs.state(), HostSt::Hosting { .. });
+    assert!(until(10.0, hosting).await, "{:?}", hs.state());
+    assert!(!hs.can_retry(), "it serves");
+    drop(w.w);
+    let gone = HostSt::Failed("the window's host ended with its camera worker".into());
+    assert!(until(10.0, || hs.state() == gone).await, "{:?}", hs.state());
+    assert!(!hs.can_retry(), "its host ended");
     let (done, _) = end(hs, END).await;
     assert!(done);
 }

@@ -1457,11 +1457,11 @@ enum Next {
 }
 
 /// Reserves a job of `kind` in `dir` (steps 1-4 of the reservation, under `jobs` → `q` → `runs`): the host not
-/// ending, at most [`UNFINISHED`] unfinished jobs, the free space after what this host's other jobs on the volume
-/// still need (their estimates less what they wrote); the record saved before its `.part` exists; the `.part` made
-/// new at the first free name of `stem` (numbered past a file, a `.part`, a dangling link, an unfinished download or
-/// render there); its identity saved; the job kept in `runs`, which the end's sweep reads under the same lock. Its
-/// handle, and what comes next.
+/// ending, nor paused or quitting since the call came ([`super::held_off`]), at most [`UNFINISHED`] unfinished jobs,
+/// the free space after what this host's other jobs on the volume still need (their estimates less what they wrote);
+/// the record saved before its `.part` exists; the `.part` made new at the first free name of `stem` (numbered past a
+/// file, a `.part`, a dangling link, an unfinished download or render there); its identity saved; the job kept in
+/// `runs`, which the end's sweep reads under the same lock. Its handle, and what comes next.
 fn reserve(
     sh: &Shared,
     dir: &Path,
@@ -1483,6 +1483,10 @@ fn reserve(
     // leaf)
     if sh.leased().is_some() {
         return Err(crate::host::LEASED.into());
+    }
+    // nor once the window paused agents (or quits) since the call came: its Stop reads the jobs after its pause
+    if let Some(w) = super::held_off(sh) {
+        return Err(w.into());
     }
     if jobs.r.closing || sh.ct.is_cancelled() {
         return Err(SHUT.into());

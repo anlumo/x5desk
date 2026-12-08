@@ -405,6 +405,11 @@ pub(crate) fn hm2(h: u64, mi: u64) -> String {
     clock(l10n::on(), |l| l.time, h, mi, 0)
 }
 
+/// `3:29:35 PM`.
+pub(crate) fn secs(d: u64) -> String {
+    form(l10n::on(), d, |_| "{secs}").unwrap_or_default()
+}
+
 /// `VID_20260116_152935_00_603.insv` → `VID …603`; another name: its stem.
 fn nick(n: &str) -> String {
     let stem = n.rsplit_once('.').map_or(n, |s| s.0);
@@ -788,6 +793,8 @@ pub struct Browse {
     pub shown: bool,
     /// the header controls' width (they right-align by it)
     cw: f32,
+    /// the note on a card an agent opened (`card_open`), as drawn in the last frame
+    pub note: Option<String>,
     /// the search's scope (bits of [`Src::bit`]); best match first, else the view's order; its matches per source,
     /// then all, this computer's and the camera's (or card's)
     scope: u8,
@@ -816,6 +823,7 @@ impl Browse {
             hid: false,
             shown: false,
             cw: 0.0,
+            note: None,
             scope: ALL,
             best: true,
             n: [0; 9],
@@ -997,7 +1005,19 @@ impl Library {
     /// The header: the title and what shows, then the search, the tag filter, the kinds, the sort and Open file…, on
     /// the title's row when they fit.
     fn head(&mut self, ui: &mut Ui, cam: &Cam) {
-        let mut used = false;
+        let (mut used, mut back) = (false, false);
+        // a card an agent opened (`card_open` through this window's host, as it says) while the album shows it: said,
+        // with the way back to the camera
+        let agent = (cam.agent_card.as_deref())
+            .filter(|c| Some(*c) == cam.card() && self.br.src == Src::Card)
+            .map(|c| {
+                let v = cam.info.disk.iter().find(|v| v.root == c);
+                tr!(
+                    "An agent opened card {card}",
+                    card = v.map_or_else(|| c.display().to_string(), |v| v.name())
+                )
+            });
+        self.br.note = (agent.as_ref()).map(|s| format!("{s} · {}", t("Back to the camera")));
         egui::Panel::top("lib head")
             .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(20, 14)))
             .show(ui, |ui| {
@@ -1017,7 +1037,18 @@ impl Library {
                 if let Some(e) = &self.err {
                     ui.colored_label(DANGER, e);
                 }
+                if let Some(s) = &agent {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        ui.label(egui::RichText::new(s).size(12.0).color(AMBER));
+                        ui.label(egui::RichText::new("·").size(12.0).color(QUIET));
+                        back = link(ui, "Back to the camera", AMBER) || crate::press::hit("back");
+                    });
+                }
             });
+        if back {
+            self.pick_src(Src::Album, None, cam)
+        }
         if used && self.find.is_none() {
             self.find = Some(find::Find::new(
                 &self.g,

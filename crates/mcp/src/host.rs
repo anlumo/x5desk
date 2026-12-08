@@ -76,7 +76,7 @@ use std::{
     io,
     path::{Component, Path, PathBuf},
     sync::{
-        Arc, Mutex, OnceLock,
+        Arc, Mutex, OnceLock, TryLockError,
         atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed},
         mpsc::{self, Receiver, RecvTimeoutError, Sender},
     },
@@ -150,10 +150,10 @@ pub(crate) const FROZEN: &str = "; pass allow_frozen: true to export it with the
 pub const LANE: Duration = Duration::from_secs(3);
 
 /// How long an attached host's end tries to stop a recording it started, the stop's answer included ([`STOPPING`]
-/// and [`STOP_ANSWER`] for a host of its own). Its whole end: this, the capture thread's (100 ms) and [`LANE`] in
-/// turn (about 6.1 s at most), while the renders wind down from its start: in the window's render worker, ended
-/// within [`WORKER`] beside these (2 s more when a killed one is not reaped: about 3 s; an in-process backend's:
-/// [`RENDERS`], [`wind`]); then the saves.
+/// and [`STOP_ANSWER`] for a host of its own; a window's stop under way waited for within it, [`stop_own`]). Its whole
+/// end: this, the capture thread's (100 ms) and [`LANE`] in turn (about 6.1 s at most), while the renders wind down
+/// from its start: in the window's render worker, ended within [`WORKER`] beside these (2 s more when a killed one is
+/// not reaped: about 3 s; an in-process backend's: [`RENDERS`], [`wind`]); then the saves.
 pub const WINDOW_STOPPING: Duration = Duration::from_secs(3);
 
 /// How long the end's stop waits for the camera's answer to a stop past its bound.
@@ -426,12 +426,20 @@ pub struct State {
     pub outs: VecDeque<(u64, Out)>,
     /// the newest asked capture command: its number and tool
     pub asked: (u64, &'static str),
+    /// an agent's `capture_photo` is past its checks, in its self-timer or waiting for its shutter's outcome
+    /// ([`Host::shooting`])
+    pub photo: bool,
+    /// the card this host's `card_open` showed in the album (x5desk's window's Library says so, [`Host::opened`]), and
+    /// whether the camera worker reported it shown since; once it reports another source after that, none
+    pub opened: Option<(PathBuf, bool)>,
     /// the note number the newest listing came after, whether it listed the camera (not a card), when it began
     pub album_seq: u64,
     pub album_cam: bool,
     pub album_at: Option<Instant>,
-    /// a delete of this host's runs: its number as asked (its outcome ends it, [`State::acted`])
+    /// a delete of this host's runs: its number as asked (its outcome ends it, [`State::acted`]); how many files it
+    /// deletes ([`Host::deleting`])
     pub deleting: Option<u64>,
+    pub dels: usize,
     /// asked camera commands' outcomes by number, the newest [`ACTED`], each with the count of albums before it
     pub acted: VecDeque<(u64, Result<Acted, String>, u64)>,
     /// camera commands this host asked whose outcome has not come, by number
@@ -584,6 +592,9 @@ pub(crate) struct Shared {
     pub lease: Mutex<Option<Lease>>,
     /// x5desk's window's own connections now ([`Host::serve_window`])
     wins: AtomicUsize,
+    /// one [`stop_own`] at a time: another waits for its outcome within its own bound (then nothing more to stop
+    /// unless it failed)
+    stopping: Mutex<()>,
 }
 
 /// A render job of this host while it is unfinished ([`Shared::runs`]): where it publishes and the identity of its
@@ -713,18 +724,19 @@ impl Shared {
         c: capture::Cmd,
         seen: Option<capture::Seen>,
     ) -> Result<u64, String> {
-        self.ask_with(tool, c, seen, |_, _| {})
+        self.ask_with(tool, c, seen, |_, _| Ok(()))
     }
 
     /// [`Shared::ask`], with `f` given the state and the number before the command goes (its outcome cannot come
-    /// before what `f` sets). The end's check is made under the state's lock: the end's stop ([`stop_own`]) reads a
-    /// recording `f` started, or this sees the end begun.
+    /// before what `f` sets); `f` may refuse it (nothing goes then). The end's check is made under the state's lock, as
+    /// `f`'s are: the end's stop ([`stop_own`]) reads a recording `f` started, or this sees the end begun (and the
+    /// window's Disconnect, which pauses agents before its stop, likewise).
     pub fn ask_with(
         &self,
         tool: &'static str,
         c: capture::Cmd,
         seen: Option<capture::Seen>,
-        f: impl FnOnce(&mut State, u64),
+        f: impl FnOnce(&mut State, u64) -> Result<(), String>,
     ) -> Result<u64, String> {
         let n = {
             let mut s = self.st.lock().unwrap();
@@ -732,8 +744,8 @@ impl Shared {
                 return Err(SHUTTING.into());
             }
             let n = ASKS.fetch_add(1, Relaxed) + 1;
+            f(&mut s, n)?;
             s.asked = (n, tool);
-            f(&mut s, n);
             n
         };
         let c = capture::Cmd::Ask {
@@ -1157,6 +1169,19 @@ impl Shared {
                 {
                     s.rec = None
                 }
+                // the card this host's card_open showed: until the album shows another source (the window's pick, its
+                // card_close, the card gone)
+                let gone = match &mut s.opened {
+                    Some((c, seen)) if i.src.as_ref() == Some(c) => {
+                        *seen = true;
+                        false
+                    }
+                    Some((_, seen)) => *seen,
+                    None => false,
+                };
+                if gone {
+                    s.opened = None
+                }
                 // a new source, or the camera's session come or gone: the album is listed again
                 if i.src != s.info.src || (i.src.is_none() && i.conn != s.info.conn) {
                     s.album = None;
@@ -1571,9 +1596,33 @@ enum Stopped {
 /// or been refused, or `bound` passed (a start still on its way, or the camera slow to begin), the stop's answer
 /// waited for [`STOP_ANSWER`] more. What came of it goes to the log, and is returned: a recording that may still run
 /// is said so. One it stopped or saw end is this host's no more ([`State::rec`]: the session may close before the
-/// camera's capture report comes). None: this host started none.
+/// camera's capture report comes). None: this host started none. One at a time ([`Shared::stopping`]): a stop under
+/// way is waited for within `bound` (then nothing left to stop unless it failed; still under way then, this one gives
+/// up and sends none), and this one tries only for what is left of `bound`, so every call returns within `bound` and
+/// [`STOP_ANSWER`].
 fn stop_own(sh: &Arc<Shared>, bound: Duration) -> Option<String> {
     let end = Instant::now() + bound;
+    let may = "the recording this host started may still run";
+    sh.st.lock().unwrap().rec.as_ref()?;
+    // a stop under way (the window's Stop agents' jobs, its Disconnect question, the end): its outcome waited for
+    let _one = loop {
+        match sh.stopping.try_lock() {
+            Ok(g) => break g,
+            Err(TryLockError::Poisoned(e)) => break e.into_inner(),
+            Err(TryLockError::WouldBlock) if Instant::now() < end => {
+                std::thread::sleep(Duration::from_millis(20))
+            }
+            Err(TryLockError::WouldBlock) => {
+                sh.st.lock().unwrap().rec.as_ref()?;
+                let l = format!(
+                    "{may}: an earlier stop of it had no outcome within {} s",
+                    secs(bound)
+                );
+                sh.log.line(&l);
+                return Some(l);
+            }
+        }
+    };
     sh.st.lock().unwrap().rec.as_ref()?;
     let Some(cam) = sh.tap.lock().unwrap().cam.clone() else {
         let l = "the camera's session is gone: the recording this host started may still run";
@@ -1611,7 +1660,6 @@ fn stop_own(sh: &Arc<Shared>, bound: Duration) -> Option<String> {
             let _ = tx.send(r);
         });
     let w = end.saturating_duration_since(Instant::now()) + STOP_ANSWER;
-    let may = "the recording this host started may still run";
     let r = r.map(|_| rx.recv_timeout(w));
     // the recording it stopped, or saw end, ended (unless a stop of a tool's or the camera's report took it first)
     let gone = match &r {
@@ -2708,6 +2756,7 @@ impl Host {
             yielding: AtomicBool::new(false),
             lease: Mutex::default(),
             wins: AtomicUsize::new(0),
+            stopping: Mutex::default(),
         });
         // the backend's own lines (the window's render worker: its start, its end, its stderr) into this host's log,
         // before the pump that ends it starts
@@ -2909,10 +2958,40 @@ impl Host {
         })
     }
 
+    /// Whether an agent's photo is being taken: its `capture_photo` past its checks, in its self-timer or waiting for
+    /// its shutter's outcome ([`State::photo`]), or that shutter asked of the capture worker with no outcome yet (the
+    /// window's Capture screen says so; the host's own camera writes wait for that as long, [`State::asked`]).
+    pub fn shooting(&self) -> bool {
+        let s = self.sh.st.lock().unwrap();
+        let (n, tool) = s.asked;
+        s.photo || (n > 0 && tool == "capture_photo" && !s.outs.iter().any(|x| x.0 == n))
+    }
+
+    /// How many files an agent's delete on the camera deletes, while it runs (`album_delete`, until its outcome
+    /// came): x5desk's window's Camera place says so.
+    pub fn deleting(&self) -> Option<usize> {
+        let s = self.sh.st.lock().unwrap();
+        s.deleting.map(|_| s.dels)
+    }
+
+    /// The card an agent's `card_open` showed in the album (asked of the camera worker, or reported shown since): none
+    /// once the album showed another source after it. x5desk's window's Library says so while its album shows it.
+    pub fn opened(&self) -> Option<PathBuf> {
+        self.sh
+            .st
+            .lock()
+            .unwrap()
+            .opened
+            .as_ref()
+            .map(|o| o.0.clone())
+    }
+
     /// Stops the recording this host started on the camera's session directly, trying up to [`STOPPING`] (blocking:
     /// the window's Disconnect, before it disconnects; it does not take the camera writes' turn, so an agent may start
     /// another before the Disconnect: pause agents first). One it stopped, or saw end, is this host's no more at once.
-    /// What came of it, as logged; none: this host started none.
+    /// One at a time: a call while another runs waits for it within its own bound (then none, unless that stop
+    /// failed; one still under way then is said, and this call sends no stop). What came of it, as logged; none: this
+    /// host started none.
     pub fn stop_own(&self) -> Option<String> {
         stop_own(&self.sh, STOPPING)
     }

@@ -189,6 +189,22 @@ fn no(o: Out) -> String {
     }
 }
 
+/// An agent's photo is being taken while it lives ([`State::photo`]), also when its call is dropped.
+struct Photo<'a>(&'a Shared);
+
+impl<'a> Photo<'a> {
+    fn on(sh: &'a Shared) -> Photo<'a> {
+        sh.st.lock().unwrap().photo = true;
+        Photo(sh)
+    }
+}
+
+impl Drop for Photo<'_> {
+    fn drop(&mut self) {
+        self.0.st.lock().unwrap().photo = false
+    }
+}
+
 impl Conn {
     /// Why camera writes cannot go now: the host's end began (a call that waited for its turn meanwhile; the
     /// window's workers outlive an attached host), a delete runs, or a capture command asked earlier has no outcome
@@ -649,6 +665,8 @@ impl Conn {
         if !(trusted(&st) && SHOT.contains(&m.as_str())) && !self.untested_ok() {
             return Err(self.untested(format!("the shutter of {m} ({})", conf::label(&m))));
         }
+        // an agent's photo from here, its self-timer too, until its shutter's outcome (x5desk's window says so)
+        let p = Photo::on(sh);
         // the X5 leaves the self-timer to the app
         let t = match a.self_timer.unwrap_or(true) {
             true => st.po.timer.min(TIMER),
@@ -673,7 +691,9 @@ impl Conn {
         // the camera as it was checked: a mode, lens or sub-mode changed during the self-timer refuses it
         let o = self
             .asked("capture_photo", Cap::Shoot, Seen::of(&st), PHOTO)
-            .await?;
+            .await;
+        drop(p);
+        let o = o?;
         let Out::Sent(u) = o else { return Err(no(o)) };
         let Some(u) = u else {
             return ok(
@@ -718,6 +738,7 @@ impl Conn {
                 if let Some(r) = &mut s.rec {
                     r.stop = Some(n)
                 }
+                Ok(())
             })?,
         };
         let o = sh.until(SHUTTER, |s| {
@@ -878,9 +899,13 @@ impl Conn {
         {
             return Err("battery at 5 % or less: charge the camera to record".into());
         }
-        // this host's from the moment it is asked: a host ending meanwhile stops it once it went out
+        // this host's from the moment it is asked: a host ending meanwhile stops it once it went out; none once the
+        // window paused agents (or quits) since the call came, under the lock its Disconnect's stop reads `rec` under
         let at = Instant::now();
         let n = sh.ask_with("capture_record", Cap::Start, Seen::of(&st), |s, n| {
+            if let Some(w) = super::held_off(sh) {
+                return Err(w.into());
+            }
             s.rec = Some(Rec {
                 serial: s.info.id.as_ref().map(|i| i.serial.clone()),
                 n,
@@ -892,7 +917,8 @@ impl Conn {
                 due: false,
                 stop: None,
                 sent_at: None,
-            })
+            });
+            Ok(())
         })?;
         let o = sh
             .until(SHUTTER, |s| {
@@ -1238,7 +1264,9 @@ impl Conn {
         let all = uris.len();
         let per = if sh.win.is_some() { 0.5 } else { 0.25 };
         let secs = (60.0 + all as f64 * per).min(900.0);
-        let k = sh.ask_cam(Cmd::Delete(uris), |s, n| s.deleting = Some(n))?;
+        let k = sh.ask_cam(Cmd::Delete(uris), |s, n| {
+            (s.deleting, s.dels) = (Some(n), all)
+        })?;
         let Some((r, fresh, a0)) = self.acted(k, secs).await else {
             return Err(format!(
                 "the delete still runs after {secs:.0} s; camera_status shows its outcome, and the camera's other \
