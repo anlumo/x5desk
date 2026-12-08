@@ -1,5 +1,6 @@
 //! The takeover's host side: x5desk's window asks a host to yield the endpoint (`x5desk/yield`, on one of the host's
-//! own connections; a front answers its client's itself). A window's host refuses ("x5desk's window already hosts").
+//! own connections; a front answers its client's itself), or only looks what hosts (`x5desk/look`: its kind and
+//! whether it holds the camera). A window's host refuses ("x5desk's window already hosts").
 //! An idle host, or one asked with `force`, yields: every call refused from then on, the answer first, then a camera
 //! write in flight waited for ([`ACT`]), with `force` its renders cancelled ([`TOOK`]) and its recording stopped, and
 //! its serving ended (its front shuts it down and elects again, which makes it the window's proxy). A busy one (renders
@@ -50,6 +51,18 @@ enum Said {
 }
 
 impl Conn {
+    /// Answers x5desk's window's look (`x5desk/look`, [`crate::endpoint::LOOK`]) without yielding anything: whose host
+    /// this is (`kind`: `window`, `headless`) and whether it holds the camera (`camera`: a session, or one opening).
+    pub(super) fn look(&self) -> Value {
+        let sh = &self.host.sh;
+        let kind = match sh.kind {
+            HostKind::Window => "window",
+            HostKind::Headless => "headless",
+        };
+        let camera = sh.st.lock().unwrap().info.conn != Link::Off;
+        json!({ "kind": kind, "camera": camera })
+    }
+
     /// Answers x5desk's window's yield ([`YieldArgs`]): `refused`, `busy` or `yielding` (module doc).
     pub(super) async fn give(&self, a: YieldArgs) -> Value {
         let sh = &self.host.sh;

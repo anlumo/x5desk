@@ -1146,6 +1146,10 @@ impl Render for Remote {
         Remote::end(self, bound)
     }
 
+    fn reopen(&self) {
+        Remote::reopen(self)
+    }
+
     fn log(&self, sink: Option<Arc<dyn Fn(String) + Send + Sync>>) {
         self.me.sink(sink)
     }

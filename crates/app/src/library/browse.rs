@@ -735,7 +735,8 @@ impl Pics {
     pub fn tick(&mut self, ctx: &egui::Context) {
         while let Ok((k, t)) = self.rx.try_recv() {
             self.asked.remove(&k);
-            self.shelf.put(ctx, k, t, true);
+            self.shelf
+                .put(ctx, k, t.map(|(w, h, px)| (w, h, Arc::new(px))), true);
         }
     }
 

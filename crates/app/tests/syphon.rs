@@ -239,6 +239,8 @@ mod mac {
                 .env("TMPDIR", self.d.join("tmp"))
                 .env_remove("X5DESK_SHOT")
                 .env_remove("X5DESK_SHOT_AFTER")
+                // a hook window hosts agents only at an endpoint this names: none here
+                .env_remove("X5DESK_MCP_ENDPOINT")
                 .stdin(Stdio::null())
                 .stdout(f.try_clone().unwrap())
                 .stderr(f);

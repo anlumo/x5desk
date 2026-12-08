@@ -377,6 +377,97 @@ fn shared_host() {
     assert!(c.close().success(), "{}", c.stderr());
 }
 
+/// `X5DESK_TEST=mcp-sim-dir=<dir>`: two `x5desk mcp --sim` processes on that dir, each hosting on an endpoint of its
+/// own (as with another XDG_RUNTIME_DIR), share one simulated camera and one kept state: while the first's session
+/// lives the second's connect is refused as a claim another process holds (`usb.lock`), and goes through once the
+/// first released the camera; the first's download is the second's local copy (one agent folder) and a job the next
+/// host on the dir knows. (The fake card's album is each process's own, in memory: the same names, not shared.)
+#[test]
+fn sim_dir() {
+    let t = Tmp::new("simdir");
+    let d = t.d.join("cam");
+    let test = format!("mcp-sim-dir={}", d.display());
+    let mut a = spawn(&t, &[("X5DESK_TEST", &test)]);
+    a.init();
+    assert_eq!(a.ok("camera_connect", json!({}))["connection"], "on");
+    let la = a.ok("album_list", json!({ "limit": 500 }));
+    let keys = |l: &Value| -> Vec<Value> {
+        (l["items"].as_array().unwrap().iter())
+            .map(|i| i["key"].clone())
+            .collect()
+    };
+    let k = keys(&la)[0].clone();
+    let j = a.ok("album_download", json!({ "keys": [k] }));
+    let r = a.ok("job_wait", json!({ "job": j["job"], "wait_s": 30 }));
+    assert_eq!(r["state"], "done", "{r}");
+    let files: Vec<PathBuf> = (r["files"].as_array().unwrap().iter())
+        .map(|f| PathBuf::from(f["path"].as_str().unwrap()))
+        .collect();
+    assert!(
+        files
+            .iter()
+            .all(|f| f.starts_with(d.join("agent")) && f.is_file()),
+        "{files:?}"
+    );
+    let mut c = x5desk(&t, &["mcp", "--sim"]);
+    let e2 = t.short.as_ref().unwrap_or(&t.d).join("b.sock");
+    c.env("X5DESK_MCP_ENDPOINT", &e2).env("X5DESK_TEST", &test);
+    let mut b = spawn_cmd(c);
+    // its host waits for the kept files the first holds (15 s), then keeps them in memory
+    let p = json!({
+        "protocolVersion": "2025-11-25",
+        "capabilities": {},
+        "clientInfo": { "name": "x5desk-test", "version": "1" },
+    });
+    let id = b.request("initialize", p);
+    b.answer_in(id, 60);
+    b.send(json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }));
+    let (sa, sb) = (a.ok("status", json!({})), b.ok("status", json!({})));
+    assert_ne!(sa["host"]["id"], sb["host"]["id"], "two hosts: {sa} {sb}");
+    let r = b.call("camera_connect", json!({}));
+    let e = r["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(
+        r["result"]["isError"] == true && e.contains("exclusive access"),
+        "in use: {r}"
+    );
+    assert_eq!(a.ok("camera_release", json!({}))["connection"], "off");
+    let end = Instant::now() + Duration::from_secs(10);
+    loop {
+        let r = b.call("camera_connect", json!({}));
+        if r["result"]["isError"] == false {
+            break;
+        }
+        assert!(Instant::now() < end, "{r}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    // one agent folder: the first's download is the second's local copy of that item
+    let lb = b.ok("album_list", json!({ "limit": 500 }));
+    let it = (lb["items"].as_array().unwrap().iter())
+        .find(|i| i["key"] == k)
+        .unwrap_or_else(|| panic!("no {k}: {lb}"));
+    let mut local: Vec<PathBuf> = (it["local"].as_array().into_iter().flatten())
+        .map(|p| PathBuf::from(p.as_str().unwrap()))
+        .collect();
+    let mut want = files.clone();
+    local.sort();
+    want.sort();
+    assert_eq!(local, want, "{it}");
+    assert!(a.close().success(), "{}", a.stderr());
+    // the next host on the dir knows the first's download
+    let mut c = spawn(&t, &[("X5DESK_TEST", &test)]);
+    c.init();
+    let v = c.ok("job_status", json!({ "job": j["job"] }));
+    assert_eq!(v["state"], "done", "{v}");
+    assert!(c.close().success(), "{}", c.stderr());
+    assert!(b.close().success(), "{}", b.stderr());
+    let l = std::fs::read_to_string(d.join("camera.log")).unwrap();
+    let pid = |k: &Kid, w: &str| format!("{} {w}", k.c.id());
+    assert!(l.lines().any(|x| x == pid(&b, "in use")), "{l}");
+    assert!(l.lines().any(|x| x == pid(&b, "connected")), "{l}");
+}
+
 /// Signal `sig` ends a host cleanly: exit 0, the socket and the simulated camera's temp dir gone.
 #[cfg(unix)]
 fn ends_at(sig: i32, name: &str) {

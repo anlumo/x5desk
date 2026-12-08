@@ -1288,6 +1288,8 @@ struct Sh {
     seen: Option<Instant>,
     pv: Option<(wgpu::TextureView, [u32; 2], bool)>,
     st: Stat,
+    /// the source picked, as the screen last had it
+    pick: Pick,
 }
 
 /// The Stream place's handle on the outputs. Their thread owns them ([`Outs`]); the screen edits its own copy of the
@@ -1391,6 +1393,7 @@ impl Live {
         let sh = Arc::new(Mutex::new(Sh {
             set: set.clone(),
             live,
+            pick,
             ..Default::default()
         }));
         let mut o = Outs::new(g, cx, ctx, &sh, set.clone(), sock.clone(), hook);
@@ -1450,6 +1453,7 @@ impl Live {
             let mut s = self.sh.lock().unwrap();
             s.frames += 1;
             s.src = src.as_ref().map(Arc::downgrade);
+            s.pick = self.pick;
             if let Some(f) = self.grab.take() {
                 s.grab = Some(f);
             }
@@ -1520,6 +1524,23 @@ impl Live {
                 usize::MAX,
                 s,
             ));
+        }
+    }
+
+    /// What the outputs do now, for other threads (the window's agents' host, `mcp::window`): whether one runs that
+    /// encodes (the RTMP stream), and whether one runs on the camera's live preview. As their thread handed it over
+    /// last, under its short lock: no UI frame waited for.
+    pub fn now(&self) -> impl Fn() -> (bool, bool) + Send + Sync + 'static {
+        let sh = self.sh.clone();
+        move || {
+            let s = sh.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let x = &s.st;
+            #[cfg(target_os = "macos")]
+            let sy = x.sy.is_some();
+            #[cfg(not(target_os = "macos"))]
+            let sy = false;
+            let on = x.rtmp.is_some() || x.obs.is_some() || x.cam.is_some() || sy;
+            (x.rtmp.is_some(), on && s.pick == Pick::Preview)
         }
     }
 

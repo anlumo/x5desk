@@ -59,6 +59,10 @@ pub struct Tap {
     pub frames: Option<mpsc::SyncSender<link::Frame>>,
     pub lost: Arc<AtomicU64>,
     pub notes: Option<NoteFn>,
+    /// x5desk's window waits for its agents' host to take the endpoint over (`mcp::window`): a camera plugged in for
+    /// the app is not connected on its own meanwhile; once this is cleared the worker connects it as the plug would
+    /// have (its clock set), if still wanted
+    pub defer: bool,
 }
 
 pub type NoteFn = Box<dyn Fn(&Note) + Send>;
@@ -102,6 +106,9 @@ pub struct Info {
     pub disk: Vec<disk::Vol>,
     /// the album shows this card (its mount point) instead of the camera
     pub src: Option<PathBuf>,
+    /// the last connect failed because another process holds the camera's USB interface ([`Error::in_use`]); cleared
+    /// when the next one begins
+    pub held: bool,
 }
 
 /// One album load: listing (files, file info, favourites) and thumbnails (from the camera, from the disk cache).
@@ -122,6 +129,10 @@ pub enum Cmd {
     Connect {
         clock: bool,
     },
+    /// x5desk's window's look at the camera's USB claim (`mcp::window`): a [`Cmd::Connect`] with the clock that says
+    /// nothing until it got past the claim ([`SHY`]: no Connecting before), nor notes a refusal because another
+    /// process holds the camera ([`Info::held`]; the window says why); any other outcome is a connect's.
+    Claim,
     Disconnect,
     Refresh,
     /// Item keys whose thumbnails go first.
@@ -170,7 +181,8 @@ pub enum Up {
     Info(Info),
     /// The album, and when its listing began: one begun after a capture's answer holds all its files.
     Album(Vec<Item>, Instant),
-    Thumb(String, Option<(u32, u32, Vec<u8>)>),
+    /// An item's thumbnail (RGBA), none when it has none: shared, so a tee's copy costs no pixels.
+    Thumb(String, Option<(u32, u32, Arc<Vec<u8>>)>),
     /// A download finished.
     Done(PathBuf),
     Note(String, bool),
@@ -276,6 +288,9 @@ impl Worker {
             told: false,
             tees: RefCell::default(),
             album: None,
+            deferred: false,
+            quiet: false,
+            shy: None,
             lane: None,
             lane_cur: None,
             del: None,
@@ -320,6 +335,9 @@ const ASKED: usize = 10;
 
 /// How often the bus is looked at when there are no hotplug events.
 const SCAN: Duration = Duration::from_secs(2);
+
+/// How long a [`Cmd::Claim`] opens before its Connecting is said: a claim another process holds is refused sooner.
+pub const SHY: Duration = Duration::from_millis(300);
 
 /// Capture states that put the files off limits: the video ones (wire 1 `RECORDING` is one). Photos, the self-timer and
 /// pre-recording leave the files alone.
@@ -372,6 +390,13 @@ struct W {
     tees: RefCell<Tees<Up>>,
     /// the album sent last and when its listing began: a new tee's first
     album: Option<(Vec<Item>, Instant)>,
+    /// a camera plugged in for the app while [`Tap::defer`] was set: connected once it is cleared, unless a connect
+    /// began meanwhile
+    deferred: bool,
+    /// the connection opening is a [`Cmd::Claim`]: a refusal by another process's claim is not noted; its Connecting
+    /// not said yet, since then
+    quiet: bool,
+    shy: Option<Instant>,
     /// the agents' download queue and its running download ([`Cmd::Lane`])
     lane: Option<dl::Shared>,
     lane_cur: dl::Cur,
@@ -665,6 +690,11 @@ impl W {
             self.opening = None;
             self.opened(r);
         }
+        // a look at the claim that got past it: its Connecting said now
+        if self.shy.is_some_and(|t| t.elapsed() >= SHY) {
+            self.shy = None;
+            self.info()
+        }
         if let Some(k) = &mut self.clk {
             k.p.retain(|p| {
                 p.poll()
@@ -740,6 +770,13 @@ impl W {
                 self.connect(self.sync)
             }
         }
+        // the connect the plug would have made, once x5desk's window's takeover no longer defers it
+        if self.deferred && !self.tap.lock().unwrap().defer {
+            self.deferred = false;
+            if self.info.plug == Some(Plug::App) && self.auto.load(Relaxed) {
+                self.plugged()
+            }
+        }
         // not while a delete runs: its end lists
         if self.del.is_none() && self.relist.is_some_and(|t| now >= t) {
             self.album()
@@ -804,18 +841,24 @@ impl W {
         match c {
             Cmd::Plug(p) => {
                 self.info.plug = Some(p);
+                self.deferred &= p == Plug::App;
                 self.info();
                 if p == Plug::App && self.cam.is_none() && self.auto.load(Relaxed) {
-                    // a camera plugged in is the app's to connect, with the clock; one back on the bus after a lost
-                    // link (a glitch re-enumerates it), or while a retry waits, is that session's reconnect
-                    let re = self.lost || self.retry.is_some();
-                    self.connect(!re || self.sync)
+                    if self.tap.lock().unwrap().defer {
+                        // x5desk's window's agents' host takes the endpoint over first: the camera may be held by
+                        // the host it takes over from, which lets go of it then (a refused claim is not retried);
+                        // a connect opening stands for this one, as the plug's would not start beside it
+                        self.deferred |= self.opening.is_none()
+                    } else {
+                        self.plugged()
+                    }
                 }
             }
             Cmd::Connect { clock } => self.connect(clock),
+            Cmd::Claim => self.open(true, true),
             Cmd::Disconnect => {
                 if self.opening.take().is_some() {
-                    self.lost = false;
+                    (self.lost, self.shy) = (false, None);
                     (self.info.conn, self.info.since) = (Conn::Off, None);
                     self.info();
                     self.note("connection canceled", false)
@@ -846,9 +889,10 @@ impl W {
                 if self.cam.is_some() || self.opening.is_some() {
                     return self.note("disconnect the camera first", true);
                 }
-                (self.retry, self.sync) = (None, clock);
+                (self.retry, self.sync, self.quiet) = (None, clock, false);
                 let i = &mut self.info;
-                (i.conn, i.since, i.net) = (Conn::Connecting, Some(Instant::now()), true);
+                (i.conn, i.since, i.net, i.held) =
+                    (Conn::Connecting, Some(Instant::now()), true, false);
                 self.info();
                 self.note(format!("connecting over Wi-Fi to {ip}"), false);
                 self.opening = Some(Camera::wifi(ip, &id));
@@ -869,20 +913,37 @@ impl W {
         }
     }
 
+    /// A camera plugged in for the app is the app's to connect, with the clock; one back on the bus after a lost link
+    /// (a glitch re-enumerates it), or while a retry waits, is that session's reconnect.
+    fn plugged(&mut self) {
+        let re = self.lost || self.retry.is_some();
+        self.connect(!re || self.sync)
+    }
+
     /// Starts a connection, which sets the camera clock if `clock`; [`W::tick`] takes it once the camera synced.
     fn connect(&mut self, clock: bool) {
+        self.open(clock, false)
+    }
+
+    /// [`W::connect`]; `quiet`: a [`Cmd::Claim`]. Any connect begun stands for a deferred plug's.
+    fn open(&mut self, clock: bool, quiet: bool) {
+        self.deferred = false;
         if self.cam.is_some() || self.opening.is_some() {
             return;
         }
-        (self.retry, self.sync) = (None, clock);
+        (self.retry, self.sync, self.quiet) = (None, clock, quiet);
         let i = &mut self.info;
-        (i.conn, i.since, i.net) = (Conn::Connecting, Some(Instant::now()), false);
-        self.info();
+        (i.conn, i.since, i.net, i.held) = (Conn::Connecting, Some(Instant::now()), false, false);
+        match quiet {
+            true => self.shy = Some(Instant::now()),
+            false => self.info(),
+        }
         self.opening = Some((self.connect)());
     }
 
     fn opened(&mut self, r: link::Result<(Camera, Receiver<Event>)>) {
         let t = self.info.since.take().unwrap_or_else(Instant::now);
+        self.shy = None;
         match r.and_then(|(c, ev)| Ok((c.identify().wait()?, c, ev))) {
             Ok((id, c, ev)) => {
                 self.sid += 1;
@@ -953,6 +1014,7 @@ impl W {
             Err(e) => {
                 self.info.conn = Conn::Off;
                 self.info.tries += 1;
+                self.info.held = e.in_use();
                 self.info();
                 // another client holds the session: it may let go
                 if matches!(e, Error::Busy) && self.auto.load(Relaxed) {
@@ -965,7 +1027,10 @@ impl W {
                     ),
                     e => format!("connect: {e}"),
                 };
-                self.note(m, true);
+                // a look at the claim: the window says why
+                if !(self.quiet && self.info.held) {
+                    self.note(m, true)
+                }
             }
         }
     }
@@ -973,7 +1038,7 @@ impl W {
     /// Ends the session cleanly (or cancels the connection syncing): a running download keeps its partial data and
     /// goes back to the queue.
     fn close(&mut self) {
-        (self.opening, self.lost) = (None, false);
+        (self.opening, self.lost, self.shy) = (None, false, None);
         if let Some(c) = self.cam.take() {
             let _ = c.close().wait();
         }
@@ -1173,7 +1238,7 @@ impl W {
                 self.stats.cached += 1;
                 n += 1;
                 self.sent.insert(k.clone());
-                self.send(Up::Thumb(k, Some(t)));
+                self.send(Up::Thumb(k, Some((t.0, t.1, Arc::new(t.2)))));
             } else if self.info.src.is_some() {
                 // a card: the trailer's picture, read here (a few ms), four a turn
                 let t = disk::thumb(Path::new(u));
@@ -1183,7 +1248,7 @@ impl W {
                 self.stats.cam += 1;
                 n += 4;
                 self.sent.insert(k.clone());
-                self.send(Up::Thumb(k, t));
+                self.send(Up::Thumb(k, t.map(|(w, h, px)| (w, h, Arc::new(px)))));
             } else if let Some(c) = &self.cam {
                 self.fly.push((k, p.clone(), c.thumbnail(u)));
             } else {
@@ -1207,7 +1272,7 @@ impl W {
                 Cache::put(p, *w, *h, px)
             }
             self.sent.insert(k.clone());
-            self.send(Up::Thumb(k, t));
+            self.send(Up::Thumb(k, t.map(|(w, h, px)| (w, h, Arc::new(px)))));
         }
         if self.todo.is_empty()
             && self.fly.is_empty()

@@ -298,6 +298,11 @@ impl Library {
         self.down.insert(0, r.clone());
     }
 
+    /// The downloaded list, newest first (the test hook says it at the end).
+    pub fn downloads(&self) -> &[PathBuf] {
+        &self.down
+    }
+
     /// Every frame, whatever screen is shown: the clock, frame hand-over, finished dialogs, the lists' files and the
     /// browser's folders (`dirs`: the download and the export folder).
     pub fn tick(&mut self, dirs: [&Path; 2]) {
@@ -871,7 +876,8 @@ mod tests {
         up.send(Up::Album(items, Instant::now())).unwrap();
         for (k, w, h) in [("sq", 160, 160), ("wide", 320, 135), ("pano", 320, 160)] {
             let px = vec![200u8; (w * h * 4) as usize];
-            up.send(Up::Thumb(k.into(), Some((w, h, px)))).unwrap();
+            up.send(Up::Thumb(k.into(), Some((w, h, Arc::new(px)))))
+                .unwrap();
         }
         c.tick();
         assert_eq!(c.items().len(), 3);

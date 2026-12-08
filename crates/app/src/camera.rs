@@ -76,7 +76,7 @@ impl Shelf {
         &mut self,
         ctx: &egui::Context,
         k: String,
-        t: Option<(u32, u32, Vec<u8>)>,
+        t: Option<(u32, u32, Arc<Vec<u8>>)>,
         asked: bool,
     ) {
         if t.is_some() && self.map.len() >= TEX && !asked {
@@ -343,7 +343,9 @@ impl Cam {
     /// saying why). `p`: the client id and the
     /// thumbnail cache ([`Prefs::thumbs`](crate::settings::Prefs::thumbs)); `disks`: where to look for mounted cards;
     /// `ble`: the Bluetooth adapter and commands to run at once (test hook); `keep`: the camera settings and the
-    /// download queue are the user's (not under the hook: neither read nor written).
+    /// download queue are the user's (not under the hook: neither read nor written); `defer`: the window takes the
+    /// agents' endpoint over first (`mcp::window`), so a camera plugged in (the simulated one too) is connected only
+    /// once that clears [`Tap::defer`](cam::camera::Tap::defer).
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         ctx: &egui::Context,
@@ -356,6 +358,7 @@ impl Cam {
         disks: Option<disk::Watch>,
         ble: (bt::Open, Vec<bt::Cmd>),
         keep: bool,
+        defer: bool,
     ) -> Cam {
         let cfg = crate::xdg("XDG_CONFIG_HOME", ".config").map(|d| d.join("x5desk"));
         let cfg = cfg.filter(|_| keep);
@@ -393,10 +396,13 @@ impl Cam {
             }),
             p.thumbs(),
             usb && !s,
+            defer,
         );
         if s {
             let _ = c.w.tx.send(Cmd::Plug(Plug::App));
-            let _ = c.w.tx.send(Cmd::Connect { clock: true });
+            if !defer {
+                let _ = c.w.tx.send(Cmd::Connect { clock: true });
+            }
         }
         if let Some(d) = disks {
             let _ = c.w.tx.send(Cmd::Watch(d));
@@ -441,6 +447,7 @@ impl Cam {
         self.dlg = Some(rx);
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn with(
         ctx: &egui::Context,
         pane: Option<Pane>,
@@ -449,9 +456,12 @@ impl Cam {
         connect: Connect,
         cache: Cache,
         usb: bool,
+        defer: bool,
     ) -> Cam {
         let auto = Arc::new(AtomicBool::new(set.auto));
         let (c, tap) = (ctx.clone(), Taps::default());
+        // before the worker hears the bus
+        tap.lock().unwrap().defer = defer;
         let w = Worker::spawn(
             connect,
             q.clone(),
@@ -535,7 +545,7 @@ impl Cam {
         };
         let none: Connect = Box::new(|| Err(link::Error::NoDevice).into());
         let ctx = egui::Context::default();
-        let mut c = Cam::with(&ctx, None, set, q, none, Cache::at(None), false);
+        let mut c = Cam::with(&ctx, None, set, q, none, Cache::at(None), false, false);
         let ((tx, crx), (utx, rx)) = (mpsc::channel(), mpsc::channel());
         c.w = Worker::fake(tx, rx);
         (c, utx, crx)
@@ -706,7 +716,7 @@ impl Cam {
                 }
                 Up::Thumb(k, t) => {
                     if let (Some(s), Some(p)) = (&self.sink, &t)
-                        && s.send((k.clone(), p.clone())).is_err()
+                        && s.send((k.clone(), (p.0, p.1, p.2.to_vec()))).is_err()
                     {
                         self.sink = None
                     }
@@ -1531,8 +1541,8 @@ impl Cam {
     }
 }
 
-/// What an agents' host on this screen's workers takes (the window hosts from M4's stage 5 on).
-#[cfg_attr(not(test), allow(dead_code))]
+/// Copies of the worker's reports for the tests: the window's agents' host asks for its own once it has its kept files.
+#[cfg(test)]
 impl Cam {
     /// Copies of the worker's reports from now on, its current [`Info`] and last album first (an agents' host beside
     /// this screen).
@@ -1541,7 +1551,10 @@ impl Cam {
         let _ = self.w.tx.send(Cmd::Tee(tx));
         rx
     }
+}
 
+/// What the window's agents' host on this screen's workers takes (`mcp::window`, with [`Cam::cmds`] and the tap).
+impl Cam {
     /// The download queue, read only (what an agents' host's delete checks).
     pub fn queue(&self) -> dl::Ro {
         dl::Ro::new(&self.q)

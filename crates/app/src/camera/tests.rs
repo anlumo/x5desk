@@ -102,7 +102,16 @@ fn host_seams() {
             .into()
     });
     let ctx = egui::Context::default();
-    let mut c = Cam::with(&ctx, None, set, q.clone(), connect, Cache::at(None), false);
+    let mut c = Cam::with(
+        &ctx,
+        None,
+        set,
+        q.clone(),
+        connect,
+        Cache::at(None),
+        false,
+        false,
+    );
     let _ = c.cmds().send(Cmd::Plug(Plug::App));
     let t = Instant::now();
     while t.elapsed() < Duration::from_millis(500) {
@@ -278,7 +287,7 @@ fn texture_cap() {
             ..Default::default()
         })
         .collect();
-    let th = || Some((2, 1, vec![255u8; 8]));
+    let th = || Some((2, 1, vec![255u8; 8].into()));
     for it in &c.items {
         up.send(Up::Thumb(it.key.clone(), th())).unwrap();
     }
@@ -939,6 +948,7 @@ fn ui_sim() {
                     q,
                     connect,
                     Cache::at(Some(d.join("thumbs"))),
+                    false,
                     false,
                 );
                 let _ = c.w.tx.send(Cmd::Connect { clock: true });

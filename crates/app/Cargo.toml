@@ -13,6 +13,12 @@ path = "src/main.rs"
 name = "syphon"
 harness = false
 
+# the window hosting agents end to end (unix): its own main, which runs the cases one after another and skips them
+# where no display exists
+[[test]]
+name = "window"
+harness = false
+
 # macOS: x5desk.app and a disk image with it in target/release, `cargo packager --release` (cargo-packager 0.11:
 # `cargo install cargo-packager --locked`; ARCHITECTURE.md, macOS). `macos.signing-identity` is the maintainer's
 # Developer ID Application certificate, which keeps macOS's privacy grants across rebuilds (an ad hoc signature, "-",

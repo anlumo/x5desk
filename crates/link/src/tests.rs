@@ -821,3 +821,19 @@ fn sim_frames() {
     );
     c.close().wait().unwrap();
 }
+
+/// A claim another process holds reads as in use (a simulated camera's `ResourceBusy`); other errors, the camera's own
+/// busy session among them, do not.
+#[test]
+fn in_use() {
+    let io = |k| Error::Io(std::io::Error::new(k, "x"));
+    assert!(io(std::io::ErrorKind::ResourceBusy).in_use());
+    assert!(!io(std::io::ErrorKind::Other).in_use());
+    assert!(
+        !Error::Io(std::io::Error::other(
+            "could not open interface for exclusive access"
+        ))
+        .in_use()
+    );
+    assert!(!Error::Busy.in_use() && !Error::NoDevice.in_use());
+}

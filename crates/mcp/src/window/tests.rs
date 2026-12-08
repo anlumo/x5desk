@@ -239,13 +239,15 @@ fn clocked(s: &sim::Sim) -> bool {
 /// for the app and not connected (its auto-connect turned on only after the plug, as when another process held the
 /// camera), its queue, its own reports read for its camera's state.
 pub(crate) struct Win {
-    sim: sim::Sim,
+    pub(crate) sim: sim::Sim,
     w: Worker,
     cw: capture::Worker,
     tap: Taps,
     q: dl::Shared,
     auto: Arc<AtomicBool>,
     info: Arc<Mutex<Info>>,
+    /// its camera worker's notes (the Camera pane's)
+    notes: Arc<Mutex<Vec<String>>>,
 }
 
 impl Win {
@@ -255,16 +257,28 @@ impl Win {
 
     /// A window whose camera is plugged in as `plug` (for the app, a disk, …).
     async fn plugged(d: &Dir, auto: bool, plug: Plug) -> Win {
+        Win::with(d, auto, plug, false).await
+    }
+
+    /// A window as x5desk's starts one that hosts: its camera plugged in for the app with its auto-connect on, which
+    /// its takeover defers (`Tap::defer`).
+    async fn deferring(d: &Dir) -> Win {
+        Win::with(d, true, Plug::App, true).await
+    }
+
+    /// `defer`: its camera worker's plug-in connect deferred, its auto-connect on before the plug.
+    async fn with(d: &Dir, auto: bool, plug: Plug, defer: bool) -> Win {
         let sim = sim::Sim::new(&sim::Opts {
             dir: Some(d.0.join("w")),
             ..Default::default()
         })
         .unwrap();
         let tap = Taps::default();
+        tap.lock().unwrap().defer = defer;
         let mut cw = capture::Worker::spawn(|| {});
         let crx = std::mem::replace(&mut cw.rx, mpsc::channel().1);
         std::thread::spawn(move || for _ in crx {});
-        let (q, a) = (dl::Shared::default(), Arc::new(AtomicBool::new(false)));
+        let (q, a) = (dl::Shared::default(), Arc::new(AtomicBool::new(defer)));
         let mut w = Worker::spawn(
             sim.connect(),
             q.clone(),
@@ -274,13 +288,15 @@ impl Win {
             tap.clone(),
             || {},
         );
-        let info = Arc::new(Mutex::new(Info::default()));
+        let (info, notes) = (Arc::new(Mutex::new(Info::default())), Arc::default());
         let rx = std::mem::replace(&mut w.rx, mpsc::channel().1);
-        let i2 = info.clone();
+        let (i2, n2): (_, Arc<Mutex<Vec<String>>>) = (info.clone(), Arc::clone(&notes));
         std::thread::spawn(move || {
             for u in rx {
-                if let Up::Info(i) = u {
-                    *i2.lock().unwrap() = i
+                match u {
+                    Up::Info(i) => *i2.lock().unwrap() = i,
+                    Up::Note(n, _) => n2.lock().unwrap().push(n),
+                    _ => {}
                 }
             }
         });
@@ -293,6 +309,7 @@ impl Win {
             q,
             auto: a,
             info,
+            notes,
         };
         assert!(until(5.0, || x.info.lock().unwrap().plug == Some(plug)).await);
         x.auto.store(auto, Relaxed);
@@ -312,8 +329,25 @@ impl Win {
         }
     }
 
-    fn conn(&self) -> Link {
+    pub(crate) fn conn(&self) -> Link {
         self.info.lock().unwrap().conn
+    }
+
+    fn deferred(&self) -> bool {
+        self.tap.lock().unwrap().defer
+    }
+
+    /// Its Camera pane's notes of a connect refused because another process holds the camera.
+    fn refusals(&self) -> usize {
+        (self.notes.lock().unwrap().iter())
+            .filter(|n| n.contains("could not open interface"))
+            .count()
+    }
+
+    /// Sessions its simulated camera opened (`camera.log`).
+    fn sessions(&self) -> usize {
+        let l = std::fs::read_to_string(self.sim.dir.join(sim::CAMLOG)).unwrap_or_default();
+        l.lines().filter(|l| l.ends_with(" connected")).count()
     }
 }
 
@@ -548,7 +582,7 @@ async fn busy() {
     );
     assert!(ended(&h, &j).is_none() && !h.yielded(), "no ask cancels");
     let t = take(&d.sock(), ask("a", true, false)).await;
-    assert!(matches!(t, Take::Bound(_)), "{t:?}");
+    assert!(matches!(t, Take::Bound(..)), "{t:?}");
     assert!(h.yielded() && f.run(0).stop.load(SeqCst));
     assert!(until(5.0, || ended(&h, &j).is_some()).await);
     assert_eq!(
@@ -634,7 +668,7 @@ async fn recording() {
         .await
         .unwrap();
     let t = take(&d.sock(), ask("a", false, true)).await;
-    assert!(matches!(t, Take::Bound(_)), "{t:?}");
+    assert!(matches!(t, Take::Bound(..)), "{t:?}");
     h.shutdown().await;
 }
 
@@ -706,7 +740,7 @@ async fn stale() {
         drop(w)
     });
     let t = take(&d.sock(), ask("a", false, false)).await;
-    assert!(matches!(t, Take::Bound(_)), "{t:?}");
+    assert!(matches!(t, Take::Bound(..)), "{t:?}");
     assert!(d.sock().exists());
     drop(t);
     assert!(!d.sock().exists(), "removed with its listener");
@@ -758,7 +792,7 @@ async fn slow_answer() {
     // its connection kept open (its output held) until accepted: a peer gone first fails the accept
     let late = tokio::spawn(async move { endpoint::elect(&p).await });
     let r = w.await.unwrap();
-    let Take::Bound(mut l) = r else {
+    let Take::Bound(mut l, _) = r else {
         panic!("{r:?}")
     };
     let got = tokio::time::timeout(Duration::from_secs(3), l.accept()).await;
@@ -1069,7 +1103,7 @@ async fn forced_recording() {
         .unwrap();
     assert!(until(5.0, || h.with(crate::host::capturing)).await);
     let t = take(&d.sock(), ask("a", true, true)).await;
-    assert!(matches!(t, Take::Bound(_)), "{t:?}");
+    assert!(matches!(t, Take::Bound(..)), "{t:?}");
     assert!(h.recording().is_none(), "stopped before its serving ended");
     let stops = (h.sim().unwrap().fake.lock().unwrap().log.iter())
         .filter(|(_, c, _)| *c == code::STOP_RECORDING)
@@ -1127,7 +1161,7 @@ async fn no_lend() {
     assert_eq!(conn(&h), Link::On);
     h.sh.st.lock().unwrap().deleting = None;
     let t = take(&d.sock(), ask("a", false, true)).await;
-    assert!(matches!(t, Take::Bound(_)), "{t:?}");
+    assert!(matches!(t, Take::Bound(..)), "{t:?}");
     drop(t);
     h.shutdown().await;
 }
@@ -1187,6 +1221,56 @@ async fn bind_error() {
     let failed = || matches!(hs.state(), HostSt::Failed(e) if e.contains("os error 13"));
     assert!(until(10.0, failed).await, "{:?}", hs.state());
     assert!(!d.sock().exists());
+    drop(m);
+    tokio::time::sleep(AGAIN * 2).await;
+    assert!(failed(), "not asked again on its own: {:?}", hs.state());
+    hs.retry();
+    let hosting = || matches!(hs.state(), HostSt::Hosting { .. });
+    assert!(until(10.0, hosting).await, "{:?}", hs.state());
+    let (done, _) = end(hs, END).await;
+    assert!(done);
+}
+
+/// A deferring window that cannot bind (its dir not writable) says why in its agents' log too, and lets its takeover's
+/// deferral go: its camera connects (the clock set) as without hosting; asked again only when told to.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn bind_error_deferred() {
+    use std::os::unix::fs::PermissionsExt;
+    /// The dir's mode given back when it drops (before the dir is removed).
+    struct Mode(PathBuf);
+    impl Drop for Mode {
+        fn drop(&mut self) {
+            let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o700));
+        }
+    }
+    // SAFETY: geteuid has no preconditions and cannot fail.
+    if unsafe { libc::geteuid() } == 0 {
+        eprintln!("bind_error_deferred skipped: root binds in a dir of mode 0500");
+        return;
+    }
+    let d = Dir::new("bindd");
+    let w = Win::deferring(&d).await;
+    std::fs::write(d.0.join("s.lock"), b"").unwrap();
+    // its agents' log where it can write
+    std::fs::create_dir_all(d.state()).unwrap();
+    std::fs::set_permissions(&d.0, std::fs::Permissions::from_mode(0o500)).unwrap();
+    let m = Mode(d.0.clone());
+    let hs = start(&d, &w);
+    let failed = || matches!(hs.state(), HostSt::Failed(e) if e.contains("os error 13"));
+    assert!(until(10.0, failed).await, "{:?}", hs.state());
+    assert!(!d.sock().exists());
+    // the state is published before its log line is written
+    let said = || {
+        let log = d.log();
+        log.contains("x5desk's window does not host: ") && log.contains("os error 13")
+    };
+    assert!(until(5.0, said).await, "{}", d.log());
+    assert!(!w.deferred(), "the deferral let go of");
+    assert!(
+        until(5.0, || w.conn() == Link::On).await,
+        "its plug's connect"
+    );
+    assert!(until(5.0, || clocked(&w.sim)).await, "with the clock");
     drop(m);
     tokio::time::sleep(AGAIN * 2).await;
     assert!(failed(), "not asked again on its own: {:?}", hs.state());
@@ -1629,7 +1713,7 @@ async fn stale_late() {
         drop(l)
     });
     let t = take(&d.sock(), ask("a", false, false)).await;
-    assert!(matches!(t, Take::Bound(_)), "{t:?}");
+    assert!(matches!(t, Take::Bound(..)), "{t:?}");
     assert_eq!(n.load(SeqCst), 1, "asked once");
 }
 
@@ -1921,4 +2005,627 @@ async fn yield_stuck() {
     );
     let (done, _) = end(hs, END).await;
     assert!(done);
+}
+
+/// Bound with nobody of its endpoint holding the camera, the window's own connect is refused as another process's claim
+/// (a host on another endpoint): it does not serve (its socket gone, its host ended, said in its state and log) and
+/// tries the camera itself no more, binding and attaching nothing, also once the other process let go; once its camera
+/// is connected (the user's Connect, the clock set) it binds and hosts.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn split() {
+    let d = Dir::new("split");
+    let w = Win::deferring(&d).await;
+    w.sim.held.store(true, SeqCst);
+    let hs = start(&d, &w);
+    let split = || matches!(hs.state(), HostSt::Client { why } if why.starts_with(SPLIT));
+    assert!(until(10.0, split).await, "{:?}", hs.state());
+    assert!(!d.sock().exists(), "its socket gone");
+    assert!(hs.host().is_none() && !w.deferred());
+    // the state is published before its log line is written
+    let said = || {
+        d.log()
+            .contains("x5desk's window does not host: the camera is in use by another process")
+    };
+    assert!(until(5.0, said).await, "{}", d.log());
+    tokio::time::sleep(AGAIN * 3).await;
+    assert!(split() && !d.sock().exists(), "{:?}", hs.state());
+    let log = d.log();
+    assert_eq!(
+        log.matches("started in x5desk's window").count(),
+        1,
+        "attached once: {log}"
+    );
+    assert_eq!(w.conn(), Link::Off);
+    assert!(!clocked(&w.sim));
+    // the other process let go: still nothing of its own on the camera
+    let tries = w.info.lock().unwrap().tries;
+    w.sim.held.store(false, SeqCst);
+    tokio::time::sleep(AGAIN * 3).await;
+    assert!(split() && !d.sock().exists(), "{:?}", hs.state());
+    assert_eq!(w.info.lock().unwrap().tries, tries, "no connect of its own");
+    assert_eq!((w.conn(), w.sessions()), (Link::Off, 0));
+    // the user's Connect: hosted without waiting for the next look
+    w.w.tx.send(Cmd::Connect { clock: true }).unwrap();
+    let hosting = || matches!(hs.state(), HostSt::Hosting { .. });
+    assert!(until(10.0, hosting).await, "{:?}", hs.state());
+    assert_eq!(w.conn(), Link::On, "connected before it serves");
+    assert!(clocked(&w.sim), "with the clock");
+    assert_eq!(w.sessions(), 1);
+    let s = tokio::net::UnixStream::connect(d.sock()).await.unwrap();
+    let a = ().serve(s).await.unwrap();
+    let st = call(&a, "status", json!({})).await.unwrap();
+    assert_eq!(st["host"]["kind"], "window", "{st}");
+    drop(a);
+    let (done, _) = end(hs, END).await;
+    assert!(done);
+}
+
+/// The window's camera worker connects no camera plugged in on its own until the takeover's outcome: while a busy host
+/// records (the camera not lent) it stays unconnected and deferred; once the host yields and the window bound, the
+/// deferral is let go of and its camera connects, the clock set, before it serves.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn deferred() {
+    let d = Dir::new("defer");
+    let h = headless(&d, None).await;
+    let c = client(&h).await;
+    call(&c, "camera_connect", json!({})).await.unwrap();
+    call(&c, "capture_mode", json!({ "mode": "VIDEO_NORMAL" }))
+        .await
+        .unwrap();
+    call(&c, "capture_record", json!({ "action": "start" }))
+        .await
+        .unwrap();
+    let w = Win::deferring(&d).await;
+    let hs = start(&d, &w);
+    let waiting = || matches!(hs.state(), HostSt::Waiting { busy } if !busy.lent);
+    assert!(until(10.0, waiting).await, "{:?}", hs.state());
+    tokio::time::sleep(RETRY * 3).await;
+    assert!(waiting(), "{:?}", hs.state());
+    assert!(w.deferred(), "deferred while it waits");
+    assert_eq!(w.conn(), Link::Off);
+    assert!(w.sim.fake.lock().unwrap().log.is_empty(), "no session");
+    call(&c, "capture_record", json!({ "action": "stop" }))
+        .await
+        .unwrap();
+    let hosting = || matches!(hs.state(), HostSt::Hosting { .. });
+    assert!(until(30.0, hosting).await, "{:?}", hs.state());
+    assert!(!w.deferred());
+    assert_eq!(w.conn(), Link::On, "connected before it serves");
+    assert!(clocked(&w.sim), "with the clock");
+    let (done, _) = end(hs, END).await;
+    assert!(done);
+}
+
+/// Another window hosts: the window stays a client and lets its deferral go, so its camera connects as it would
+/// without hosting (the plug's connect, its clock set).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn deferred_client() {
+    let d = Dir::new("defcl");
+    let w1 = Win::new(&d, false).await;
+    let h = Host::attach(wopts(&d), w1.attach()).await.unwrap();
+    let Role::Host(l) = endpoint::elect(&d.sock()).await.unwrap() else {
+        panic!("it hosts")
+    };
+    tokio::spawn(front::accept(h.clone(), l, CancellationToken::new()));
+    let w = Win::deferring(&d).await;
+    let hs = start(&d, &w);
+    let client = || matches!(hs.state(), HostSt::Client { .. });
+    assert!(until(10.0, client).await, "{:?}", hs.state());
+    assert!(!w.deferred());
+    assert!(
+        until(5.0, || w.conn() == Link::On).await,
+        "its plug's connect"
+    );
+    assert!(until(5.0, || clocked(&w.sim)).await, "with the clock");
+    let (done, _) = end(hs, END).await;
+    assert!(done);
+    h.shutdown().await;
+}
+
+/// Bound after a host yielded, the camera's USB claim still held a moment (that host's link's I/O thread ends on its
+/// own): the window's connect refused as another process's is tried again within CLAIM, quietly (no note): it hosts,
+/// no split said.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn claim_again() {
+    let d = Dir::new("again");
+    // a host without the window's camera, which yields
+    let h = headless(&d, None).await;
+    let w = Win::deferring(&d).await;
+    w.sim.held.store(true, SeqCst);
+    let hs = start(&d, &w);
+    let started = || d.log().contains("started in x5desk's window");
+    assert!(until(15.0, started).await, "{}", d.log());
+    tokio::time::sleep(Duration::from_millis(1000)).await;
+    assert!(h.is_closed(), "it yielded");
+    assert!(w.info.lock().unwrap().tries >= 2, "tried again");
+    assert_eq!(w.refusals(), 0, "quietly");
+    assert!(matches!(hs.state(), HostSt::Starting), "{:?}", hs.state());
+    w.sim.held.store(false, SeqCst);
+    let hosting = || matches!(hs.state(), HostSt::Hosting { .. });
+    assert!(until(15.0, hosting).await, "{:?}", hs.state());
+    assert_eq!(w.conn(), Link::On);
+    assert!(clocked(&w.sim), "with the clock");
+    let log = d.log();
+    assert!(!log.contains("does not host"), "{log}");
+    let (done, _) = end(hs, END).await;
+    assert!(done);
+}
+
+/// Split, the window watches its own camera at once: the user's Connect right after the verdict makes it host well
+/// before the next look (AGAIN).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn split_connect() {
+    let d = Dir::new("sconn");
+    let w = Win::deferring(&d).await;
+    w.sim.held.store(true, SeqCst);
+    let hs = start(&d, &w);
+    let split = || matches!(hs.state(), HostSt::Client { why } if why.starts_with(SPLIT));
+    assert!(until(10.0, split).await, "{:?}", hs.state());
+    w.sim.held.store(false, SeqCst);
+    w.w.tx.send(Cmd::Connect { clock: true }).unwrap();
+    let t = Instant::now();
+    let hosting = || matches!(hs.state(), HostSt::Hosting { .. });
+    assert!(until(10.0, hosting).await, "{:?}", hs.state());
+    println!("hosting {:?} after the Connect", t.elapsed());
+    assert!(t.elapsed() < AGAIN * 7 / 10, "{:?}", t.elapsed());
+    let (done, _) = end(hs, END).await;
+    assert!(done);
+}
+
+/// Bound with nobody there before, the window's connect refused as another process's claim decides at once: one plain
+/// connect, as the plug's would have been (its refusal the Camera pane's note, once), not tried again within CLAIM.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn split_at_once() {
+    let d = Dir::new("sonce");
+    let w = Win::deferring(&d).await;
+    w.sim.held.store(true, SeqCst);
+    let t = Instant::now();
+    let hs = start(&d, &w);
+    let split = || matches!(hs.state(), HostSt::Client { why } if why.starts_with(SPLIT));
+    assert!(until(10.0, split).await, "{:?}", hs.state());
+    assert!(t.elapsed() < CLAIM / 2, "{:?}", t.elapsed());
+    assert!(until(0.5, || w.refusals() == 1).await, "{:?}", w.notes);
+    assert_eq!(w.info.lock().unwrap().tries, 1, "one connect");
+    let (done, _) = end(hs, END).await;
+    assert!(done);
+}
+
+/// Split, then a headless host of the window's own endpoint holds the camera (the other process let go, an agent of
+/// that host connected): the window asks it as at first, it yields and lets go of the camera, the window hosts with
+/// its own connect; while that host did not hold the camera it was not asked (no yield for nothing).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn split_here() {
+    let d = Dir::new("here");
+    let w = Win::deferring(&d).await;
+    w.sim.held.store(true, SeqCst);
+    let hs = start(&d, &w);
+    let split = || matches!(hs.state(), HostSt::Client { why } if why.starts_with(SPLIT));
+    assert!(until(15.0, split).await, "{:?}", hs.state());
+    // a headless host of the window's endpoint on the window's camera (one usb.lock)
+    let o = Opts {
+        sim: Some(sim::Opts {
+            dir: Some(w.sim.dir.clone()),
+            ..Default::default()
+        }),
+        ..opts(&d, None)
+    };
+    let h = host_at(&d, o, true).await;
+    tokio::time::sleep(AGAIN * 3).await;
+    assert!(split(), "{:?}", hs.state());
+    assert!(
+        !h.is_closed(),
+        "not asked to yield while it holds no camera"
+    );
+    // its camera connected while the window's own connects are still refused (only the lock is shared), then those
+    // let through: the window's look finds the camera held by its endpoint's host
+    let c = client(&h).await;
+    let r = call(&c, "camera_connect", json!({})).await.unwrap();
+    assert_eq!(r["connection"], "on", "{r}");
+    w.sim.held.store(false, SeqCst);
+    let hosting = || matches!(hs.state(), HostSt::Hosting { .. });
+    assert!(until(20.0, hosting).await, "{:?}", hs.state());
+    assert!(h.is_closed(), "it yielded");
+    assert_eq!(w.conn(), Link::On);
+    assert!(clocked(&w.sim), "with the clock");
+    drop(c);
+    let (done, _) = end(hs, END).await;
+    assert!(done);
+}
+
+/// Split, then another window hosts the window's endpoint: the window is its client as at first (that window's
+/// refusal its reason), and no longer looks at the camera itself.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn split_window() {
+    let d = Dir::new("swin");
+    let w = Win::deferring(&d).await;
+    w.sim.held.store(true, SeqCst);
+    let hs = start(&d, &w);
+    let split = || matches!(hs.state(), HostSt::Client { why } if why.starts_with(SPLIT));
+    assert!(until(15.0, split).await, "{:?}", hs.state());
+    let d2 = Dir::new("swin2");
+    let w2 = Win::new(&d2, false).await;
+    let h2 = Host::attach(wopts(&d2), w2.attach()).await.unwrap();
+    let Role::Host(l) = endpoint::elect(&d.sock()).await.unwrap() else {
+        panic!("it hosts")
+    };
+    tokio::spawn(front::accept(h2.clone(), l, CancellationToken::new()));
+    let refused =
+        || matches!(hs.state(), HostSt::Client { why } if why.contains("window already hosts"));
+    assert!(until(10.0, refused).await, "{:?}", hs.state());
+    let n = w.sim.fake.lock().unwrap().log.len();
+    let tries = w.info.lock().unwrap().tries;
+    tokio::time::sleep(AGAIN * 3).await;
+    assert!(refused(), "{:?}", hs.state());
+    assert_eq!(w.info.lock().unwrap().tries, tries, "no look at the camera");
+    assert_eq!(w.sim.fake.lock().unwrap().log.len(), n);
+    let log = d.log();
+    assert!(
+        log.contains("x5desk's window does not host: x5desk's window already hosts"),
+        "{log}"
+    );
+    let (done, _) = end(hs, END).await;
+    assert!(done);
+    h2.shutdown().await;
+}
+
+/// The window's end while a split host's end runs (its lane's detach acked 2 s late) waits for that end: within a
+/// 1 s bound it is not done (the host it never served with still holds the window's camera worker).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn split_end() {
+    let d = Dir::new("send");
+    let w = Win::deferring(&d).await;
+    w.sim.held.store(true, SeqCst);
+    // the window's camera commands through here: a detach acked 2 s late
+    let (tx, rx) = mpsc::channel::<Cmd>();
+    let cam = w.w.tx.clone();
+    std::thread::spawn(move || {
+        for c in rx {
+            match c {
+                Cmd::Lane(None, ack) => {
+                    let cam = cam.clone();
+                    std::thread::spawn(move || {
+                        std::thread::sleep(Duration::from_secs(2));
+                        let _ = cam.send(Cmd::Lane(None, ack));
+                    });
+                }
+                c => {
+                    let _ = cam.send(c);
+                }
+            }
+        }
+    });
+    let a = Attach {
+        cam: tx,
+        ..w.attach()
+    };
+    let hs = Hosting::start(wopts(&d), a, d.sock()).unwrap();
+    let split = || matches!(hs.state(), HostSt::Client { why } if why.starts_with(SPLIT));
+    assert!(until(15.0, split).await, "{:?}", hs.state());
+    let (done, took) = end(hs, Duration::from_secs(1)).await;
+    assert!(!done, "its done waits for that host's end, 2 s: {took:?}");
+}
+
+/// A takeover stuck on the election's lock (a process holds it for good) lets the window's camera connect on its own
+/// after DEFER: nobody hosts, its auto-connect as without hosting (the clock set); once the lock is free it hosts.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn defer_bound() {
+    let d = Dir::new("dbound");
+    let l = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(d.0.join("s.lock"))
+        .unwrap();
+    l.lock().unwrap();
+    let w = Win::deferring(&d).await;
+    let hs = start(&d, &w);
+    tokio::time::sleep(DEFER - Duration::from_secs(1)).await;
+    assert!(w.deferred() && w.conn() == Link::Off, "{:?}", hs.state());
+    assert!(
+        until(5.0, || w.conn() == Link::On).await,
+        "its plug's connect"
+    );
+    assert!(!w.deferred());
+    assert!(until(5.0, || clocked(&w.sim)).await, "with the clock");
+    assert_eq!(hs.state(), HostSt::Starting);
+    drop(l);
+    let hosting = || matches!(hs.state(), HostSt::Hosting { .. });
+    assert!(until(10.0, hosting).await, "{:?}", hs.state());
+    let (done, _) = end(hs, END).await;
+    assert!(done);
+}
+
+/// What [`fake_cam`] was sent: when, and which (`claim`, `connect`).
+type Sent = Arc<Mutex<Vec<(Instant, &'static str)>>>;
+
+/// A camera worker as [`claim`] sees it: its first report `first` (plugged in for the app); each `Claim` and `Connect`
+/// noted with when it came and answered as refused by another process's claim.
+fn fake_cam(first: Link) -> (Sender<Cmd>, Sent) {
+    fake_cam_by(first, |_, _| (Duration::ZERO, false))
+}
+
+/// [`fake_cam`] answering each `Claim` and `Connect` as `answer` says from which and when it came: after how long (the
+/// worker's commands wait meanwhile, as while the real one opens), and whether it comes on (else it is refused so).
+fn fake_cam_by(
+    first: Link,
+    answer: impl Fn(&'static str, Instant) -> (Duration, bool) + Send + 'static,
+) -> (Sender<Cmd>, Sent) {
+    let (tx, rx) = mpsc::channel::<Cmd>();
+    let got = Arc::new(Mutex::new(vec![]));
+    let g = got.clone();
+    std::thread::spawn(move || {
+        let mut i = Info {
+            plug: Some(Plug::App),
+            conn: first,
+            ..Default::default()
+        };
+        let mut tees = vec![];
+        for c in rx {
+            let k = match c {
+                Cmd::Tee(t) => {
+                    let _ = t.send(Up::Info(i.clone()));
+                    tees.push(t);
+                    continue;
+                }
+                Cmd::Claim => "claim",
+                Cmd::Connect { .. } => "connect",
+                _ => continue,
+            };
+            let at = Instant::now();
+            g.lock().unwrap().push((at, k));
+            let (after, on) = answer(k, at);
+            std::thread::sleep(after);
+            i.tries += 1;
+            (i.conn, i.held) = match on {
+                true => (Link::On, false),
+                false => (Link::Off, true),
+            };
+            for t in &tees {
+                let _ = t.send(Up::Info(i.clone()));
+            }
+        }
+    });
+    (tx, got)
+}
+
+/// The window's state as [`Hosting::start`] makes it, its log nowhere.
+fn me() -> Arc<Me> {
+    Arc::new(Me::new(Log::new(None, Secrets::default())))
+}
+
+/// This thread's CPU time.
+fn cpu() -> Duration {
+    let mut ts = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // SAFETY: clock_gettime writes the timespec it is given, which lives for the call
+    let r = unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut ts) };
+    assert_eq!(r, 0);
+    Duration::new(ts.tv_sec as u64, ts.tv_nsec as u32)
+}
+
+/// While a connect the claim did not send is under way (a lend's still syncing, the user's own) it can send none: it
+/// waits for the worker's next report, it does not spin.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn claim_waits() {
+    let d = Dir::new("cwait");
+    let w = Win::deferring(&d).await;
+    let (cam, got) = fake_cam(Link::Connecting);
+    let a = Attach { cam, ..w.attach() };
+    let me = me();
+    let me2 = me.clone();
+    let t = std::thread::spawn(move || {
+        let c = cpu();
+        let r = claim(&me2, &a, For::Bound { after: true });
+        (r, cpu() - c)
+    });
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    me.halt.store(true, Relaxed);
+    let (r, c) = tokio::task::spawn_blocking(move || t.join().unwrap())
+        .await
+        .unwrap();
+    assert_eq!(r, Ok(()));
+    assert!(
+        c < Duration::from_millis(250),
+        "CPU {c:?} in a second's wait"
+    );
+    assert!(got.lock().unwrap().is_empty(), "nothing sent");
+}
+
+/// The window's end stops a claim under way at once (the camera held by another process, tried again): no connect
+/// more, not the split's, and the deferral kept (a quitting window connects nothing).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn claim_end() {
+    let d = Dir::new("cend");
+    let w = Win::deferring(&d).await;
+    let (cam, got) = fake_cam(Link::Off);
+    let a = Attach { cam, ..w.attach() };
+    let me = me();
+    let me2 = me.clone();
+    let t = std::thread::spawn(move || {
+        let r = claim(&me2, &a, For::Bound { after: true });
+        (r, Instant::now())
+    });
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    assert!(got.lock().unwrap().len() >= 2, "tried again while held");
+    // as `Hosting::begin` begins the end
+    let e = Instant::now();
+    me.ending.store(true, Relaxed);
+    me.halt.store(true, Relaxed);
+    let (r, at) = tokio::task::spawn_blocking(move || t.join().unwrap())
+        .await
+        .unwrap();
+    assert_eq!(r, Ok(()));
+    assert!(at - e < Duration::from_millis(400), "{:?}", at - e);
+    let g = got.lock().unwrap();
+    assert!(
+        (g.iter()).all(|(t, k)| *k == "claim" && *t < e + Duration::from_millis(50)),
+        "{g:?}"
+    );
+    assert!(w.deferred(), "kept at the end");
+}
+
+/// A claim that panics still lets the takeover's deferral go: the window's camera connects on its own (as the plug).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn claim_panics() {
+    let d = Dir::new("cpanic");
+    let w = Win::deferring(&d).await;
+    let me = me();
+    // its camera's state poisoned: the claim panics at the worker's first report
+    let p = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _g = me.info.lock().unwrap();
+        panic!("poisoned on purpose")
+    }));
+    assert!(p.is_err());
+    let a = w.attach();
+    let r = tokio::task::block_in_place(|| {
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            claim(&me, &a, For::Bound { after: false })
+        }))
+    });
+    assert!(r.is_err(), "it panicked");
+    assert!(!w.deferred(), "the deferral let go of all the same");
+    assert!(
+        until(5.0, || w.conn() == Link::On).await,
+        "its plug's connect"
+    );
+}
+
+/// A quiet claim still under way when CLAIM ends, refused as another process's a moment after (it says nothing until it
+/// got past the claim): its outcome decides, the split (its plain connect refused too); none sent after the bound.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn claim_late() {
+    let d = Dir::new("clate");
+    let w = Win::deferring(&d).await;
+    let t0 = Instant::now();
+    // refused at once, then for the last 600 ms before the bound 100 ms after it
+    let (late, wake) = (
+        t0 + CLAIM - Duration::from_millis(600),
+        t0 + CLAIM + Duration::from_millis(100),
+    );
+    let (cam, got) = fake_cam_by(Link::Off, move |_, at| match at >= late {
+        true => (wake.saturating_duration_since(at), false),
+        false => (Duration::ZERO, false),
+    });
+    let a = Attach { cam, ..w.attach() };
+    let me = me();
+    let r = tokio::task::spawn_blocking(move || claim(&me, &a, For::Bound { after: true }))
+        .await
+        .unwrap();
+    assert!(r.as_ref().is_err_and(|e| e.starts_with(SPLIT)), "{r:?}");
+    let g = got.lock().unwrap();
+    let (last, claims) = g.split_last().unwrap();
+    assert_eq!(last.1, "connect", "{g:?}");
+    assert!(
+        (claims.iter()).all(|(t, k)| *k == "claim" && *t < t0 + CLAIM),
+        "{g:?}"
+    );
+    assert!(
+        claims.last().unwrap().0 >= late,
+        "one under way at the bound: {g:?}"
+    );
+}
+
+/// Quiet claims refused as another process's until the bound, then the split's plain connect goes through (that
+/// process let go meanwhile): the window serves, no split.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn claim_lets_go() {
+    let d = Dir::new("cgo");
+    let w = Win::deferring(&d).await;
+    let (cam, got) = fake_cam_by(Link::Off, |k, _| (Duration::ZERO, k == "connect"));
+    let a = Attach { cam, ..w.attach() };
+    let me = me();
+    let r = tokio::task::spawn_blocking(move || claim(&me, &a, For::Bound { after: true }))
+        .await
+        .unwrap();
+    assert_eq!(r, Ok(()));
+    let g = got.lock().unwrap();
+    assert!(g.len() > 2 && g.last().unwrap().1 == "connect", "{g:?}");
+}
+
+/// The takeover's task ended by a panic (its state's reason lock poisoned: the first state it sets panics) still lets
+/// the deferral go: the window's camera connects on its own (as the plug).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn drive_panics() {
+    let d = Dir::new("dpanic");
+    let w = Win::deferring(&d).await;
+    let me = me();
+    let p = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _g = me.said.lock().unwrap();
+        panic!("poisoned on purpose")
+    }));
+    assert!(p.is_err());
+    let t = tokio::spawn(drive(me.clone(), wopts(&d), w.attach(), d.sock()));
+    assert!(t.await.is_err_and(|e| e.is_panic()), "it panicked");
+    assert!(!w.deferred(), "the deferral let go of all the same");
+    assert!(
+        until(5.0, || w.conn() == Link::On).await,
+        "its plug's connect"
+    );
+}
+
+/// A busy host lends the camera, its USB claim held a moment past its answer: the window's own connect, refused as
+/// another process's, is tried again within the host's retry while the window waits, and comes on (the clock set): one
+/// session, the deferral let go of, no note; once the window hosts no connect more.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn lent_again() {
+    let d = Dir::new("lagain");
+    let f = fake();
+    *f.gpu.lock().unwrap() = GpuSt::Ready(info());
+    let h = headless(&d, Some(&f)).await;
+    let c = client(&h).await;
+    call(&c, "camera_connect", json!({})).await.unwrap();
+    export(&c, &d, &f).await;
+    let w = Win::deferring(&d).await;
+    w.sim.held.store(true, SeqCst);
+    let hs = start(&d, &w);
+    let lent = || matches!(hs.state(), HostSt::Waiting { busy } if busy.lent);
+    assert!(until(10.0, lent).await, "{:?}", hs.state());
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert_eq!(w.conn(), Link::Off, "still refused");
+    w.sim.held.store(false, SeqCst);
+    // within the host's retry (RETRY), the window's next ask then keeping its wait
+    assert!(
+        until(RETRY.as_secs_f64(), || w.conn() == Link::On).await,
+        "tried again while it waits"
+    );
+    assert!(lent(), "{:?}", hs.state());
+    assert!(until(5.0, || clocked(&w.sim)).await, "with the clock");
+    assert!(!w.deferred());
+    assert_eq!((w.sessions(), w.refusals()), (1, 0));
+    hs.take_now();
+    let hosting = || matches!(hs.state(), HostSt::Hosting { .. });
+    assert!(until(30.0, hosting).await, "{:?}", hs.state());
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!((w.conn(), w.sessions()), (Link::On, 1), "no connect more");
+    let (done, _) = end(hs, END).await;
+    assert!(done);
+}
+
+/// A deferring window whose host cannot start after the takeover lets its deferral go: its camera connects (the clock
+/// set) as without hosting.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn attach_fails_deferred() {
+    let d = Dir::new("afdef");
+    let (_c, stop, ft) = front(&d, opts(&d, None)).await;
+    let w = Win::deferring(&d).await;
+    let o = Opts {
+        allow: vec![d.0.join("gone")],
+        ..wopts(&d)
+    };
+    let hs = Hosting::start(o, w.attach(), d.sock()).unwrap();
+    let failed = || matches!(hs.state(), HostSt::Failed(e) if e.contains("--allow-dir"));
+    assert!(until(30.0, failed).await, "{:?}", hs.state());
+    assert!(!w.deferred(), "the deferral let go of");
+    assert!(
+        until(5.0, || w.conn() == Link::On).await,
+        "its plug's connect"
+    );
+    assert!(until(5.0, || clocked(&w.sim)).await, "with the clock");
+    let (done, _) = end(hs, END).await;
+    assert!(done);
+    stop.cancel();
+    assert_eq!(ft.await.unwrap(), Ok(()));
 }

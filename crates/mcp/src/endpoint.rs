@@ -18,6 +18,10 @@ use tokio::io::{AsyncRead, AsyncWrite};
 /// only, never a client's through a front (it answers -32601 itself).
 pub const YIELD: &str = "x5desk/yield";
 
+/// The method x5desk's window asks a host what it is with (`seen`, unix): its kind and whether it holds the camera,
+/// nothing yielded; a host's own connections only, as [`YIELD`].
+pub const LOOK: &str = "x5desk/look";
+
 /// A connection's read half.
 pub type Read = Box<dyn AsyncRead + Send + Unpin>;
 
@@ -292,8 +296,9 @@ mod unix {
 
     /// What came of a takeover ([`take`]).
     pub enum Take {
-        /// the endpoint is the window's: nobody hosted (a stale socket removed), or the host yielded
-        Bound(Listener),
+        /// the endpoint is the window's: nobody hosted (a stale socket removed), or the host yielded; whether a host
+        /// was there (one that yielded or dropped, or a stale socket): its USB claim may outlast it a moment
+        Bound(Listener, bool),
         /// the host stays: x5desk's window hosts, or another window is taking over
         Refused { why: String },
         /// the host finishes its jobs first; the window asks again after `retry`
@@ -313,7 +318,7 @@ mod unix {
     impl std::fmt::Debug for Take {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             match self {
-                Take::Bound(l) => write!(f, "Bound({})", l.path.display()),
+                Take::Bound(l, after) => write!(f, "Bound({}, after: {after})", l.path.display()),
                 Take::Refused { why } => write!(f, "Refused({why})"),
                 Take::Busy(b) => write!(f, "{b:?}"),
                 Take::Old => write!(f, "Old"),
@@ -365,21 +370,25 @@ mod unix {
         }
     }
 
-    /// The yield: a 2026-07-28 request, its `_meta` as the window's Activity sends one (no handshake).
+    /// The yield ([`request`]).
     fn yield_line(a: &Ask) -> Vec<u8> {
-        let m = serde_json::json!({
-            "jsonrpc": "2.0", "id": 1, "method": super::YIELD,
-            "params": {
-                "force": a.force, "want_camera": a.want_camera, "token": a.token,
-                "_meta": {
-                    "io.modelcontextprotocol/protocolVersion": "2026-07-28",
-                    "io.modelcontextprotocol/clientCapabilities": {},
-                    "io.modelcontextprotocol/clientInfo": {
-                        "name": "x5desk window", "version": env!("CARGO_PKG_VERSION"),
-                    },
-                },
+        let p =
+            serde_json::json!({ "force": a.force, "want_camera": a.want_camera, "token": a.token });
+        request(super::YIELD, p)
+    }
+
+    /// Request `method` with `params` (an object): a 2026-07-28 request, id 1, its `_meta` as the window's Activity
+    /// sends one (no handshake).
+    fn request(method: &str, mut params: serde_json::Value) -> Vec<u8> {
+        params["_meta"] = serde_json::json!({
+            "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+            "io.modelcontextprotocol/clientCapabilities": {},
+            "io.modelcontextprotocol/clientInfo": {
+                "name": "x5desk window", "version": env!("CARGO_PKG_VERSION"),
             },
         });
+        let m =
+            serde_json::json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params });
         let mut b = serde_json::to_vec(&m).unwrap_or_default();
         b.push(b'\n');
         b
@@ -486,8 +495,8 @@ mod unix {
         }
     }
 
-    /// Under the lock `l`, nobody at `p`: bound as the host's listener, then `l` let go of.
-    fn bound(p: &Path, l: &mut Lock) -> Take {
+    /// Under the lock `l`, nobody at `p`: bound as the host's listener, then `l` let go of; `after` a host there.
+    fn bound(p: &Path, l: &mut Lock, after: bool) -> Take {
         let r = match tokio::runtime::Handle::try_current() {
             Ok(_) => bind(p).and_then(|(s, id)| listener(s, p, id)),
             Err(_) => Err(io::Error::other(
@@ -496,7 +505,7 @@ mod unix {
         };
         l.f = None;
         match r {
-            Ok(x) => Take::Bound(x),
+            Ok(x) => Take::Bound(x, after),
             Err(e) => Take::Failed(e),
         }
     }
@@ -522,7 +531,7 @@ mod unix {
                 return Some(stopped());
             }
             match look(p) {
-                Ok(At::Free) => return Some(bound(p, l)),
+                Ok(At::Free) => return Some(bound(p, l, true)),
                 Ok(At::Live(_)) if Instant::now() < by => {
                     std::thread::sleep(Duration::from_millis(50))
                 }
@@ -548,14 +557,17 @@ mod unix {
             f: None,
             gone: None,
         };
+        // a host met, or a stale socket's file found
+        let mut met = false;
         for _ in 0..TRIES {
             match l.get() {
                 Ok(true) => {}
                 Ok(false) => return stopped(),
                 Err(e) => return Take::Failed(e),
             }
+            met |= std::fs::symlink_metadata(p).is_ok();
             let s = match look(p) {
-                Ok(At::Free) => return bound(p, &mut l),
+                Ok(At::Free) => return bound(p, &mut l, met),
                 Ok(At::Live(s)) => s,
                 Err(e) => return Take::Failed(e),
             };
@@ -671,6 +683,42 @@ mod unix {
             u if u == euid() => Ok(Some(s)),
             u => Err(denied(format!("{}: its host runs as uid {u}", p.display()))),
         }
+    }
+
+    /// What hosts at an endpoint ([`seen`]).
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub enum Seen {
+        /// nobody: no socket, or nobody listens
+        Nobody,
+        /// a host: x5desk's window's, or a headless one; whether it holds the camera (a session, or one opening)
+        Host { window: bool, camera: bool },
+        /// a host that does not say: an older x5desk mcp (METHOD_NOT_FOUND), one that does not answer within
+        /// [`SEEN`] or closes the connection
+        Unknown,
+    }
+
+    /// How long [`seen`] waits for a host's answer.
+    const SEEN: Duration = Duration::from_secs(2);
+
+    /// What hosts at `p` (blocking; no election, as [`client`]): asked with [`super::LOOK`], which yields nothing.
+    pub fn seen(p: &Path, stop: &AtomicBool) -> io::Result<Seen> {
+        let Some(s) = client(p)? else {
+            return Ok(Seen::Nobody);
+        };
+        let w = s.set_write_timeout(Some(Duration::from_secs(2)));
+        let l = request(super::LOOK, serde_json::json!({}));
+        if w.and_then(|_| std::io::Write::write_all(&mut &s, &l))
+            .is_err()
+        {
+            return Ok(Seen::Unknown);
+        }
+        Ok(match hear(&s, SEEN, None, stop) {
+            Heard::Answer(v) => Seen::Host {
+                window: v["kind"] == "window",
+                camera: v["camera"] == true,
+            },
+            _ => Seen::Unknown,
+        })
     }
 
     /// The uid at the other end of `s` (Linux `SO_PEERCRED`, elsewhere `getpeereid`).

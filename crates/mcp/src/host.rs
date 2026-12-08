@@ -390,7 +390,7 @@ pub struct Recording {
 }
 
 /// A thumbnail's width, height and RGBA; `None`: the item has none.
-pub type Thumb = Option<(u32, u32, Vec<u8>)>;
+pub type Thumb = Option<(u32, u32, Arc<Vec<u8>>)>;
 
 /// What the worker reported, for the tools.
 #[derive(Default)]

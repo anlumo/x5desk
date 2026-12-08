@@ -1782,13 +1782,17 @@ impl ServerHandler for Conn {
         .into())
     }
 
-    /// `x5desk/yield` ([`crate::endpoint::YIELD`]): x5desk's window asks to take the endpoint over (`takeover`); any
-    /// other method is not found, as rmcp's default answers.
+    /// `x5desk/yield` ([`crate::endpoint::YIELD`]): x5desk's window asks to take the endpoint over (`takeover`);
+    /// `x5desk/look` ([`crate::endpoint::LOOK`]): what hosts, nothing yielded; any other method is not found, as rmcp's
+    /// default answers.
     async fn on_custom_request(
         &self,
         req: CustomRequest,
         _: RequestContext<RoleServer>,
     ) -> Result<CustomResult, ErrorData> {
+        if req.method == crate::endpoint::LOOK {
+            return Ok(CustomResult::new(self.look()));
+        }
         if req.method != crate::endpoint::YIELD {
             return Err(ErrorData::new(
                 ErrorCode::METHOD_NOT_FOUND,

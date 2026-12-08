@@ -8,7 +8,8 @@
 //!   its token `realcam` only, else none: `Opts::nocam`, no USB bus, mount table or connect); its token `mcp-print`
 //!   prints a line through `println!` before serving, which the guard sends to stderr; with `--sim`, its token
 //!   `mcp-sim-dir` keeps the simulated camera's dirs in `$TMPDIR/x5desk-mcp-<pid>` (process tests read the agent
-//!   folder after the end).
+//!   folder after the end), `mcp-sim-dir=<dir>` in `<dir>`, which several processes (x5desk's window's `msim=` too)
+//!   share: one camera (`sim`'s `usb.lock`) and one kept state (the fake card's album each one's own, in memory).
 //! - `x5desk mcp enable --tiers read,local[,camera][,delete][,untested]` writes `<config>/x5desk/mcp` (the set
 //!   replaced) and prints what is enabled; `x5desk mcp disable` turns every tier off.
 //! - `x5desk mcp --print-config` prints the Claude Code command and Claude Desktop's `mcpServers` entry for this
@@ -423,9 +424,9 @@ fn worker_cmd(b: Backend) -> i32 {
     quit(code)
 }
 
-/// The `gpu-check` child's executable: this one (Linux by /proc/self/exe, which still names it once the file is
-/// replaced or gone).
-fn exe() -> Option<PathBuf> {
+/// The `gpu-check` child's executable (and the render worker's, x5desk's window's): this one (Linux by
+/// /proc/self/exe, which still names it once the file is replaced or gone).
+pub fn exe() -> Option<PathBuf> {
     match cfg!(target_os = "linux") {
         true => Some("/proc/self/exe".into()),
         false => std::env::current_exe().ok(),
@@ -435,6 +436,13 @@ fn exe() -> Option<PathBuf> {
 /// Whether the comma list `X5DESK_TEST` has token `t`.
 fn token(test: Option<&str>, t: &str) -> bool {
     test.is_some_and(|x| x.split(',').any(|w| w.trim() == t))
+}
+
+/// The value of token `t=<value>` in the comma list `X5DESK_TEST`, the last one's.
+fn valued<'a>(test: Option<&'a str>, t: &str) -> Option<&'a str> {
+    let w = test?.split(',').map(str::trim);
+    w.filter_map(|w| w.strip_prefix(t)?.strip_prefix('='))
+        .next_back()
 }
 
 /// A test-hook host without `--sim` reaches a real camera only with the token `realcam`.
@@ -597,8 +605,13 @@ fn serve(sim: bool, narrow: Option<Tiers>, allow: Vec<PathBuf>, backend: Backend
             cam::camera::NOREAL
         );
     }
-    // the simulated camera's dirs kept, so a process test reads them after the end
-    let keep = (sim && token(test.as_deref(), "mcp-sim-dir")).then_some(mine);
+    // the simulated camera's dirs kept, so a process test reads them after the end: in the dir it names, which several
+    // processes share, or in one of this process's
+    let keep = match valued(test.as_deref(), "mcp-sim-dir") {
+        _ if !sim => None,
+        Some(d) => Some(PathBuf::from(d)),
+        None => token(test.as_deref(), "mcp-sim-dir").then_some(mine),
+    };
     if let Some(d) = &keep {
         eprintln!(
             "x5desk mcp: X5DESK_TEST=mcp-sim-dir: the simulated camera's dirs in {}",
@@ -692,6 +705,21 @@ mod tests {
         assert!(nocam(Some(""), false) && nocam(Some("mcp-print,gpu-open-fail"), false));
         assert!(!nocam(Some("mcp-print, realcam"), false));
         assert!(!nocam(Some("mcp-sim-dir"), true) && !nocam(None, false) && !nocam(None, true));
+    }
+
+    /// `mcp-sim-dir=<dir>` names a dir (the last one counts), apart from the bare token.
+    #[test]
+    fn sim_dir() {
+        let t = Some("mcp-print, mcp-sim-dir=/a/b,realcam");
+        assert_eq!(valued(t, "mcp-sim-dir"), Some("/a/b"));
+        assert!(!token(t, "mcp-sim-dir"));
+        assert_eq!(
+            valued(Some("mcp-sim-dir=/x,mcp-sim-dir=/y"), "mcp-sim-dir"),
+            Some("/y")
+        );
+        assert_eq!(valued(Some("mcp-sim-dir"), "mcp-sim-dir"), None);
+        assert_eq!(valued(Some("mcp-sim-dirs=/x"), "mcp-sim-dir"), None);
+        assert_eq!(valued(None, "mcp-sim-dir"), None);
     }
 
     #[test]

@@ -2043,3 +2043,32 @@ async fn stuck_timed() {
     drop(c);
     h.shutdown().await;
 }
+
+/// A host of x5desk's window that ended before it served (its camera another process's: a split endpoint) ended its
+/// backend too; the window's next host gets the backend again (`Render::reopen`), and its GPU calls start a worker.
+#[tokio::test(flavor = "multi_thread")]
+async fn split_reopen() {
+    let d = Dir::new("rsplit");
+    let w = Win::new(&d, true).await;
+    w.sim.held.store(true, SeqCst);
+    let (r, n) = remote("frames=5,ms=10");
+    let hs = Hosting::start(wremote(&d, &r), w.attach(), d.sock()).unwrap();
+    let split = || matches!(hs.state(), HostSt::Client { .. });
+    assert!(until(10.0, split).await, "{:?}", hs.state());
+    w.sim.held.store(false, SeqCst);
+    // the user's Connect: the window hosts once its camera is connected
+    let c = cam::camera::Cmd::Connect { clock: true };
+    w.attach().cam.send(c).unwrap();
+    let hosting = || matches!(hs.state(), HostSt::Hosting { .. });
+    assert!(until(10.0, hosting).await, "{:?}", hs.state());
+    let h = hs.host().unwrap();
+    let c = client(&h).await;
+    let s = call(&c, "render_still", json!({ "path": rec(&d) }))
+        .await
+        .unwrap();
+    assert_eq!(s["state"], "done", "{s}");
+    assert_eq!(n.load(SeqCst), 1, "one worker");
+    drop((c, h));
+    let (done, _) = end(hs, END).await;
+    assert!(done);
+}

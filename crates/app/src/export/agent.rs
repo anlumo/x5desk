@@ -1526,11 +1526,12 @@ impl Run for AgentRun {
     }
 }
 
-/// The catalog from this screen's tables (built once): its presets, sizes (360 videos without the photos' 11904),
-/// codecs, rates and ranges; the looks, the editor's adjustments, the stabilisation modes, the player's flat
-/// projections; the still's preset-free defaults; the blur targets and the pass's stride; the denoise and wind filter
-/// strengths; what agents can't do yet.
-fn catalog() -> Catalog {
+/// The catalog from this screen's tables (the engine builds it once): its presets, sizes (360 videos without the
+/// photos' 11904), codecs, rates and ranges; the looks, the editor's adjustments, the stabilisation modes, the player's
+/// flat projections; the still's preset-free defaults; the blur targets and the pass's stride; the denoise and wind
+/// filter strengths; what agents can't do yet. Tables only, no engine: the window's agents' host lists the GPU tools
+/// from it while its renders run in a worker process (`mcp::remote::Remote`).
+pub fn catalog() -> Catalog {
     let range = |min: f64, max: f64, d: Option<f64>| r::Range {
         min,
         max,

@@ -1254,14 +1254,17 @@ impl Capture {
     }
 }
 
-/// What an agents' host on this screen's worker takes (the window hosts from M4's stage 5 on).
-#[cfg_attr(not(test), allow(dead_code))]
+/// What the window's agents' host on this screen's worker takes (`mcp::window`).
 impl Capture {
     /// The capture worker's commands (an agents' host's asks).
     pub fn cmds(&self) -> mpsc::Sender<Cmd> {
         self.w.tx.clone()
     }
+}
 
+/// Copies of the worker's reports for the tests: the window's agents' host asks for its own once it has its kept files.
+#[cfg(test)]
+impl Capture {
     /// Copies of the worker's reports from now on, the next one first (an agents' host beside this screen).
     pub fn tee(&self) -> mpsc::Receiver<(u32, St)> {
         let (tx, rx) = mpsc::channel();

@@ -5,35 +5,54 @@
 //! ([`Hosting::local`]) is the privileged client `window`. While another hosts and stays (another window, an older
 //! `x5desk mcp`, one that does not answer or drops the yield) it asks again every [`AGAIN`]; one that cannot host (the
 //! endpoint, its bind, the host's start failed) asks again only when told to ([`Hosting::retry`],
-//! [`Hosting::take_now`]), so no host is made to yield again and again for nothing. When a host lends the camera, or
-//! once the window hosts unless its camera came on after a lend's connect, the window's own connect goes to its camera
-//! worker (its clock set) if its auto-connect is on and the camera is plugged in for the app and not connected. Its end
-//! hands the endpoint back within a bound: calls refused, the socket removed, the connections ended (the fronts elect
-//! again; one hosts headless and waits for the kept files), the attached end, the runtime ended with
-//! `shutdown_timeout` (on a thread of its own when the end is called on a runtime's thread).
+//! [`Hosting::take_now`]), so no host is made to yield again and again for nothing. Why it does not host is its state
+//! ([`HostSt::Client`], [`HostSt::Failed`]) and a line on stderr and in its agents' log, once until the reason changes.
+//! When a host lends the camera, or once the window bound its endpoint and has the kept files (before it serves)
+//! unless its camera came on after a lend's connect, the window's own connect goes to its camera worker (its clock
+//! set) if its auto-connect is on and the camera is plugged in for the app and not connected. Until the takeover's
+//! outcome the window's camera worker connects no camera plugged in on its own (`cam::camera::Tap::defer`, which the
+//! window sets: it would race the host it takes over from for the USB claim, and a claim another process refused is
+//! never retried); every outcome but a busy host's wait without a lend lets it go, as does a takeover that takes longer
+//! than [`DEFER`] (a process holding the election's lock), and a camera plugged in meanwhile is connected then as the
+//! plug would have. A connect of the window's refused because another process holds the camera's USB claim
+//! (`Info::held`) right after a lend, a yield or a stale socket is tried again every [`TRY`] within [`CLAIM`] (that
+//! host let go of the camera, its USB claim goes a moment later); the window's end stops it. Bound with nobody of its
+//! endpoint holding the camera, one still refused so (with nobody there before, the first: as the plug's connect, said
+//! at once; one under way at the bound waited for) is a split endpoint (an `x5desk mcp` on another endpoint, or
+//! another app holds the camera): the window does not serve ([`SPLIT`]: its host ended, the socket removed) and tries
+//! the camera itself no more: once its camera is connected (the user's Connect, a replug's auto-connect) it hosts, and
+//! every [`AGAIN`] it looks at its endpoint: a host there that holds the camera, or a window's, is asked as at first
+//! (the yield makes a headless one let go of the camera; a window refuses). Its end hands the endpoint back within a
+//! bound: calls refused, the socket removed, the connections ended (the fronts elect again; one hosts headless and
+//! waits for the kept files), the attached end, the runtime ended with `shutdown_timeout` (on a thread of its own when
+//! the end is called on a runtime's thread).
 
 use crate::{
     Host, Opts,
-    endpoint::{self, ANSWER, Ask, Busy, POLL, Take},
+    endpoint::{self, ANSWER, Ask, Busy, POLL, Seen, Take},
     front,
     host::{Attach, Recording, Unfinished},
+    log::Log,
+    scrub::Secrets,
+    server::render::caught,
 };
-use cam::camera::{Cmd, Conn as Link, Info, Up};
+use cam::camera::{Cmd, Conn as Link, Info, SHY, Up};
 use link::Plug;
 use std::{
     os::unix::net,
     path::PathBuf,
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, PoisonError,
         atomic::{AtomicBool, Ordering::Relaxed},
-        mpsc::{self, Sender},
+        mpsc::{self, Receiver, RecvTimeoutError, Sender},
     },
     time::{Duration, Instant, SystemTime},
 };
 use tokio::{runtime::Runtime, task::JoinHandle};
 use tokio_util::sync::CancellationToken;
 
-/// How often a window that another hosts (another window, an older `x5desk mcp`, one that did not answer) asks again.
+/// How often a window that another hosts (another window, an older `x5desk mcp`, one that did not answer) asks again,
+/// and a split one looks at its endpoint.
 #[cfg(not(test))]
 pub const AGAIN: Duration = Duration::from_secs(30);
 #[cfg(test)]
@@ -49,6 +68,29 @@ pub const OLD: &str = "An older x5desk mcp hosts; restart the agent's session";
 
 /// What the window says while the host closes the connection without answering its yield.
 pub const DROPPED: &str = "the x5desk mcp that hosts closed the connection without answering";
+
+/// What the window says while another process holds its camera after it bound (module doc), until its camera connects.
+pub const SPLIT: &str = "the camera is in use by another process (an x5desk mcp on another endpoint, with another \
+                         XDG_CONFIG_HOME or XDG_RUNTIME_DIR, or another app): this window hosts no agents beside it";
+
+/// How long the window's own connect after it bound may take to get past the camera's USB claim before it serves: a
+/// claim another process holds is refused at once (tried again every [`TRY`]: a host that yielded lets go of USB a
+/// moment after its kept files, its link's I/O thread ending on its own); one still connecting then got past it (its
+/// sync takes the rest).
+pub const CLAIM: Duration = Duration::from_secs(5);
+
+/// How soon a connect of the window's refused as another process's claim is tried again within [`CLAIM`].
+pub const TRY: Duration = Duration::from_millis(250);
+
+/// How long after a connect of the window's went its outcome is waited for when [`CLAIM`] ends, or at the split's
+/// plain connect: a claim another process holds is refused well within it (a quiet one says Connecting [`SHY`] after
+/// it went once it got past the claim).
+const SETTLE: Duration = Duration::from_secs(1);
+
+/// How long one takeover may take before the window's camera worker connects on its own again: more than a host's
+/// answer and its end take ([`ANSWER`], [`POLL`]); a process that holds the election's lock for good (a front stopped
+/// mid-election) must not keep the window's camera unconnected while nobody hosts.
+pub const DEFER: Duration = Duration::from_secs(ANSWER.as_secs() + POLL.as_secs());
 
 /// Where the window's hosting is.
 #[derive(Clone, Debug, PartialEq)]
@@ -91,14 +133,60 @@ struct Me {
     /// the end began; its done signal until waited for
     ending: AtomicBool,
     done: Mutex<Option<mpsc::Receiver<()>>>,
+    /// the window's host serves (its accept loop runs)
+    serving: AtomicBool,
+    /// the end of a host that never served (a split endpoint): the window's end waits for it too
+    shut: Mutex<Option<JoinHandle<()>>>,
+    /// why the window does not host, as said last ([`Me::set`]); its agents' log (its host's file) for that
+    said: Mutex<Option<String>>,
+    log: Log,
 }
 
 impl Me {
-    /// Its state, unless the end began (its state stays).
+    /// Starting, its agents' log `log`.
+    fn new(log: Log) -> Me {
+        Me {
+            st: Mutex::new(HostSt::Starting),
+            host: Mutex::default(),
+            accept: Mutex::default(),
+            driver: Mutex::default(),
+            stop: CancellationToken::new(),
+            halt: Arc::default(),
+            force: AtomicBool::new(false),
+            wake: tokio::sync::Notify::new(),
+            info: Mutex::default(),
+            paused: AtomicBool::new(false),
+            ending: AtomicBool::new(false),
+            done: Mutex::default(),
+            serving: AtomicBool::new(false),
+            shut: Mutex::default(),
+            said: Mutex::default(),
+            log,
+        }
+    }
+
+    /// Its state, unless the end began (its state stays). Why the window does not host (another hosts, it cannot)
+    /// said on stderr and in its agents' log, once until the reason changes or it serves.
     fn set(&self, st: HostSt) {
-        let mut g = self.st.lock().unwrap();
-        if !self.ending.load(Relaxed) {
+        let why = match &st {
+            HostSt::Client { why } | HostSt::Failed(why) => Some(why.clone()),
+            _ => None,
+        };
+        {
+            let mut g = self.st.lock().unwrap();
+            if self.ending.load(Relaxed) {
+                return;
+            }
             *g = st
+        }
+        let mut s = self.said.lock().unwrap();
+        if let Some(why) = why
+            && s.as_ref() != Some(&why)
+        {
+            eprintln!("x5desk: agents: {why}");
+            self.log
+                .line(&format!("x5desk's window does not host: {why}"));
+            *s = Some(why)
         }
     }
 }
@@ -120,20 +208,10 @@ impl Hosting {
             .enable_all()
             .build()
             .map_err(|e| format!("x5desk's window's agents' host: {e}"))?;
-        let me = Arc::new(Me {
-            st: Mutex::new(HostSt::Starting),
-            host: Mutex::default(),
-            accept: Mutex::default(),
-            driver: Mutex::default(),
-            stop: CancellationToken::new(),
-            halt: Arc::default(),
-            force: AtomicBool::new(false),
-            wake: tokio::sync::Notify::new(),
-            info: Mutex::default(),
-            paused: AtomicBool::new(false),
-            ending: AtomicBool::new(false),
-            done: Mutex::default(),
-        });
+        let me = Arc::new(Me::new(Log::new(
+            (o.dir.as_ref().map(|d| d.join("mcp.log"))).or_else(crate::log::file),
+            Secrets::default(),
+        )));
         let d = rt.spawn(drive(me.clone(), o, a, ep));
         *me.driver.lock().unwrap() = Some(d);
         Ok(Hosting { rt: Some(rt), me })
@@ -142,6 +220,7 @@ impl Hosting {
     /// Where it is.
     pub fn state(&self) -> HostSt {
         if !self.me.ending.load(Relaxed)
+            && self.me.serving.load(Relaxed)
             && let Some(h) = self.host()
         {
             return match h.is_closed() {
@@ -242,8 +321,9 @@ impl Hosting {
 
     /// The end begun (once): calls refused, then the takeover given up, an attach under way dropped (it lets go of
     /// the lane and the kept files), the accept loop ended (its listener's drop removes the socket: the window holds
-    /// no election's lock), the attached end ([`Host::shutdown`]: serving ends, the fronts elect again). Its done
-    /// signal (kept for a wait after `end_async`).
+    /// no election's lock), the end of a host that never served waited for (a split endpoint's), the attached end
+    /// ([`Host::shutdown`]: serving ends, the fronts elect again). Its done signal (kept for a wait after
+    /// `end_async`).
     fn begin(&self) {
         if self.me.ending.swap(true, Relaxed) {
             return;
@@ -275,6 +355,10 @@ impl Hosting {
             let a = me.accept.lock().unwrap().take();
             if let Some(a) = a {
                 let _ = a.await;
+            }
+            let s = me.shut.lock().unwrap().take();
+            if let Some(s) = s {
+                let _ = s.await;
             }
             let h = me.host.lock().unwrap().take();
             if let Some(h) = h {
@@ -347,38 +431,277 @@ fn want(me: &Me, a: &Attach) -> bool {
     a.auto.load(Relaxed) && info(me, &a.cam).plug == Some(Plug::App)
 }
 
-/// The window's own connect (its clock set, as at any start of the window), when it wants the camera and its worker
-/// is not connected (blocking: on a blocking thread): after a host lent it the camera, and once the window hosts
-/// unless its camera came on after a lend's connect (the claim another process refused is not retried by the worker;
-/// once it came on, the window's Disconnect meanwhile stands).
-fn connect(me: &Me, a: &Attach) {
-    if a.auto.load(Relaxed) {
-        let i = info(me, &a.cam);
-        if i.plug == Some(Plug::App) && i.conn == Link::Off {
-            let _ = a.cam.send(Cmd::Connect { clock: true });
+/// The window's camera worker connects a camera plugged in for the app on its own again (the takeover no longer
+/// defers it, `cam::camera::Tap::defer`): one plugged in meanwhile is connected now, as the plug would have. Not once
+/// the end began: a quitting window connects nothing.
+fn free(me: &Me, a: &Attach) {
+    if !me.ending.load(Relaxed) {
+        a.tap.lock().unwrap_or_else(PoisonError::into_inner).defer = false
+    }
+}
+
+/// [`free`] when it drops, whichever way (a claim's end, the takeover's task's end, a panic in either): a panic does
+/// not keep the window's camera unconnected for the rest of its run.
+struct Free<'a>(&'a Me, &'a Attach);
+
+impl Drop for Free<'_> {
+    fn drop(&mut self) {
+        free(self.0, self.1)
+    }
+}
+
+/// What the window's own connect is for ([`claim`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum For {
+    /// once it bound its endpoint and has the kept files, before it serves; `after`: a host was there (it yielded, or
+    /// its socket was stale), whose USB claim can outlast its end a moment
+    Bound { after: bool },
+    /// a busy host lent it the camera: its session closed, its USB claim let go of a moment later; tried within this
+    /// (the host's `retry`, at most [`CLAIM`]), so the next ask comes before the host's wait lapses
+    Lent(Duration),
+}
+
+/// How long the claim's thread waits at most before it looks at the end again (the window's end stops the claim).
+const LOOK: Duration = Duration::from_millis(100);
+
+/// The window's camera worker's reports as [`claim`] reads them (a copy asked for): the last `Info`, and when it came.
+struct Reports {
+    rx: Receiver<Up>,
+    i: Option<Info>,
+    at: Instant,
+}
+
+impl Reports {
+    /// The next report within `d` (an `Info` kept, as the window's camera too); false once the worker is gone.
+    fn read(&mut self, me: &Me, d: Duration) -> bool {
+        match self.rx.recv_timeout(d) {
+            Ok(Up::Info(x)) => {
+                *me.info.lock().unwrap() = x.clone();
+                (self.i, self.at) = (Some(x), Instant::now());
+                true
+            }
+            Ok(_) | Err(RecvTimeoutError::Timeout) => true,
+            Err(RecvTimeoutError::Disconnected) => false,
+        }
+    }
+
+    /// Whether a connect of the window's that went at `sent` (the worker's count of connects `n` then) is refused
+    /// because another process holds the camera's USB claim, read until [`SETTLE`] after it went. Not when it got past
+    /// the claim (on, or Connecting said [`SHY`] or more after it went: a held claim is refused sooner), failed
+    /// otherwise, has no outcome by then, the camera was unplugged, the worker is gone or the end began.
+    fn held(&mut self, me: &Me, n: u32, sent: Instant) -> bool {
+        loop {
+            if let Some(x) = &self.i {
+                if x.plug != Some(Plug::App) || x.conn == Link::On {
+                    return false;
+                }
+                if x.tries > n {
+                    return x.held;
+                }
+                if x.conn == Link::Connecting && self.at >= sent + SHY {
+                    return false;
+                }
+            }
+            let (now, till) = (Instant::now(), sent + SETTLE);
+            if me.halt.load(Relaxed) || now >= till || !self.read(me, (till - now).min(LOOK)) {
+                return false;
+            }
         }
     }
 }
 
-/// [`connect`] on a blocking thread.
-async fn connect_off(me: &Arc<Me>, a: &Attach) {
+/// The window's own connect (its clock set, as at any start of the window) for `f` (blocking: on a blocking thread),
+/// when it wants the camera and its worker is not connected (once a lend's connect came on, the window's Disconnect
+/// meanwhile stands); its outcome read from a copy of the worker's reports within [`CLAIM`] (after a lend within the
+/// host's `retry`, if shorter), none sent after it. Quiet (`Cmd::Claim`: no Connecting until it got past the claim,
+/// no note of a refusal), but after a bind with nobody there before a plain connect, as the plug's: refused, it says
+/// so at once. One refused because another process holds the camera's USB claim (`Info::held`) is tried again every
+/// [`TRY`] after a yield, a stale socket or a lend (that host's claim goes a moment after its session), not otherwise.
+/// Bound and the last one refused so too (one still under way at the bound waited for up to [`SETTLE`]): [`SPLIT`],
+/// as no host of this endpoint holds the camera (one that yielded let go of it); after quiet ones that verdict is one
+/// plain connect's more (the Camera pane's note of its refusal, as a refused auto-connect did before the window
+/// hosted; through, the window serves), as is a lent camera's still refused (not waited for: the next ask is due).
+/// Nothing more once the end began. Then the takeover's deferral let go of ([`free`], also on a panic): a connect of
+/// the window's stands for the worker's deferred plug connect, so the two are one.
+fn claim(me: &Me, a: &Attach, f: For) -> Result<(), String> {
+    let _f = Free(me, a);
+    claimed(me, a, f)
+}
+
+fn claimed(me: &Me, a: &Attach, f: For) -> Result<(), String> {
+    let (tx, rx) = mpsc::channel();
+    if me.halt.load(Relaxed) || !a.auto.load(Relaxed) || a.cam.send(Cmd::Tee(tx)).is_err() {
+        return Ok(());
+    }
+    // a refusal tried again: the claim of the host it followed may outlast its session a moment
+    let (again, lent) = (f != For::Bound { after: false }, matches!(f, For::Lent(_)));
+    let go = || match again {
+        true => Cmd::Claim,
+        false => Cmd::Connect { clock: true },
+    };
+    let end = Instant::now()
+        + match f {
+            For::Lent(w) => w.min(CLAIM),
+            For::Bound { .. } => CLAIM,
+        };
+    let mut r = Reports {
+        rx,
+        i: None,
+        at: Instant::now(),
+    };
+    // the worker's count of connects when one of this claim went, and when (until it ended); the next's
+    let (mut at, mut next) = (None::<(u32, Instant)>, Instant::now());
+    let mut refused = false;
+    loop {
+        let now = Instant::now();
+        if me.halt.load(Relaxed) {
+            return Ok(());
+        }
+        if now >= end {
+            break;
+        }
+        // a connect of its own can go: paced by TRY; else the worker's next report wakes it (a connect's outcome)
+        let can = at.is_none() && r.i.as_ref().is_some_and(|x| x.conn == Link::Off);
+        let till = match can {
+            true => next.clamp(now, end),
+            false => end,
+        };
+        if !r.read(me, till.min(now + LOOK) - now) {
+            return Ok(());
+        }
+        let Some(x) = &r.i else { continue };
+        if x.plug != Some(Plug::App) || x.conn == Link::On {
+            return Ok(());
+        }
+        // the connect that went ended: another failure is no split; one refused as another process's claim is tried
+        // again after TRY, if the claim may be one going
+        if at.is_some_and(|(n, _)| x.tries > n) {
+            if !x.held {
+                return Ok(());
+            }
+            (at, refused, next) = (None, true, Instant::now() + TRY);
+            if !again {
+                break;
+            }
+        }
+        // within the bound only: one that goes after it is still under way there
+        let now = Instant::now();
+        let due = at.is_none() && x.conn == Link::Off && now >= next;
+        if due && now < end && !me.halt.load(Relaxed) {
+            at = Some((x.tries, now));
+            let _ = a.cam.send(go());
+        }
+    }
+    // one still under way at the bound: a quiet one says nothing until it got past the claim, so its outcome decides
+    // (a lend's next ask is due: not waited for)
+    if let Some((n, sent)) = at {
+        if lent || !r.held(me, n, sent) {
+            return Ok(());
+        }
+        refused = true
+    }
+    if !refused || me.halt.load(Relaxed) {
+        return Ok(());
+    }
+    if again {
+        // the other process may have let go since the last quiet refusal: this one's outcome is the verdict
+        let (n, sent) = (r.i.as_ref().map_or(0, |x| x.tries), Instant::now());
+        let _ = a.cam.send(Cmd::Connect { clock: true });
+        if lent || !r.held(me, n, sent) {
+            return Ok(());
+        }
+    }
+    Err(format!(
+        "{SPLIT}; it hosts them once its own camera is connected"
+    ))
+}
+
+/// [`claim`] on a blocking thread.
+async fn claim_off(me: &Arc<Me>, a: &Attach, f: For) -> Result<(), String> {
     let (me, a) = (me.clone(), a.clone());
-    let _ = tokio::task::spawn_blocking(move || connect(&me, &a)).await;
+    (tokio::task::spawn_blocking(move || claim(&me, &a, f)).await).unwrap_or(Ok(()))
+}
+
+/// While split: whether the window waits for its own camera before it binds, as nobody hosts at its endpoint or a
+/// headless host without the camera does there (the camera another process's: no yield for nothing); not when a host
+/// there holds the camera, is a window's or does not say (asked as at first: the yield makes a headless one let go of
+/// the camera, a window refuses), nor when the look fails (the takeover says why).
+async fn looks(me: &Arc<Me>, ep: &std::path::Path) -> bool {
+    let (p, halt) = (ep.to_path_buf(), me.halt.clone());
+    let s = tokio::task::spawn_blocking(move || endpoint::seen(&p, &halt)).await;
+    matches!(
+        s,
+        Ok(Ok(Seen::Nobody
+            | Seen::Host {
+                window: false,
+                camera: false
+            }))
+    )
+}
+
+/// While split: whether the window's camera comes on within `w` (the user's Connect, a replug's auto-connect: the
+/// window tries no claim of its own on a camera another process holds), read from a copy of its worker's reports; not
+/// when told to ask again meanwhile ([`Hosting::retry`], [`Hosting::take_now`]) nor once the end began.
+async fn comes_on(me: &Arc<Me>, a: &Attach, w: Duration) -> bool {
+    let gone = Arc::new(AtomicBool::new(false));
+    let (me2, cam, g) = (me.clone(), a.cam.clone(), gone.clone());
+    let t = tokio::task::spawn_blocking(move || {
+        let (tx, rx) = mpsc::channel();
+        if cam.send(Cmd::Tee(tx)).is_err() {
+            return false;
+        }
+        let mut r = Reports {
+            rx,
+            i: None,
+            at: Instant::now(),
+        };
+        let end = Instant::now() + w;
+        loop {
+            let now = Instant::now();
+            if now >= end
+                || g.load(Relaxed)
+                || me2.halt.load(Relaxed)
+                || !r.read(&me2, (end - now).min(LOOK))
+            {
+                return false;
+            }
+            if r.i.as_ref().is_some_and(|x| x.conn == Link::On) {
+                return true;
+            }
+        }
+    });
+    let on = tokio::select! {
+        on = t => on.unwrap_or(false),
+        _ = me.wake.notified() => false,
+        _ = me.stop.cancelled() => false,
+    };
+    gone.store(true, Relaxed);
+    on
 }
 
 /// The takeover and the start of serving (module doc): asked again while another hosts, every `retry` while a busy
-/// host's wait lasts; after a failure only when told to.
+/// host's wait lasts; while another process holds the camera once the window's own connects, its endpoint looked at
+/// every [`AGAIN`]; after a failure only when told to. Ended any way but by the end (a panic too), the takeover's
+/// deferral is let go of.
 async fn drive(me: Arc<Me>, o: Opts, a: Attach, ep: PathBuf) {
+    let _f = Free(&me, &a);
     let token = format!("{:016x}{:016x}", crate::job::random(), crate::job::random());
     // the window's own connect went when the host lent the camera; its camera came on after it
     let (mut lent, mut on) = (false, false);
+    // the camera was another process's when the window bound last: its own camera waited for (module doc)
+    let mut split = false;
     loop {
         if me.stop.is_cancelled() {
             return;
         }
+        if split && looks(&me, &ep).await && !comes_on(&me, &a, AGAIN).await {
+            continue;
+        }
+        // its camera connected, or a host of its endpoint to ask: the next bind looks again
+        split = false;
         let (p, me2, a2) = (ep.clone(), me.clone(), a.clone());
         let (force, token2) = (me.force.swap(false, Relaxed), token.clone());
-        let t = tokio::task::spawn_blocking(move || {
+        let mut t = tokio::task::spawn_blocking(move || {
             let ask = Ask {
                 force,
                 want_camera: want(&me2, &a2),
@@ -386,17 +709,28 @@ async fn drive(me: Arc<Me>, o: Opts, a: Attach, ep: PathBuf) {
                 stop: me2.halt.clone(),
             };
             endpoint::take(&p, &ask)
-        })
-        .await;
+        });
+        // a takeover longer than any host's answer and end: the window's camera connects on its own meanwhile
+        let t = tokio::select! {
+            t = &mut t => t,
+            _ = tokio::time::sleep(DEFER) => {
+                free(&me, &a);
+                t.await
+            }
+        };
         // as read before this ask
         on |= lent && me.info.lock().unwrap().conn == Link::On;
         // none: until told to ask again
         let wait = match t {
-            Ok(Take::Bound(l)) => {
+            Ok(Take::Bound(l, after)) => {
                 if me.stop.is_cancelled() {
                     return;
                 }
                 me.set(HostSt::Starting);
+                // the backend of a host that ended before it served ended with it
+                if let Some(r) = &o.backend.render {
+                    let _ = caught(|| r.reopen());
+                }
                 match Host::attach(o.clone(), a.clone()).await {
                     // kept before anything awaits again: the end finds it, whenever it aborts this task
                     Ok(h) => {
@@ -414,32 +748,69 @@ async fn drive(me: Arc<Me>, o: Opts, a: Attach, ep: PathBuf) {
                             if me.paused.load(Relaxed) {
                                 h.pause(true)
                             }
-                            let x = tokio::spawn(front::accept(h, l, me.stop.clone()));
-                            *me.accept.lock().unwrap() = Some(x);
                         }
-                        if !on {
-                            connect_off(&me, &a).await
-                        }
-                        return;
+                        let c = match on {
+                            true => {
+                                free(&me, &a);
+                                Ok(())
+                            }
+                            false => claim_off(&me, &a, For::Bound { after }).await,
+                        };
+                        let (why, ended) = {
+                            let mut g = me.host.lock().unwrap();
+                            // the end began meanwhile: it ends the host it finds
+                            if me.stop.is_cancelled() {
+                                drop(l);
+                                return;
+                            }
+                            match c {
+                                Ok(()) => {
+                                    let x = tokio::spawn(front::accept(h, l, me.stop.clone()));
+                                    *me.accept.lock().unwrap() = Some(x);
+                                    me.serving.store(true, Relaxed);
+                                    *me.said.lock().unwrap() = None;
+                                    return;
+                                }
+                                // never served: the socket goes, then its end, where the window's end finds it
+                                Err(why) => {
+                                    g.take();
+                                    drop(l);
+                                    let (tx, rx) = tokio::sync::oneshot::channel();
+                                    let s = tokio::spawn(async move {
+                                        h.shutdown().await;
+                                        let _ = tx.send(());
+                                    });
+                                    *me.shut.lock().unwrap() = Some(s);
+                                    (why, rx)
+                                }
+                            }
+                        };
+                        me.set(HostSt::Client { why });
+                        let _ = ended.await;
+                        (lent, on, split) = (false, false, true);
+                        // its own camera watched at once: the user's Connect hosts it without waiting for a look
+                        Some(Duration::ZERO)
                     }
                     // the listener dropped: its socket goes; the host that yielded is not asked again for nothing
                     Err(e) => {
+                        free(&me, &a);
                         me.set(HostSt::Failed(e));
                         None
                     }
                 }
             }
             Ok(Take::Busy(b)) => {
-                if b.lent && !lent {
-                    lent = true;
-                    connect_off(&me, &a).await
-                }
-                let r = b.retry;
+                let (r, lend) = (b.retry, b.lent && !lent);
                 me.set(HostSt::Waiting { busy: b });
+                if lend {
+                    lent = true;
+                    let _ = claim_off(&me, &a, For::Lent(r)).await;
+                }
                 Some(r)
             }
             Ok(t @ (Take::Refused { .. } | Take::Old | Take::Silent { .. } | Take::Dropped)) => {
                 (lent, on) = (false, false);
+                free(&me, &a);
                 let why = match t {
                     Take::Refused { why } => why,
                     Take::Old => OLD.into(),
@@ -460,10 +831,12 @@ async fn drive(me: Arc<Me>, o: Opts, a: Attach, ep: PathBuf) {
                 if me.stop.is_cancelled() {
                     return;
                 }
+                free(&me, &a);
                 me.set(HostSt::Failed(e.to_string()));
                 None
             }
             Err(e) => {
+                free(&me, &a);
                 me.set(HostSt::Failed(e.to_string()));
                 None
             }

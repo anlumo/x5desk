@@ -86,6 +86,9 @@ pub trait Render: Send + Sync + 'static {
     /// cancelled, their `.part`s left as a crash leaves them) and starts none after it. The in-process engine keeps
     /// its device and lanes: nothing.
     fn end(&self, _bound: Duration) {}
+    /// Calls may start the backend's process again after [`Render::end`]: x5desk's window's next host gets the same
+    /// backend (one that ended before it served: its camera another process's). Quick. The in-process engine: nothing.
+    fn reopen(&self) {}
     /// The host's log for the backend's own lines from the host's start on (none: the host ended, lines held for the
     /// next): a backend with a process of its own says there what it says before a GPU start too (the process's
     /// start, its end, its stderr). Quick. The in-process engine's lines come through [`Start::log`]: nothing.

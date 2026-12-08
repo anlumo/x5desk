@@ -75,7 +75,8 @@
 //! `flat1080`; looks by their first word: vivid, warm, cool, film, black, teal; `bg=` the background behind the
 //! subject a flat export follows (`box=`), `bgc=` its colour, `bgr=` the blur radius in % of the frame's height, `bgi=`
 //! its still, a path without a colon; `name=`, last, its Save as name),
-//! `frame=360|flat` (a frame grab of the frame shown, repeatable), `dest=<dir>` (where they go),
+//! `frame=360|flat` (a frame grab of the frame shown, repeatable), `exportfile=<file>` (those queued only once that
+//! file exists, looked for every 100 ms; said on stderr once they wait for it alone), `dest=<dir>` (where they go),
 //! `aim=<yaw>/<pitch>[/<fov>]` (the first file's view, degrees); Activity shows, each job's end is printed, and the run
 //! ends (or takes its screenshot) once the queue is done, or with `xover=<n>` once n jobs are over (done, failed or
 //! cancelled). `xsheet[=custom|end|bg]`: the Export sheet over the first file once it shows, or with the editor's
@@ -128,7 +129,8 @@
 //! first adapter tried doesn't open, `video::FAIL`: in the window's process and `x5desk mcp`'s and its child's),
 //! `gpu-lose[=<s>]` (the window's device destroyed after s seconds, default 3: `Device::destroy`, lost as a real loss
 //! is, remembered beside `prefs=`'s file), `lost=keep|always|again` (the lost GPU alert's choice, made once it shows;
-//! `again` says what it would start instead of starting it).
+//! `again` says what it would start instead of starting it), `lostfile=<file>` (`lost=`'s choice made only once that
+//! file exists, the alert shown until then).
 //! Window: `zoom=<factor>` (the interface's size, as Ctrl+Minus and Ctrl+Plus set it: a window lower than the rail's
 //! full height, e.g. on a host without a monitor, shows the rail's names at 0.75). Library: `lib=folder|exports|recent|
 //! album|new|card` (the browser's source at start; `album` and `new` follow no USB bus: with `replay=` the simulated
@@ -142,7 +144,12 @@
 //! AI agents read and write the tiers in `<dir>/mcp`, as `x5desk mcp enable` writes `<config>/x5desk/mcp`; without it
 //! a hook run reads no agents' jobs and no tiers file), `acancel` (Cancel on the first agent's job running once the
 //! host's reading shows it; the screenshot waits until it ended), `reveal=<file>` (Show in folder on it at the start,
-//! as Activity's button does: the program the app starts, e.g. `xdg-open`, as it gets it).
+//! as Activity's button does: the program the app starts, e.g. `xdg-open`, as it gets it). Agents: a hook run hosts
+//! agents only with `X5DESK_MCP_ENDPOINT` (unix), its host's agent folder, log, kept files and tiers file in
+//! `agents=`'s dir (else its files in `$TMPDIR/x5desk-window-<pid>`, its tiers from `X5DESK_MCP_TIERS`); `msim=<dir>`
+//! (the window's camera is mcp's simulated X5 in `<dir>`, plugged in for the app: one camera with the `x5desk mcp
+//! --sim` processes given `X5DESK_TEST=mcp-sim-dir=<dir>`, a session holding `<dir>/usb.lock`), `close=<file>` (the
+//! window closes as by its close button once that file exists, looked for every 100 ms, also while it is hidden).
 // wgpu's types nest deeper than 128 when checked for Send / Sync (rust-lang/rust#159228)
 #![recursion_limit = "256"]
 
@@ -240,6 +247,8 @@ pub struct Test {
     pub dgap: Option<(f64, f64)>,
     pub export: Vec<String>,
     pub frame: Vec<bool>,
+    /// the exports and frame grabs queued only once this file exists (`exportfile=`)
+    pub exportfile: Option<PathBuf>,
     /// the player's (or photo's) view: yaw, pitch, field of view (°)
     pub aim: Option<[f32; 3]>,
     pub dest: Option<PathBuf>,
@@ -289,6 +298,12 @@ pub struct Test {
     /// the window's device destroyed after this many seconds (`gpu-lose`); the lost GPU alert's choice (`lost=`)
     pub lose: Option<f64>,
     pub lost: Option<settings::Choice>,
+    /// the window's camera is mcp's simulated one in this dir (`msim=`)
+    pub msim: Option<PathBuf>,
+    /// the window closes once this file exists (`close=`)
+    pub close: Option<PathBuf>,
+    /// the lost GPU alert's choice made once this file exists (`lostfile=`)
+    pub lostfile: Option<PathBuf>,
 }
 
 /// `x0/y0/x1/y1`.
@@ -417,6 +432,7 @@ impl Test {
                 "min" => t.min = v.parse().ok(),
                 "max" => t.max = true,
                 "export" => t.export.push(v.into()),
+                "exportfile" => t.exportfile = Some(v.into()),
                 "frame" => t.frame.push(v != "flat"),
                 "aim" => {
                     let a: Vec<f32> = v.split('/').filter_map(|x| x.parse().ok()).collect();
@@ -482,6 +498,9 @@ impl Test {
                 "reveal" => t.reveal = Some(v.into()),
                 "gpu-lose" => t.lose = Some(v.parse().unwrap_or(3.0)),
                 "lost" => t.lost = settings::Choice::parse(v),
+                "msim" => t.msim = Some(v.into()),
+                "close" => t.close = Some(v.into()),
+                "lostfile" => t.lostfile = Some(v.into()),
                 // main's, before the MCP dispatch
                 "zoom" => t.zoom = v.parse().ok(),
                 "gpu-open-fail" => {}
@@ -547,6 +566,109 @@ fn disks(real: bool, mount: Vec<PathBuf>) -> Option<disk::Watch> {
         (false, false) => Some(disk::Watch::hook(mount)),
         (false, true) => None,
     }
+}
+
+/// What of the window its agents' host takes ([`hosting`]): the camera and capture workers, what its outputs and
+/// exports encode, whether the Camera place shows (`shown`), whether its camera is mcp's simulated one (`msim=`).
+#[cfg(unix)]
+struct Window<'a> {
+    cam: &'a camera::Cam,
+    cap: &'a capture::Capture,
+    live: &'a live::Live,
+    exp: &'a export::Exp,
+    shown: Arc<AtomicBool>,
+    sim: bool,
+}
+
+/// x5desk's window hosts agents at endpoint `ep` (`mcp::window::Hosting`: the takeover on its runtime, then a host
+/// over the window's own camera and capture workers): with `dir` (under the hook) the agent folder, log and kept files
+/// there, the tiers from `tiers` (else the environment's, as a hook's `x5desk mcp`); without it the user's, as `x5desk
+/// mcp` keeps them. Tiers come from the agents' own config only, never from the window's settings. Renders run in its
+/// worker process (`x5desk mcp render-worker`, on `gpu` when the window has its own pick: `mcp::remote::Remote`, the
+/// catalog from the tables, no engine here), never on the window's GPU. The host reads, off the UI thread, whether the
+/// window uses the camera's session (its live preview runs, an output shows the preview, the Camera place shows) and
+/// what it encodes (the RTMP stream, the user's video export). None: no runtime (said on stderr).
+#[cfg(unix)]
+fn hosting(
+    ep: PathBuf,
+    dir: Option<PathBuf>,
+    tiers: Option<mcp::config::Source>,
+    gpu: Option<String>,
+    w: Window,
+) -> Option<mcp::window::Hosting> {
+    let tap = w.cam.tap.clone();
+    let outs = Arc::new(w.live.now());
+    let (o2, t2, shown, run) = (outs.clone(), tap.clone(), w.shown, w.exp.running());
+    let (u, e) = (
+        move || uses(&t2, &shown, o2()),
+        move || encoding(outs(), &run),
+    );
+    let a = mcp::host::Attach {
+        cam: w.cam.cmds(),
+        cap: w.cap.cmds(),
+        tap,
+        queue: w.cam.queue(),
+        auto: w.cam.auto(),
+        sim: w.sim,
+        uses: Arc::new(u),
+        encoding: Arc::new(e),
+    };
+    let exe = mcp::cli::exe();
+    let x = exe.clone().unwrap_or_else(|| "x5desk".into());
+    let r = mcp::remote::Remote::new(export::agent::catalog(), move || {
+        worker_cmd(&x, gpu.as_deref())
+    });
+    let o = mcp::Opts {
+        tiers,
+        dir,
+        backend: mcp::render::Backend {
+            render: Some(Arc::new(r)),
+        },
+        gpu_child: exe,
+        ..Default::default()
+    };
+    mcp::window::Hosting::start(o, a, ep)
+        .map_err(|e| eprintln!("x5desk: {e}"))
+        .ok()
+}
+
+/// Whether the window uses its camera's session, which an agent's `camera_release` then leaves ([`hosting`]): its
+/// live preview runs (the tap's frame channel), the Camera place shows (`shown`), or a live output runs on the
+/// preview (`outs`, as [`live::Live::now`] gives them: an encoder runs, an output runs on the preview).
+#[cfg(unix)]
+fn uses(tap: &cam::camera::Taps, shown: &AtomicBool, outs: (bool, bool)) -> bool {
+    let preview = (tap.lock().unwrap_or_else(PoisonError::into_inner).frames).is_some();
+    preview || shown.load(Relaxed) || outs.1
+}
+
+/// What the window encodes now, which agents' exports wait for ([`hosting`]): its RTMP stream (`outs.0`), else its
+/// user's video export (`run`, [`export::Exp::running`]); none.
+#[cfg(unix)]
+fn encoding(outs: (bool, bool), run: &Mutex<Option<String>>) -> Option<String> {
+    match outs.0 {
+        true => Some("its live stream (RTMP)".to_string()),
+        false => (run.lock().unwrap_or_else(PoisonError::into_inner).clone())
+            .map(|n| format!("its user's export {n}")),
+    }
+}
+
+/// The GPU of the window's render worker for agents ([`worker_cmd`]): the one picked (`--gpu`, Settings), when the
+/// window runs on it (none after it failed to open: Automatic, as the window's was).
+#[cfg(unix)]
+fn worker_gpu(pick: Option<&String>, passed_over: bool) -> Option<String> {
+    pick.filter(|_| !passed_over).cloned()
+}
+
+/// The window's render worker for agents ([`hosting`]): `exe mcp render-worker`, with `--gpu=<gpu>` when the window
+/// runs on its pick.
+#[cfg(unix)]
+fn worker_cmd(exe: &std::path::Path, gpu: Option<&str>) -> std::process::Command {
+    let mut c = std::process::Command::new(exe);
+    c.args(["mcp", "render-worker"]);
+    if let Some(g) = gpu {
+        c.arg(format!("--gpu={g}"));
+    }
+    c
 }
 
 /// wgpu-core's `Surface::configure` waits for the queue to go idle and fails (`GpuWaitTimeout`) when another thread
@@ -864,6 +986,11 @@ struct Shot {
 }
 
 struct App {
+    /// x5desk's window hosting agents (unix): dropped first, as it ends over the camera and capture workers
+    #[cfg(unix)]
+    hosting: Option<mcp::window::Hosting>,
+    /// the Camera place shows (an agents' host reads it: `camera_release` leaves the session then)
+    shown: Arc<AtomicBool>,
     tab: Tab,
     /// per place, the screen it showed last
     last: [Tab; 7],
@@ -878,8 +1005,11 @@ struct App {
     lab: lab::Lab,
     set: settings::Settings,
     help: help::Help,
-    /// test hook: the exports and the frame grab (360?) to queue once the first file shows
+    /// test hook: the exports and the frame grab (360?) to queue once the first file shows (and `exportfile=`'s file
+    /// exists)
     auto: Option<(Vec<String>, Vec<bool>)>,
+    /// that file; whether it was said that they wait for it alone
+    exportfile: Option<(PathBuf, bool)>,
     /// test hook: the Export sheet to open (`xsheet=`'s value), the jobs over that make the run ready
     xsheet: Option<String>,
     xover: Option<usize>,
@@ -897,6 +1027,10 @@ struct App {
     sim: bool,
     /// the test hook's loss: when, the device
     lose: Option<(Duration, wgpu::Device)>,
+    /// the test hook's choice in the lost GPU alert, made once that file exists (`lostfile=`)
+    lostfile: Option<(PathBuf, settings::Choice)>,
+    /// a test-hook run: what the Library lists as downloaded is said at the end
+    hook: bool,
     snap: Option<Snaps>,
     t0: Instant,
 }
@@ -966,6 +1100,7 @@ impl App {
             .as_ref()
             .filter(|t| !t.export.is_empty() || !t.frame.is_empty())
             .map(|t| (t.export.clone(), t.frame.clone()));
+        let exportfile = (test.as_ref()).and_then(|t| Some((t.exportfile.clone()?, false)));
         // `lab=`: the Effects tab on the first file, the timeline's clip
         let hook = (test.as_ref())
             .map(|t| {
@@ -1048,7 +1183,20 @@ impl App {
                 }
             }
         });
-        let sim = rep.clone().map(replay::connect);
+        // `msim=`: mcp's simulated camera in that dir, which `x5desk mcp --sim` processes on it share (one camera)
+        let msim = (test.as_ref().and_then(|t| t.msim.clone())).and_then(|d| {
+            let o = mcp::sim::Opts {
+                dir: Some(d.clone()),
+                ..Default::default()
+            };
+            (mcp::sim::Sim::new(&o))
+                .map_err(|e| eprintln!("x5desk: msim={}: {e}", d.display()))
+                .ok()
+        });
+        let sim = match &msim {
+            Some(s) => Some(s.connect()),
+            None => rep.clone().map(replay::connect),
+        };
         for m in test.iter().flat_map(|t| t.unreal(sim.is_some())) {
             eprintln!("x5desk: {}: {m}", camera::NOREAL)
         }
@@ -1083,6 +1231,15 @@ impl App {
             t.lib = t.lib.or(Some(library::Src::Card))
         }
         let replayed = sim.is_some();
+        // x5desk's window hosts agents at the endpoint (unix; under the hook `X5DESK_MCP_ENDPOINT` alone): its camera
+        // worker connects nothing on its own until the takeover's outcome (`mcp::window`)
+        #[cfg(unix)]
+        let hep = mcp::endpoint::path(test.is_some()).unwrap_or_else(|e| {
+            eprintln!("x5desk: the agents' endpoint: {e}; this window hosts no agents");
+            None
+        });
+        #[cfg(not(unix))]
+        let hep: Option<PathBuf> = None;
         let mut cam = camera::Cam::new(
             &cc.egui_ctx,
             pane,
@@ -1094,6 +1251,7 @@ impl App {
             disks(real, mount.clone()),
             (open, first),
             test.is_none(),
+            hep.is_some(),
         );
         if let Some(t) = &test {
             cam.import = t.import;
@@ -1186,10 +1344,56 @@ impl App {
             .as_ref()
             .map_or((None, None), |t| (t.sec, t.passed.clone()));
         let mut set = settings::Settings::new(&g, prefs, at, sec, passed);
+        let (lostfile, hook) = (
+            (test.as_ref()).and_then(|t| Some((t.lostfile.clone()?, t.lost?))),
+            test.is_some(),
+        );
         set.lost = lost.map(|l| settings::Gone {
-            auto: test.as_ref().and_then(|t| t.lost),
+            auto: (test.as_ref().and_then(|t| t.lost)).filter(|_| lostfile.is_none()),
             ..l
         });
+        let shown = Arc::new(AtomicBool::new(false));
+        #[cfg(unix)]
+        let hosting = hep.and_then(|ep| {
+            // under the hook the agents' files in `agents=`'s dir (its tiers file too, as Settings' AI agents), else in
+            // one of this process's; never the user's
+            let adir = test.as_ref().map(|t| t.agents.clone());
+            let tiers = adir
+                .clone()
+                .flatten()
+                .map(|d| mcp::config::Source::File(d.join("mcp")));
+            let dir = adir.map(|d| {
+                d.unwrap_or_else(|| {
+                    std::env::temp_dir().join(format!("x5desk-window-{}", std::process::id()))
+                })
+            });
+            let gpu = worker_gpu(video::PICK.get(), g.passed_over.is_some());
+            let w = Window {
+                cam: &cam,
+                cap: &cap,
+                live: &live,
+                exp: &exp,
+                shown: shown.clone(),
+                sim: msim.is_some(),
+            };
+            hosting(ep, dir, tiers, gpu, w)
+        });
+        #[cfg(unix)]
+        if hosting.is_none() {
+            cam.tap.lock().unwrap().defer = false
+        }
+        // `close=`: closed as by its close button once the file is there, also while the window is hidden
+        if let Some(p) = test.as_ref().and_then(|t| t.close.clone()) {
+            let c = cc.egui_ctx.clone();
+            std::thread::spawn(move || {
+                while !p.exists() {
+                    std::thread::sleep(Duration::from_millis(100))
+                }
+                eprintln!("x5desk: close={}: closing", p.display());
+                c.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Close);
+                c.request_repaint();
+            });
+        }
         let mut lib = library::Library::new(&g, &cx, &cc.egui_ctx, still, thumbs, test);
         for p in cam.done() {
             lib.downloaded(&p);
@@ -1212,6 +1416,9 @@ impl App {
             done: Arc::new(AtomicBool::new(false)),
         });
         App {
+            #[cfg(unix)]
+            hosting,
+            shown,
             tab,
             last: PLACES.map(|p| p.2[0].0),
             lib,
@@ -1224,6 +1431,7 @@ impl App {
             set,
             help,
             auto,
+            exportfile,
             xsheet,
             xover,
             live,
@@ -1235,6 +1443,8 @@ impl App {
             hold,
             sim: replayed,
             lose,
+            lostfile,
+            hook,
             snap,
             t0: Instant::now(),
         }
@@ -1242,11 +1452,43 @@ impl App {
 }
 
 impl eframe::App for App {
-    /// The window closed: the runs no screen's drop ends stop, and the exit is bounded from here ([`watch`]).
+    /// The window closed (its close button, Cmd-Q, a logout, the lost GPU alert's restart, the test hooks): the exit
+    /// is bounded from here ([`watch`]: longer by the agents' host's bound while the window hosts), then the agents'
+    /// host hands the endpoint back within that bound (`mcp::window::END`: the fronts elect again, its render worker
+    /// ends), then the runs no screen's drop ends stop.
     fn on_exit(&mut self) {
+        #[cfg(unix)]
+        let h = self.hosting.take();
+        #[cfg(unix)]
+        watch(h.as_ref().map_or(Duration::ZERO, |_| mcp::window::END));
+        #[cfg(not(unix))]
+        watch(Duration::ZERO);
+        #[cfg(unix)]
+        if let Some(h) = h {
+            let hosted = matches!(h.state(), mcp::window::HostSt::Hosting { .. });
+            let t = Instant::now();
+            let done = h.end_blocking(mcp::window::END);
+            let s = t.elapsed().as_secs_f64();
+            match (hosted, done) {
+                (false, _) => {}
+                (true, true) => eprintln!("x5desk: agents: the endpoint handed back in {s:.1} s"),
+                (true, false) => eprintln!(
+                    "x5desk: agents: the endpoint handed back, its host not ended in {s:.1} s: the next host settles \
+                     what it left"
+                ),
+            }
+        }
+        // the test hook: what the Library lists as downloaded, and the camera's download rows (an agent's download
+        // joins neither)
+        if self.hook {
+            let rows: Vec<_> = self.cam.rows().into_iter().map(|r| r.name).collect();
+            eprintln!(
+                "x5desk: library: downloaded {:?}; download rows {rows:?}",
+                self.lib.downloads()
+            );
+        }
         self.ed.stop();
         self.lab.stop();
-        watch()
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
@@ -1308,6 +1550,7 @@ impl eframe::App for App {
         self.exp.tick();
         // the MCP host's live reading only while Activity shows it
         (self.act.agents.look).store(self.tab == Tab::Activity, Relaxed);
+        self.shown.store(self.tab == Tab::Camera, Relaxed);
         self.act.agents.tick();
         self.ed.tick(self.tab == Tab::Editor);
         // the Effects tab: the selected clip's recording, a finished tracking and auto framing run of it (the
@@ -1391,7 +1634,21 @@ impl eframe::App for App {
                 }
             }
         }
+        // `exportfile=`: looked for every 100 ms until it exists; said once the exports wait for it alone
+        let gate = (self.exportfile.as_ref()).is_none_or(|(p, _)| p.exists());
+        if self.auto.is_some() && !gate {
+            if let Some((p, said)) = &mut self.exportfile
+                && !*said
+                && self.lib.idle()
+                && self.lib.spec().is_some()
+            {
+                *said = true;
+                eprintln!("x5desk: exportfile: the exports wait for {}", p.display())
+            }
+            ctx.request_repaint_after(Duration::from_millis(100))
+        }
         if self.auto.is_some()
+            && gate
             && self.lib.idle()
             && let Some(s) = self.lib.spec()
             && let Some((ex, fr)) = self.auto.take()
@@ -1539,6 +1796,18 @@ impl eframe::App for App {
             ctx.input_mut(|i| i.events = e);
         }
         self.exp.sheet(&ctx);
+        // the test hook's choice in the lost GPU alert, once its file exists
+        if let Some((p, c)) = &self.lostfile {
+            match p.exists() {
+                true => {
+                    if let Some(g) = &mut self.set.lost {
+                        g.auto = Some(*c)
+                    }
+                    self.lostfile = None
+                }
+                false => ctx.request_repaint_after(Duration::from_millis(100)),
+            }
+        }
         if self.set.alert(&ctx) {
             AGAIN.store(true, Relaxed);
             ctx.send_viewport_cmd(egui::ViewportCommand::Close)
@@ -1871,7 +2140,7 @@ fn main() -> eframe::Result {
     }));
     // the threads that own GPU state drop it before main returns (the device itself goes with the process: burn's
     // attachment holds it)
-    watch();
+    watch(Duration::ZERO);
     gpu::settle();
     if ENDED.swap(true, Relaxed) {
         // the watch ends the process
@@ -1893,16 +2162,17 @@ static RUN: OnceLock<(Vec<OsString>, bool)> = OnceLock::new();
 
 /// Bounds the exit, from the first call on: the window's close (`App::on_exit`), else `run_native`'s return. A
 /// thread stuck in the driver (a lost or hung device) would hold the exit's wait (`gpu::settle`), and the joins in the
-/// screens' drops, up for good: [`ENDING`] later the process ends with `_exit` instead, which runs no exit handlers,
-/// so nothing unloads the driver under that thread (the kernel ends it with the rest), after starting again if the
-/// alert asked for it ([`restart`]: `exec` runs none either).
-fn watch() {
+/// screens' drops, up for good: [`ENDING`] (and `more`: the agents' host's bound while the window hosts) later the
+/// process ends with `_exit` instead, which runs no exit handlers, so nothing unloads the driver under that thread
+/// (the kernel ends it with the rest), after starting again if the alert asked for it ([`restart`]: `exec` runs none
+/// either).
+fn watch(more: Duration) {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
         let r = std::thread::Builder::new()
             .name("exit watch".into())
-            .spawn(|| {
-                std::thread::sleep(ENDING);
+            .spawn(move || {
+                std::thread::sleep(ENDING + more);
                 if ENDED.swap(true, Relaxed) {
                     return;
                 }
@@ -1910,7 +2180,7 @@ fn watch() {
                 eprintln!(
                     "x5desk: {} s after the window closed its teardown still runs ({}): ending at once, without \
                      the exit handlers",
-                    ENDING.as_secs(),
+                    (ENDING + more).as_secs(),
                     match l.is_empty() {
                         true => "the window's thread, or burn's queue".into(),
                         false => l.join(", "),
@@ -2148,6 +2418,80 @@ mod tests {
             (Some(2.5), Some(super::settings::Choice::Always))
         );
         assert_eq!(super::Test::parse("gpu-lose").lose, Some(3.0));
+        let t = super::Test::parse("lost=again,lostfile=/t/go");
+        assert_eq!(t.lostfile.as_deref(), Some(std::path::Path::new("/t/go")));
+        let t = super::Test::parse("export=flat1080,exportfile=/t/x");
+        assert_eq!(t.exportfile.as_deref(), Some(std::path::Path::new("/t/x")));
+        assert_eq!(t.export, ["flat1080"]);
+    }
+
+    /// What the window's agents' host reads of it: the session is the window's while its live preview runs, the
+    /// Camera place shows or an output runs on the preview, each alone, and not for an encoder alone; it encodes its
+    /// RTMP stream before its user's export, and nothing when neither runs.
+    #[cfg(unix)]
+    #[test]
+    fn host_reads() {
+        use std::sync::{Mutex, atomic::AtomicBool};
+        let (tap, shown) = (cam::camera::Taps::default(), AtomicBool::new(false));
+        assert!(!super::uses(&tap, &shown, (false, false)));
+        assert!(
+            !super::uses(&tap, &shown, (true, false)),
+            "an encoder alone"
+        );
+        assert!(
+            super::uses(&tap, &shown, (false, true)),
+            "an output on the preview"
+        );
+        shown.store(true, super::Relaxed);
+        assert!(
+            super::uses(&tap, &shown, (false, false)),
+            "the Camera place"
+        );
+        shown.store(false, super::Relaxed);
+        let (tx, _rx) = std::sync::mpsc::sync_channel(1);
+        tap.lock().unwrap().frames = Some(tx);
+        assert!(
+            super::uses(&tap, &shown, (false, false)),
+            "the live preview"
+        );
+        let run = Mutex::new(None);
+        assert_eq!(super::encoding((false, true), &run), None);
+        *run.lock().unwrap() = Some("a.insv: Flat 1080p H.264".to_string());
+        assert_eq!(
+            super::encoding((false, false), &run).as_deref(),
+            Some("its user's export a.insv: Flat 1080p H.264")
+        );
+        assert_eq!(
+            super::encoding((true, false), &run).as_deref(),
+            Some("its live stream (RTMP)")
+        );
+    }
+
+    /// The agents' render worker's GPU: the window's pick while the window runs on it; none without one, or after it
+    /// failed to open.
+    #[cfg(unix)]
+    #[test]
+    fn worker_gpu() {
+        let p = "Apple M2 Max".to_string();
+        assert_eq!(super::worker_gpu(Some(&p), false), Some(p.clone()));
+        assert_eq!(super::worker_gpu(Some(&p), true), None);
+        assert_eq!(super::worker_gpu(None, false), None);
+        assert_eq!(super::worker_gpu(None, true), None);
+    }
+
+    /// The agents' render worker: `x5desk mcp render-worker`, on the window's pick when it has one.
+    #[cfg(unix)]
+    #[test]
+    fn worker_cmd() {
+        let args = |c: &std::process::Command| {
+            (c.get_args().map(|a| a.to_string_lossy().into_owned())).collect::<Vec<_>>()
+        };
+        let x = std::path::Path::new("/opt/x5desk");
+        let c = super::worker_cmd(x, None);
+        assert_eq!(c.get_program(), x.as_os_str());
+        assert_eq!(args(&c), ["mcp", "render-worker"]);
+        let c = super::worker_cmd(x, Some("Apple M2 Max"));
+        assert_eq!(args(&c), ["mcp", "render-worker", "--gpu=Apple M2 Max"]);
     }
 
     /// The window's policy on a device: an error on a healthy one is a bug, no loss remembered; the device-lost

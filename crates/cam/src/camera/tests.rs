@@ -2433,3 +2433,236 @@ fn delete_relist() {
     assert_eq!((d.len(), between, albums), (6, 0, 1));
     drop(w);
 }
+
+/// The worker on fake card `f`'s simulated camera with auto-connect on and `tap`.
+fn deferring(f: &Fake, tap: Taps) -> Worker {
+    let f2 = f.clone();
+    let connect: Connect = Box::new(move || {
+        let ff = f2.clone();
+        let files = move |u: &str| ff.lock().unwrap().data.get(u).cloned();
+        Camera::sim(handler(f2.clone()), files, 50_000_000)
+            .map(|(c, ev, _)| (c, ev))
+            .into()
+    });
+    let q = Arc::new(Mutex::new(dl::Queue::load(None)));
+    let auto = Arc::new(AtomicBool::new(true));
+    Worker::spawn(connect, q, Cache::at(None), auto, false, tap, || {})
+}
+
+/// A camera plugged in for the app while `Tap::defer` is set (x5desk's window takes its agents' endpoint over) is not
+/// connected, also over the worker's idle ticks; once it is cleared the worker connects it as the plug would have,
+/// with the clock. Plugged out meanwhile, nothing is connected when it clears.
+#[test]
+fn deferred() {
+    let f = card(&NAMES);
+    let tap = Taps::default();
+    tap.lock().unwrap().defer = true;
+    let w = deferring(&f, tap.clone());
+    w.tx.send(Cmd::Plug(Plug::App)).unwrap();
+    wait(&w, 5.0, |u| match u {
+        Up::Info(i) if i.plug == Some(Plug::App) => Some(()),
+        _ => None,
+    });
+    // more than two idle ticks (250 ms each)
+    thread::sleep(Duration::from_millis(700));
+    while let Ok(u) = w.rx.try_recv() {
+        if let Up::Info(i) = u {
+            assert_eq!(i.conn, Conn::Off, "deferred: {i:?}");
+        }
+    }
+    assert!(
+        f.lock().unwrap().log.is_empty(),
+        "no session while deferred"
+    );
+    tap.lock().unwrap().defer = false;
+    conn(&w, Conn::On);
+    connected(&w);
+    assert!(
+        f.lock().unwrap().clk.is_some(),
+        "the plug's connect sets the clock"
+    );
+    drop(w);
+    let g = card(&NAMES);
+    let tap = Taps::default();
+    tap.lock().unwrap().defer = true;
+    let w = deferring(&g, tap.clone());
+    w.tx.send(Cmd::Plug(Plug::App)).unwrap();
+    w.tx.send(Cmd::Plug(Plug::Disk)).unwrap();
+    wait(&w, 5.0, |u| match u {
+        Up::Info(i) if i.plug == Some(Plug::Disk) => Some(()),
+        _ => None,
+    });
+    tap.lock().unwrap().defer = false;
+    thread::sleep(Duration::from_millis(700));
+    assert!(
+        g.lock().unwrap().log.is_empty(),
+        "not plugged in for the app any more"
+    );
+}
+
+/// A connect refused because another process holds the camera says so in `Info::held` (not retried, unlike a busy
+/// camera); the next connect clears it.
+#[test]
+fn held() {
+    let n = Arc::new(std::sync::atomic::AtomicU32::new(0));
+    let n2 = n.clone();
+    let connect: Connect = Box::new(move || {
+        let e = match n2.fetch_add(1, Relaxed) {
+            0 => std::io::Error::new(std::io::ErrorKind::ResourceBusy, "in use"),
+            _ => std::io::Error::other("something else"),
+        };
+        Err(Error::Io(e)).into()
+    });
+    let q = Arc::new(Mutex::new(dl::Queue::load(None)));
+    let auto = Arc::new(AtomicBool::new(true));
+    let w = Worker::spawn(
+        connect,
+        q,
+        Cache::at(None),
+        auto,
+        false,
+        Taps::default(),
+        || {},
+    );
+    w.tx.send(Cmd::Plug(Plug::App)).unwrap();
+    let i = wait(&w, 5.0, |u| match u {
+        Up::Info(i) if i.tries == 1 => Some(i),
+        _ => None,
+    });
+    assert!(i.held && i.conn == Conn::Off, "{i:?}");
+    thread::sleep(Duration::from_millis(700));
+    assert_eq!(
+        n.load(Relaxed),
+        1,
+        "a claim another process holds is not retried"
+    );
+    w.tx.send(Cmd::Connect { clock: true }).unwrap();
+    let i = wait(&w, 5.0, |u| match u {
+        Up::Info(i) if i.tries == 2 => Some(i),
+        _ => None,
+    });
+    assert!(!i.held, "{i:?}");
+}
+
+/// A worker whose connects are refused as another process's claim at first (`refused` of them), then go to fake card
+/// `f`'s simulated camera; how many connects were tried.
+fn claimed(
+    f: &Fake,
+    refused: u32,
+    auto: bool,
+    tap: Taps,
+) -> (Worker, Arc<std::sync::atomic::AtomicU32>) {
+    let (n, f2) = (Arc::new(std::sync::atomic::AtomicU32::new(0)), f.clone());
+    let n3 = n.clone();
+    let connect: Connect = Box::new(move || {
+        if n3.fetch_add(1, Relaxed) < refused {
+            let e = std::io::Error::new(std::io::ErrorKind::ResourceBusy, "in use");
+            return Err(Error::Io(e)).into();
+        }
+        let ff = f2.clone();
+        let files = move |u: &str| ff.lock().unwrap().data.get(u).cloned();
+        Camera::sim(handler(f2.clone()), files, 50_000_000)
+            .map(|(c, ev, _)| (c, ev))
+            .into()
+    });
+    let q = Arc::new(Mutex::new(dl::Queue::load(None)));
+    let w = Worker::spawn(
+        connect,
+        q,
+        Cache::at(None),
+        Arc::new(AtomicBool::new(auto)),
+        false,
+        tap,
+        || {},
+    );
+    (w, n)
+}
+
+/// x5desk's window's look at the claim (`Cmd::Claim`): refused as another process's, it says nothing but the outcome
+/// (no Connecting, no note: `Info::held`, one try more); one that goes through connects as a connect with the clock.
+#[test]
+fn claim_quiet() {
+    let f = card(&NAMES[..2]);
+    let (w, n) = claimed(&f, 1, false, Taps::default());
+    w.tx.send(Cmd::Claim).unwrap();
+    let mut seen = vec![];
+    let i = wait(&w, 5.0, |u| match u {
+        Up::Info(i) if i.tries == 1 => Some(i),
+        u => {
+            seen.push(u);
+            None
+        }
+    });
+    assert!(i.held && i.conn == Conn::Off, "{i:?}");
+    thread::sleep(Duration::from_millis(500));
+    seen.extend(w.rx.try_iter());
+    for u in &seen {
+        match u {
+            Up::Note(s, _) => panic!("a note: {s}"),
+            Up::Info(i) => assert_ne!(i.conn, Conn::Connecting, "{i:?}"),
+            _ => {}
+        }
+    }
+    assert_eq!(n.load(Relaxed), 1);
+    w.tx.send(Cmd::Claim).unwrap();
+    conn(&w, Conn::On);
+    connected(&w);
+    assert!(f.lock().unwrap().clk.is_some(), "with the clock");
+}
+
+/// A camera plugged in for the app again while deferred and a connect of the window's opens (a replug, the bus's scan):
+/// that connect stands for the plug's, as without the deferral, where the plug's would not start beside it: once it
+/// ended and the deferral is let go of, no second connect.
+#[test]
+fn deferred_opening() {
+    let tap = Taps::default();
+    tap.lock().unwrap().defer = true;
+    let n = Arc::new(std::sync::atomic::AtomicU32::new(0));
+    let n2 = n.clone();
+    // a camera that never answers: its connect opens until it is cancelled
+    let connect: Connect = Box::new(move || {
+        n2.fetch_add(1, Relaxed);
+        Camera::mute()
+    });
+    let q = Arc::new(Mutex::new(dl::Queue::load(None)));
+    let auto = Arc::new(AtomicBool::new(true));
+    let w = Worker::spawn(connect, q, Cache::at(None), auto, false, tap.clone(), || {});
+    w.tx.send(Cmd::Claim).unwrap();
+    w.tx.send(Cmd::Plug(Plug::App)).unwrap();
+    wait(&w, 5.0, |u| match u {
+        Up::Info(i) if i.plug == Some(Plug::App) => Some(()),
+        _ => None,
+    });
+    w.tx.send(Cmd::Disconnect).unwrap();
+    wait(&w, 5.0, |u| match u {
+        Up::Note(s, _) if s == "connection canceled" => Some(()),
+        _ => None,
+    });
+    tap.lock().unwrap().defer = false;
+    thread::sleep(Duration::from_millis(700));
+    assert_eq!(n.load(Relaxed), 1, "one connect");
+}
+
+/// A camera plugged in for the app while deferred, then the window's own connect refused as another process's claim:
+/// once the deferral is let go of, the worker does not try the claim again (that connect stood for the plug's).
+#[test]
+fn deferred_connect() {
+    let f = card(&NAMES[..2]);
+    let tap = Taps::default();
+    tap.lock().unwrap().defer = true;
+    let (w, n) = claimed(&f, 9, true, tap.clone());
+    w.tx.send(Cmd::Plug(Plug::App)).unwrap();
+    wait(&w, 5.0, |u| match u {
+        Up::Info(i) if i.plug == Some(Plug::App) => Some(()),
+        _ => None,
+    });
+    w.tx.send(Cmd::Connect { clock: true }).unwrap();
+    let i = wait(&w, 5.0, |u| match u {
+        Up::Info(i) if i.tries == 1 => Some(i),
+        _ => None,
+    });
+    assert!(i.held, "{i:?}");
+    tap.lock().unwrap().defer = false;
+    thread::sleep(Duration::from_millis(700));
+    assert_eq!(n.load(Relaxed), 1, "one claim, not tried again");
+}
