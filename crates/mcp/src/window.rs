@@ -25,7 +25,8 @@
 //! (the yield makes a headless one let go of the camera; a window refuses). Its end hands the endpoint back within a
 //! bound: calls refused, the socket removed, the connections ended (the fronts elect again; one hosts headless and
 //! waits for the kept files), the attached end, the runtime ended with `shutdown_timeout` (on a thread of its own when
-//! the end is called on a runtime's thread).
+//! the end is called on a runtime's thread). The window's other threads reach its state and its own connection
+//! through [`Local`], which also says when the endpoint is the window's own socket not served yet ([`Way::Wait`]).
 
 use crate::{
     Host, Opts,
@@ -42,8 +43,11 @@ use std::{
     os::unix::net,
     path::PathBuf,
     sync::{
-        Arc, Mutex, PoisonError,
-        atomic::{AtomicBool, Ordering::Relaxed},
+        Arc, Mutex, PoisonError, Weak,
+        atomic::{
+            AtomicBool,
+            Ordering::{Acquire, Relaxed, Release},
+        },
         mpsc::{self, Receiver, RecvTimeoutError, Sender},
     },
     time::{Duration, Instant, SystemTime},
@@ -68,6 +72,9 @@ pub const OLD: &str = "An older x5desk mcp hosts; restart the agent's session";
 
 /// What the window says while the host closes the connection without answering its yield.
 pub const DROPPED: &str = "the x5desk mcp that hosts closed the connection without answering";
+
+/// Why the window does not host once its takeover's task panicked: nothing asks again ([`Hosting::retry`] neither).
+const PANICKED: &str = "the takeover's task panicked (until the window starts again)";
 
 /// What the window says while another process holds its camera after it bound (module doc), until its camera connects.
 pub const SPLIT: &str = "the camera is in use by another process (an x5desk mcp on another endpoint, with another \
@@ -106,7 +113,7 @@ pub enum HostSt {
     /// said it yields but did not end): asked again later
     Client { why: String },
     /// the window cannot host (the endpoint, its bind, the host's start): tried again only when told to
-    /// ([`Hosting::retry`], [`Hosting::take_now`])
+    /// ([`Hosting::retry`], [`Hosting::take_now`]); not at all once its takeover's task panicked
     Failed(String),
     /// the window's end began: the endpoint handed back
     Ending,
@@ -135,6 +142,12 @@ struct Me {
     done: Mutex<Option<mpsc::Receiver<()>>>,
     /// the window's host serves (its accept loop runs)
     serving: AtomicBool,
+    /// the endpoint's socket is the window's own: from just before the takeover's bind ([`Ask::bound`]) until the bind
+    /// failed, the listener is dropped without serving (a split, the host's start failed) or the takeover's task ended
+    /// (a host there, the end, a panic: [`Unbind`]); nobody reads a connection made to it before the window's host
+    /// serves ([`Local::way`]). Cleared with `Release` after any change to the host: a look that sees the clear sees
+    /// the host as it is then
+    bound: Arc<AtomicBool>,
     /// the end of a host that never served (a split endpoint): the window's end waits for it too
     shut: Mutex<Option<JoinHandle<()>>>,
     /// why the window does not host, as said last ([`Me::set`]); its agents' log (its host's file) for that
@@ -159,6 +172,7 @@ impl Me {
             ending: AtomicBool::new(false),
             done: Mutex::default(),
             serving: AtomicBool::new(false),
+            bound: Arc::default(),
             shut: Mutex::default(),
             said: Mutex::default(),
             log,
@@ -219,19 +233,15 @@ impl Hosting {
 
     /// Where it is.
     pub fn state(&self) -> HostSt {
-        if !self.me.ending.load(Relaxed)
-            && self.me.serving.load(Relaxed)
-            && let Some(h) = self.host()
-        {
-            return match h.is_closed() {
-                false => HostSt::Hosting {
-                    clients: h.clients(),
-                },
-                // the window's camera worker ended
-                true => HostSt::Failed("the window's host ended with its camera worker".into()),
-            };
+        state(&self.me)
+    }
+
+    /// Its state and its own connection for the window's other threads ([`Local`]).
+    pub fn handle(&self) -> Local {
+        Local {
+            me: Arc::downgrade(&self.me),
+            rt: self.rt.as_ref().map(|r| r.handle().clone()),
         }
-        self.me.st.lock().unwrap().clone()
     }
 
     /// "Take over now": the busy host is asked again at once, with `force` (its renders cancelled, its recording
@@ -296,22 +306,9 @@ impl Hosting {
     }
 
     /// A connection to the window's host served as its own client `window` ([`Host::serve_window`]: its job tools
-    /// whatever the tiers say): the window's end of a socket pair; none while it does not host.
+    /// whatever the tiers say): the window's end of a socket pair; none while it does not host or once its end began.
     pub fn local(&self) -> Option<net::UnixStream> {
-        let (h, rt) = (self.host()?, self.rt.as_ref()?);
-        let (a, b) = net::UnixStream::pair().ok()?;
-        b.set_nonblocking(true).ok()?;
-        rt.spawn(async move {
-            let s = match tokio::net::UnixStream::from_std(b) {
-                Ok(s) => s,
-                Err(e) => return h.log().line(&format!("window: {e}")),
-            };
-            let (r, w) = s.into_split();
-            if let Err(e) = h.serve_window(r, w).await {
-                h.log().line(&e)
-            }
-        });
-        Some(a)
+        local(&self.me, self.rt.as_ref()?.handle())
     }
 
     /// Begins the end without waiting for it (module doc).
@@ -413,6 +410,100 @@ impl Drop for Hosting {
     }
 }
 
+/// The window's hosting as its other threads reach it ([`Hosting::handle`]; the window's Activity): its state and its
+/// own connection to its host; cloned and sent anywhere, kept past the end (then `Ending`, no connection). It keeps
+/// nothing of the hosting: what the runtime's tasks share goes with them and the [`Hosting`] (an end past its bound
+/// leaves no host alive in it for as long as a `Local` lives).
+#[derive(Clone)]
+pub struct Local {
+    me: Weak<Me>,
+    rt: Option<tokio::runtime::Handle>,
+}
+
+impl Local {
+    /// Where it is ([`Hosting::state`]); `Ending` once the hosting is gone.
+    pub fn state(&self) -> HostSt {
+        self.me.upgrade().map_or(HostSt::Ending, |me| state(&me))
+    }
+
+    /// A connection to the window's host served as its own client `window` ([`Hosting::local`]).
+    pub fn conn(&self) -> Option<net::UnixStream> {
+        local(&*self.me.upgrade()?, self.rt.as_ref()?)
+    }
+
+    /// Which way the window's host is reached now ([`Way`]). `bound` read first: the window stores its host before it
+    /// clears `bound` ([`Me::bound`]), so a look that sees the clear sees the host, never the endpoint while it serves.
+    pub fn way(&self) -> Way {
+        let Some(me) = self.me.upgrade() else {
+            return Way::Endpoint;
+        };
+        let b = me.bound.load(Acquire);
+        let h = me.host.lock().unwrap().clone();
+        match h {
+            _ if me.ending.load(Relaxed) => Way::Endpoint,
+            Some(h) if !h.is_closed() => Way::Own,
+            Some(_) => Way::Endpoint,
+            None if b => Way::Wait,
+            None => Way::Endpoint,
+        }
+    }
+}
+
+/// Which way the window's other threads reach the host of its endpoint now ([`Local::way`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Way {
+    /// over the window's own connection ([`Local::conn`]): the window has a host, serving or about to (its claim)
+    Own,
+    /// not now: the endpoint is the window's own socket and its host is not there yet (its attach waits up to
+    /// `host::HANDOVER` for the kept files); a connection made there waits unread until the window serves, then as an
+    /// endpoint's client
+    Wait,
+    /// at the endpoint: another process hosts there, or nobody does (also once the window's end began, or its host
+    /// ended with its camera worker)
+    Endpoint,
+}
+
+/// [`Hosting::state`].
+fn state(me: &Me) -> HostSt {
+    let h = me.host.lock().unwrap().clone();
+    if !me.ending.load(Relaxed)
+        && me.serving.load(Relaxed)
+        && let Some(h) = h
+    {
+        return match h.is_closed() {
+            false => HostSt::Hosting {
+                clients: h.clients(),
+            },
+            // the window's camera worker ended
+            true => HostSt::Failed("the window's host ended with its camera worker".into()),
+        };
+    }
+    me.st.lock().unwrap().clone()
+}
+
+/// [`Hosting::local`] on its runtime `rt`.
+fn local(me: &Me, rt: &tokio::runtime::Handle) -> Option<net::UnixStream> {
+    let h = me
+        .host
+        .lock()
+        .unwrap()
+        .clone()
+        .filter(|_| !me.ending.load(Relaxed))?;
+    let (a, b) = net::UnixStream::pair().ok()?;
+    b.set_nonblocking(true).ok()?;
+    rt.spawn(async move {
+        let s = match tokio::net::UnixStream::from_std(b) {
+            Ok(s) => s,
+            Err(e) => return h.log().line(&format!("window: {e}")),
+        };
+        let (r, w) = s.into_split();
+        if let Err(e) = h.serve_window(r, w).await {
+            h.log().line(&e)
+        }
+    });
+    Some(a)
+}
+
 /// The window's camera as its worker says now (blocking, up to a second): a copy of its reports asked for, whose first
 /// is its current `Info`, then let go of (the worker drops it at its next report); the one read last if it does not
 /// answer.
@@ -447,6 +538,23 @@ struct Free<'a>(&'a Me, &'a Attach);
 impl Drop for Free<'_> {
     fn drop(&mut self) {
         free(self.0, self.1)
+    }
+}
+
+/// When the takeover's task ends, whichever way (a host kept, the end, a panic): its endpoint's socket no longer one
+/// nobody reads ([`Me::bound`]: a host there is reached first, at the end the endpoint); after a panic its state says
+/// so (else `Starting` for good). Atomics and a lock taken whether poisoned or not: no panic in a panic.
+struct Unbind<'a>(&'a Me);
+
+impl Drop for Unbind<'_> {
+    fn drop(&mut self) {
+        self.0.bound.store(false, Release);
+        if std::thread::panicking() {
+            let mut g = self.0.st.lock().unwrap_or_else(PoisonError::into_inner);
+            if !self.0.ending.load(Relaxed) {
+                *g = HostSt::Failed(PANICKED.into())
+            }
+        }
     }
 }
 
@@ -682,9 +790,10 @@ async fn comes_on(me: &Arc<Me>, a: &Attach, w: Duration) -> bool {
 /// The takeover and the start of serving (module doc): asked again while another hosts, every `retry` while a busy
 /// host's wait lasts; while another process holds the camera once the window's own connects, its endpoint looked at
 /// every [`AGAIN`]; after a failure only when told to. Ended any way but by the end (a panic too), the takeover's
-/// deferral is let go of.
+/// deferral is let go of; ended any way, its socket is no longer one nobody reads ([`Unbind`]).
 async fn drive(me: Arc<Me>, o: Opts, a: Attach, ep: PathBuf) {
     let _f = Free(&me, &a);
+    let _u = Unbind(&me);
     let token = format!("{:016x}{:016x}", crate::job::random(), crate::job::random());
     // the window's own connect went when the host lent the camera; its camera came on after it
     let (mut lent, mut on) = (false, false);
@@ -707,6 +816,7 @@ async fn drive(me: Arc<Me>, o: Opts, a: Attach, ep: PathBuf) {
                 want_camera: want(&me2, &a2),
                 token: token2,
                 stop: me2.halt.clone(),
+                bound: Some(me2.bound.clone()),
             };
             endpoint::take(&p, &ask)
         });
@@ -718,6 +828,10 @@ async fn drive(me: Arc<Me>, o: Opts, a: Attach, ep: PathBuf) {
                 t.await
             }
         };
+        // set just before a bind: its socket is the window's only when bound
+        if !matches!(t, Ok(Take::Bound(..))) {
+            me.bound.store(false, Release)
+        }
         // as read before this ask
         on |= lent && me.info.lock().unwrap().conn == Link::On;
         // none: until told to ask again
@@ -775,6 +889,7 @@ async fn drive(me: Arc<Me>, o: Opts, a: Attach, ep: PathBuf) {
                                 Err(why) => {
                                     g.take();
                                     drop(l);
+                                    me.bound.store(false, Release);
                                     let (tx, rx) = tokio::sync::oneshot::channel();
                                     let s = tokio::spawn(async move {
                                         h.shutdown().await;
@@ -793,6 +908,8 @@ async fn drive(me: Arc<Me>, o: Opts, a: Attach, ep: PathBuf) {
                     }
                     // the listener dropped: its socket goes; the host that yielded is not asked again for nothing
                     Err(e) => {
+                        drop(l);
+                        me.bound.store(false, Release);
                         free(&me, &a);
                         me.set(HostSt::Failed(e));
                         None

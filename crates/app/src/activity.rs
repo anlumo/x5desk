@@ -16,7 +16,7 @@ mod host;
 #[cfg(test)]
 mod tests;
 
-pub use host::Agents;
+pub use host::{Agents, Own};
 
 /// A job's kind: what the filter shows, its tag.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -420,8 +420,8 @@ impl Activity {
         caps(ui, "Agents");
         viewer::text(
             ui,
-            "Jobs an agent started through x5desk mcp. They run in that server, apart from this window, and write \
-             only into the agent folder. Cancel on one here stops it there.",
+            "Jobs an agent started through x5desk mcp: through this window while it is open, else in an agent's own \
+             x5desk mcp. They write only into the agent folder. Cancel on one here stops it there.",
             12.0,
             SECOND,
         );

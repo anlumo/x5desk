@@ -75,7 +75,10 @@ x5desk is a personal project. It is not affiliated with, endorsed by or supporte
 - **For AI agents.** `x5desk mcp` is an MCP server that lets an agent list and download the album, render stills and run
   exports (the 360 sphere or a flat view, the Viewer's lens presets too), in tiers you enable in Settings › AI agents
   (or `x5desk mcp enable`); the command that adds x5desk to Claude Code is there too (`x5desk mcp --print-config` also
-  prints Claude Desktop's entry).
+  prints Claude Desktop's entry). While the x5desk window is open (Linux and macOS), agents work through it and share
+  its camera, their renders in a helper process rather than on the window's GPU; when it closes, an agent's
+  `x5desk mcp` takes over. Settings › AI agents says who hosts them: if another program holds the camera when the
+  window starts, the window hosts agents once its own camera is connected.
 
 The app's Help has a page for each place, with its keys. Settings x5desk has not been run with on a real X5 are marked
 untested in the app. `ARCHITECTURE.md` describes the code, `TODO.md` what is open.

@@ -1301,32 +1301,32 @@ format the SD card.
   `host::WORKER` (1 s; measured 0.12–0.15 s with an export running in the test's child, 0.09–0.13 s for the real
   worker's own end mid-export, 1.1 s with the child stopped; a killed child not reaped 2 s after the kill has its runs
   read cancelled without it, so about 3 s at worst), so they add nothing.
-- [ ] **M4 stage 3 left open** (the takeover, `endpoint::take`, `x5desk/yield`, `mcp::window::Hosting`). Stage 5b serves
-  Activity over `Hosting::local()`. `on_exit` ends hosting with `window::END` (7 s, stage 5a), which lets the attached
-  end finish; whether macOS tolerates that (plus the exit's 5 s) at logout is unverified (a shorter bound, the merged
-  design's 4 s, leaves the rest to the next host); `end_blocking` and `Hosting`'s drop block for up to the bound, on a
-  runtime's thread too (the end then runs on a thread of its own), so neither belongs in async code. Stage 7 shows
-  `Hosting::state` (the Camera pane's text during the wait, Activity's host line, "Take over now" = `take_now`). A
-  waiting window asks every 5 s over a new connection, so the busy host's `mcp.log` gets "endpoint N connected" and
-  "gone" every 5 s for as long as its export runs. The window holds the election's lock from a yield's answer until it
-  binds: while the host waits for a camera write (up to 10 s) and with `force` stops its recording (up to 5.5 s), fronts
-  and new `x5desk mcp` starts wait that long. If the window's own connect after a lend is refused as "in use" (the
-  host's session or its USB claim took longer to go), it is tried again every 250 ms within 5 s (stage 5a); one still
-  refused then is noted and not retried while the window waits; it goes again once the window bound. One that came on is
-  seen so only at the next ask's read (5 s): a Disconnect of the user's before it is undone by the connect once the
-  window hosts. A host that keeps dropping the yield's connection while its socket takes connections gets 20 probe
-  connections a second for 1 s after each drop, three drops an ask, an ask every 30 s (an x5desk host logs each). A
-  window that turns client after a lend (the host stops answering or drops the yield mid-wait) keeps the camera's
-  session it made, so the host's reconnect when the wait lapses fails ("in use"). A lend right after a lapse's reconnect
-  (the window missed its asks for 15 s) reads the camera Off and records no session, so that wait's own lapse leaves the
-  host without one. A window that is a client (another window, an older `x5desk mcp`, one that did not answer, or did
-  not end after it said it yields) asks again every 30 s, so a second window takes over once the first quits; each ask
-  is a connection on the other's host (logged). One that could not host (the endpoint, its bind, its host's start) asks
-  again only on `Hosting::retry` (or `take_now`): stage 7 offers it beside the error; a headless host still yields once
-  to a window whose host then fails to start (its options are checked only by `Host::attach`). 2026-07-28 clients get no
-  `tools/list_changed` after a switch (they replay nothing; their `subscriptions/listen` ends with -32603). The takeover
-  is unix-only: on Windows the window stays a client of the pipe's host (the host's side of `x5desk/yield` builds
-  there).
+- [ ] **M4 stage 3 left open** (the takeover, `endpoint::take`, `x5desk/yield`, `mcp::window::Hosting`). `on_exit` ends
+  hosting with `window::END` (7 s, stage 5a), which lets the attached end finish; whether macOS tolerates that (plus the
+  exit's 5 s) at logout is unverified (a shorter bound, the merged design's 4 s, leaves the rest to the next host);
+  `end_blocking` and `Hosting`'s drop block for up to the bound, on a runtime's thread too (the end then runs on a
+  thread of its own), so neither belongs in async code. Stage 7 shows `Hosting::state` (the Camera pane's text during
+  the wait, Activity's host line, "Take over now" = `take_now`; since stage 5b Settings' AI agents has a line of it,
+  without buttons). A waiting window asks every 5 s over a new connection, so the busy host's `mcp.log` gets "endpoint N
+  connected" and "gone" every 5 s for as long as its export runs. The window holds the election's lock from a yield's
+  answer until it binds: while the host waits for a camera write (up to 10 s) and with `force` stops its recording (up
+  to 5.5 s), fronts and new `x5desk mcp` starts wait that long. If the window's own connect after a lend is refused as
+  "in use" (the host's session or its USB claim took longer to go), it is tried again every 250 ms within 5 s (stage
+  5a); one still refused then is noted and not retried while the window waits; it goes again once the window bound. One
+  that came on is seen so only at the next ask's read (5 s): a Disconnect of the user's before it is undone by the
+  connect once the window hosts. A host that keeps dropping the yield's connection while its socket takes connections
+  gets 20 probe connections a second for 1 s after each drop, three drops an ask, an ask every 30 s (an x5desk host logs
+  each). A window that turns client after a lend (the host stops answering or drops the yield mid-wait) keeps the
+  camera's session it made, so the host's reconnect when the wait lapses fails ("in use"). A lend right after a lapse's
+  reconnect (the window missed its asks for 15 s) reads the camera Off and records no session, so that wait's own lapse
+  leaves the host without one. A window that is a client (another window, an older `x5desk mcp`, one that did not
+  answer, or did not end after it said it yields) asks again every 30 s, so a second window takes over once the first
+  quits; each ask is a connection on the other's host (logged). One that could not host (the endpoint, its bind, its
+  host's start) asks again only on `Hosting::retry` (or `take_now`): stage 7 offers it beside the error; a headless host
+  still yields once to a window whose host then fails to start (its options are checked only by `Host::attach`).
+  2026-07-28 clients get no `tools/list_changed` after a switch (they replay nothing; their `subscriptions/listen` ends
+  with -32603). The takeover is unix-only: on Windows the window stays a client of the pipe's host (the host's side of
+  `x5desk/yield` builds there).
 - [ ] **M4 stage 4 left open** (the render worker, `mcp::remote::Remote`, `x5desk mcp render-worker`, the encoder wait).
   Stage 5a wires it (`main::hosting`; a `Hosting` reopens its backend before each attach, `Render::reopen`, as a host
   that ended before it served ended it). Only an export not yet on its lane waits for the window's encoder: one queued
@@ -1346,52 +1346,69 @@ format the SD card.
   look at a window host's cancel before the RAFT re-check (it only saves a check), are not covered by tests of their
   own. The yielded headless proxy's GPU device (R1) is measured in stage 6. `Remote` is unix-only, as the window's
   hosting; the worker's loop builds on Windows.
-- [ ] **M4 stage 5a left open** (the window hosts: `main::hosting`, the deferred connect, the split endpoint, `on_exit`,
-  the hooks `msim=`, `close=`, `mcp-sim-dir=<dir>`). Stage 5b: Activity over `Hosting::local()` (until then its own
-  connection reaches the window's host over the socket, under its tiers: with `read` off its reading stops, with `local`
-  off its Cancel is refused, as against a headless host), Activity's sort item below, the Settings card's text ("While
-  this window is open, agents work through it…") and its status line from `Hosting::state()` (the reason
-  `window::SPLIT`, `OLD`, a failure; the card's note that the window's auto-connect also reconnects an agent's session),
-  README (it should say that a window refused as split hosts agents once its own camera is connected). The split
-  endpoint is told by the window's own connect only: with its auto-connect off, the camera not plugged in for the app,
-  or on Wi-Fi, it hosts beside the other host (its agents' `camera_connect` "in use"); another app holding the camera
-  reads as a split too (the window then hosts no agents; an agent's headless host on its endpoint gets the same "in
-  use"); a host of its own endpoint stuck past `ENDING` and `CLAIM` still holding the camera after it handed the kept
-  files on is misread until it lets go. While split the window tries no claim of its own (as a refused auto-connect was
-  never retried before stage 5a): it hosts once its camera is connected (the user's Connect, a replug's auto-connect),
-  and every 30 s it looks at its endpoint (`x5desk/look`: a host there that holds the camera or is a window's is asked
-  as at first); with the other process gone and nobody connecting, it stays split (its agents get a headless host of its
-  endpoint, which can connect the camera, whereupon the window takes over). On Linux with one XDG_CONFIG_HOME and two
-  XDG_RUNTIME_DIRs the window's attach first waits `HANDOVER` (15 s) for the kept files the other host holds, then
-  refuses. Bound with nobody there before (no socket, not even a stale one), the window's first refused connect decides:
-  a host that ended on its own and removed its socket just before the window started, its USB claim still going, so
-  reads as a split until its camera is connected. `uses`' "the Camera place shows" is set in UI frames only: hidden
-  there, the window keeps the agents' `camera_release` from disconnecting until it shows again. `encoding` counts the
-  RTMP stream and the user's video exports (not OBS, Syphon or the PipeWire camera, which encode nothing, nor stills and
-  frame grabs). `--gpu=<pick>` goes to the render worker only while the window runs on its pick (on Automatic after the
-  pick failed: none), and a GPU the window avoids because it was lost last time (`gpu::Lost`) can still be the worker's
-  Automatic one. The attached host keeps the newest 32 thumbnails the window's worker sends (up to about 6.4 MB, shared
-  with nothing once the window's textures took them) for an `album_thumbnail` that may never come, also with every tier
-  off; a tee's copy of a thumbnail costs no pixels (`Up::Thumb` holds an `Arc<Vec<u8>>`, the decoded buffer moved in).
-  The simulated camera's album (and what sessions change on it: captures, deletes, favourites) is each process's own, in
-  memory: processes on one `mcp-sim-dir=<dir>` share its `usb.lock`, card dir, agent folder and kept files, not one
-  album. Stage 6 must share it (the fake card's changes kept in `<dir>` and read again at each connect, with a test in
-  which a capture made through one process is listed by the other) before its switch variant in which A records. While
-  split, the window's look at a live endpoint is a connection of that host's (its log's `endpoint N connected` and
-  `gone` every 30 s). A lost device here ends the window by egui's renderer panicking before the lost GPU alert shows
-  (`gpu-lose`): the App's drop ends the hosting (the window `lost` test: an agent's export settled as the window's
-  close), but no restart follows (as before stage 5). The alert's restart is tested through `lostfile=` with a lost GPU
-  that is not here (the hook's `lost=again` prints instead of `exec`; on this one-GPU Mac its button is off, the hook
-  chooses all the same; a window started next takes over). `Info::held` is cleared when a Wi-Fi connect begins too,
-  untested (that test would open a network connection). Not covered by a test: Cmd-Q and a logout reaching `on_exit`
-  (eframe's path, as before), a window hidden or minimised while it hosts (stage 9's runs), the window tests on Linux
-  (type-checked only here), the split's detection on a real X5 (nusb's `Busy` behind `link::Error::in_use`:
-  `nusb::Error` has no public constructor, so `link::tests::in_use` covers the simulated camera's `ResourceBusy` only;
-  stage 9: two processes, one holding the X5, the second's connect gives `Info::held` on macOS,
-  `kIOReturnExclusiveAccess` 0xe00002c5, and on Linux, `EBUSY`, and a window on a split endpoint refuses to host), the
-  end of the window's claim loop at `CLAIM` under a steady stream of other reports (by reading: the deadline is checked
-  before each wait), and no claim sent after `CLAIM` when the loop's wait wakes late (by reading: the send checks the
-  bound; `claim_late` would see one, but a late wake cannot be made at will).
+- [ ] **M4 stage 5 left open** (the window hosts: `main::hosting`, the deferred connect, the split endpoint, `on_exit`,
+  the hooks `msim=`, `close=`, `mcp-sim-dir=<dir>`; Activity over the window's own connection, Settings' line, stage
+  5b). Activity uses the window's own connection once the window has a host (`window::Local::way`; during its claim
+  too), the endpoint while another process hosts or the takeover has not bound yet, and nothing from just before the
+  window's bind (`endpoint::Ask::bound`) until its host (its attach, up to `HANDOVER` while another host holds the kept
+  files): then it shows the files without the host's reading and a Cancel waits (no Cancel-failed line), as nobody would
+  read the window's socket before it serves. Only a connect of Activity's begun between its look at `way()` and the bind
+  can still land in that backlog: if the window then serves within Activity's 10 s read timeout, that connection is an
+  ordinary `endpoint N` client of the window's host for its life (logged, under the tiers), so a Cancel pressed then is
+  refused with `local` off (R6); otherwise its Cancel fails rather than run later, as below. Activity could drop an
+  endpoint connection once `way()` reads `Own`. A panic of the takeover's task
+  leaves the window hosting no agents until it starts again (`Failed`, nothing asks again; S7's Retry would not either);
+  one between the attach and the accept loop (only a poisoned lock there) leaves its unserved host to Activity (`Own`)
+  until the end. A headless host also binds before it serves (`Elect::host`: `Host::new` waits up to `HANDOVER` for the
+  kept files), which Activity cannot tell from outside: while the window is a client, Activity's `job_list` there may
+  wait in that socket's backlog up to its 10 s read timeout (the rows without a reading, then an error line); its Cancel
+  goes only over a connection that answered once, so it fails then rather than run later as that host's client. No
+  window test switches while Activity holds a connection (`actswitch` has no unfinished job at the switch; the unit
+  tests `own_or_endpoint` and `own_waits` do): stage 6's switch test, with a rate-limited download, covers it. Activity
+  reads only jobs kept in its dir: a window's host that keeps its files in memory (another process holds
+  `mcp-downloads.lock`) shows none there, as a headless host's, and says so nowhere yet (`Hosting::memory`: stage 7's
+  header). Settings' line says who hosts or why not, without stage 7's buttons (Take over now, Retry after a failure:
+  `Hosting::retry`), and while waiting not what for (`Busy`); it is read again each second while Settings shows (a
+  repaint a second while the window hosts or tries to). The split endpoint is told by the window's own connect only:
+  with its auto-connect off, the camera not plugged in for the app, or on Wi-Fi, it hosts beside the other host (its
+  agents' `camera_connect` "in use"); another app holding the camera reads as a split too (the window then hosts no
+  agents; an agent's headless host on its endpoint gets the same "in use"); a host of its own endpoint stuck past
+  `ENDING` and `CLAIM` still holding the camera after it handed the kept files on is misread until it lets go. While
+  split the window tries no claim of its own (as a refused auto-connect was never retried before stage 5a): it hosts
+  once its camera is connected (the user's Connect, a replug's auto-connect), and every 30 s it looks at its endpoint
+  (`x5desk/look`: a host there that holds the camera or is a window's is asked as at first); with the other process gone
+  and nobody connecting, it stays split (its agents get a headless host of its endpoint, which can connect the camera,
+  whereupon the window takes over). On Linux with one XDG_CONFIG_HOME and two XDG_RUNTIME_DIRs the window's attach first
+  waits `HANDOVER` (15 s) for the kept files the other host holds, then refuses. Bound with nobody there before (no
+  socket, not even a stale one), the window's first refused connect decides: a host that ended on its own and removed
+  its socket just before the window started, its USB claim still going, so reads as a split until its camera is
+  connected. `uses`' "the Camera place shows" is set in UI frames only: hidden there, the window keeps the agents'
+  `camera_release` from disconnecting until it shows again. `encoding` counts the RTMP stream and the user's video
+  exports (not OBS, Syphon or the PipeWire camera, which encode nothing, nor stills and frame grabs). `--gpu=<pick>`
+  goes to the render worker only while the window runs on its pick (on Automatic after the pick failed: none), and a GPU
+  the window avoids because it was lost last time (`gpu::Lost`) can still be the worker's Automatic one. The attached
+  host keeps the newest 32 thumbnails the window's worker sends (up to about 6.4 MB, shared with nothing once the
+  window's textures took them) for an `album_thumbnail` that may never come, also with every tier off; a tee's copy of a
+  thumbnail costs no pixels (`Up::Thumb` holds an `Arc<Vec<u8>>`, the decoded buffer moved in). The simulated camera's
+  album (and what sessions change on it: captures, deletes, favourites) is each process's own, in memory: processes on
+  one `mcp-sim-dir=<dir>` share its `usb.lock`, card dir, agent folder and kept files, not one album. Stage 6 must share
+  it (the fake card's changes kept in `<dir>` and read again at each connect, with a test in which a capture made
+  through one process is listed by the other) before its switch variant in which A records. While split, the window's
+  look at a live endpoint is a connection of that host's (its log's `endpoint N connected` and `gone` every 30 s). A
+  lost device here ends the window by egui's renderer panicking before the lost GPU alert shows (`gpu-lose`): the App's
+  drop ends the hosting (the window `lost` test: an agent's export settled as the window's close), but no restart
+  follows (as before stage 5). The alert's restart is tested through `lostfile=` with a lost GPU that is not here (the
+  hook's `lost=again` prints instead of `exec`; on this one-GPU Mac its button is off, the hook chooses all the same; a
+  window started next takes over). `Info::held` is cleared when a Wi-Fi connect begins too, untested (that test would
+  open a network connection). Not covered by a test: Cmd-Q and a logout reaching `on_exit` (eframe's path, as before), a
+  window hidden or minimised while it hosts (stage 9's runs), the window tests on Linux (type-checked only here), the
+  split's detection on a real X5 (nusb's `Busy` behind `link::Error::in_use`: `nusb::Error` has no public constructor,
+  so `link::tests::in_use` covers the simulated camera's `ResourceBusy` only; stage 9: two processes, one holding the
+  X5, the second's connect gives `Info::held` on macOS, `kIOReturnExclusiveAccess` 0xe00002c5, and on Linux, `EBUSY`,
+  and a window on a split endpoint refuses to host), the end of the window's claim loop at `CLAIM` under a steady stream
+  of other reports (by reading: the deadline is checked before each wait), and no claim sent after `CLAIM` when the
+  loop's wait wakes late (by reading: the send checks the bound; `claim_late` would see one, but a late wake cannot be
+  made at will).
 - [ ] **`server::render::tests::polls` is flaky under load** (found in M4 stage 3's review, the same at its base
   7137e6c): with five mcp test processes at once, more than the test-only `TRIM` (1 s) can pass between the fake GPU
   turning Ready and the first export, so the poller trims once early and the count reads 2. Wait for the first trim
@@ -1401,11 +1418,8 @@ format the SD card.
   cancel reaches the run its submit then returns (the runs already on their lanes are cancelled). On a device that is
   really lost the run fails by itself; after a false loss (a probe that timed out) it renders on into a `.part` that was
   removed. `server::render::submit` could cancel it when its `Live` carries a loss's mark.
-- [ ] **Activity lists jobs of one ms in record order** (M4 stage 4b's fix round 2): `job_list` orders one host's jobs
-  of one time by handle (`job::seq`), as made, but the window's Activity sorts what it reads from the host's files
-  (`activity::host::read`) by `at` alone, so two jobs made in one ms (a time kept has only ms; a render that ended moves
-  to the end of `mcp-renders`) can come in another order there than in `job_list`. Sort by `(at, seq)` there too, with
-  a case in `activity/tests.rs`.
+- [x] **Activity listed jobs of one ms in record order** (M4 stage 4b's fix round 2; fixed in stage 5b):
+  `activity::host::read` sorts by `(at, job::seq)` as `job_list` does (`activity::tests::read_order`).
 - [ ] **Link idle timeout 30 s against the app's 10 s USB watchdog:** a camera that takes data but sends nothing is
   given up after 30 s (`IDLE`).
 - [x] **The header said Wi-Fi** between the bus reporting the camera gone and its session's end (2026-12-06). The

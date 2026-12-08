@@ -142,14 +142,16 @@
 //! `agents=<dir>` (the agents' jobs from the MCP host's files in `dir`, as `x5desk mcp --sim` with
 //! `X5DESK_TEST=mcp-sim-dir` keeps them, its agent folder `<dir>/agent`, its endpoint `X5DESK_MCP_ENDPOINT`; Settings'
 //! AI agents read and write the tiers in `<dir>/mcp`, as `x5desk mcp enable` writes `<config>/x5desk/mcp`; without it
-//! a hook run reads no agents' jobs and no tiers file), `acancel` (Cancel on the first agent's job running once the
-//! host's reading shows it; the screenshot waits until it ended), `reveal=<file>` (Show in folder on it at the start,
-//! as Activity's button does: the program the app starts, e.g. `xdg-open`, as it gets it). Agents: a hook run hosts
-//! agents only with `X5DESK_MCP_ENDPOINT` (unix), its host's agent folder, log, kept files and tiers file in
-//! `agents=`'s dir (else its files in `$TMPDIR/x5desk-window-<pid>`, its tiers from `X5DESK_MCP_TIERS`); `msim=<dir>`
-//! (the window's camera is mcp's simulated X5 in `<dir>`, plugged in for the app: one camera with the `x5desk mcp
-//! --sim` processes given `X5DESK_TEST=mcp-sim-dir=<dir>`, a session holding `<dir>/usb.lock`), `close=<file>` (the
-//! window closes as by its close button once that file exists, looked for every 100 ms, also while it is hidden).
+//! a hook run reads no agents' jobs and no tiers file), `acancel[=<file>]` (Cancel on each agent's job running once
+//! the host's reading shows it, with a file only while that file exists; the screenshot waits until they ended),
+//! `reveal=<file>` (Show in folder on it at the start, as Activity's button does: the program the app starts, e.g.
+//! `xdg-open`, as it gets it). Agents: a hook run hosts agents only with `X5DESK_MCP_ENDPOINT` (unix), its host's agent
+//! folder, log, kept files and tiers file in `agents=`'s dir (else its files in `$TMPDIR/x5desk-window-<pid>`, its
+//! tiers from `X5DESK_MCP_TIERS`); while Settings shows, AI agents' line on the window's hosting goes to stderr each
+//! time it changes (`x5desk: settings: agents: <line>`); `msim=<dir>` (the window's camera is mcp's simulated X5 in
+//! `<dir>`, plugged in for the app: one camera with the `x5desk mcp --sim` processes given
+//! `X5DESK_TEST=mcp-sim-dir=<dir>`, a session holding `<dir>/usb.lock`), `close=<file>` (the window closes as by its
+//! close button once that file exists, looked for every 100 ms, also while it is hidden).
 // wgpu's types nest deeper than 128 when checked for Send / Sync (rust-lang/rust#159228)
 #![recursion_limit = "256"]
 
@@ -288,11 +290,12 @@ pub struct Test {
     pub tag: Option<String>,
     /// the text's locale (`l10n::LOCALES`)
     pub lang: Option<usize>,
-    /// start on Activity showing this kind (none: all); the MCP host's files (`agents=`); cancel its first job
-    /// running (`acancel`)
+    /// start on Activity showing this kind (none: all); the MCP host's files (`agents=`); cancel each of its jobs
+    /// running (`acancel`), only while this file exists (`acancel=<file>`)
     pub act: Option<Option<activity::Kind>>,
     pub agents: Option<PathBuf>,
     pub acancel: bool,
+    pub agate: Option<PathBuf>,
     /// Show in folder on this file at the start (`reveal=`)
     pub reveal: Option<PathBuf>,
     /// the window's device destroyed after this many seconds (`gpu-lose`); the lost GPU alert's choice (`lost=`)
@@ -494,7 +497,7 @@ impl Test {
                 "lang" => t.lang = l10n::find(v),
                 "activity" => t.act = Some(activity::Kind::parse(v)),
                 "agents" => t.agents = Some(v.into()),
-                "acancel" => t.acancel = true,
+                "acancel" => (t.acancel, t.agate) = (true, (!v.is_empty()).then(|| v.into())),
                 "reveal" => t.reveal = Some(v.into()),
                 "gpu-lose" => t.lose = Some(v.parse().unwrap_or(3.0)),
                 "lost" => t.lost = settings::Choice::parse(v),
@@ -587,7 +590,7 @@ struct Window<'a> {
 /// worker process (`x5desk mcp render-worker`, on `gpu` when the window has its own pick: `mcp::remote::Remote`, the
 /// catalog from the tables, no engine here), never on the window's GPU. The host reads, off the UI thread, whether the
 /// window uses the camera's session (its live preview runs, an output shows the preview, the Camera place shows) and
-/// what it encodes (the RTMP stream, the user's video export). None: no runtime (said on stderr).
+/// what it encodes (the RTMP stream, the user's video export). Err: no runtime (said on stderr).
 #[cfg(unix)]
 fn hosting(
     ep: PathBuf,
@@ -595,7 +598,7 @@ fn hosting(
     tiers: Option<mcp::config::Source>,
     gpu: Option<String>,
     w: Window,
-) -> Option<mcp::window::Hosting> {
+) -> Result<mcp::window::Hosting, String> {
     let tap = w.cam.tap.clone();
     let outs = Arc::new(w.live.now());
     let (o2, t2, shown, run) = (outs.clone(), tap.clone(), w.shown, w.exp.running());
@@ -627,9 +630,29 @@ fn hosting(
         gpu_child: exe,
         ..Default::default()
     };
-    mcp::window::Hosting::start(o, a, ep)
-        .map_err(|e| eprintln!("x5desk: {e}"))
-        .ok()
+    mcp::window::Hosting::start(o, a, ep).inspect_err(|e| eprintln!("x5desk: {e}"))
+}
+
+/// This window's hosting from its start `h` (none: no endpoint), and why it hosts none, as Settings' AI agents says
+/// it: the start's failure, else `why` (the endpoint's); none while it hosts or with neither (under the hook without
+/// an endpoint).
+#[cfg(unix)]
+fn hosted<H>(h: Option<Result<H, String>>, why: Option<String>) -> (Option<H>, Option<String>) {
+    match h {
+        Some(Ok(h)) => (Some(h), None),
+        Some(Err(e)) => (None, Some(e)),
+        None => (None, why),
+    }
+}
+
+/// Settings' AI agents' line: this window's hosting in state `st` while it has one, else why it hosts none
+/// ([`hosted`]); none with neither.
+#[cfg(unix)]
+fn hosts_line(st: Option<mcp::window::HostSt>, why: Option<&str>) -> Option<settings::Hosts> {
+    match st {
+        Some(st) => Some(settings::hosts(&st)),
+        None => why.map(settings::Hosts::none),
+    }
 }
 
 /// Whether the window uses its camera's session, which an agent's `camera_release` then leaves ([`hosting`]): its
@@ -989,6 +1012,9 @@ struct App {
     /// x5desk's window hosting agents (unix): dropped first, as it ends over the camera and capture workers
     #[cfg(unix)]
     hosting: Option<mcp::window::Hosting>,
+    /// why it hosts none (its endpoint, its runtime), as Settings' AI agents says
+    #[cfg(unix)]
+    unhosted: Option<String>,
     /// the Camera place shows (an agents' host reads it: `camera_release` leaves the session then)
     shown: Arc<AtomicBool>,
     tab: Tab,
@@ -1234,10 +1260,13 @@ impl App {
         // x5desk's window hosts agents at the endpoint (unix; under the hook `X5DESK_MCP_ENDPOINT` alone): its camera
         // worker connects nothing on its own until the takeover's outcome (`mcp::window`)
         #[cfg(unix)]
-        let hep = mcp::endpoint::path(test.is_some()).unwrap_or_else(|e| {
-            eprintln!("x5desk: the agents' endpoint: {e}; this window hosts no agents");
-            None
-        });
+        let (hep, unhosted) = match mcp::endpoint::path(test.is_some()) {
+            Ok(p) => (p, None),
+            Err(e) => {
+                eprintln!("x5desk: the agents' endpoint: {e}; this window hosts no agents");
+                (None, Some(format!("the agents' endpoint: {e}")))
+            }
+        };
         #[cfg(not(unix))]
         let hep: Option<PathBuf> = None;
         let mut cam = camera::Cam::new(
@@ -1305,19 +1334,6 @@ impl App {
             None => mcp::config::file()
                 .and_then(|f| Some((f.parent()?.to_path_buf(), mcp::paths::agent()))),
         };
-        // the hook's endpoint is `X5DESK_MCP_ENDPOINT` alone
-        let ep = match at {
-            Some(_) => mcp::endpoint::path(test.is_some()).map_err(|e| e.to_string()),
-            None => Ok(None),
-        };
-        let mut agents = activity::Agents::new(&cc.egui_ctx, at.clone(), ep);
-        agents.hook = test.as_ref().is_some_and(|t| t.acancel);
-        let show = match (test.as_ref().and_then(|t| t.act), pane) {
-            (Some(k), _) => k,
-            (_, Some(camera::Pane::Downloads)) => Some(activity::Kind::Download),
-            _ => None,
-        };
-        let act = activity::Activity::new(agents, show);
         let thumbs = prefs.thumbs();
         let hold = test.as_ref().is_some_and(|t| t.hold);
         let snap = test
@@ -1343,7 +1359,7 @@ impl App {
         let (sec, passed) = test
             .as_ref()
             .map_or((None, None), |t| (t.sec, t.passed.clone()));
-        let mut set = settings::Settings::new(&g, prefs, at, sec, passed);
+        let mut set = settings::Settings::new(&g, prefs, at.clone(), sec, passed);
         let (lostfile, hook) = (
             (test.as_ref()).and_then(|t| Some((t.lostfile.clone()?, t.lost?))),
             test.is_some(),
@@ -1354,7 +1370,7 @@ impl App {
         });
         let shown = Arc::new(AtomicBool::new(false));
         #[cfg(unix)]
-        let hosting = hep.and_then(|ep| {
+        let hosting = hep.map(|ep| {
             // under the hook the agents' files in `agents=`'s dir (its tiers file too, as Settings' AI agents), else in
             // one of this process's; never the user's
             let adir = test.as_ref().map(|t| t.agents.clone());
@@ -1378,10 +1394,33 @@ impl App {
             };
             hosting(ep, dir, tiers, gpu, w)
         });
+        // why this window hosts no agents, Settings' AI agents says (none under the hook without an endpoint)
+        #[cfg(unix)]
+        let (hosting, unhosted) = hosted(hosting, unhosted);
         #[cfg(unix)]
         if hosting.is_none() {
             cam.tap.lock().unwrap().defer = false
         }
+        // the hook's endpoint is `X5DESK_MCP_ENDPOINT` alone; while this window hosts, Activity reaches its host over
+        // the window's own connection
+        let ep = match at {
+            Some(_) => mcp::endpoint::path(test.is_some()).map_err(|e| e.to_string()),
+            None => Ok(None),
+        };
+        #[cfg(unix)]
+        let own = (hosting.as_ref()).map(|h| Box::new(h.handle()) as Box<dyn activity::Own>);
+        #[cfg(not(unix))]
+        let own = None;
+        let mut agents = activity::Agents::with(&cc.egui_ctx, at, ep, own);
+        (agents.hook, agents.gate) = test
+            .as_ref()
+            .map_or((false, None), |t| (t.acancel, t.agate.clone()));
+        let show = match (test.as_ref().and_then(|t| t.act), pane) {
+            (Some(k), _) => k,
+            (_, Some(camera::Pane::Downloads)) => Some(activity::Kind::Download),
+            _ => None,
+        };
+        let act = activity::Activity::new(agents, show);
         // `close=`: closed as by its close button once the file is there, also while the window is hidden
         if let Some(p) = test.as_ref().and_then(|t| t.close.clone()) {
             let c = cc.egui_ctx.clone();
@@ -1418,6 +1457,8 @@ impl App {
         App {
             #[cfg(unix)]
             hosting,
+            #[cfg(unix)]
+            unhosted,
             shown,
             tab,
             last: PLACES.map(|p| p.2[0].0),
@@ -1552,6 +1593,25 @@ impl eframe::App for App {
         (self.act.agents.look).store(self.tab == Tab::Activity, Relaxed);
         self.shown.store(self.tab == Tab::Camera, Relaxed);
         self.act.agents.tick();
+        // AI agents' line on this window's hosting while Settings shows (again each second while it hosts or tries
+        // to); under the hook said on stderr when it changes
+        #[cfg(unix)]
+        if self.tab == Tab::Settings {
+            let h = hosts_line(
+                self.hosting.as_ref().map(|h| h.state()),
+                self.unhosted.as_deref(),
+            );
+            if let Some(x) = h
+                .as_ref()
+                .filter(|x| self.hook && Some(*x) != self.set.hosts.as_ref())
+            {
+                eprintln!("x5desk: settings: agents: {}", x.text)
+            }
+            self.set.hosts = h;
+            if self.hosting.is_some() {
+                ctx.request_repaint_after(Duration::from_secs(1))
+            }
+        }
         self.ed.tick(self.tab == Tab::Editor);
         // the Effects tab: the selected clip's recording, a finished tracking and auto framing run of it (the
         // editor's, else the Viewer's)
@@ -2236,6 +2296,33 @@ mod tests {
         assert_eq!(route(Tab::Editor, &a, &b), (&a[..], b.first()));
     }
 
+    /// Settings' AI agents' line as the window settles it (`App::new`, `App::update`): its hosting's state while it
+    /// hosts; else why not: its host's start failed, or its endpoint did (as `App::new` words it); no line with neither
+    /// (under the hook without an endpoint).
+    #[cfg(unix)]
+    #[test]
+    fn agents_line() {
+        use super::{hosted, hosts_line, settings};
+        use mcp::window::HostSt;
+        let line = |(h, why): (Option<HostSt>, Option<String>)| hosts_line(h, why.as_deref());
+        let st = HostSt::Hosting { clients: 1 };
+        assert_eq!(
+            line(hosted(Some(Ok(st.clone())), None)),
+            Some(settings::hosts(&st))
+        );
+        let start = "x5desk's window's agents' host: Resource temporarily unavailable";
+        assert_eq!(
+            line(hosted(Some(Err(start.into())), None)).map(|h| (h.text, h.bad)),
+            Some((format!("This window hosts no agents: {start}"), true))
+        );
+        let ep = "the agents' endpoint: no home for the endpoint (HOME not set)";
+        assert_eq!(
+            line(hosted::<HostSt>(None, Some(ep.into()))).map(|h| (h.text, h.bad)),
+            Some((format!("This window hosts no agents: {ep}"), true))
+        );
+        assert_eq!(line(hosted::<HostSt>(None, None)), None);
+    }
+
     #[test]
     fn capture_tokens() {
         let t = super::Test::parse(
@@ -2423,6 +2510,16 @@ mod tests {
         let t = super::Test::parse("export=flat1080,exportfile=/t/x");
         assert_eq!(t.exportfile.as_deref(), Some(std::path::Path::new("/t/x")));
         assert_eq!(t.export, ["flat1080"]);
+    }
+
+    /// `acancel` cancels each agent's job that runs, `acancel=<file>` only while that file exists.
+    #[test]
+    fn acancel_file() {
+        let t = super::Test::parse("acancel");
+        assert_eq!((t.acancel, t.agate), (true, None));
+        let t = super::Test::parse("activity=agents,acancel=/t/go");
+        assert_eq!((t.acancel, t.agate), (true, Some("/t/go".into())));
+        assert_eq!(super::Test::parse("activity").agate, None);
     }
 
     /// What the window's agents' host reads of it: the session is the window's while its live preview runs, the

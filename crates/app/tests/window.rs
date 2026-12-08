@@ -18,8 +18,16 @@
 //! - `split`: another `x5desk mcp` on another endpoint holds the camera: the window refuses to host and says why.
 //! - `splitkept`: the same with the kept files shared (Linux's split: two XDG_RUNTIME_DIRs, one XDG_CONFIG_HOME): the
 //!   window waits for them, keeps its own in memory and refuses; the other host's jobs and files untouched.
-//! - `activity`: Activity's own connection to the endpoint (stage 5b moves it in process) reaches the window's host:
-//!   its reading shows an agent's export running, and its Cancel (the hook's `acancel`) cancels it there.
+//! - `activity`: Activity's connection reaches the window's host: its reading shows an agent's export running, and its
+//!   Cancel (the hook's `acancel`) cancels it there.
+//! - `actown`: that connection is the window's own (client `window`): with every tier off Activity still reads the
+//!   export and cancels it (the hook's `acancel=<file>`, once the tiers are off); its reading is not logged and it
+//!   never connects over the endpoint.
+//! - `actswitch`: while a headless host on the same dir runs an agent's export (the window waits), Activity reads and
+//!   cancels it over the endpoint; the window then takes over and Activity reads and cancels the next export over the
+//!   window's own connection, the window not restarted.
+//! - `card`: Settings' AI agents' line on the window's hosting (said on stderr under the hook): hosting with its
+//!   agents counted, a second window, an older `x5desk mcp` (a host the test plays), the split endpoint.
 //! - `second`: a second window on the endpoint stays a client and says why; its own camera auto-connects.
 //! - `noep`: the hook without `X5DESK_MCP_ENDPOINT`: nobody hosts, the camera auto-connects at once.
 //! - `uses`: the window uses its camera's session (the Camera place with its live preview asked for; the Camera place
@@ -115,6 +123,9 @@ mod unix {
             ("split", split),
             ("splitkept", split_kept),
             ("activity", activity),
+            ("actown", act_own),
+            ("actswitch", act_switch),
+            ("card", card),
             ("second", second),
             ("noep", noep),
             ("uses", uses),
@@ -1139,8 +1150,7 @@ mod unix {
         assert!(h.close().success(), "{}", h.stderr());
     }
 
-    /// Activity's agents' rows over its own connection to the endpoint (until stage 5b serves it in process): while
-    /// the window hosts, that is the window's own host, whose reading it shows and to which its Cancel goes.
+    /// Activity's agents' rows while the window hosts: its reading of the window's host and its Cancel there.
     fn activity() {
         let t = Tmp::new("act");
         let d = t.d.clone();
@@ -1172,6 +1182,201 @@ mod unix {
         assert!(w.close().success(), "{}", w.out());
         assert!(!w.out().contains("x5desk export:"), "{}", w.out());
         assert!(a.close().success(), "{}", a.stderr());
+    }
+
+    /// The window's host's log in `d` (`mcp.log`).
+    fn log(d: &Path) -> String {
+        std::fs::read_to_string(d.join("mcp.log")).unwrap_or_default()
+    }
+
+    /// Activity over the window's own connection while it hosts (client `window`): every tier off as its host sees
+    /// it (no tools listed, the agent's calls refused), its reading still shows the agent's export running and its
+    /// Cancel (the hook's, once `go` exists, which is two of its rounds after the tiers went off: the reading pressed
+    /// on is one taken with them off) ends it; none of its job_list calls is logged, nor is any connection but the
+    /// agent's made over the endpoint.
+    fn act_own() {
+        let t = Tmp::new("actown");
+        let d = t.d.clone();
+        let src = long(&d);
+        let ep = t.sock("e1");
+        let go = t.t.join("go");
+        let more = format!(",activity=agents,acancel={}", go.display());
+        let mut w = t.window_with("actown", &ep, &d, &d, &more);
+        assert!(until(60.0, || ep.exists()), "no socket:\n{}", w.out());
+        let mut a = t.mcp(&ep, &d, false);
+        a.kind("window", 30.0);
+        let j = exporting(&mut a, &src);
+        let h = j.as_str().unwrap().to_string();
+        std::fs::write(d.join("mcp"), "tiers = \n").unwrap();
+        assert!(until(10.0, || tools(&mut a).is_empty()), "the tiers off");
+        let r = a.call("job_status", json!({ "job": j }));
+        assert_eq!(r["result"]["isError"], true, "{r}");
+        // Activity reads once a second: a reading taken before the tiers went off is gone by then
+        std::thread::sleep(Duration::from_millis(2500));
+        assert!(!w.out().contains("pressing Cancel"), "{}", w.out());
+        std::fs::write(&go, b"").unwrap();
+        let o = w.said("pressing Cancel on the agent's job", 30.0);
+        assert!(o.contains(&h), "{o}");
+        let done = format!("window job_cancel {{\"job\":\"{h}\"}} ok");
+        assert!(until(10.0, || log(&d).contains(&done)), "{}", log(&d));
+        std::fs::write(d.join("mcp"), "tiers = read,local,camera\n").unwrap();
+        assert!(until(10.0, || !tools(&mut a).is_empty()), "the tiers on");
+        let v = a.until(&j, 30, |v| v["finished"] == true);
+        assert_eq!(v["state"], "cancelled", "{v}");
+        let l = log(&d);
+        assert!(l.contains("window connected"), "{l}");
+        assert!(!l.contains(" job_list {"), "Activity's reading logged: {l}");
+        assert!(
+            l.contains("endpoint 1 connected") && !l.contains("endpoint 2 connected"),
+            "the agent's connection alone over the endpoint: {l}"
+        );
+        assert!(w.close().success(), "{}", w.out());
+        assert!(a.close().success(), "{}", a.stderr());
+    }
+
+    /// Activity over the endpoint while another process hosts, then over the window's own connection once the window
+    /// took over, the window not restarted (alive, its host started once): a headless host on the same dir runs an
+    /// agent's export, so the window waits; Activity reads it over an endpoint connection of that host's and cancels it
+    /// there (the hook's `acancel`); that host, idle, yields; an agent's export through the window is read and
+    /// cancelled over the window's own connection, no job_list logged after it opened. Activity holds no connection
+    /// at the switch (no job is unfinished then): a switch under a reading is `activity::tests::own_or_endpoint`'s and
+    /// `own_waits`' (and stage 6's switch test's, with a rate-limited download).
+    fn act_switch() {
+        let t = Tmp::new("actsw");
+        let d = t.d.clone();
+        let src = long(&d);
+        let ep = t.sock("e1");
+        let mut a = t.mcp(&ep, &d, false);
+        a.kind("headless", 30.0);
+        let j1 = exporting(&mut a, &src);
+        let h1 = j1.as_str().unwrap().to_string();
+        let mut w = t.window_with("actsw", &ep, &d, &d, ",activity=agents,acancel");
+        let t0 = Instant::now();
+        w.said(&format!("pressing Cancel on the agent's job {h1}"), 60.0);
+        let v = a.until(&j1, 30, |v| v["finished"] == true);
+        assert_eq!(v["state"], "cancelled", "{v}");
+        let over = |l: &str, h: &str| {
+            (l.lines()).any(|x| {
+                x.contains(" endpoint ")
+                    && x.contains(&format!(" job_cancel {{\"job\":\"{h}\"}} ok"))
+            })
+        };
+        // a call is logged once it returned: the job can be seen finished before
+        let ok = until(10.0, || over(&log(&d), &h1));
+        assert!(ok, "the headless host's, over the endpoint: {}", log(&d));
+        let l = log(&d);
+        assert!(!l.contains("window connected"), "{l}");
+        assert!(l.contains(" job_list {"), "its reading there: {l}");
+        let s = a.kind("window", 60.0);
+        println!(
+            "  taken over {} after the window's start: {}",
+            secs(t0),
+            s["host"]["id"]
+        );
+        let j2 = exporting(&mut a, &src);
+        let h2 = j2.as_str().unwrap().to_string();
+        w.said(&format!("pressing Cancel on the agent's job {h2}"), 60.0);
+        let v = a.until(&j2, 30, |v| v["finished"] == true);
+        assert_eq!(v["state"], "cancelled", "{v}");
+        let done = format!("window job_cancel {{\"job\":\"{h2}\"}} ok");
+        assert!(until(10.0, || log(&d).contains(&done)), "{}", log(&d));
+        let l = log(&d);
+        let at = l
+            .find("window connected")
+            .unwrap_or_else(|| panic!("no window connection: {l}"));
+        assert!(l[at..].contains(&done), "{l}");
+        assert!(
+            !l[at..].contains(" job_list {"),
+            "a job_list after the switch: {l}"
+        );
+        let started = l.matches(" started in x5desk's window").count();
+        assert!(w.alive() && started == 1, "{started} starts: {}", w.out());
+        assert!(w.close().success(), "{}", w.out());
+        a.kind("headless", 20.0);
+        assert!(a.close().success(), "{}", a.stderr());
+    }
+
+    /// An older `x5desk mcp` as the test plays it at `p`: every request answered -32601, as rmcp's default answers
+    /// `x5desk/yield`; its socket goes when it drops.
+    struct Old(PathBuf);
+
+    impl Old {
+        fn bind(p: &Path) -> Old {
+            let l = std::os::unix::net::UnixListener::bind(p).unwrap();
+            std::thread::spawn(move || {
+                for s in l.incoming() {
+                    let Ok(s) = s else { return };
+                    std::thread::spawn(move || {
+                        let mut w = s.try_clone().unwrap();
+                        for line in BufReader::new(s).lines() {
+                            let Ok(line) = line else { return };
+                            let v: Value = serde_json::from_str(&line).unwrap_or_default();
+                            if v.get("id").is_some() {
+                                let e = json!({ "code": -32601, "message": "Method not found" });
+                                let a = json!({ "jsonrpc": "2.0", "id": v["id"], "error": e });
+                                let _ = writeln!(w, "{a}");
+                            }
+                        }
+                    });
+                }
+            });
+            Old(p.to_path_buf())
+        }
+    }
+
+    impl Drop for Old {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+
+    /// Settings' AI agents' line on the window's hosting, as the hook says it on stderr when it changes: hosting, with
+    /// no agent connected, then one; a second window on that endpoint: another window hosts; an older `x5desk mcp`
+    /// hosting; the split endpoint (another `x5desk mcp` on another endpoint holds the camera).
+    fn card() {
+        let t = Tmp::new("card");
+        let d = t.d.clone();
+        let ep = t.sock("e1");
+        let line = |w: &Win, s: &str| w.said(&format!("x5desk: settings: agents: {s}\n"), 60.0);
+        let mut w = t.window_with("card1", &ep, &d, &d, ",settings=agents");
+        line(&w, "Agents work through this window: 0 agents connected");
+        let mut a = t.mcp(&ep, &d, false);
+        a.kind("window", 30.0);
+        line(&w, "Agents work through this window: 1 agent connected");
+        let d2 = t.dir("d2");
+        let mut w2 = t.window_with("card2", &ep, &d2, &d2, ",settings=agents");
+        line(
+            &w2,
+            "Another x5desk window hosts agents; this one takes over once it closes",
+        );
+        assert!(w2.close().success(), "{}", w2.out());
+        assert!(w.close().success(), "{}", w.out());
+        a.kind("headless", 20.0);
+        assert!(a.close().success(), "{}", a.stderr());
+        let e3 = t.sock("e3");
+        let old = Old::bind(&e3);
+        let d3 = t.dir("d3");
+        let mut w3 = t.window_with("card3", &e3, &d3, &d3, ",settings=agents");
+        line(
+            &w3,
+            "An older x5desk mcp hosts agents and cannot hand them to this window; restart the agent's session",
+        );
+        assert!(w3.close().success(), "{}", w3.out());
+        drop(old);
+        let (e4, e5) = (t.sock("e4"), t.sock("e5"));
+        let d4 = t.dir("d4");
+        let mut h = t.mcp(&e4, &d4, false);
+        h.kind("headless", 30.0);
+        assert_eq!(h.ok("camera_connect", json!({}))["connection"], "on");
+        let d5 = t.dir("d5");
+        let mut w4 = t.window_with("card4", &e5, &d5, &d4, ",settings=agents");
+        line(
+            &w4,
+            "Another process holds the camera (an x5desk mcp on another endpoint, or another app): this window hosts \
+             agents once its own camera is connected",
+        );
+        assert!(w4.close().success(), "{}", w4.out());
+        assert!(h.close().success(), "{}", h.stderr());
     }
 
     /// A second window on the endpoint the first hosts: refused, it stays a client and says why (stderr, its agents'

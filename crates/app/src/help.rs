@@ -619,8 +619,9 @@ fn guide(p: Page) -> Guide {
                 ),
                 (
                     "Agents' jobs",
-                    "Agents' jobs run in x5desk mcp, apart from the window: Cancel stops one there. They write only \
-                     into the agent folder; what agents may do is set in Settings › AI agents.",
+                    "Agents' jobs run through this window while it is open, else in an agent's own x5desk mcp: \
+                     Cancel stops one there. They write only into the agent folder; what agents may do is set in \
+                     Settings › AI agents.",
                 ),
                 (
                     "Where files go",

@@ -648,6 +648,73 @@ const TIERS: [(Tier, &str, &str); 5] = [
     ),
 ];
 
+/// AI agents' line on this window's hosting: what it says, its tooltip (the reason in full), whether it says that the
+/// window hosts no agents because something is wrong (the danger colour).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Hosts {
+    pub text: String,
+    pub tip: Option<String>,
+    pub bad: bool,
+}
+
+impl Hosts {
+    /// This window hosts no agents because of `why` (its endpoint, its host's start).
+    pub fn none(why: &str) -> Hosts {
+        Hosts {
+            text: tr!("This window hosts no agents: {why}", why),
+            tip: None,
+            bad: true,
+        }
+    }
+}
+
+/// AI agents' line for this window's hosting in state `st` (`mcp::window::Hosting::state`): who hosts agents, or why
+/// this window does not.
+#[cfg(unix)]
+pub fn hosts(st: &mcp::window::HostSt) -> Hosts {
+    use mcp::{endpoint, window};
+    let line = |text: String| Hosts {
+        text,
+        tip: None,
+        bad: false,
+    };
+    match st {
+        window::HostSt::Starting => line(t("This window is taking the agents over").into()),
+        window::HostSt::Waiting { .. } => line(
+            t("An agent's x5desk mcp finishes its jobs first; this window hosts agents then").into(),
+        ),
+        window::HostSt::Hosting { clients } => line(trn!(
+            *clients,
+            "Agents work through this window: {n} agent connected",
+            "Agents work through this window: {n} agents connected",
+            n = *clients
+        )),
+        window::HostSt::Client { why } if why == endpoint::WINDOW || why == endpoint::ANOTHER => line(
+            t("Another x5desk window hosts agents; this one takes over once it closes").into(),
+        ),
+        window::HostSt::Client { why } if why == window::OLD => line(
+            t("An older x5desk mcp hosts agents and cannot hand them to this window; restart the agent's session")
+                .into(),
+        ),
+        window::HostSt::Client { why } if why.starts_with(window::SPLIT) => Hosts {
+            text: t(
+                "Another process holds the camera (an x5desk mcp on another endpoint, or another app): this window \
+                 hosts agents once its own camera is connected",
+            )
+            .into(),
+            tip: Some(why.clone()),
+            bad: true,
+        },
+        window::HostSt::Client { why } => line(tr!(
+            "An agent's x5desk mcp hosts: {why}; this window asks again every {s} s",
+            why,
+            s = window::AGAIN.as_secs()
+        )),
+        window::HostSt::Failed(why) => Hosts::none(why),
+        window::HostSt::Ending => line(t("This window hands the agents back").into()),
+    }
+}
+
 /// The design's dropdown chevron.
 const CHEVRON: &str = "M6 9l6 6 6-6";
 /// The design's warning sign.
@@ -736,6 +803,8 @@ pub struct Settings {
     go: Option<usize>,
     /// the GPU lost last time (Graphics says it; the alert asks)
     pub lost: Option<Gone>,
+    /// who hosts agents, or why this window does not (AI agents says it; the window sets it while the page shows)
+    pub hosts: Option<Hosts>,
 }
 
 type Usage = (usize, u64);
@@ -1153,6 +1222,7 @@ impl Settings {
             copied: None,
             go,
             lost: None,
+            hosts: None,
         }
     }
 
@@ -1669,18 +1739,31 @@ impl Settings {
         }
     }
 
-    /// AI agents: what x5desk mcp is, the tiers, the folders, the command that adds it. Its rect and that of the part
-    /// from the agent folder on.
+    /// AI agents: what x5desk mcp is, who hosts agents, the tiers, the folders, the command that adds it. Its rect and
+    /// that of the part from the agent folder on.
     fn agents(&mut self, ui: &mut Ui) -> [Rect; 2] {
         let mut add = Rect::NOTHING;
         let r = card(ui, "AI agents", |ui| {
             viewer::text(
                 ui,
                 "x5desk mcp is an MCP server. Through it an agent such as Claude Code lists and downloads the album, \
-                 renders stills and runs exports, as far as the tiers here allow. It runs apart from this window; its \
-                 jobs show in Activity.",
+                 renders stills and runs exports, as far as the tiers here allow. While this window is open, agents \
+                 work through it and share its camera; when it closes, an agent's x5desk mcp takes over. Their jobs \
+                 show in Activity.",
                 13.0,
                 SECOND,
+            );
+            if let Some(h) = &self.hosts {
+                let c = if h.bad { DANGER } else { TEXT };
+                let r = ui.add(Label::new(RichText::new(&h.text).size(12.0).color(c)).wrap());
+                if let Some(tip) = &h.tip {
+                    r.on_hover_text(tip);
+                }
+            }
+            note(
+                ui,
+                "With Auto-connect on (the Camera place), this window also reconnects an agent's camera session \
+                 after a lost link.",
             );
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 8.0;
@@ -2328,5 +2411,166 @@ mod tests {
             "{r}"
         );
         assert!(r.ends_with(", 0 could not be decoded"), "{r}");
+    }
+
+    /// AI agents' line on this window's hosting: hosting with its agents counted, another window hosting (or taking
+    /// over), an older x5desk mcp, the split endpoint (the danger colour, mcp's reason as the tooltip), another host
+    /// that stays for another reason, a failure, and the passing states.
+    #[cfg(unix)]
+    #[test]
+    fn hosts_line() {
+        use mcp::{endpoint, window::HostSt::*};
+        let l = |st| {
+            let h = hosts(&st);
+            (h.text, h.bad)
+        };
+        let ok = |s: &str| (s.to_string(), false);
+        assert_eq!(
+            l(Hosting { clients: 0 }),
+            ok("Agents work through this window: 0 agents connected")
+        );
+        assert_eq!(
+            l(Hosting { clients: 1 }),
+            ok("Agents work through this window: 1 agent connected")
+        );
+        let other = ok("Another x5desk window hosts agents; this one takes over once it closes");
+        for why in [endpoint::WINDOW, endpoint::ANOTHER] {
+            assert_eq!(l(Client { why: why.into() }), other);
+        }
+        assert_eq!(
+            l(Client {
+                why: mcp::window::OLD.into()
+            }),
+            ok(
+                "An older x5desk mcp hosts agents and cannot hand them to this window; restart the agent's \
+                 session"
+            )
+        );
+        let why = format!(
+            "{}; it hosts them once its own camera is connected",
+            mcp::window::SPLIT
+        );
+        let h = hosts(&Client { why: why.clone() });
+        assert_eq!(
+            (h.text.as_str(), h.bad, h.tip),
+            (
+                "Another process holds the camera (an x5desk mcp on another endpoint, or another app): this \
+                 window hosts agents once its own camera is connected",
+                true,
+                Some(why)
+            )
+        );
+        assert_eq!(
+            l(Client {
+                why: mcp::window::DROPPED.into()
+            }),
+            ok(
+                "An agent's x5desk mcp hosts: the x5desk mcp that hosts closed the connection without answering; \
+                 this window asks again every 30 s"
+            )
+        );
+        let e = "the agents' endpoint: Permission denied (os error 13)";
+        assert_eq!(
+            l(Failed(e.into())),
+            (format!("This window hosts no agents: {e}"), true)
+        );
+        assert_eq!(Hosts::none(e), hosts(&Failed(e.into())));
+        let busy = endpoint::Busy {
+            renders: vec![("h-1".into(), "export".into(), 0.4)],
+            recording: None,
+            deleting: false,
+            timed: false,
+            lent: true,
+            retry: Duration::from_secs(5),
+        };
+        assert_eq!(
+            l(Waiting { busy }),
+            ok("An agent's x5desk mcp finishes its jobs first; this window hosts agents then")
+        );
+        assert_eq!(l(Starting), ok("This window is taking the agents over"));
+        assert_eq!(l(Ending), ok("This window hands the agents back"));
+    }
+
+    /// AI agents says that agents work through this window while it is open, then draws the line on its hosting (the
+    /// text colour while it hosts; the danger colour for the split endpoint, mcp's reason as its tooltip on hover) and
+    /// the note that Auto-connect also reconnects an agent's session; no line while it has none (a window that hosts
+    /// nothing of its own).
+    #[cfg(unix)]
+    #[test]
+    fn agents_card() {
+        use egui::{Color32, Shape, epaint::ClippedShape};
+        let g = Gpu::new().unwrap();
+        let mut s = Settings::new(&g, Prefs::load(None), None, None, None);
+        let ctx = egui::Context::default();
+        ctx.global_style_mut(|st| {
+            st.interaction.tooltip_delay = 0.0;
+            st.interaction.show_tooltips_only_when_still = false;
+        });
+        let screen = Rect::from_min_size(pos2(0.0, 0.0), vec2(420.0, 1600.0));
+        let frame = |s: &mut Settings, at: Option<egui::Pos2>| {
+            let input = egui::RawInput {
+                screen_rect: Some(screen),
+                events: at.map(egui::Event::PointerMoved).into_iter().collect(),
+                ..Default::default()
+            };
+            let mut o = ctx.run_ui(input, |ui| {
+                s.agents(ui);
+            });
+            // no renderer takes them
+            o.textures_delta.clear();
+            o.shapes
+        };
+        // the texts drawn: what each says, its colour, where
+        fn walk(s: &Shape, v: &mut Vec<(String, Color32, Rect)>) {
+            match s {
+                Shape::Text(t) => {
+                    let c = (t.galley.job.sections.first())
+                        .map_or(t.fallback_color, |x| x.format.color);
+                    let r = t.galley.rect.translate(t.pos.to_vec2());
+                    v.push((t.galley.text().to_string(), c, r))
+                }
+                Shape::Vec(x) => x.iter().for_each(|s| walk(s, v)),
+                _ => {}
+            }
+        }
+        let texts = |c: Vec<ClippedShape>| {
+            let mut v = vec![];
+            c.iter().for_each(|c| walk(&c.shape, &mut v));
+            v
+        };
+        let find = |v: &[(String, Color32, Rect)], s: &str| v.iter().find(|x| x.0 == s).cloned();
+        let note = "With Auto-connect on (the Camera place), this window also reconnects an agent's camera session \
+                    after a lost link.";
+        let v = texts(frame(&mut s, None));
+        let body = "While this window is open, agents work through it and share its camera; when it closes, an \
+                    agent's x5desk mcp takes over.";
+        assert!(v.iter().any(|x| x.0.contains(body)), "{v:?}");
+        assert!(
+            !v.iter().any(|x| x.0.contains("apart from this window")),
+            "{v:?}"
+        );
+        assert!(find(&v, note).is_some(), "{v:?}");
+        assert!(!v.iter().any(|x| x.0.starts_with("Agents work")), "{v:?}");
+        s.hosts = Some(hosts(&mcp::window::HostSt::Hosting { clients: 1 }));
+        let v = texts(frame(&mut s, None));
+        let l = find(&v, "Agents work through this window: 1 agent connected");
+        assert_eq!(l.map(|x| x.1), Some(TEXT), "{v:?}");
+        let why = format!(
+            "{}; it hosts them once its own camera is connected",
+            mcp::window::SPLIT
+        );
+        s.hosts = Some(hosts(&mcp::window::HostSt::Client { why: why.clone() }));
+        let v = texts(frame(&mut s, None));
+        let l = find(
+            &v,
+            "Another process holds the camera (an x5desk mcp on another endpoint, or another app): this window hosts \
+             agents once its own camera is connected",
+        );
+        let Some((_, c, r)) = l else { panic!("{v:?}") };
+        assert_eq!(c, DANGER);
+        assert!(find(&v, note).is_some(), "{v:?}");
+        // hovered: its tooltip (an area sized in a pass of its own first)
+        let tip = (0..4).any(|_| find(&texts(frame(&mut s, Some(r.center()))), &why).is_some());
+        assert!(tip, "no tooltip with mcp's reason");
     }
 }

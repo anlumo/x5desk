@@ -12,6 +12,8 @@
 //! lapses ([`crate::host::LEASE`]): the camera this host's again. Without `force` a yield never cancels work.
 
 use super::*;
+// what a window's host answers; what another window gets while one waits (or the host yields to it)
+use crate::endpoint::{ANOTHER, WINDOW};
 use crate::host::{ACT, Kind as HostKind, LEASE, LEASED, LENT, Lease, RETRY, TOOK};
 
 /// `x5desk/yield`'s arguments (`endpoint::Ask`).
@@ -24,12 +26,6 @@ pub(super) struct YieldArgs {
     #[serde(default)]
     token: String,
 }
-
-/// What a window's host answers.
-const WINDOW: &str = "x5desk's window already hosts";
-
-/// What another window gets while one waits (or the host yields to it).
-const ANOTHER: &str = "another window is taking over";
 
 /// What a yield came to, decided under the host's locks.
 enum Said {

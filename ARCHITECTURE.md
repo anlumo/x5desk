@@ -670,13 +670,21 @@ code uses them.
   source cards, the preview as sent, the output cards RTMP, OBS source, Syphon (macOS) and PipeWire camera, one
   Go live), Activity (one list, `activity.rs`, of the camera worker's queue by item, `Cam::rows`, the exports,
   `Exp::rows`, and the agents' jobs, `activity::Agents` in `activity/host.rs`: the MCP host's files, `mcp-jobs`,
-  `mcp-renders`, `mcp-downloads`, read with mcp's loaders whenever they change, its `mcp-downloads.lock` telling
-  whether it runs, its `job_list` over a non-electing endpoint connection once a second only while Activity shows an
-  unfinished agent job, Cancel as its `job_cancel`; All, Downloads, Exports, Agents; Running, Waiting, Finished today,
-  Earlier; the side panel: the folders, the disk's bar, the camera's downloads, agents; running and waiting jobs of
-  all kinds counted on the rail), Settings
+  `mcp-renders`, `mcp-downloads`, read with mcp's loaders whenever they change, one host's jobs of one ms as made
+  (`job::seq`, as `job_list` orders them), its `mcp-downloads.lock` telling whether it runs, its `job_list` once a
+  second only while Activity shows an unfinished agent job, Cancel as its `job_cancel` once the connection answered
+  (none goes into the backlog of a host that does not serve yet), over the window's own connection while the window
+  has a host (`activity::Own`, `mcp::window::Local::way`: client `window`, whose job tools no tier turns off and whose
+  `job_list` is not logged), none between the window's bind and its host (its socket is read by nobody yet: a Cancel
+  waits), else over a non-electing endpoint connection, changed over within a second (the way read before the lock: the
+  window stores its host after its attach took the lock, so a Cancel kept for it is not failed as no host's); All,
+  Downloads, Exports, Agents;
+  Running, Waiting, Finished today, Earlier; the side panel: the folders, the disk's bar, the camera's downloads,
+  agents; running and waiting jobs of all kinds counted on the rail), Settings
   (language, download folder, default export preset, audio output of the player and the editor's preview, thumbnail
-  cache, Graphics with GPU to use (`Prefs::gpu`), client id, AI agents (the tiers read with mcp's `config::Watch` and
+  cache, Graphics with GPU to use (`Prefs::gpu`), client id, AI agents (that agents work through the open window and
+  share its camera, and who hosts them now: a line from `Hosting::state`, `settings::hosts`, or why the window hosts
+  none; that its Auto-connect also reconnects an agent's session; the tiers read with mcp's `config::Watch` and
   written with `config::enable_at`, as `x5desk mcp enable` does; the Claude Code line from `mcp::cli::claude_code`);
   `settings::Prefs` keeps them in `<config>/x5desk/settings`, with the Export sheet's settings as last left,
   `export.<key>` lines, absent until the user exports with one changed there (`Exp::kept`; Cancel, the close button and
@@ -1022,11 +1030,13 @@ code uses them.
     shows them, every 500 ms on stderr);
   - activity: `activity[=downloads|exports|agents]` (start on Activity with that filter), `agents=<dir>` (the MCP host's
     files in that directory, its agent folder `<dir>/agent`; a hook run without it reads no agents' jobs; its endpoint
-    `X5DESK_MCP_ENDPOINT` only), `acancel` (Cancel on the first running agent's job; the shot waits until it ended);
+    `X5DESK_MCP_ENDPOINT` only), `acancel[=<file>]` (Cancel on each running agent's job, with a file only while it
+    exists; the shot waits until they ended);
   - agents: a hook run hosts agents only with `X5DESK_MCP_ENDPOINT` (its files and tiers file in `agents=`'s dir, else
     in `$TMPDIR/x5desk-window-<pid>`), `msim=<dir>` (its camera mcp's simulated X5 in `<dir>`, one camera with the
     `x5desk mcp --sim` processes given `mcp-sim-dir=<dir>`), `close=<file>` (closed once the file exists); at its end
-    a hook run says what the Library lists as downloaded and the camera's download rows;
+    a hook run says what the Library lists as downloaded and the camera's download rows, and while Settings shows,
+    AI agents' line on the window's hosting each time it changes (`x5desk: settings: agents: <line>`);
   - live: `live` (the Stream place), `end` (its columns scrolled to their ends), `rtmp=<url>`, `res=`, `fps=`, `kbps=`,
     `obs` (the OBS source; macOS: served as `io.github.anlumo.x5desk.test.hook.<pid>` unless `obsaddr=`), `syphon`
     (macOS: the Syphon servers), `obsaddr=<socket path|service name>` (where the OBS source is served: a plugin under
@@ -1354,34 +1364,42 @@ code uses them.
   it went (a quiet one says nothing before it got past the claim) or no outcome by then: past the claim. While a
   connect the claim did not send is under way it waits for the worker's reports (it sends nothing then). The window's
   end stops it within 100 ms (`window::LOOK`): no connect more, the deferral kept; a claim or the takeover's task that
-  panics still lets the deferral go (a guard in each). Bound and the last connect refused so too: the camera is held by
-  no host of this endpoint, so by a host on another endpoint (another XDG_RUNTIME_DIR or XDG_CONFIG_HOME) or another
-  app: a split endpoint. After quiet tries the verdict is one plain connect's more (waited for as above): refused, its
-  note is the Camera pane's (as a refused auto-connect was before the window hosted); through (the other process let
-  go meanwhile), the window serves. Split, the window does not serve (its socket removed, its host ended where the
-  window's end finds it, `Me::shut`, the backend reopened for the next, `Render::reopen`), says why (`Client{why}`,
-  `window::SPLIT`) and tries the camera itself no more (as a refused auto-connect was never retried before): once its
-  camera is connected (the user's Connect, a replug's auto-connect, read from a copy of its worker's reports) it binds
-  and hosts; and every `AGAIN` (sooner on `retry`) it asks its endpoint with `x5desk/look` (`endpoint::seen`, no
-  election, nothing yielded; the host answers its kind and whether it holds the camera, a session or one opening): a
-  host there that holds the camera, a window's, or one that does not say (an older one) is asked as at first (a
-  headless one lets go of the camera as it yields, and the window connects it, the clock set; a window refuses:
-  `Client`, no more looks); nobody there, or a headless host without the camera, is left alone (no yield for nothing).
-  Not detected: its auto-connect off, the camera not plugged in for the app or on Wi-Fi (it hosts; its agents'
-  `camera_connect` gets "in use", as a headless host's); misread: another app holding the camera (it reads as a split),
-  a host of its own endpoint stuck past `ENDING` still holding the camera after it handed the kept files on and past
-  `CLAIM`, a host that ended on its own and removed its socket just before the window's start while its USB claim was
-  still going (no host was there for the window: one refusal decides; it hosts once its camera is connected). Its
-  wrappers
-  of the window's host methods (`unfinished`, `pause`, which holds before it hosts too, `stop_jobs`, `calls`, `memory`,
-  `recording`, `stop_own`) and `local()`, a socket pair whose other end is served as client `window`. The end
-  (`end_async`, `end_blocking(bound)`, its drop): calls refused ("x5desk's window is closing…"), a takeover under way
-  given up (its lock wait and its reading stop), an attach under way dropped (it lets go of the lane and K; one done as
-  the end began is ended by it), the accept loop ended (the socket goes: the window holds no lock), a split host's end
-  waited for, `Host::shutdown` (the attached end), then the runtime ended with `shutdown_timeout` in what is left of the
-  bound, never a plain drop (it blocks; on a runtime's thread, where tokio ends no runtime, the wait and that end run on
-  a thread of their own). `window::END` (7 s) lets the attached end finish (stop 3 s, lane 3 s, the render worker's end
-  beside them); a shorter bound leaves the rest to the next host.
+  panics still lets the deferral go (a guard in each); the task's guard also clears `bound` (below) however it ends, and
+  after a panic says `Failed` ("the takeover's task panicked", nothing asks again) rather than `Starting`. Bound and the
+  last connect refused so too: the camera is held by no host of this endpoint, so by a host on another endpoint (another
+  XDG_RUNTIME_DIR or XDG_CONFIG_HOME) or another app: a split endpoint. After quiet tries the verdict is one plain
+  connect's more (waited for as above): refused, its note is the Camera pane's (as a refused auto-connect was before the
+  window hosted); through (the other process let go meanwhile), the window serves. Split, the window does not serve (its
+  socket removed, its host ended where the window's end finds it, `Me::shut`, the backend reopened for the next,
+  `Render::reopen`), says why (`Client{why}`, `window::SPLIT`) and tries the camera itself no more (as a refused
+  auto-connect was never retried before): once its camera is connected (the user's Connect, a replug's auto-connect,
+  read from a copy of its worker's reports) it binds and hosts; and every `AGAIN` (sooner on `retry`) it asks its
+  endpoint with `x5desk/look` (`endpoint::seen`, no election, nothing yielded; the host answers its kind and whether it
+  holds the camera, a session or one opening): a host there that holds the camera, a window's, or one that does not say
+  (an older one) is asked as at first (a headless one lets go of the camera as it yields, and the window connects it,
+  the clock set; a window refuses: `Client`, no more looks); nobody there, or a headless host without the camera, is
+  left alone (no yield for nothing). Not detected: its auto-connect off, the camera not plugged in for the app or on
+  Wi-Fi (it hosts; its agents' `camera_connect` gets "in use", as a headless host's); misread: another app holding the
+  camera (it reads as a split), a host of its own endpoint stuck past `ENDING` still holding the camera after it handed
+  the kept files on and past `CLAIM`, a host that ended on its own and removed its socket just before the window's start
+  while its USB claim was still going (no host was there for the window: one refusal decides; it hosts once its camera
+  is connected). Its wrappers of the window's host methods (`unfinished`, `pause`, which holds before it hosts too,
+  `stop_jobs`, `calls`, `memory`, `recording`, `stop_own`) and `local()`, a socket pair whose other end is served as
+  client `window`; `handle()` gives the window's other threads a `Local` (weak: an end past its bound leaves no host
+  alive in it while Activity keeps one; its state, `Ending` once gone; `conn()`, that connection, none once the end
+  began; `way()`, how to reach its host: `Own` once it has one that is not closed, `Wait` from just before its bind
+  until then (`Ask::bound`, set by `take` on its blocking thread before the bind, so no connection begun after a look
+  that saw it goes into the backlog of the window's unserved socket; one begun just before can, see TODO; cleared, with
+  `Release` after any change to the host, when the bind fails, after a split or a failed attach, and when the takeover's
+  task ends; `way()` reads it before the host, so a look that sees the clear sees the host), `Endpoint` otherwise). The
+  end (`end_async`, `end_blocking(bound)`, its drop):
+  calls refused ("x5desk's window is closing…"), a takeover under way given up (its lock wait and its reading stop), an
+  attach under way dropped (it lets go of the lane and K; one done as the end began is ended by it), the accept loop
+  ended (the socket goes: the window holds no lock), a split host's end waited for, `Host::shutdown` (the attached end),
+  then the runtime ended with `shutdown_timeout` in what is left of the bound, never a plain drop (it blocks; on a
+  runtime's thread, where tokio ends no runtime, the wait and that end run on a thread of their own). `window::END`
+  (7 s) lets the attached end finish (stop 3 s, lane 3 s, the render worker's end beside them); a shorter bound leaves
+  the rest to the next host.
 - Render worker (M4 stage 4; the window's host's backend since stage 5). A host of x5desk's window never renders on the
   window's device (its policy panics on an uncaptured error, and burn submits from threads of its own): its backend is
   `mcp::remote::Remote` (unix), every `Render` call one request line to a helper child, `x5desk mcp render-worker`,
@@ -1466,10 +1484,15 @@ code uses them.
   `gpu-lose` here): no `on_exit`, no restart; the App's drop while the panic unwinds ends the hosting first (`Hosting`'s
   drop, the same bound: an agent's export is settled as the window's close). A window that dies without either (SIGTERM,
   a crash) leaves a stale socket a front replaces, its render worker ending at its stdin's end and its renders settled
-  by the next host. Activity keeps its own connection to the endpoint (stage 5b moves it to `Hosting::local`): while the
-  window hosts it reaches the window's host over the socket, under its tiers. Hooks: `msim=<dir>` (the window's camera
-  is mcp's simulated X5 in `<dir>`, plugged in for the app, its own camera and capture workers driving it;
-  `Attach::sim`), `close=<file>` (closed as by its close button once the file exists, also while hidden),
+  by the next host. Activity reaches the window's host over `Hosting::handle`'s connection (client `window`: its
+  Cancel buttons work whatever the tiers, its reading is not logged) once the window has a host (its claim too), waits
+  from the window's bind until then (nothing written to a socket nobody reads yet), else uses the endpoint (another
+  process hosts, or the takeover has not bound). Settings' AI agents says who hosts from
+  `Hosting::state` (`settings::hosts`: this window with its agents counted, the wait for a busy host, another window,
+  an older `x5desk mcp`, the split endpoint in the danger colour with mcp's reason as its tooltip, a failure) or why the
+  window hosts none (its endpoint's error, its runtime's: `hosted`, `hosts_line` in main.rs). Hooks: `msim=<dir>` (the
+  window's camera is mcp's simulated X5 in `<dir>`, plugged in for the app, its own camera and capture workers driving
+  it; `Attach::sim`), `close=<file>` (closed as by its close button once the file exists, also while hidden),
   `lostfile=<file>` (the lost GPU alert's `lost=` choice made once the file exists), `exportfile=<file>` (`export=` and
   `frame=` queued once the file exists); at its end a hook run says what the
   Library lists as downloaded and the camera's download rows. Tests (`app/tests/window.rs`, `harness = false`: run in
@@ -1484,19 +1507,25 @@ code uses them.
   cancelled "its host ended before it finished", the worker gone, `usb.lock` free), the split endpoint (one refusal
   noted; again with the kept files shared, as Linux's split with one XDG_CONFIG_HOME: the window waits `HANDOVER` for
   them, keeps its own in memory and refuses, the other host's jobs and kept files untouched), Activity's Cancel reaching
-  the window's host, a second window (a client that says why, its camera auto-connected), the hook without an endpoint
-  (nobody hosts, the camera connected at once), `uses` (the Camera place with the live preview asked for, the Camera
-  place alone, an OBS output on the preview alone: each keeps the session at an agent's `camera_release`), `encoding`
-  (an agent's export held while the user's export runs, begun by `exportfile=` once the render worker is warm; the
-  window and its worker on the window's `--gpu` pick), the tiers from `<agents>/mcp` alone (none: no tools; closed with
-  no client, the socket gone), the lost GPU (the alert's restart through `on_exit` and egui's panic through the drop
-  each settle an agent's export as the window's close, a new window takes over); `app/tests/mcp.rs` `sim_dir` (two
-  `--sim` processes on one `mcp-sim-dir=<dir>`: one camera, one agent folder and kept state); mcp's `window::tests`
+  the window's host, over the window's own connection with every tier off (`actown`: not logged, nothing of its own over
+  the endpoint), over the endpoint while a busy headless host runs an agent's export and then over the window's own once
+  the window took over (`actswitch`), Settings' line (`card`: hosting, a second window, an older `x5desk mcp` the test
+  plays, the split endpoint), a second window (a client that says why, its camera auto-connected), the hook without an
+  endpoint (nobody hosts, the camera connected at once), `uses` (the Camera place with the live preview asked for, the
+  Camera place alone, an OBS output on the preview alone: each keeps the session at an agent's `camera_release`),
+  `encoding` (an agent's export held while the user's export runs, begun by `exportfile=` once the render worker is
+  warm; the window and its worker on the window's `--gpu` pick), the tiers from `<agents>/mcp` alone (none: no tools;
+  closed with no client, the socket gone), the lost GPU (the alert's restart through `on_exit` and egui's panic through
+  the drop each settle an agent's export as the window's close, a new window takes over); `app/tests/mcp.rs` `sim_dir`
+  (two `--sim` processes on one `mcp-sim-dir=<dir>`: one camera, one agent folder and kept state); mcp's `window::tests`
   `split`, `split_connect`, `split_at_once`, `split_here`, `split_window`, `split_end`, `claim_again`, `claim_late`,
   `claim_lets_go`, `claim_waits`, `claim_end`, `claim_panics`, `drive_panics`, `lent_again`, `defer_bound`,
-  `bind_error_deferred`, `attach_fails_deferred`, `deferred`, `deferred_client`, `remote::tests::split_reopen`,
-  `sim::tests::usb_lock`; app's `tests::host_reads`, `worker_gpu`, `worker_cmd`; cam's `camera::tests::deferred`,
-  `deferred_opening`, `deferred_connect`, `held`, `claim_quiet`.
+  `bind_error`, `bind_error_deferred`, `attach_fails_deferred`, `deferred`, `deferred_client`, `handle`, `bound_first`,
+  `worker_gone`, `way_bound_first`, `local_past_end`, `remote::tests::split_reopen`, `sim::tests::usb_lock`; app's
+  `tests::host_reads`, `worker_gpu`, `worker_cmd`, `acancel_file`, `agents_line`, `activity::tests::own_or_endpoint`,
+  `own_waits`, `own_attaches`, `cancel_after_an_answer`, `read_order`, `settings::tests::hosts_line`, `agents_card`;
+  cam's
+  `camera::tests::deferred`, `deferred_opening`, `deferred_connect`, `held`, `claim_quiet`.
 - GPU tools (`server::render`). `catalog` (read): what the other two accept, from the app's tables (presets, the video
   sizes: 360 widths without the photos' 11904 and the flat sizes, codecs, rates and ranges, frame rates, looks with
   their names and aliases, the editor's adjustments, stabilisation modes, the flat projections and the Viewer's lens

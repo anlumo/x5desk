@@ -162,6 +162,7 @@ fn ask(token: &str, force: bool, want: bool) -> Ask {
         want_camera: want,
         token: token.into(),
         stop: Arc::default(),
+        bound: None,
     }
 }
 
@@ -746,6 +747,37 @@ async fn stale() {
     assert!(!d.sock().exists(), "removed with its listener");
 }
 
+/// The takeover says it binds before it does ([`Ask::bound`]), not the takeover's task at its next turn: whenever the
+/// window's socket is there, so is the flag (its other threads write nothing to a socket nobody reads yet).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn bound_first() {
+    let d = Dir::new("bfirst");
+    let b = Arc::new(AtomicBool::new(false));
+    let fin = Arc::new(AtomicBool::new(false));
+    let (p, b2, f2) = (d.sock(), b.clone(), fin.clone());
+    // the flag as read once the socket is there; none if the takeover returned without one
+    let seen = std::thread::spawn(move || {
+        loop {
+            let f = f2.load(SeqCst);
+            if p.exists() {
+                return Some(b2.load(SeqCst));
+            }
+            if f {
+                return None;
+            }
+            std::hint::spin_loop()
+        }
+    });
+    let a = Ask {
+        bound: Some(b.clone()),
+        ..ask("a", false, false)
+    };
+    let t = take(&d.sock(), a).await;
+    fin.store(true, SeqCst);
+    assert!(matches!(t, Take::Bound(..)), "{t:?}");
+    assert_eq!(seen.join().unwrap(), Some(true));
+}
+
 /// A slow answer: the window lets go of the election's lock after `HOLD`, so another elector is not stalled longer;
 /// it takes the lock again once the host yields, and binds once the host's socket refuses connections. The yield is a
 /// 2026-07-28 request with the window's arguments.
@@ -1221,6 +1253,8 @@ async fn bind_error() {
     let failed = || matches!(hs.state(), HostSt::Failed(e) if e.contains("os error 13"));
     assert!(until(10.0, failed).await, "{:?}", hs.state());
     assert!(!d.sock().exists());
+    // said bound just before the bind that failed: no longer
+    assert_eq!(hs.handle().way(), Way::Endpoint);
     drop(m);
     tokio::time::sleep(AGAIN * 2).await;
     assert!(failed(), "not asked again on its own: {:?}", hs.state());
@@ -1949,6 +1983,205 @@ async fn wraps() {
     assert!(done);
 }
 
+/// The window's other threads' way to its hosting ([`Local`], the window's Activity's): from another thread, while it
+/// takes over (the election's lock held) its state, the endpoint's way and no connection; bound with its host not there
+/// yet (the kept files' lock held), the way to wait (nobody would read the socket's connections) and no connection;
+/// hosting, its own way and a connection served as client `window`: with every tier off its job_list answered (not
+/// logged one by one) and its job_cancel run (an unknown job's error, not the tier's), the window's own not counted as
+/// an agent's; once the end began, while its host is still there (the end held before it takes it), `Ending`, the
+/// endpoint's way and no connection; after the end the same.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn handle() {
+    let d = Dir::new("handle");
+    let l = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(d.0.join("s.lock"))
+        .unwrap();
+    l.lock().unwrap();
+    std::fs::create_dir_all(d.state()).unwrap();
+    let k = crate::config::lock_file(&d.state().join("mcp-downloads.lock")).unwrap();
+    k.lock().unwrap();
+    let w = Win::new(&d, false).await;
+    let o = Opts {
+        tiers: Some(Source::Fixed(Tiers::NONE)),
+        ..wopts(&d)
+    };
+    let hs = Hosting::start(o, w.attach(), d.sock()).unwrap();
+    let x = hs.handle();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let x2 = x.clone();
+    let r = tokio::task::spawn_blocking(move || (x2.state(), x2.way(), x2.conn().is_none()));
+    assert_eq!(r.await.unwrap(), (HostSt::Starting, Way::Endpoint, true));
+    drop(l);
+    assert!(until(5.0, || d.sock().exists()).await, "bound");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let x2 = x.clone();
+    let r = tokio::task::spawn_blocking(move || (x2.state(), x2.way(), x2.conn().is_none()));
+    assert_eq!(
+        r.await.unwrap(),
+        (HostSt::Starting, Way::Wait, true),
+        "waits for the kept files"
+    );
+    drop(k);
+    let hosting = || matches!(x.state(), HostSt::Hosting { .. });
+    assert!(until(10.0, hosting).await, "{:?}", x.state());
+    assert_eq!(x.way(), Way::Own);
+    let x2 = x.clone();
+    let a = tokio::task::spawn_blocking(move || {
+        use std::io::{BufRead, Write};
+        let s = x2.conn().expect("a connection of the window's own");
+        s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        let mut r = std::io::BufReader::new(s.try_clone().unwrap());
+        let meta = json!({
+            "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+            "io.modelcontextprotocol/clientCapabilities": {},
+            "io.modelcontextprotocol/clientInfo": { "name": "x5desk window", "version": "1" },
+        });
+        let mut v = vec![];
+        for (i, (name, args)) in [
+            ("job_list", json!({})),
+            ("job_cancel", json!({ "job": "x-1" })),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let p = json!({ "name": name, "arguments": args, "_meta": meta });
+            let m = json!({ "jsonrpc": "2.0", "id": i + 1, "method": "tools/call", "params": p });
+            writeln!(&s, "{m}").unwrap();
+            let mut l = String::new();
+            r.read_line(&mut l).unwrap();
+            v.push(serde_json::from_str::<Value>(&l).unwrap())
+        }
+        (v, s)
+    });
+    let (v, _s) = a.await.unwrap();
+    assert!(
+        v[0]["result"]["structuredContent"]["jobs"].is_array(),
+        "{}",
+        v[0]
+    );
+    let e = v[1]["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(
+        v[1]["result"]["isError"] == true && !e.contains("not enabled"),
+        "{}",
+        v[1]
+    );
+    assert_eq!(x.state(), HostSt::Hosting { clients: 0 });
+    let log = d.log();
+    assert!(log.contains("window connected"), "{log}");
+    assert!(log.contains("window job_cancel "), "{log}");
+    assert!(!log.contains("window job_list "), "{log}");
+    // the end's task waits at the split host's end it looks for, before it takes the window's host
+    let r = {
+        let g = hs.me.shut.lock().unwrap();
+        hs.end_async();
+        let r = (x.state(), x.way(), x.conn().is_none());
+        let there = hs.me.host.lock().unwrap().is_some();
+        drop(g);
+        (r, there)
+    };
+    assert_eq!(r, ((HostSt::Ending, Way::Endpoint, true), true));
+    let (done, _) = end(hs, END).await;
+    assert!(done);
+    let x2 = x.clone();
+    let r = tokio::task::spawn_blocking(move || (x2.state(), x2.way(), x2.conn().is_none()));
+    assert_eq!(r.await.unwrap(), (HostSt::Ending, Way::Endpoint, true));
+}
+
+/// `job_list` over a connection of the window's own ([`Local::conn`]; blocking): its answer.
+fn listed(x: &Local) -> Value {
+    use std::io::{BufRead, Write};
+    let s = x.conn().expect("a connection of the window's own");
+    s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    let mut r = std::io::BufReader::new(s.try_clone().unwrap());
+    let meta = json!({
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientCapabilities": {},
+        "io.modelcontextprotocol/clientInfo": { "name": "x5desk window", "version": "1" },
+    });
+    let p = json!({ "name": "job_list", "arguments": {}, "_meta": meta });
+    let m = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": p });
+    writeln!(&s, "{m}").unwrap();
+    let mut l = String::new();
+    r.read_line(&mut l).unwrap();
+    serde_json::from_str(&l).unwrap()
+}
+
+/// The window's camera worker ending ends its host (said in its state): its other threads use the endpoint again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn worker_gone() {
+    let d = Dir::new("wgone");
+    let w = Win::new(&d, false).await;
+    let hs = start(&d, &w);
+    let hosting = || matches!(hs.state(), HostSt::Hosting { .. });
+    assert!(until(10.0, hosting).await, "{:?}", hs.state());
+    assert_eq!(hs.handle().way(), Way::Own);
+    // its camera worker quits and ends (its drop)
+    drop(w.w);
+    let gone = HostSt::Failed("the window's host ended with its camera worker".into());
+    assert!(until(10.0, || hs.state() == gone).await, "{:?}", hs.state());
+    assert_eq!(hs.handle().way(), Way::Endpoint);
+    let (done, _) = end(hs, END).await;
+    assert!(done);
+}
+
+/// [`Local::way`] reads `bound` before it takes the host's lock: the window stores its host before it clears `bound`
+/// (it serves, then its takeover's task ends), so a look that sees the clear sees the host; read the other way round,
+/// a look that found no host just before the window stored it and the clear just after said the endpoint while the
+/// window serves. Here the host's lock is held while a look runs and `bound` is cleared before it is let go of: the
+/// look read `bound` before it waited for the lock.
+#[test]
+fn way_bound_first() {
+    let me = me();
+    me.bound.store(true, Release);
+    let x = Local {
+        me: Arc::downgrade(&me),
+        rt: None,
+    };
+    let g = me.host.lock().unwrap();
+    let (tx, rx) = mpsc::channel();
+    let t = std::thread::spawn(move || {
+        tx.send(()).unwrap();
+        x.way()
+    });
+    rx.recv().unwrap();
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(!t.is_finished(), "the look waits for the host's lock");
+    me.bound.store(false, Release);
+    drop(g);
+    assert_eq!(t.join().unwrap(), Way::Wait);
+}
+
+/// A [`Local`] kept past an end that ran past its bound keeps no host alive: the end's task held (it waits for an
+/// accept loop that never ends) until the bound, the runtime's end drops it and the window's host goes with the
+/// [`Hosting`]; the `Local` says `Ending`, the endpoint's way and gives no connection.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn local_past_end() {
+    let d = Dir::new("lpast");
+    let w = Win::new(&d, false).await;
+    let hs = start(&d, &w);
+    let hosting = || matches!(hs.state(), HostSt::Hosting { .. });
+    assert!(until(10.0, hosting).await, "{:?}", hs.state());
+    let x = hs.handle();
+    let h = Arc::downgrade(&hs.host().unwrap());
+    // the end's task waits for this in place of the accept loop (which ends with the end all the same)
+    let never = hs.rt.as_ref().unwrap().spawn(std::future::pending::<()>());
+    drop(hs.me.accept.lock().unwrap().replace(never));
+    let (done, _) = end(hs, Duration::from_millis(300)).await;
+    assert!(!done, "the end ran past its bound");
+    assert!(
+        until(5.0, || h.strong_count() == 0).await,
+        "the window's host kept"
+    );
+    let r = tokio::task::spawn_blocking(move || (x.state(), x.way(), x.conn().is_none()));
+    assert_eq!(r.await.unwrap(), (HostSt::Ending, Way::Endpoint, true));
+}
+
 /// A camera write that never ends does not keep a host that yields serving: it ends after [`ACT`] all the same.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn yield_act() {
@@ -2008,9 +2241,9 @@ async fn yield_stuck() {
 }
 
 /// Bound with nobody of its endpoint holding the camera, the window's own connect is refused as another process's claim
-/// (a host on another endpoint): it does not serve (its socket gone, its host ended, said in its state and log) and
-/// tries the camera itself no more, binding and attaching nothing, also once the other process let go; once its camera
-/// is connected (the user's Connect, the clock set) it binds and hosts.
+/// (a host on another endpoint): it does not serve (its socket gone, its host ended, said in its state and log; its
+/// other threads use the endpoint again) and tries the camera itself no more, binding and attaching nothing, also once
+/// the other process let go; once its camera is connected (the user's Connect, the clock set) it binds and hosts.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn split() {
     let d = Dir::new("split");
@@ -2021,6 +2254,7 @@ async fn split() {
     assert!(until(10.0, split).await, "{:?}", hs.state());
     assert!(!d.sock().exists(), "its socket gone");
     assert!(hs.host().is_none() && !w.deferred());
+    assert_eq!(hs.handle().way(), Way::Endpoint);
     // the state is published before its log line is written
     let said = || {
         d.log()
@@ -2140,6 +2374,18 @@ async fn claim_again() {
     assert!(w.info.lock().unwrap().tries >= 2, "tried again");
     assert_eq!(w.refusals(), 0, "quietly");
     assert!(matches!(hs.state(), HostSt::Starting), "{:?}", hs.state());
+    // its host kept, not serving yet: its other threads use its own connection, which answers
+    let x = hs.handle();
+    assert_eq!(x.way(), Way::Own);
+    let v = tokio::task::spawn_blocking(move || listed(&x))
+        .await
+        .unwrap();
+    assert!(v["result"]["structuredContent"]["jobs"].is_array(), "{v}");
+    assert!(
+        matches!(hs.state(), HostSt::Starting),
+        "still its claim: {:?}",
+        hs.state()
+    );
     w.sim.held.store(false, SeqCst);
     let hosting = || matches!(hs.state(), HostSt::Hosting { .. });
     assert!(until(15.0, hosting).await, "{:?}", hs.state());
@@ -2545,8 +2791,9 @@ async fn claim_lets_go() {
     assert!(g.len() > 2 && g.last().unwrap().1 == "connect", "{g:?}");
 }
 
-/// The takeover's task ended by a panic (its state's reason lock poisoned: the first state it sets panics) still lets
-/// the deferral go: the window's camera connects on its own (as the plug).
+/// The takeover's task ended by a panic (its state's reason lock poisoned: the first state it sets panics, right after
+/// its bind) still lets the deferral go: the window's camera connects on its own (as the plug); its socket is gone and
+/// no longer said to be the window's (its other threads use the endpoint again), its state says why it hosts none.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn drive_panics() {
     let d = Dir::new("dpanic");
@@ -2559,6 +2806,13 @@ async fn drive_panics() {
     assert!(p.is_err());
     let t = tokio::spawn(drive(me.clone(), wopts(&d), w.attach(), d.sock()));
     assert!(t.await.is_err_and(|e| e.is_panic()), "it panicked");
+    assert!(!d.sock().exists(), "its socket gone with its listener");
+    let x = Local {
+        me: Arc::downgrade(&me),
+        rt: None,
+    };
+    let failed = HostSt::Failed(PANICKED.into());
+    assert_eq!((x.way(), x.state()), (Way::Endpoint, failed));
     assert!(!w.deferred(), "the deferral let go of all the same");
     assert!(
         until(5.0, || w.conn() == Link::On).await,
@@ -2605,7 +2859,7 @@ async fn lent_again() {
 }
 
 /// A deferring window whose host cannot start after the takeover lets its deferral go: its camera connects (the clock
-/// set) as without hosting.
+/// set) as without hosting; its other threads use the endpoint (its socket gone).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn attach_fails_deferred() {
     let d = Dir::new("afdef");
@@ -2618,6 +2872,7 @@ async fn attach_fails_deferred() {
     let hs = Hosting::start(o, w.attach(), d.sock()).unwrap();
     let failed = || matches!(hs.state(), HostSt::Failed(e) if e.contains("--allow-dir"));
     assert!(until(30.0, failed).await, "{:?}", hs.state());
+    assert_eq!(hs.handle().way(), Way::Endpoint);
     assert!(!w.deferred(), "the deferral let go of");
     assert!(
         until(5.0, || w.conn() == Link::On).await,

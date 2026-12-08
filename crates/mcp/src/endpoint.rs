@@ -22,6 +22,12 @@ pub const YIELD: &str = "x5desk/yield";
 /// nothing yielded; a host's own connections only, as [`YIELD`].
 pub const LOOK: &str = "x5desk/look";
 
+/// What a host attached to x5desk's window answers a yield ([`YIELD`]): it refuses.
+pub const WINDOW: &str = "x5desk's window already hosts";
+
+/// What another window's yield gets while a host waits for one window (or yields to it).
+pub const ANOTHER: &str = "another window is taking over";
+
 /// A connection's read half.
 pub type Read = Box<dyn AsyncRead + Send + Unpin>;
 
@@ -275,6 +281,9 @@ mod unix {
         pub token: String,
         /// set: the takeover is given up (the window ends), waits for the lock and for an answer too
         pub stop: Arc<AtomicBool>,
+        /// set just before the bind (whether it fails or not): nobody reads the window's socket before its host
+        /// serves, so its other threads write nothing there from then on (`window::Local::way`)
+        pub bound: Option<Arc<AtomicBool>>,
     }
 
     /// What a busy host answered ([`Take::Busy`]).
@@ -334,6 +343,8 @@ mod unix {
     struct Lock<'a> {
         p: &'a Path,
         stop: &'a AtomicBool,
+        /// [`Ask::bound`]
+        bound: Option<&'a AtomicBool>,
         /// held, since then
         f: Option<(File, Instant)>,
         /// let go of at `HOLD` then
@@ -495,10 +506,16 @@ mod unix {
         }
     }
 
-    /// Under the lock `l`, nobody at `p`: bound as the host's listener, then `l` let go of; `after` a host there.
+    /// Under the lock `l`, nobody at `p`: bound as the host's listener (said first, [`Ask::bound`]), then `l` let go
+    /// of; `after` a host there.
     fn bound(p: &Path, l: &mut Lock, after: bool) -> Take {
         let r = match tokio::runtime::Handle::try_current() {
-            Ok(_) => bind(p).and_then(|(s, id)| listener(s, p, id)),
+            Ok(_) => {
+                if let Some(b) = l.bound {
+                    b.store(true, Relaxed)
+                }
+                bind(p).and_then(|(s, id)| listener(s, p, id))
+            }
             Err(_) => Err(io::Error::other(
                 "endpoint::take needs a tokio runtime's thread",
             )),
@@ -554,6 +571,7 @@ mod unix {
         let mut l = Lock {
             p,
             stop: &ask.stop,
+            bound: ask.bound.as_deref(),
             f: None,
             gone: None,
         };
