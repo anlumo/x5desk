@@ -553,6 +553,9 @@ pub struct Agents {
     /// test hook: cancel each job running once the host's reading shows it, only while the file `gate` exists
     pub hook: bool,
     pub gate: Option<PathBuf>,
+    /// test hook: the jobs as the worker read them last on stderr whenever they change (`arows`), as said last
+    pub say: bool,
+    said: String,
 }
 
 impl Agents {
@@ -599,6 +602,8 @@ impl Agents {
             asked: vec![],
             hook: false,
             gate: None,
+            say: false,
+            said: String::new(),
         }
     }
 
@@ -630,8 +635,22 @@ impl Agents {
         }
     }
 
-    /// Every frame: the test hook's cancel of each job that runs (while its file exists).
+    /// Every frame: the test hooks: the jobs on stderr when they changed (whether a host holds its files, whether its
+    /// reading came; each one's handle, state and progress), the cancel of each job that runs (while its file exists).
     pub fn tick(&mut self) {
+        if self.say {
+            let l = {
+                let s = self.snap();
+                let v: Vec<String> = (s.jobs.iter())
+                    .map(|j| format!("{} {} {}/{}", j.h, j.st, j.done, j.total))
+                    .collect();
+                format!("host {} live {}: {}", s.host, s.live, v.join("; "))
+            };
+            if l != self.said {
+                eprintln!("x5desk: activity: agents: {l}");
+                self.said = l
+            }
+        }
         if !self.hook || self.gate.as_ref().is_some_and(|f| !f.exists()) {
             return;
         }

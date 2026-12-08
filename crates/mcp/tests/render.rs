@@ -843,6 +843,7 @@ async fn host(f: &Arc<Fake>, rec: &Path, tiers: &str, keep: Option<&Path>) -> Ar
             rate: 50_000_000,
             size: 200_000,
             dir: keep.map(Path::to_path_buf),
+            share: false,
         }),
         tiers: Some(Source::Fixed(Tiers::parse(tiers).unwrap())),
         allow: vec![rec.to_path_buf()],

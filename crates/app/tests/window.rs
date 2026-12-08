@@ -11,7 +11,8 @@
 //!   agent's export runs: exit 0, the endpoint handed back (the socket a new one), a front hosts headless within the
 //!   bound, the export settled as the window's close, the worker gone.
 //! - `takeover`: the window starts while a headless `--sim` host on the same dir hosts and holds the camera: it takes
-//!   over, the headless front proxies to it, one connect of the window's (the clock set), no refusal said.
+//!   over, the headless front proxies to it (its lines in the order they had before stage 6), one connect of the
+//!   window's (the clock set), no refusal said.
 //! - `sigterm`: SIGTERM to the window mid-export (the crash path), holding the camera: of two fronts one finds its
 //!   socket stale and hosts headless, the other proxies to it; the export the window's worker ran is settled as its
 //!   host's leaving it, the worker gone, `usb.lock` free.
@@ -38,6 +39,30 @@
 //!   socket is gone.
 //! - `lost`: the lost GPU alert's restart (`on_exit`) and egui's panic on a lost device (the window's drop) each end
 //!   the hosting, an agent's export settled as the window's close; a window started again takes over.
+//! - `proxygpu` (R1, issue 17): a headless host that rendered yields to the window; its process (the same pid) then
+//!   holds no GPU device and less memory (its front started itself again), a descriptor it inherited still open (an
+//!   AppImage's keepalive pipe), an `--allow-dir` gone meanwhile only said, and once the window closed it hosts and
+//!   renders on a device of its own again (the device checks skipped where Linux's software Vulkan opens no device
+//!   file).
+//! - `noexec`: that start again failing (`mcp-noexec`): the process goes on in process, says so, proxies to the window
+//!   (one `tools/list_changed`, its calls answered), its device kept; a SIGTERM afterwards said once.
+//! - `switch` (§8 steps 1-3 and 5): a headless host's wait while busy (`host::LEASED`, `host::LENT`, the camera lent
+//!   to the window, which sets the clock), its yield once idle, both clients (2025-11-25, 2026-07-28) on the window's
+//!   host, the download resumed on the window's lane (its first GET from the sidecar's start) and whole in the agent
+//!   folder, Activity's one connection held across the switch, then the window's close (`close=`): a headless host
+//!   again, the agent's recording stopped, nothing of theirs under home, config, data or cache.
+//! - `natural` (step 2's yield after a job that ends by itself): the export published and `done`, then the host
+//!   yields at the window's next ask (`host::RETRY`), not forced.
+//! - `takenow` (step 4, "Take over now" mid-export; the hook's `takenow=`): the export ends with `host::TOOK`, no file.
+//! - `records` (step 4, R2: a recording is not lent): the window waits without trying the camera; after the stop the
+//!   host yields and the window connects with the clock, the clip on the shared card.
+//! - `lease` (§2, `host::LEASE`): the window killed while lent: the wait lapses, the host connects again without the
+//!   clock, its export goes on (running, or done on a far faster machine; never ended by the lapse).
+//! - `force` (§2 Failure cases, `stop_own`): "Take over now" while the host records: the recording stopped, the window
+//!   hosts.
+//! - `kill` (step 6): SIGKILL to the hosting window: a headless host again, the worker's export settled
+//!   `renders::GONE`, the download resumed after `camera_connect` from what its sidecar kept (the simulated camera's
+//!   GETs in `camera.log`).
 //!
 //! Not libtest (`harness = false`), as the Syphon test: the cases run one after another (each opens the GPU: a window
 //! and a render worker), and where no display exists (no GUI session on macOS, no `DISPLAY` on Linux) it says so and
@@ -107,6 +132,9 @@ mod unix {
     /// The bound the window's end has (`mcp::window::END`), with the exit's own wait (`ENDING`, 5 s) after it.
     const END: Duration = Duration::from_secs(7 + 5 + 3);
 
+    /// The descriptor `proxygpu`'s headless host inherits a pipe's write end at, without CLOEXEC.
+    const INHERITED: i32 = 47;
+
     pub fn main() {
         if let Some(why) = no_display() {
             println!("window: skipped: {why}");
@@ -132,6 +160,15 @@ mod unix {
             ("encoding", encoding),
             ("tiers", tiers),
             ("lost", lost),
+            ("proxygpu", proxy_gpu),
+            ("noexec", no_exec),
+            ("switch", switch),
+            ("natural", natural),
+            ("takenow", take_now),
+            ("records", records),
+            ("lease", lease),
+            ("force", force),
+            ("kill", kill),
         ] {
             if !want(name) {
                 continue;
@@ -285,7 +322,12 @@ mod unix {
         /// `x5desk mcp --sim` on endpoint `ep`, its simulated camera and kept files in `cam` (`mcp-sim-dir=`), a
         /// 2025-11-25 client unless `modern`.
         fn mcp(&self, ep: &Path, cam: &Path, modern: bool) -> Kid {
-            let mut c = self.cmd(ep, &format!("mcp-sim-dir={}", cam.display()));
+            self.mcp_with(ep, cam, modern, "")
+        }
+
+        /// [`Tmp::mcp`] with more of the hook's tokens (`more`, after a comma).
+        fn mcp_with(&self, ep: &Path, cam: &Path, modern: bool, more: &str) -> Kid {
+            let mut c = self.cmd(ep, &format!("mcp-sim-dir={}{more}", cam.display()));
             c.args(["mcp", "--sim"]);
             let mut k = Kid::spawn(c);
             k.modern = modern;
@@ -320,22 +362,29 @@ mod unix {
             v
         }
 
-        /// Files under the home dir that a download or an export makes (the window's Library and Exports folders).
+        /// Files under the home, config, data and cache dirs that a download, an export or an agents' host makes (the
+        /// window's Library and Exports folders; a host's kept files, which are the agents' dir's).
         fn media(&self) -> Vec<PathBuf> {
             fn walk(d: &Path, v: &mut Vec<PathBuf>) {
                 for e in std::fs::read_dir(d).into_iter().flatten().flatten() {
                     let p = e.path();
+                    let n = e.file_name().to_string_lossy().to_string();
+                    let ext = ["insv", "insp", "lrv", "jpg", "mp4", "part", "todo"];
+                    let kept = ["mcp-jobs", "mcp-downloads", "mcp-renders"];
                     if p.is_dir() {
                         walk(&p, v)
                     } else if (p.extension().and_then(|e| e.to_str()))
-                        .is_some_and(|e| ["insv", "lrv", "jpg", "mp4", "part"].contains(&e))
+                        .is_some_and(|e| ext.contains(&e))
+                        || kept.iter().any(|k| n.starts_with(k))
                     {
                         v.push(p)
                     }
                 }
             }
             let mut v = vec![];
-            walk(&self.t.join("home"), &mut v);
+            for s in ["home", "cfg", "data", "cache"] {
+                walk(&self.t.join(s), &mut v);
+            }
             v
         }
     }
@@ -424,9 +473,13 @@ mod unix {
         stdin: Option<ChildStdin>,
         out: mpsc::Receiver<String>,
         err: Arc<Mutex<String>>,
+        /// stderr read to its end
+        eof: Arc<std::sync::atomic::AtomicBool>,
         next: u64,
         /// a 2026-07-28 client: no handshake, its version and capabilities in every request's `_meta`
         modern: bool,
+        /// the notifications it was sent, as [`Kid::answer`] passed them
+        notes: Vec<Value>,
     }
 
     impl Drop for Kid {
@@ -451,7 +504,8 @@ mod unix {
                 }
             });
             let err = Arc::new(Mutex::new(String::new()));
-            let (mut e, ee) = (c.stderr.take().unwrap(), err.clone());
+            let eof = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let (mut e, ee, end) = (c.stderr.take().unwrap(), err.clone(), eof.clone());
             std::thread::spawn(move || {
                 let mut b = [0; 4096];
                 while let Ok(n @ 1..) = e.read(&mut b) {
@@ -459,14 +513,17 @@ mod unix {
                         .unwrap()
                         .push_str(&String::from_utf8_lossy(&b[..n]));
                 }
+                end.store(true, std::sync::atomic::Ordering::Release);
             });
             Kid {
                 stdin: c.stdin.take(),
                 c,
                 out,
                 err,
+                eof,
                 next: 0,
                 modern: false,
+                notes: vec![],
             }
         }
 
@@ -507,6 +564,9 @@ mod unix {
                 if v["id"] == id {
                     return v;
                 }
+                if v.get("id").is_none() {
+                    self.notes.push(v)
+                }
             }
         }
 
@@ -541,7 +601,12 @@ mod unix {
 
         /// A tool call's JSON (a done still's from its first text block), which must succeed.
         fn ok(&mut self, name: &str, args: Value) -> Value {
-            let r = self.call(name, args);
+            self.ok_in(name, args, 30)
+        }
+
+        /// [`Kid::ok`] answered within `secs`.
+        fn ok_in(&mut self, name: &str, args: Value, secs: u64) -> Value {
+            let r = self.call_in(name, args, secs);
             assert_eq!(r["result"]["isError"], false, "{name}: {r}");
             data(&r)
         }
@@ -590,6 +655,11 @@ mod unix {
         /// stdin's end: its exit status within 20 s.
         fn close(&mut self) -> std::process::ExitStatus {
             drop(self.stdin.take());
+            self.exit()
+        }
+
+        /// Its exit status within 20 s.
+        fn exit(&mut self) -> std::process::ExitStatus {
             let end = Instant::now() + Duration::from_secs(20);
             loop {
                 if let Some(s) = self.c.try_wait().unwrap() {
@@ -683,6 +753,90 @@ mod unix {
         let p = w.next()?.parse().ok()?;
         // a zombie: gone as far as these tests go
         (!w.next().is_some_and(|x| x.starts_with('Z'))).then_some(p)
+    }
+
+    /// Process `pid`'s resident memory, MB, by `ps`.
+    fn rss(pid: u32) -> f64 {
+        let o = Command::new("ps")
+            .args(["-o", "rss=", "-p", &pid.to_string()])
+            .output()
+            .unwrap();
+        let k: f64 = String::from_utf8_lossy(&o.stdout)
+            .trim()
+            .parse()
+            .unwrap_or(0.0);
+        k / 1024.0
+    }
+
+    /// The GPU devices process `pid` holds open: on macOS its IOKit user clients of a GPU (`ioreg`: the Apple GPU's
+    /// `AGXDeviceUserClient`, an Intel or AMD one's `IOAccel…`), each a Metal device it opened; on Linux its open DRM
+    /// render nodes and NVIDIA device files (a Vulkan device keeps one open).
+    fn devices(pid: u32) -> usize {
+        #[cfg(target_os = "macos")]
+        {
+            let o = Command::new("ioreg")
+                .args(["-r", "-c", "IOUserClient", "-d", "1", "-l", "-w0"])
+                .output()
+                .unwrap();
+            let (me, mut class, mut n) = (format!("\"pid {pid}, "), "", 0);
+            let s = String::from_utf8_lossy(&o.stdout).to_string();
+            for l in s.lines() {
+                if let Some(c) = l.split("<class ").nth(1) {
+                    class = c.split(',').next().unwrap_or("");
+                } else if l.contains("\"IOUserClientCreator\"")
+                    && l.contains(&me)
+                    && (class.starts_with("AGX") || class.starts_with("IOAccel"))
+                {
+                    n += 1
+                }
+            }
+            n
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let fds = std::fs::read_dir(format!("/proc/{pid}/fd"))
+                .into_iter()
+                .flatten();
+            fds.flatten()
+                .filter_map(|e| std::fs::read_link(e.path()).ok())
+                .filter(|p| {
+                    p.starts_with("/dev/dri") || p.to_string_lossy().starts_with("/dev/nvidia")
+                })
+                .count()
+        }
+    }
+
+    /// Whether the device checks apply, `n` devices open after a render: always on macOS; on Linux a software Vulkan
+    /// (lavapipe under Xvfb or in a VM) opens no device file, so they are skipped there (said).
+    fn device_checks(n: usize) -> bool {
+        let on = n > 0 || cfg!(target_os = "macos");
+        if !on {
+            println!("  device check skipped: no GPU device file (software Vulkan)");
+        }
+        on
+    }
+
+    /// What `footprint` says of process `pid` (macOS): its footprint, and its GPU memory (`IOAccelerator`, dirty).
+    fn footprint(pid: u32) -> String {
+        if !cfg!(target_os = "macos") {
+            return format!("RSS {:.0} MB", rss(pid));
+        }
+        let o = Command::new("footprint")
+            .args(["-p", &pid.to_string()])
+            .output();
+        let s = o
+            .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
+            .unwrap_or_default();
+        let total = s
+            .lines()
+            .find_map(|l| l.split("Footprint: ").nth(1))
+            .unwrap_or("?");
+        let total = total.split(" (").next().unwrap_or(total).to_string();
+        let gpu = s.lines().find(|l| l.trim_end().ends_with("IOAccelerator"));
+        let gpu = gpu.map_or("none".into(), |l| {
+            l.split_whitespace().take(2).collect::<Vec<_>>().join(" ")
+        });
+        format!("footprint {total}, IOAccelerator {gpu} dirty")
     }
 
     /// Process `pid`'s command line, by `ps`.
@@ -938,11 +1092,13 @@ mod unix {
             s["client"].as_str().unwrap().starts_with("endpoint "),
             "proxied: {s}"
         );
-        assert!(
-            a.stderr().contains("x5desk's window took over"),
-            "{}",
-            a.stderr()
+        // said after the front's line, as before stage 6 (no device: no start again)
+        let e = a.stderr();
+        let (went, took) = (
+            e.find("; electing again"),
+            e.find("x5desk's window took over"),
         );
+        assert!(went.is_some() && took.is_some() && went < took, "{e}");
         let wp = w.pid();
         assert!(
             until(10.0, || camlog(&d, wp, "clock") == 1),
@@ -1690,6 +1846,887 @@ mod unix {
             "its hosting ended by the window's drop, not left: {v}"
         );
         assert!(until(5.0, || gone(wk)), "no render worker left");
+        assert!(a.close().success(), "{}", a.stderr());
+    }
+
+    /// R1's yielded proxy (issue 17): a headless host that rendered holds its GPU device in its process (the engine
+    /// keeps it until the process ends); once it yielded to the window and proxies to it, its process (the same, its
+    /// client's) holds none and less memory (its front started itself again, an `--allow-dir` gone meanwhile only
+    /// said), its client's calls go on through the window, and once the window closed it hosts again and renders on a
+    /// device of its own. The numbers printed.
+    fn proxy_gpu() {
+        let t = Tmp::new("pgpu");
+        let d = t.d.clone();
+        let src = synth(&d);
+        let ep = t.sock("e1");
+        let more = t.dir("more");
+        let mut c = t.cmd(&ep, &format!("mcp-sim-dir={}", d.display()));
+        c.args(["mcp", "--sim", "--allow-dir"]).arg(&more);
+        // a pipe's write end A inherits without CLOEXEC, as an AppImage's keepalive pipe (its FUSE daemon ends at
+        // EOF): its read end here sees EOF once A closed it
+        let (pr, pw) = std::io::pipe().unwrap();
+        let fd = std::os::fd::AsRawFd::as_raw_fd(&pw);
+        // SAFETY: dup2(2) in the child between fork and exec, async-signal-safe; the copy has no CLOEXEC
+        unsafe {
+            std::os::unix::process::CommandExt::pre_exec(&mut c, move || {
+                let r = match fd == INHERITED {
+                    true => libc::fcntl(fd, libc::F_SETFD, 0),
+                    false => libc::dup2(fd, INHERITED),
+                };
+                match r {
+                    -1 => Err(std::io::Error::last_os_error()),
+                    _ => Ok(()),
+                }
+            })
+        };
+        let mut a = Kid::spawn(c);
+        drop(pw);
+        // SAFETY: F_SETFL on the read end this test owns
+        let nb = unsafe {
+            libc::fcntl(
+                std::os::fd::AsRawFd::as_raw_fd(&pr),
+                libc::F_SETFL,
+                libc::O_NONBLOCK,
+            )
+        };
+        assert_eq!(nb, 0);
+        let open = |mut r: &std::io::PipeReader| {
+            let e = r.read(&mut [0; 8]).err();
+            e.is_some_and(|e| e.kind() == std::io::ErrorKind::WouldBlock)
+        };
+        assert!(open(&pr), "A holds the inherited write end");
+        a.init();
+        a.kind("headless", 30.0);
+        let ap = a.pid();
+        println!(
+            "  the headless host before a render: {} devices, {}",
+            devices(ap),
+            footprint(ap)
+        );
+        let st = json!({ "path": src, "output": 360, "width": 1920, "raft": false, "time_s": 1 });
+        let r = a.call_in("render_still", st.clone(), 120);
+        assert_eq!(r["result"]["isError"], false, "{r}");
+        let (d0, m0) = (devices(ap), rss(ap));
+        println!(
+            "  after a still: {d0} devices, RSS {m0:.0} MB, {}",
+            footprint(ap)
+        );
+        let dev = device_checks(d0);
+        assert!(
+            !dev || d0 > 0,
+            "the device open in the headless host's process"
+        );
+        // its --allow-dir gone (a project dir removed): the process started again goes on
+        std::fs::remove_dir_all(&more).unwrap();
+        let mut w = t.window("pgpu", &ep, &d, &d);
+        let t0 = Instant::now();
+        a.kind("window", 60.0);
+        let e = a.stderr();
+        assert!(e.contains("x5desk's window took over"), "{e}");
+        assert!(
+            e.contains("x5desk mcp: started again")
+                && e.contains(&format!("--allow-dir {}", more.display())),
+            "{e}"
+        );
+        let freed = until(15.0, || devices(ap) == 0);
+        let m1 = rss(ap);
+        println!(
+            "  proxying {} after the window's start: {} devices, RSS {m1:.0} MB, {}",
+            secs(t0),
+            devices(ap),
+            footprint(ap)
+        );
+        assert!(freed, "the yielded proxy still holds its GPU device");
+        assert!(m1 < m0, "{m1} MB, {m0} MB before");
+        assert!(!gone(ap), "the same process, its client's");
+        assert!(
+            open(&pr),
+            "the inherited descriptor closed at the start again"
+        );
+        // its client's calls go on through the window: a still in the window's render worker
+        let r = a.call_in("render_still", st.clone(), 120);
+        assert_eq!(r["result"]["isError"], false, "{r}");
+        assert_eq!(devices(ap), 0, "proxying opens none");
+        // back for its next hosting, which needs it
+        std::fs::create_dir_all(&more).unwrap();
+        assert!(w.close().success(), "{}", w.out());
+        // hosting again: a device of its own
+        let s = a.kind("headless", 20.0);
+        println!("  hosting again: {}", s["host"]["id"]);
+        let r = a.call_in("render_still", st, 120);
+        assert_eq!(r["result"]["isError"], false, "{r}");
+        assert!(!dev || devices(ap) > 0, "its own device again");
+        assert!(a.close().success(), "{}", a.stderr());
+        // the check above can see it: EOF once A is gone (and its `gpu-check` children, which inherited it)
+        let eof = until(10.0, || matches!((&pr).read(&mut [0; 8]), Ok(0)));
+        assert!(eof, "EOF at A's end");
+    }
+
+    /// That start again failing (`X5DESK_TEST=mcp-noexec`: an exec of a path that is not there): the yielded host's
+    /// process goes on in process and says so, proxies to the window (its client told the tools changed once, a still
+    /// through the window's render worker), its GPU device kept (its idle memory freed: `mcp`'s `window::tests::
+    /// restarts`); once the window closed it hosts again on that device, and a SIGTERM then is said once (one signal
+    /// listener across the in-process runs).
+    fn no_exec() {
+        let t = Tmp::new("noexec");
+        let d = t.d.clone();
+        let src = synth(&d);
+        let ep = t.sock("e1");
+        let mut a = t.mcp_with(&ep, &d, false, ",mcp-noexec");
+        a.kind("headless", 30.0);
+        let ap = a.pid();
+        let st = json!({ "path": src, "output": 360, "width": 1920, "raft": false, "time_s": 1 });
+        let r = a.call_in("render_still", st.clone(), 120);
+        assert_eq!(r["result"]["isError"], false, "{r}");
+        let dev = device_checks(devices(ap));
+        assert!(
+            !dev || devices(ap) > 0,
+            "the device open in the headless host's process"
+        );
+        let mut w = t.window("noexec", &ep, &d, &d);
+        a.notes.clear();
+        a.kind("window", 60.0);
+        let e = a.stderr();
+        assert!(
+            e.contains("x5desk mcp: starting again: ")
+                && e.contains("; this process goes on as it is (its GPU device kept"),
+            "{e}"
+        );
+        assert!(!e.contains("x5desk mcp: started again"), "{e}");
+        let n = (a.notes.iter())
+            .filter(|v| v["method"] == "notifications/tools/list_changed")
+            .count();
+        assert_eq!(n, 1, "{:?}", a.notes);
+        assert!(!dev || devices(ap) > 0, "its device kept");
+        let r = a.call_in("render_still", st.clone(), 120);
+        assert_eq!(r["result"]["isError"], false, "{r}");
+        assert!(w.close().success(), "{}", w.out());
+        a.kind("headless", 20.0);
+        let r = a.call_in("render_still", st, 120);
+        assert_eq!(r["result"]["isError"], false, "{r}");
+        // a signal said and handled once, by the one listener the process keeps across the loop's runs
+        // SAFETY: kill(2) on the x5desk mcp this test started, not reaped yet
+        assert_eq!(unsafe { libc::kill(ap as i32, libc::SIGTERM) }, 0);
+        assert!(a.exit().success(), "{}", a.stderr());
+        let eof = until(10.0, || a.eof.load(std::sync::atomic::Ordering::Acquire));
+        let e = a.stderr();
+        assert!(eof, "stderr's end: {e}");
+        assert_eq!(e.matches("x5desk mcp: stopping").count(), 1, "{e}");
+    }
+
+    /// A refused call's text (a tool result marked an error).
+    fn refusal(r: &Value) -> String {
+        assert_eq!(r["result"]["isError"], true, "{r}");
+        r["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string()
+    }
+
+    /// Job `h` in a line of Activity's `arows` hook (`l`, after its prefix): whether the host's reading had come, the
+    /// job's state and bytes (or frames) done.
+    fn row(l: &str, h: &str) -> Option<(bool, String, u64)> {
+        let (head, jobs) = l.split_once(": ")?;
+        let j = jobs.split("; ").find(|j| j.starts_with(&format!("{h} ")))?;
+        let mut w = j.split(' ').skip(1);
+        let st = w.next()?.to_string();
+        let done = w.next()?.split('/').next()?.parse().ok()?;
+        Some((head.ends_with("live true"), st, done))
+    }
+
+    /// Activity's rows as the window said them (`arows`): job `h` in each line that holds it.
+    fn rows(w: &Win, h: &str) -> Vec<(bool, String, u64)> {
+        let o = w.out();
+        let l = o
+            .lines()
+            .filter_map(|l| l.strip_prefix("x5desk: activity: agents: "));
+        l.filter_map(|l| row(l, h)).collect()
+    }
+
+    /// The download's files (a done job's) whole in the agent folder `agent`: the simulated camera's bytes.
+    fn whole(r: &Value, agent: &Path) {
+        let files = r["files"].as_array().unwrap();
+        assert!(!files.is_empty(), "{r}");
+        for f in files {
+            let p = PathBuf::from(f["path"].as_str().unwrap());
+            assert!(p.starts_with(agent), "{}", p.display());
+            let n = p.file_name().unwrap().to_str().unwrap();
+            let size = match n.rsplit_once('.').map(|x| x.1) {
+                Some("insv" | "lrv") => 1_000_000,
+                _ => 60_000,
+            };
+            assert!(
+                std::fs::read(&p).unwrap() == mcp::sim::bytes(n, size),
+                "{n}"
+            );
+        }
+    }
+
+    /// Endpoint connections a host logged in the dir's log: the proxies' and the window's asks.
+    fn conns(d: &Path) -> usize {
+        (log(d).lines())
+            .filter(|l| l.contains(" endpoint ") && l.ends_with(" connected"))
+            .count()
+    }
+
+    /// The range starts of the GETs process `pid` made of file `name` (its camera path's last part), in order: the
+    /// simulated camera's log in `cam` (`<pid> get <uri> <start>`). A transfer started anew GETs from 0; a resumed one
+    /// from where its `.part`'s sidecar says the rest begins.
+    fn gets(cam: &Path, pid: u32, name: &str) -> Vec<u64> {
+        let l = std::fs::read_to_string(cam.join("camera.log")).unwrap_or_default();
+        let me = format!("{pid} get ");
+        (l.lines())
+            .filter_map(|l| {
+                let (u, a) = l.strip_prefix(&me)?.rsplit_once(' ')?;
+                (u.rsplit('/').next() == Some(name)).then(|| a.parse().ok())?
+            })
+            .collect()
+    }
+
+    /// The download under way in the agent folder `agent`: its file's name, and where its `.part`'s sidecar (link's
+    /// `.part.todo`: etag, total, then the missing ranges) says the rest begins.
+    fn sidecar(agent: &Path) -> Option<(String, u64)> {
+        for e in std::fs::read_dir(agent).ok()?.flatten() {
+            let n = e.file_name().to_string_lossy().to_string();
+            let Some(f) = n.strip_suffix(".part.todo") else {
+                continue;
+            };
+            let s = std::fs::read_to_string(e.path()).ok()?;
+            let w = s
+                .lines()
+                .skip(2)
+                .filter_map(|l| l.split(' ').next()?.parse().ok());
+            return Some((f.to_string(), w.min()?));
+        }
+        None
+    }
+
+    /// What A's log says when the window waits for a busy host, and when that host lent it the camera.
+    const WAITS: &str = "x5desk's window waits to take over once this host's jobs end";
+    const LENDS: &str = "lent the camera to x5desk's window until it takes over";
+
+    /// The design's switch test (§8, steps 1-3 and 5): headless A on the dir hosts a 2025-11-25 client, B proxies to
+    /// it with a 2026-07-28 one; B's export runs on A's GPU and A downloads at a crawl (`mcp-sim-rate`) when the window
+    /// starts (Activity showing agents, said by `arows`). The window waits: the camera lent (A's session closed, its
+    /// download back in the queue, the window connected with the clock, A set none), A refusing a new render (LEASED)
+    /// and camera calls (LENT). B's export ends (cancelled) and A yields: both clients reach the window's host (calls
+    /// meeting the switch tried again), the 2025-11-25 one told the tools changed, A's process started again without
+    /// its GPU device; the download's handle goes on on the window's lane and ends whole in the agent folder, not in
+    /// the window's Library; Activity read the rows over A's endpoint through the wait (its connection open at the
+    /// switch) and over the window's own connection after. Then an agent's recording through the window, and the
+    /// window closed by the hook: a front hosts headless, the jobs as they ended, the recording stopped (its clip on
+    /// the shared card), nothing of theirs outside the case's dirs.
+    fn switch() {
+        let t = Tmp::new("switch");
+        let d = t.d.clone();
+        let src = long(&d);
+        let ep = t.sock("e1");
+        let slow = ",mcp-sim-rate=0.03";
+        let mut a = t.mcp_with(&ep, &d, false, slow);
+        a.kind("headless", 30.0);
+        let ap = a.pid();
+        let mut b = t.mcp_with(&ep, &d, true, slow);
+        let id = b.kind("headless", 30.0)["host"]["id"].clone();
+        assert_eq!(a.kind("headless", 5.0)["host"]["id"], id, "B proxies to A");
+        assert_eq!(a.ok("camera_connect", json!({}))["connection"], "on");
+        let je = exporting(&mut b, &src);
+        let n = "VID_20260116_152935_00_603.insv";
+        let k = key(&mut a, n);
+        let jd = a.ok("album_download", json!({ "keys": [k] }))["job"].clone();
+        let hd = jd.as_str().unwrap().to_string();
+        a.until(&jd, 30, |v| v["done_bytes"].as_u64().is_some_and(|b| b > 0));
+        let t0 = Instant::now();
+        let mut w = t.window_with("switch", &ep, &d, &d, ",activity=agents,arows,drate=0.1");
+        let wp = w.pid();
+        // the window waits, the camera lent to it
+        assert!(until(60.0, || log(&d).contains(LENDS)), "{}", log(&d));
+        println!("  lent {} after the window's start", secs(t0));
+        assert!(
+            log(&d).contains(&format!("{WAITS} (1 renders)")),
+            "{}",
+            log(&d)
+        );
+        assert!(
+            until(10.0, || camlog(&d, wp, "clock") == 1),
+            "the window connects with the clock"
+        );
+        assert_eq!(camlog(&d, wp, "connected"), 1);
+        assert_eq!(camlog(&d, ap, "clock"), 0, "A's own connect set no clock");
+        assert!(locked(&d), "usb.lock let go of by A, the window's now");
+        assert_eq!(
+            a.ok("camera_status", json!({}))["connection"],
+            "off",
+            "A's session closed"
+        );
+        let v = a.ok("job_status", json!({ "job": jd }));
+        assert_eq!(
+            (&v["state"], &v["note"]),
+            (
+                &json!("queued"),
+                &json!("waits for the camera: call camera_connect")
+            )
+        );
+        let at_lend = v["done_bytes"].as_u64().unwrap();
+        assert!(
+            at_lend < v["total_bytes"].as_u64().unwrap(),
+            "unfinished at the lend: {v}"
+        );
+        // where the rest begins: A's transfer, failed at its session's close, saved its sidecar; nobody writes it now
+        let (part, from) = sidecar(&d.join("agent")).expect("the sidecar of the file under way");
+        assert!(from > 0, "{part}: some of it at the lend");
+        let st = json!({ "path": src, "output": 360, "width": 1920, "raft": false, "time_s": 1 });
+        let r = b.call_in("render_still", st, 30);
+        assert!(refusal(&r).contains(mcp::host::LEASED), "{r}");
+        assert!(refusal(&a.call("camera_connect", json!({}))).contains(mcp::host::LENT));
+        assert!(w.alive() && !log(&d).contains("yields to"), "{}", log(&d));
+        // B's export ends: A yields at the window's next ask
+        a.notes.clear();
+        b.ok("job_cancel", json!({ "job": je }));
+        let s = a.kind("window", 60.0);
+        println!(
+            "  taken over {} after the window's start: {}",
+            secs(t0),
+            s["host"]["id"]
+        );
+        // resumed on the window's lane: its first GET of that file from where the sidecar said (one started anew GETs
+        // from 0), and it takes its time there
+        assert!(
+            until(30.0, || !gets(&d, wp, &part).is_empty()),
+            "no GET of {part} by the window"
+        );
+        let t1 = Instant::now();
+        let g = gets(&d, wp, &part);
+        assert_eq!(g[0], from, "resumed where the lend left it: {g:?}");
+        println!("  resumed on the window's lane at {from} B of {part} ({at_lend} B at the lend)");
+        assert_eq!(b.kind("window", 20.0)["host"]["id"], s["host"]["id"]);
+        let heard = a
+            .notes
+            .iter()
+            .any(|v| v["method"] == "notifications/tools/list_changed");
+        assert!(heard, "{:?}", a.notes);
+        let e = a.stderr();
+        assert!(
+            e.contains("this process starts again to let go of its GPU device"),
+            "{e}"
+        );
+        assert!(
+            e.contains("x5desk mcp: started again: its client's handshake and"),
+            "{e}"
+        );
+        assert!(
+            until(10.0, || devices(ap) == 0),
+            "A's process holds no GPU device"
+        );
+        // the download's handle, on the window's lane: whole in the agent folder
+        let r = a.ok_in("job_wait", json!({ "job": jd, "wait_s": 60 }), 70);
+        assert_eq!(r["state"], "done", "{r}");
+        println!("  the rest on the window's lane in {}", secs(t1));
+        // at the window's rate (`drate`): 1.87 MB at 0.1 MB/s a connection, 4 at most, takes 4.7 s at least
+        let took = t1.elapsed();
+        assert!(
+            took >= Duration::from_secs(2),
+            "the window's lane at its rate: {took:?}"
+        );
+        whole(&r, &d.join("agent"));
+        let l = log(&d);
+        let at = l
+            .find(" started in x5desk's window")
+            .expect("the window's host");
+        assert!(
+            l[at..].contains(&format!("downloaded {}", d.join("agent").join(n).display())),
+            "{l}"
+        );
+        // Activity: A's reading through the wait (an endpoint connection's job_list, the last right before the
+        // yield), the window's own connection after (not logged), the rows across the switch
+        let (lent, gave) = (
+            l.find(LENDS).unwrap(),
+            l.find("yields to x5desk's window").unwrap(),
+        );
+        let read: Vec<&str> = l[lent..gave]
+            .lines()
+            .filter(|x| x.contains(" endpoint ") && x.contains(" job_list {"))
+            .collect();
+        assert!(
+            read.len() >= 2,
+            "{} readings over A's endpoint during the wait: {l}",
+            read.len()
+        );
+        // one connection of Activity's held across the switch: every reading of the wait its, gone only with A's host
+        let client = |x: &str| {
+            x.split(" endpoint ")
+                .nth(1)?
+                .split(' ')
+                .next()
+                .map(String::from)
+        };
+        let act = client(read[0]).unwrap();
+        assert!(
+            read.iter().all(|x| client(x).as_ref() == Some(&act)),
+            "one connection: {read:?}"
+        );
+        assert!(
+            !l[..gave].contains(&format!(" endpoint {act} gone")),
+            "Activity's connection gone before the yield: {l}"
+        );
+        assert!(
+            until(10.0, || log(&d)[at..].contains("window connected")),
+            "Activity's own connection: {}",
+            log(&d)
+        );
+        assert!(!log(&d)[at..].contains(" job_list {"), "{}", log(&d));
+        assert!(
+            until(10.0, || rows(&w, &hd).iter().any(|r| r.1 == "done")),
+            "{}",
+            w.out()
+        );
+        let v = rows(&w, &hd);
+        let q = v
+            .iter()
+            .position(|r| r.0 && r.1 == "queued")
+            .unwrap_or_else(|| panic!("A's reading: {v:?}"));
+        let on = v[q..].iter().position(|r| r.0 && r.1 == "running");
+        assert!(
+            on.is_some(),
+            "the window's host's reading after the switch: {v:?}"
+        );
+        println!(
+            "  Activity's rows of the download: {} lines, queued at {at_lend} B while lent",
+            v.len()
+        );
+        // an agent's recording through the window; the window closed
+        b.ok("capture_mode", json!({ "mode": "VIDEO_NORMAL" }));
+        assert_eq!(
+            b.ok("capture_record", json!({ "action": "start" }))["capturing"],
+            true
+        );
+        let x = w.close();
+        assert!(x.success(), "{x:?}:\n{}", w.out());
+        let o = w.out();
+        assert!(
+            o.contains("x5desk: agents: the endpoint handed back in"),
+            "{o}"
+        );
+        let lib = library(&o);
+        assert!(lib.ends_with("downloaded []; download rows []"), "{lib}");
+        let sa = a.kind("headless", 20.0);
+        assert_eq!(
+            b.kind("headless", 20.0)["host"]["id"],
+            sa["host"]["id"],
+            "one host"
+        );
+        assert_eq!(a.ok("job_status", json!({ "job": jd }))["state"], "done");
+        assert_eq!(
+            a.ok("job_status", json!({ "job": je }))["state"],
+            "cancelled"
+        );
+        let l = log(&d);
+        let stop = "stopped the recording this host started: ";
+        let clip = l
+            .split(stop)
+            .nth(1)
+            .and_then(|x| x.lines().next())
+            .unwrap_or_else(|| panic!("{l}"));
+        let clip = clip.rsplit('/').next().unwrap().to_string();
+        assert_eq!(
+            a.ok("camera_connect", json!({}))["connection"],
+            "on",
+            "usb.lock free"
+        );
+        assert_eq!(a.ok("capture_status", json!({}))["capturing"], false);
+        key(&mut a, &clip);
+        // nothing outside the case's dirs: no media and no kept files under its home, config, data and cache dirs,
+        // the agent folder holds the source and the download alone
+        assert_eq!(t.media(), Vec::<PathBuf>::new());
+        let mut left: Vec<String> = std::fs::read_dir(d.join("agent"))
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().to_string())
+            .collect();
+        left.sort();
+        assert_eq!(
+            left,
+            ["LRV_20260116_152935_01_603.lrv", n, "synth1800.insv"],
+            "{left:?}"
+        );
+        assert!(a.close().success(), "{}", a.stderr());
+        assert!(b.close().success(), "{}", b.stderr());
+    }
+
+    /// The seconds of `long` an export of `natural` covers: it outlasts the window's start and first ask many times
+    /// over (about 30 frames a second here), and ends within the case's bound.
+    const SPAN: f64 = 12.0;
+
+    /// The busy host's own end (switch's export cancelled; this one runs to its end): the window waits while A's export
+    /// runs, the export publishes its file and reads `done`, and A yields at the window's next ask (`host::RETRY`), not
+    /// forced; through the window the job still reads `done`.
+    fn natural() {
+        let t = Tmp::new("natural");
+        let d = t.d.clone();
+        let src = long(&d);
+        let ep = t.sock("e1");
+        let mut a = t.mcp(&ep, &d, false);
+        a.kind("headless", 30.0);
+        let x = json!({
+            "path": src, "preset": "pano57", "raft": false, "stabilisation": "off", "start_s": 0, "end_s": SPAN,
+        });
+        let r = a.call_in("export", x, 120);
+        assert_eq!(r["result"]["isError"], false, "{r}");
+        let j = data(&r)["job"].clone();
+        a.until(&j, 120, |v| {
+            v["frames_done"].as_u64().is_some_and(|n| n >= 3)
+        });
+        let t0 = Instant::now();
+        let mut w = t.window("natural", &ep, &d, &d);
+        assert!(
+            until(60.0, || log(&d).contains(&format!("{WAITS} (1 renders)"))),
+            "{}",
+            log(&d)
+        );
+        let v = a.ok("job_status", json!({ "job": j }));
+        assert_eq!(
+            v["state"], "running",
+            "still running at the window's ask: {v}"
+        );
+        println!(
+            "  waited for: {} of {} frames {} after the window's start",
+            v["frames_done"],
+            v["frames_total"],
+            secs(t0)
+        );
+        // its own end: the file published, then A idle at the next ask
+        let r = a.ok_in("job_wait", json!({ "job": j, "wait_s": 60 }), 70);
+        assert_eq!(r["state"], "done", "{r}");
+        let t1 = Instant::now();
+        let out = PathBuf::from(r["path"].as_str().unwrap());
+        let part = PathBuf::from(format!("{}.part", out.display()));
+        assert!(out.starts_with(d.join("agent")), "{}", out.display());
+        assert!(
+            out.exists() && !part.exists(),
+            "published: {}",
+            out.display()
+        );
+        a.kind("window", 30.0);
+        println!("  taken over {} after the export's end", secs(t1));
+        assert!(
+            t1.elapsed() < mcp::host::RETRY + Duration::from_secs(5),
+            "at the next ask"
+        );
+        let l = log(&d);
+        assert!(
+            l.lines().any(|x| x.ends_with("yields to x5desk's window")),
+            "{l}"
+        );
+        assert!(!l.contains(", which took over"), "not forced: {l}");
+        let v = a.ok("job_status", json!({ "job": j }));
+        assert_eq!(v["state"], "done", "through the window: {v}");
+        assert!(out.exists(), "{}", out.display());
+        assert!(w.close().success(), "{}", w.out());
+        a.kind("headless", 20.0);
+        assert!(a.close().success(), "{}", a.stderr());
+    }
+
+    /// "Take over now" (the hook's `takenow`, stage 7's button's `Hosting::take_now`) while the window waits for A's
+    /// export: A yields at once, the export ended with `host::TOOK` and no file of it left.
+    fn take_now() {
+        let t = Tmp::new("takenow");
+        let d = t.d.clone();
+        let src = long(&d);
+        let ep = t.sock("e1");
+        let mut a = t.mcp(&ep, &d, false);
+        a.kind("headless", 30.0);
+        let j = exporting(&mut a, &src);
+        let go = t.t.join("go");
+        let mut w = t.window_with(
+            "takenow",
+            &ep,
+            &d,
+            &d,
+            &format!(",takenow={}", go.display()),
+        );
+        assert!(
+            until(60.0, || log(&d).contains(&format!("{WAITS} (1 renders)"))),
+            "{}",
+            log(&d)
+        );
+        assert!(w.alive() && !log(&d).contains("yields to"), "{}", log(&d));
+        std::fs::write(&go, b"").unwrap();
+        w.said("x5desk: takenow=", 10.0);
+        let t0 = Instant::now();
+        a.kind("window", 30.0);
+        println!("  taken over {} after the press", secs(t0));
+        let gave =
+            "yields to x5desk's window, which took over: renders cancelled, its recording stopped";
+        assert!(log(&d).contains(gave), "{}", log(&d));
+        let v = a.ok("job_status", json!({ "job": j }));
+        assert_eq!(
+            (&v["state"], &v["note"]),
+            (&json!("cancelled"), &json!(mcp::host::TOOK)),
+            "{v}"
+        );
+        let out = PathBuf::from(v["path"].as_str().unwrap());
+        let part = PathBuf::from(format!("{}.part", out.display()));
+        assert!(
+            !out.exists() && !part.exists(),
+            "no file left: {}",
+            out.display()
+        );
+        assert!(w.close().success(), "{}", w.out());
+        a.kind("headless", 20.0);
+        assert!(a.close().success(), "{}", a.stderr());
+    }
+
+    /// A records (an agent's recording on its session): the window waits without the camera lent (A's session kept,
+    /// the window not connecting) over several asks; once the recording stopped A yields at the next ask and the window
+    /// connects with the clock, its album listing A's new clip (one fake card).
+    fn records() {
+        let t = Tmp::new("records");
+        let d = t.d.clone();
+        let ep = t.sock("e1");
+        let mut a = t.mcp(&ep, &d, false);
+        a.kind("headless", 30.0);
+        assert_eq!(a.ok("camera_connect", json!({}))["connection"], "on");
+        a.ok("capture_mode", json!({ "mode": "VIDEO_NORMAL" }));
+        assert_eq!(
+            a.ok("capture_record", json!({ "action": "start" }))["capturing"],
+            true
+        );
+        let c0 = conns(&d);
+        let mut w = t.window("records", &ep, &d, &d);
+        let wp = w.pid();
+        assert!(
+            until(60.0, || log(&d)
+                .contains(&format!("{WAITS} (its recording)"))),
+            "{}",
+            log(&d)
+        );
+        // asked again (every 5 s), never lent
+        assert!(
+            until(20.0, || conns(&d) >= c0 + 3),
+            "three asks: {}",
+            log(&d)
+        );
+        assert!(!log(&d).contains(LENDS), "{}", log(&d));
+        assert_eq!(
+            camlog(&d, wp, "connected"),
+            0,
+            "the window does not connect"
+        );
+        assert_eq!(camlog(&d, wp, "in use"), 0, "nor tries to");
+        let o = w.out();
+        assert!(!o.contains("x5desk: camera: connect:"), "{o}");
+        assert_eq!(
+            a.ok("camera_status", json!({}))["connection"],
+            "on",
+            "A keeps its session"
+        );
+        let r = a.ok("capture_record", json!({ "action": "stop" }));
+        let clip = r["file"]
+            .as_str()
+            .unwrap()
+            .rsplit('/')
+            .next()
+            .unwrap()
+            .to_string();
+        let t0 = Instant::now();
+        a.kind("window", 30.0);
+        println!("  taken over {} after the stop", secs(t0));
+        assert!(
+            until(10.0, || camlog(&d, wp, "clock") == 1),
+            "the window's clock"
+        );
+        assert_eq!(camlog(&d, wp, "connected"), 1);
+        assert_eq!(camlog(&d, a.pid(), "clock"), 0);
+        key(&mut a, &clip);
+        assert!(w.alive());
+        assert!(w.close().success(), "{}", w.out());
+        a.kind("headless", 20.0);
+        assert!(a.close().success(), "{}", a.stderr());
+    }
+
+    /// The lease: the window dies (SIGKILL) while A has lent it the camera and waits for A's export; no more asks, so
+    /// A's wait lapses (`host::LEASE`, 15 s from the last ask): the camera A's again, connected again without the
+    /// clock (A had a session), its export going on, new renders taken again.
+    fn lease() {
+        let t = Tmp::new("lease");
+        let d = t.d.clone();
+        let src = long(&d);
+        let ep = t.sock("e1");
+        let mut a = t.mcp(&ep, &d, false);
+        let id = a.kind("headless", 30.0)["host"]["id"].clone();
+        let ap = a.pid();
+        assert_eq!(a.ok("camera_connect", json!({}))["connection"], "on");
+        let j = exporting(&mut a, &src);
+        let mut w = t.window("lease", &ep, &d, &d);
+        let wp = w.pid();
+        assert!(until(60.0, || log(&d).contains(LENDS)), "{}", log(&d));
+        assert!(
+            until(10.0, || camlog(&d, wp, "connected") == 1),
+            "the window's connect"
+        );
+        assert_eq!(a.ok("camera_status", json!({}))["connection"], "off");
+        // SAFETY: kill(2) on the window this test started, not reaped yet
+        assert_eq!(unsafe { libc::kill(wp as i32, libc::SIGKILL) }, 0);
+        w.wait(Duration::from_secs(5));
+        let t0 = Instant::now();
+        let back = "x5desk's window no longer waits to take over: the camera is this host's again";
+        assert!(until(30.0, || log(&d).contains(back)), "{}", log(&d));
+        let took = t0.elapsed();
+        println!("  the wait lapsed {} after the kill", secs(t0));
+        assert!(
+            took > Duration::from_secs(9),
+            "not before the lease: {took:?}"
+        );
+        assert!(
+            until(10.0, || camlog(&d, ap, "connected") == 2),
+            "A connects again"
+        );
+        assert_eq!(a.ok("camera_status", json!({}))["connection"], "on");
+        assert_eq!(camlog(&d, ap, "clock"), 0, "without the clock");
+        let f0 = a.ok("job_status", json!({ "job": j }))["frames_done"]
+            .as_u64()
+            .unwrap();
+        // the lapse did not end it: still running (`long` lasts about 60 s here), or done on a far faster machine
+        let v = a.until(&j, 60, |v| {
+            v["state"] != "running" || v["frames_done"].as_u64().is_some_and(|n| n > f0 + 2)
+        });
+        let n = v["frames_done"].as_u64().unwrap_or_default();
+        assert!(
+            (v["state"] == "running" || v["state"] == "done") && n > f0,
+            "{v}"
+        );
+        let note = v["note"].as_str().unwrap_or_default();
+        let ended = [mcp::host::LEASED, mcp::host::TOOK, mcp::renders::GONE];
+        assert!(!ended.contains(&note), "{v}");
+        let x = json!({ "path": src, "preset": "pano57", "raft": false, "stabilisation": "off" });
+        let j2 = a.ok("export", x)["job"].clone();
+        assert_eq!(a.kind("headless", 5.0)["host"]["id"], id);
+        a.ok("job_cancel", json!({ "job": j2 }));
+        a.ok("job_cancel", json!({ "job": j }));
+        assert!(a.close().success(), "{}", a.stderr());
+    }
+
+    /// Forced (the hook's `takenow`) while A runs an agent's recording: A yields at once, its recording stopped
+    /// (`stop_own`, its clip on the shared card), the window hosts and connects with the clock.
+    fn force() {
+        let t = Tmp::new("force");
+        let d = t.d.clone();
+        let ep = t.sock("e1");
+        let mut a = t.mcp(&ep, &d, false);
+        a.kind("headless", 30.0);
+        assert_eq!(a.ok("camera_connect", json!({}))["connection"], "on");
+        a.ok("capture_mode", json!({ "mode": "VIDEO_NORMAL" }));
+        assert_eq!(
+            a.ok("capture_record", json!({ "action": "start" }))["capturing"],
+            true
+        );
+        let go = t.t.join("go");
+        let mut w = t.window_with("force", &ep, &d, &d, &format!(",takenow={}", go.display()));
+        let wp = w.pid();
+        assert!(
+            until(60.0, || log(&d)
+                .contains(&format!("{WAITS} (its recording)"))),
+            "{}",
+            log(&d)
+        );
+        assert_eq!(camlog(&d, wp, "connected"), 0);
+        std::fs::write(&go, b"").unwrap();
+        a.kind("window", 30.0);
+        let l = log(&d);
+        assert!(l.contains(
+            "yields to x5desk's window, which took over: renders cancelled, its recording stopped"
+        ));
+        let stop = "stopped the recording this host started: ";
+        let clip = l
+            .split(stop)
+            .nth(1)
+            .and_then(|x| x.lines().next())
+            .unwrap_or_else(|| panic!("{l}"));
+        let clip = clip.rsplit('/').next().unwrap().to_string();
+        assert!(
+            until(10.0, || camlog(&d, wp, "clock") == 1),
+            "the window's clock"
+        );
+        let c = a.ok("capture_status", json!({}));
+        assert_eq!(c["capturing"], false, "{c}");
+        key(&mut a, &clip);
+        assert!(w.close().success(), "{}", w.out());
+        a.kind("headless", 20.0);
+        assert!(a.close().success(), "{}", a.stderr());
+    }
+
+    /// SIGKILL to the hosting window (§8 step 6): a front finds its socket stale and hosts headless; the export its
+    /// render worker ran settled as its host's leaving it (`renders::GONE`), the worker gone; the agents' download it
+    /// had on its (slow) lane waits for the camera and, after `camera_connect`, resumes from what the sidecar kept at
+    /// the kill and ends whole.
+    fn kill() {
+        let t = Tmp::new("kill");
+        let d = t.d.clone();
+        let src = long(&d);
+        let ep = t.sock("e1");
+        let mut w = t.window_with("kill", &ep, &d, &d, ",drate=0.05");
+        assert!(until(60.0, || ep.exists()), "no socket:\n{}", w.out());
+        let mut a = t.mcp(&ep, &d, false);
+        a.kind("window", 30.0);
+        let je = exporting(&mut a, &src);
+        let wk = worker(&d.join("mcp.log")).expect("the worker in the log");
+        let n = "VID_20260116_152935_00_603.insv";
+        let k = key(&mut a, n);
+        let jd = a.ok("album_download", json!({ "keys": [k] }))["job"].clone();
+        let v = a.until(&jd, 30, |v| v["done_bytes"].as_u64().is_some_and(|b| b > 0));
+        assert_eq!(v["state"], "running", "{v}");
+        // some of it in the sidecar (saved with the total, nothing done, then at most every second as bytes come)
+        let agent = d.join("agent");
+        assert!(
+            until(30.0, || sidecar(&agent).is_some_and(|s| s.1 > 0)),
+            "{:?}",
+            sidecar(&agent)
+        );
+        // SAFETY: kill(2) on the window this test started, not reaped yet
+        assert_eq!(unsafe { libc::kill(w.pid() as i32, libc::SIGKILL) }, 0);
+        w.wait(Duration::from_secs(5));
+        // what the sidecar kept at the kill: nobody writes it until the download resumes
+        let (file, from) = sidecar(&agent).expect("the sidecar after the kill");
+        assert!(from > 0, "{file}");
+        let t0 = Instant::now();
+        a.kind("headless", 20.0);
+        println!("  a front hosts {} after the SIGKILL", secs(t0));
+        let v = a.ok("job_status", json!({ "job": je }));
+        assert_eq!(
+            (&v["state"], &v["note"]),
+            (&json!("cancelled"), &json!(mcp::renders::GONE)),
+            "{v}"
+        );
+        let part = PathBuf::from(format!("{}.part", v["path"].as_str().unwrap()));
+        assert!(!part.exists(), "its .part settled");
+        assert!(
+            until(5.0, || gone(wk)),
+            "the worker ended at its stdin's end"
+        );
+        let v = a.ok("job_status", json!({ "job": jd }));
+        assert_eq!(
+            (&v["state"], &v["note"]),
+            (
+                &json!("queued"),
+                &json!("waits for the camera: call camera_connect")
+            )
+        );
+        assert_eq!(
+            a.ok("camera_connect", json!({}))["connection"],
+            "on",
+            "usb.lock free"
+        );
+        // resumed: A's first GET of that file from where the sidecar said (one started anew GETs from 0)
+        let ap = a.pid();
+        assert!(
+            until(30.0, || !gets(&d, ap, &file).is_empty()),
+            "no GET of {file} by A"
+        );
+        let g = gets(&d, ap, &file);
+        assert_eq!(g[0], from, "resumed where the kill left it: {g:?}");
+        println!("  resumed at {from} B of {file}");
+        let r = a.ok_in("job_wait", json!({ "job": jd, "wait_s": 60 }), 70);
+        assert_eq!(r["state"], "done", "{r}");
+        whole(&r, &d.join("agent"));
         assert!(a.close().success(), "{}", a.stderr());
     }
 }

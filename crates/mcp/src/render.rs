@@ -89,6 +89,13 @@ pub trait Render: Send + Sync + 'static {
     /// Calls may start the backend's process again after [`Render::end`]: x5desk's window's next host gets the same
     /// backend (one that ended before it served: its camera another process's). Quick. The in-process engine: nothing.
     fn reopen(&self) {}
+    /// Whether the backend holds a GPU device in this process, which only the process's end lets go of: the in-process
+    /// engine keeps its device for good once it opened one. A front whose host yielded to x5desk's window then starts
+    /// its process again (`front`). Called once that host ended: it may wait a few seconds for a GPU start under way
+    /// (halted by the host's end) to end. A backend with a process of its own: false.
+    fn held(&self) -> bool {
+        false
+    }
     /// The host's log for the backend's own lines from the host's start on (none: the host ended, lines held for the
     /// next): a backend with a process of its own says there what it says before a GPU start too (the process's
     /// start, its end, its stderr). Quick. The in-process engine's lines come through [`Start::log`]: nothing.

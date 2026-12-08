@@ -2898,6 +2898,8 @@ pub(crate) mod tests {
         newer: AtomicBool,
         /// the device's number, and the one the next read gives instead (once)
         epoch: Mutex<(u64, Option<u64>)>,
+        /// it holds a device in the process ([`Render::held`])
+        pub(crate) held: AtomicBool,
     }
 
     pub(crate) fn fake() -> Arc<F> {
@@ -2920,6 +2922,7 @@ pub(crate) mod tests {
             on_submit: Mutex::default(),
             newer: AtomicBool::new(false),
             epoch: Mutex::default(),
+            held: AtomicBool::new(false),
         })
     }
 
@@ -3194,6 +3197,9 @@ pub(crate) mod tests {
             if let Some(g) = g {
                 let _ = g.recv();
             }
+        }
+        fn held(&self) -> bool {
+            self.held.load(Relaxed)
         }
     }
 

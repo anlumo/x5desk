@@ -523,6 +523,105 @@ async fn takes_over() {
     );
 }
 
+/// A front over `Elect` that may start its process again (`x5desk mcp`'s, `Elect::restarts`): the window takes over
+/// from its headless host. With a GPU device held in process (the backend's `held`) the front ends for its process to
+/// start again (`Front::again`, its client's handshake kept), electing nothing and trimming nothing (the device goes
+/// with the process); without one it proxies to the window and trims as before. A start again that fails (`cli`
+/// goes on in process with `Elect::trims`): the front resumed with the handshake proxies to the window and trims once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn restarts() {
+    for held in [true, false] {
+        let d = Dir::new(if held { "again" } else { "again0" });
+        let f = fake();
+        f.held.store(held, SeqCst);
+        let (tx, mut irx) = tokio::sync::mpsc::unbounded_channel();
+        let (otx, rx) = std::sync::mpsc::channel();
+        let stop = CancellationToken::new();
+        let (s2, p, o) = (stop.clone(), d.sock(), opts(&d, Some(&f)));
+        let ft = tokio::spawn(async move {
+            let mut f = Front::new(Elect::new(o, Some(p)).restarts(true), None);
+            let r = f.run(&mut irx, &otx, &s2).await;
+            f.end().await;
+            (r, f.again, f.handshake(), irx)
+        });
+        let mut c = Stdio { tx, rx, n: 0 };
+        let init = json!({
+            "protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": { "name": "t", "version": "1" },
+        });
+        let r = c.ask("initialize", init.clone(), &mut vec![]).await;
+        assert_eq!(r["result"]["protocolVersion"], "2025-11-25", "{r}");
+        c.send(json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }));
+        let mut notes = vec![];
+        assert_eq!(c.status(&mut notes).await["host"]["kind"], "headless");
+        let w = Win::new(&d, false).await;
+        let hs = start(&d, &w);
+        assert!(
+            until(30.0, || matches!(hs.state(), HostSt::Hosting { .. })).await,
+            "{:?}",
+            hs.state()
+        );
+        match held {
+            true => {
+                let (r, again, (i, n), mut irx) = tokio::time::timeout(Duration::from_secs(10), ft)
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(r, Ok(()));
+                assert!(again, "ended to start its process again");
+                assert_eq!(
+                    i.as_ref().map(|i| i["params"].clone()),
+                    Some(init),
+                    "its client's handshake kept"
+                );
+                assert_eq!(
+                    f.trims.load(SeqCst),
+                    0,
+                    "no trim: the device goes with the process"
+                );
+                assert!(
+                    matches!(hs.state(), HostSt::Hosting { clients: 0 }),
+                    "no proxy: {:?}",
+                    hs.state()
+                );
+                // its exec failed: the process goes on, resumed with the handshake, and trims after its election
+                let (otx, rx) = std::sync::mpsc::channel();
+                let (s2, p, o) = (stop.clone(), d.sock(), opts(&d, Some(&f)));
+                let ft = tokio::spawn(async move {
+                    let at = Elect::new(o, Some(p)).trims(true);
+                    let mut g = Front::resumed(at, None, i, n);
+                    let r = g.run(&mut irx, &otx, &s2).await;
+                    g.end().await;
+                    r
+                });
+                let mut c = Stdio { rx, ..c };
+                notes.clear();
+                assert_eq!(c.status(&mut notes).await["host"]["kind"], "window");
+                assert!(
+                    notes
+                        .iter()
+                        .any(|v| v["method"] == "notifications/tools/list_changed"),
+                    "{notes:?}"
+                );
+                assert!(
+                    until(5.0, || f.trims.load(SeqCst) == 1).await,
+                    "trimmed after its election"
+                );
+                stop.cancel();
+                assert_eq!(ft.await.unwrap(), Ok(()));
+            }
+            false => {
+                assert_eq!(c.status(&mut notes).await["host"]["kind"], "window");
+                assert!(until(5.0, || f.trims.load(SeqCst) == 1).await, "trimmed");
+                stop.cancel();
+                let (r, again, _, _) = ft.await.unwrap();
+                assert_eq!((r, again), (Ok(()), false));
+            }
+        }
+        let (done, took) = end(hs, END).await;
+        assert!(done, "{took:?}");
+    }
+}
+
 /// A yield an agent sends through a front's stdio is answered there (-32601) and never reaches the host, which keeps
 /// hosting (that the front drops such a notification too, `front::tests::own_methods` shows).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

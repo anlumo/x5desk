@@ -1344,8 +1344,8 @@ format the SD card.
   looks for its exit every 50 ms), so `lingers`, whose grandchild holds that pipe, no longer reaches `REAP`'s path: no
   test covers it (nothing makes a killed process unreapable on demand). Its halt of a start under way, and the earlier
   look at a window host's cancel before the RAFT re-check (it only saves a check), are not covered by tests of their
-  own. The yielded headless proxy's GPU device (R1) is measured in stage 6. `Remote` is unix-only, as the window's
-  hosting; the worker's loop builds on Windows.
+  own. The yielded headless proxy's GPU device (R1) was measured in stage 6 and goes with its process, which starts
+  again (stage 6's item). `Remote` is unix-only, as the window's hosting; the worker's loop builds on Windows.
 - [ ] **M4 stage 5 left open** (the window hosts: `main::hosting`, the deferred connect, the split endpoint, `on_exit`,
   the hooks `msim=`, `close=`, `mcp-sim-dir=<dir>`; Activity over the window's own connection, Settings' line, stage
   5b). Activity uses the window's own connection once the window has a host (`window::Local::way`; during its claim
@@ -1362,10 +1362,9 @@ format the SD card.
   until the end. A headless host also binds before it serves (`Elect::host`: `Host::new` waits up to `HANDOVER` for the
   kept files), which Activity cannot tell from outside: while the window is a client, Activity's `job_list` there may
   wait in that socket's backlog up to its 10 s read timeout (the rows without a reading, then an error line); its Cancel
-  goes only over a connection that answered once, so it fails then rather than run later as that host's client. No
-  window test switches while Activity holds a connection (`actswitch` has no unfinished job at the switch; the unit
-  tests `own_or_endpoint` and `own_waits` do): stage 6's switch test, with a rate-limited download, covers it. Activity
-  reads only jobs kept in its dir: a window's host that keeps its files in memory (another process holds
+  goes only over a connection that answered once, so it fails then rather than run later as that host's client. A
+  switch while Activity holds a connection is stage 6's `switch` window test (a download at a crawl). Activity reads
+  only jobs kept in its dir: a window's host that keeps its files in memory (another process holds
   `mcp-downloads.lock`) shows none there, as a headless host's, and says so nowhere yet (`Hosting::memory`: stage 7's
   header). Settings' line says who hosts or why not, without stage 7's buttons (Take over now, Retry after a failure:
   `Hosting::retry`), and while waiting not what for (`Busy`); it is read again each second while Settings shows (a
@@ -1389,11 +1388,8 @@ format the SD card.
   the window avoids because it was lost last time (`gpu::Lost`) can still be the worker's Automatic one. The attached
   host keeps the newest 32 thumbnails the window's worker sends (up to about 6.4 MB, shared with nothing once the
   window's textures took them) for an `album_thumbnail` that may never come, also with every tier off; a tee's copy of a
-  thumbnail costs no pixels (`Up::Thumb` holds an `Arc<Vec<u8>>`, the decoded buffer moved in). The simulated camera's
-  album (and what sessions change on it: captures, deletes, favourites) is each process's own, in memory: processes on
-  one `mcp-sim-dir=<dir>` share its `usb.lock`, card dir, agent folder and kept files, not one album. Stage 6 must share
-  it (the fake card's changes kept in `<dir>` and read again at each connect, with a test in which a capture made
-  through one process is listed by the other) before its switch variant in which A records. While split, the window's
+  thumbnail costs no pixels (`Up::Thumb` holds an `Arc<Vec<u8>>`, the decoded buffer moved in). Processes on one
+  `mcp-sim-dir=<dir>` share one fake card since stage 6 (`sim::ALBUM`). While split, the window's
   look at a live endpoint is a connection of that host's (its log's `endpoint N connected` and `gone` every 30 s). A
   lost device here ends the window by egui's renderer panicking before the lost GPU alert shows (`gpu-lose`): the App's
   drop ends the hosting (the window `lost` test: an agent's export settled as the window's close), but no restart
@@ -1409,6 +1405,36 @@ format the SD card.
   of other reports (by reading: the deadline is checked before each wait), and no claim sent after `CLAIM` when the
   loop's wait wakes late (by reading: the send checks the bound; `claim_late` would see one, but a late wake cannot be
   made at will).
+- [ ] **M4 stage 6 left open** (the switch tests, the shared fake card, the yielded proxy started again). The proxy's
+  start again is unix-only (the takeover is too). On macOS (`current_exe`, a path) an x5desk replaced since the process
+  started (an update during an agent's session) is not exec'd: said, and the process goes on in process with its device
+  as after a failed exec, until its client starts it again; Linux's `/proc/self/exe` starts the running inode, replaced
+  or not. A hand-over the new image cannot read (`cli::HANDOVER`'s version, a file cut short) ends it with exit 1, so
+  the client starts the server again. A failed `exec` (said on stderr; the `noexec` window test, `mcp-noexec`) leaves
+  the process in process as before stage 6: its device kept, its idle memory freed after the next election. No start
+  again either while the engine may have a thread in the driver for good (a lane wedged, or a probe or trim still
+  running 5 s after the host ended: `Agent::stays`), as an exec would wait for it; a GPU start still under way after
+  those 5 s is restarted all the same (it is not known to be stuck, and it may open the device after), so a start hung
+  in the driver could hold the exec on Linux. A signal is looked at once the yielded host shut down and again once
+  everything the client was sent is written; one that comes in the microseconds after that (the hand-over file, the
+  descriptors' flags) is lost (the new image never sees it). Before the `exec` the protocol's writer is waited for as
+  long as it takes (a client that reads nothing more but keeps its end open, and sends no signal, keeps the process
+  waiting there instead of proxying). stdin's reader now waits in `poll` and reads under its lock (every headless
+  `x5desk mcp`; no idle wake-ups; a non-blocking stdin is read on at EAGAIN, where its first EAGAIN ended the session
+  before); a stdin poll(2) cannot wait on (macOS's devices: `/dev/tty`, `/dev/null`) is read as before stage 6 and that
+  process never starts again (its device kept after a yield, as before). The `X5DESK_MCP_AGAIN` variable stays in the
+  new image's environment (removing it needs `unsafe` with other threads possibly running); it counts only in the
+  process with its pid, so a child that inherits it starts afresh. Descriptors the process inherited are kept at the
+  exec (an AppImage's keepalive pipe and mount dir: from the runtime's design; no AppImage was run here). The shared
+  card's first connect on a new dir writes the card's initial files (about 4.2 MB under `album/`); a late capture state
+  from `Capt::lag` (in-process tests only) is written at the session's next request; a file whose bytes did not read at
+  a connect stays listed (and on disk) even when that process deletes it from the card. `natural`'s export must still
+  run at the window's first ask (here 19 of its 360 frames were done 0.2 s after the window's start); a machine many
+  times faster would fail it there, not pass it wrongly. Not covered: the window lease variant with SIGSTOP (a stopped
+  window keeps its USB claim, so the host's reconnect at the lapse is refused "in use", as the stage 3 item says of a
+  client window), a 2026-07-28 client's `subscriptions/listen` again after a switch (the merged design's "B's
+  re-listen"), and the switch tests on Linux (type-checked only; `window.rs`' `devices` reads `/proc/<pid>/fd` there,
+  and `proxygpu` and `noexec` skip their device checks, said, where a software Vulkan opens no device file).
 - [ ] **`server::render::tests::polls` is flaky under load** (found in M4 stage 3's review, the same at its base
   7137e6c): with five mcp test processes at once, more than the test-only `TRIM` (1 s) can pass between the fake GPU
   turning Ready and the first export, so the poller trims once early and the count reads 2. Wait for the first trim

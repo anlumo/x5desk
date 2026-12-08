@@ -92,6 +92,7 @@ impl Window {
             rate,
             size,
             dir: Some(dir.clone()),
+            share: false,
         })
         .unwrap();
         let q: dl::Shared = Default::default();

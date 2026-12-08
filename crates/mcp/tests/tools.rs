@@ -65,6 +65,7 @@ async fn host(tiers: Tiers, rate: u64, size: usize) -> Arc<Host> {
             rate,
             size,
             dir: None,
+            share: false,
         }),
         tiers: Some(Source::Fixed(tiers)),
         ..Default::default()
@@ -430,6 +431,7 @@ async fn unknown_tiers() {
             rate: 8_000_000,
             size: 1000,
             dir: None,
+            share: false,
         }),
         tiers: Some(Source::File(f.clone())),
         ..Default::default()
@@ -1124,6 +1126,7 @@ async fn across_hosts() {
             rate: 400_000,
             size: 3_000_000,
             dir: Some(d.clone()),
+            share: false,
         }),
         tiers: Some(Source::Fixed(Tiers::SIM)),
         ..Default::default()
@@ -1459,6 +1462,7 @@ async fn held_up() {
             rate,
             size: 4_000_000,
             dir: Some(d.clone()),
+            share: false,
         }),
         tiers: Some(Source::Fixed(Tiers::SIM)),
         ..Default::default()

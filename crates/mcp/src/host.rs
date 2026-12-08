@@ -3289,6 +3289,7 @@ mod tests {
                 rate: 50_000_000,
                 size: 1000,
                 dir: None,
+                share: false,
             }),
             tiers: Some(Source::Fixed(Tiers::parse("read").unwrap())),
             ..Default::default()
@@ -3352,6 +3353,7 @@ mod tests {
                 rate: 50_000_000,
                 size: 1000,
                 dir: None,
+                share: false,
             }),
             tiers: Some(Source::Fixed(Tiers::parse("read").unwrap())),
             idle: Duration::from_millis(300),

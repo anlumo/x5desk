@@ -313,6 +313,96 @@ fn stdout_is_protocol() {
     );
 }
 
+/// A start-again variable the process did not set itself (`X5DESK_MCP_AGAIN`: inherited from another process, or
+/// naming stdio, closed descriptors or nothing) starts afresh: said on stderr, nothing of the process's closed, stdout
+/// the protocol's (a `println!` on stderr), the client served as on any start.
+#[cfg(unix)]
+#[test]
+fn again_afresh() {
+    let t = Tmp::new("again");
+    for v in ["$$:0:1", "$$:1:2", "$$:97:98", "x", "1:3:4"] {
+        let x = x5desk(&t, &[]);
+        let mut c = Command::new("/bin/sh");
+        for (k, val) in x.get_envs() {
+            match val {
+                Some(val) => c.env(k, val),
+                None => c.env_remove(k),
+            };
+        }
+        // the shell's pid ($$) is the server's: exec keeps it
+        c.arg("-c")
+            .arg(format!("X5DESK_MCP_AGAIN=\"{v}\" exec \"$0\" mcp --sim"))
+            .arg(env!("CARGO_BIN_EXE_x5desk"))
+            .env("X5DESK_TEST", "mcp-print");
+        let mut k = spawn_cmd(c);
+        let r = k.init();
+        assert_eq!(r["result"]["protocolVersion"], "2025-11-25", "{v}: {r}");
+        let s = k.ok("status", json!({}));
+        assert_eq!(
+            (&s["client"], &s["host"]["kind"]),
+            (&json!("stdio"), &json!("headless")),
+            "{v}: {s}"
+        );
+        assert!(k.close().success(), "{v}: {}", k.stderr());
+        let e = k.stderr();
+        assert!(
+            e.contains("x5desk mcp: X5DESK_MCP_AGAIN=") && e.contains("; starting afresh"),
+            "{v}: {e}"
+        );
+        assert!(!e.contains("started again"), "{v}: {e}");
+        assert!(
+            e.contains("X5DESK_TEST=mcp-print: a line printed on stdout"),
+            "{v}: {e}"
+        );
+        for l in k.all.lock().unwrap().iter() {
+            let j: Value = serde_json::from_str(l).unwrap_or_else(|e| panic!("{v}: {l:?}: {e}"));
+            assert_eq!(j["jsonrpc"], "2.0", "{v}: {l}");
+        }
+    }
+}
+
+/// A process started again that cannot read what the one before handed over (here a hand-over file still linked) ends
+/// at once: said, exit 1, the client's stdout at its end with nothing on it (a front without the client's handshake
+/// would serve it uninitialised).
+#[cfg(unix)]
+#[test]
+fn again_refused() {
+    let t = Tmp::new("refused");
+    let f = t.d.join("handover.json");
+    let h = json!({ "v": 1, "init": null, "inited": null, "lines": [], "rest": [], "skip": false });
+    std::fs::write(&f, h.to_string()).unwrap();
+    let x = x5desk(&t, &[]);
+    let mut c = Command::new("/bin/sh");
+    for (k, val) in x.get_envs() {
+        match val {
+            Some(val) => c.env(k, val),
+            None => c.env_remove(k),
+        };
+    }
+    // the shell's pid ($$) is the server's: exec keeps it; fd 6 a copy of stdout, as the process before hands it over
+    c.arg("-c")
+        .arg("exec 5<\"$1\" 6>&1; X5DESK_MCP_AGAIN=\"$$:5:6\" exec \"$0\" mcp --sim")
+        .arg(env!("CARGO_BIN_EXE_x5desk"))
+        .arg(&f);
+    let mut k = spawn_cmd(c);
+    let s = k.wait();
+    // stdout's end, nothing on it
+    let end = k.out.recv_timeout(Duration::from_secs(10));
+    let said =
+        "X5DESK_MCP_AGAIN: not an unlinked file; the client's session not handed over; ending";
+    let t0 = Instant::now();
+    while !k.stderr().contains(said) && t0.elapsed() < Duration::from_secs(5) {
+        std::thread::sleep(Duration::from_millis(20))
+    }
+    let e = k.stderr();
+    assert_eq!(s.code(), Some(1), "{e}");
+    assert!(e.contains(said), "{e}");
+    assert!(
+        matches!(end, Err(mpsc::RecvTimeoutError::Disconnected)),
+        "{end:?}"
+    );
+}
+
 /// Status's host id once it is not `not`, calls that meet the host's end (-32603) tried again.
 fn host_id(k: &mut Kid, not: &str) -> String {
     let end = Instant::now() + Duration::from_secs(20);
@@ -381,7 +471,7 @@ fn shared_host() {
 /// own (as with another XDG_RUNTIME_DIR), share one simulated camera and one kept state: while the first's session
 /// lives the second's connect is refused as a claim another process holds (`usb.lock`), and goes through once the
 /// first released the camera; the first's download is the second's local copy (one agent folder) and a job the next
-/// host on the dir knows. (The fake card's album is each process's own, in memory: the same names, not shared.)
+/// host on the dir knows. (One fake card too: `sim_album`.)
 #[test]
 fn sim_dir() {
     let t = Tmp::new("simdir");
@@ -466,6 +556,79 @@ fn sim_dir() {
     let pid = |k: &Kid, w: &str| format!("{} {w}", k.c.id());
     assert!(l.lines().any(|x| x == pid(&b, "in use")), "{l}");
     assert!(l.lines().any(|x| x == pid(&b, "connected")), "{l}");
+}
+
+/// One fake card for the `x5desk mcp --sim` processes on one `mcp-sim-dir=<dir>` (`mcp::sim::ALBUM`): a photo taken
+/// and an item deleted through the first are what the second lists once it connects; the second's delete of that
+/// photo and its own photo (the next number) are what a third lists.
+#[test]
+fn sim_album() {
+    let t = Tmp::new("simalbum");
+    let d = t.d.join("cam");
+    let test = format!("mcp-sim-dir={}", d.display());
+    let env = [
+        ("X5DESK_TEST", test.as_str()),
+        ("X5DESK_MCP_TIERS", "read,local,camera,delete"),
+    ];
+    let items = |k: &mut Kid| -> Vec<Value> {
+        let l = k.ok("album_list", json!({ "limit": 500 }));
+        l["items"].as_array().unwrap().clone()
+    };
+    let named = |v: &[Value], n: &str| -> Option<Value> {
+        (v.iter())
+            .find(|i| {
+                i["files"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|f| f.as_str() == Some(n))
+            })
+            .map(|i| i["key"].clone())
+    };
+    let photo = |k: &mut Kid| -> String {
+        let p = k.ok("capture_photo", json!({ "self_timer": false }));
+        let f = p["file"]
+            .as_str()
+            .unwrap()
+            .rsplit('/')
+            .next()
+            .unwrap()
+            .to_string();
+        assert!(f.ends_with(".insp"), "{p}");
+        f
+    };
+    let gone = "IMG_20260116_174103_00_620.jpg";
+    let mut a = spawn(&t, &env);
+    a.init();
+    assert_eq!(a.ok("camera_connect", json!({}))["connection"], "on");
+    let p1 = photo(&mut a);
+    let v = items(&mut a);
+    let k = named(&v, gone).unwrap_or_else(|| panic!("no {gone}: {v:?}"));
+    let r = a.ok("camera_delete", json!({ "keys": [k] }));
+    println!("{r}");
+    assert!(named(&items(&mut a), gone).is_none());
+    assert!(a.close().success(), "{}", a.stderr());
+    // the next process's camera: the first's card
+    let mut b = spawn(&t, &env);
+    b.init();
+    assert_eq!(b.ok("camera_connect", json!({}))["connection"], "on");
+    let v = items(&mut b);
+    let k1 = named(&v, &p1).unwrap_or_else(|| panic!("the first's photo {p1}: {v:?}"));
+    assert!(named(&v, gone).is_none(), "the first's delete: {v:?}");
+    b.ok("camera_delete", json!({ "keys": [k1] }));
+    let p2 = photo(&mut b);
+    assert_ne!(p2, p1, "the next number");
+    assert!(b.close().success(), "{}", b.stderr());
+    let mut c = spawn(&t, &env);
+    c.init();
+    assert_eq!(c.ok("camera_connect", json!({}))["connection"], "on");
+    let v = items(&mut c);
+    assert!(
+        named(&v, &p1).is_none() && named(&v, &p2).is_some(),
+        "{v:?}"
+    );
+    assert!(c.close().success(), "{}", c.stderr());
+    assert!(d.join(mcp::sim::ALBUM).is_file());
 }
 
 /// Signal `sig` ends a host cleanly: exit 0, the socket and the simulated camera's temp dir gone.

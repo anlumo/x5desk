@@ -16,8 +16,8 @@ use std::{
 
 /// Request handler: method and body in, status and body out; status 0 sends no answer (a camera silent on it).
 pub type Req = Box<dyn FnMut(u16, &[u8]) -> (u16, Vec<u8>) + Send>;
-/// The camera's files by URI.
-pub type Files = Arc<dyn Fn(&str) -> Option<Arc<Vec<u8>>> + Send + Sync>;
+/// The camera's files by URI, for a GET from the range start given.
+pub type Files = Arc<dyn Fn(&str, usize) -> Option<Arc<Vec<u8>>> + Send + Sync>;
 
 /// Control of a running simulation.
 #[derive(Clone)]
@@ -137,7 +137,7 @@ impl Link for Cam {
             .unwrap_or(0);
         let stop = Arc::new(AtomicBool::new(false));
         self.open.push((c, stop.clone()));
-        let (tx, f, rate) = (self.tx.clone(), (self.files)(&uri), self.rate.max(1));
+        let (tx, f, rate) = (self.tx.clone(), (self.files)(&uri, a), self.rate.max(1));
         let hang = self.hang.clone();
         thread::spawn(move || {
             let send = |d: &[u8]| {
@@ -248,6 +248,15 @@ impl Camera {
     pub fn sim(
         req: impl FnMut(u16, &[u8]) -> (u16, Vec<u8>) + Send + 'static,
         files: impl Fn(&str) -> Option<Arc<Vec<u8>>> + Send + Sync + 'static,
+        rate: u64,
+    ) -> Result<(Camera, Receiver<Event>, Sim)> {
+        Camera::sim_ranged(req, move |u, _| files(u), rate)
+    }
+
+    /// [`Camera::sim`] whose `files` is told each GET's range start too.
+    pub fn sim_ranged(
+        req: impl FnMut(u16, &[u8]) -> (u16, Vec<u8>) + Send + 'static,
+        files: impl Fn(&str, usize) -> Option<Arc<Vec<u8>>> + Send + Sync + 'static,
         rate: u64,
     ) -> Result<(Camera, Receiver<Event>, Sim)> {
         let (stx, srx) = mpsc::sync_channel(1);

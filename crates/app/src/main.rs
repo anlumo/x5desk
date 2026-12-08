@@ -144,14 +144,17 @@
 //! AI agents read and write the tiers in `<dir>/mcp`, as `x5desk mcp enable` writes `<config>/x5desk/mcp`; without it
 //! a hook run reads no agents' jobs and no tiers file), `acancel[=<file>]` (Cancel on each agent's job running once
 //! the host's reading shows it, with a file only while that file exists; the screenshot waits until they ended),
+//! `arows` (the agents' jobs as Activity's worker read them last, on stderr each time they change),
 //! `reveal=<file>` (Show in folder on it at the start, as Activity's button does: the program the app starts, e.g.
 //! `xdg-open`, as it gets it). Agents: a hook run hosts agents only with `X5DESK_MCP_ENDPOINT` (unix), its host's agent
 //! folder, log, kept files and tiers file in `agents=`'s dir (else its files in `$TMPDIR/x5desk-window-<pid>`, its
 //! tiers from `X5DESK_MCP_TIERS`); while Settings shows, AI agents' line on the window's hosting goes to stderr each
 //! time it changes (`x5desk: settings: agents: <line>`); `msim=<dir>` (the window's camera is mcp's simulated X5 in
-//! `<dir>`, plugged in for the app: one camera with the `x5desk mcp --sim` processes given
-//! `X5DESK_TEST=mcp-sim-dir=<dir>`, a session holding `<dir>/usb.lock`), `close=<file>` (the window closes as by its
-//! close button once that file exists, looked for every 100 ms, also while it is hidden).
+//! `<dir>`, plugged in for the app: one camera and one fake card with the `x5desk mcp --sim` processes given
+//! `X5DESK_TEST=mcp-sim-dir=<dir>`, a session holding `<dir>/usb.lock`; `drate=` its rate per connection, default 8),
+//! `close=<file>` (the window closes as by its close button once that file exists, looked for every 100 ms, also while
+//! it is hidden), `takenow=<file>` (the window's hosting takes over now, as "Take over now" would, once that file
+//! exists, looked for every 100 ms).
 // wgpu's types nest deeper than 128 when checked for Send / Sync (rust-lang/rust#159228)
 #![recursion_limit = "256"]
 
@@ -305,6 +308,10 @@ pub struct Test {
     pub msim: Option<PathBuf>,
     /// the window closes once this file exists (`close=`)
     pub close: Option<PathBuf>,
+    /// the window's hosting takes over now once this file exists (`takenow=`)
+    pub takenow: Option<PathBuf>,
+    /// Activity's agents' rows on stderr when they change (`arows`)
+    pub arows: bool,
     /// the lost GPU alert's choice made once this file exists (`lostfile=`)
     pub lostfile: Option<PathBuf>,
 }
@@ -503,6 +510,8 @@ impl Test {
                 "lost" => t.lost = settings::Choice::parse(v),
                 "msim" => t.msim = Some(v.into()),
                 "close" => t.close = Some(v.into()),
+                "takenow" => t.takenow = Some(v.into()),
+                "arows" => t.arows = true,
                 "lostfile" => t.lostfile = Some(v.into()),
                 // main's, before the MCP dispatch
                 "zoom" => t.zoom = v.parse().ok(),
@@ -1211,9 +1220,13 @@ impl App {
         });
         // `msim=`: mcp's simulated camera in that dir, which `x5desk mcp --sim` processes on it share (one camera)
         let msim = (test.as_ref().and_then(|t| t.msim.clone())).and_then(|d| {
+            let x = mcp::sim::Opts::default();
             let o = mcp::sim::Opts {
                 dir: Some(d.clone()),
-                ..Default::default()
+                // one fake card with theirs
+                share: true,
+                rate: test.as_ref().and_then(|t| t.drate).unwrap_or(x.rate),
+                ..x
             };
             (mcp::sim::Sim::new(&o))
                 .map_err(|e| eprintln!("x5desk: msim={}: {e}", d.display()))
@@ -1415,6 +1428,7 @@ impl App {
         (agents.hook, agents.gate) = test
             .as_ref()
             .map_or((false, None), |t| (t.acancel, t.agate.clone()));
+        agents.say = test.as_ref().is_some_and(|t| t.arows);
         let show = match (test.as_ref().and_then(|t| t.act), pane) {
             (Some(k), _) => k,
             (_, Some(camera::Pane::Downloads)) => Some(activity::Kind::Download),
@@ -1431,6 +1445,18 @@ impl App {
                 eprintln!("x5desk: close={}: closing", p.display());
                 c.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Close);
                 c.request_repaint();
+            });
+        }
+        // `takenow=`: the hosting's "Take over now" once the file is there (stage 7's button stands in for it)
+        #[cfg(unix)]
+        if let (Some(p), Some(h)) = (test.as_ref().and_then(|t| t.takenow.clone()), &hosting) {
+            let l = h.handle();
+            std::thread::spawn(move || {
+                while !p.exists() {
+                    std::thread::sleep(Duration::from_millis(100))
+                }
+                eprintln!("x5desk: takenow={}: taking over now", p.display());
+                l.take_now();
             });
         }
         let mut lib = library::Library::new(&g, &cx, &cc.egui_ctx, still, thumbs, test);

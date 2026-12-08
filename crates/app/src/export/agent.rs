@@ -58,6 +58,8 @@ const RETRY: [Duration; 2] = [Duration::from_secs(60), Duration::from_secs(600)]
 const CRASHES: u32 = 3;
 /// The probe's readback within this.
 const PROBE: Duration = Duration::from_secs(5);
+/// How long [`Render::held`] waits for a start under way (halted by its host's end) to end.
+const HALTED: Duration = Duration::from_secs(5);
 /// `Agent::drv` once the process ends: no probe or trim starts.
 const ENDED: u32 = u32::MAX;
 /// The X5's lens side (the H.265 check's), the pixel check's side.
@@ -148,6 +150,8 @@ pub struct Agent {
     w: Arc<gpu::Watch>,
     /// starts that failed before the process had a device, and the self-test children that crashed or hung
     fails: AtomicU32,
+    /// a start failed after its device opened: that device stays with burn's runtime
+    leaked: AtomicBool,
     crashes: AtomicU32,
     /// the adapters a self-test child crashed or hung on, and how: later children pass over them ([`Agent::kid`])
     skip: Mutex<Vec<(r::Adapter, String)>>,
@@ -257,6 +261,7 @@ impl Agent {
             dev: OnceLock::new(),
             w: Arc::new(gpu::Watch::default()),
             fails: AtomicU32::new(0),
+            leaked: AtomicBool::new(false),
             crashes: AtomicU32::new(0),
             skip: Mutex::new(vec![]),
             lost: Mutex::new([None, None]),
@@ -314,6 +319,22 @@ impl Agent {
             i.checks = checks(&rd.g);
         }
         i
+    }
+
+    /// When a start that failed (`opened`: after its device opened; `crash`: its self-test child crashed) is tried
+    /// again: never once a device opened (a second device and attach would leak burn's runtime; that one stays with
+    /// it, [`Agent::held`]) or the children crashed [`CRASHES`] times, else after [`RETRY`]'s next wait.
+    fn failed(&self, opened: bool, crash: bool) -> Reopen {
+        if opened {
+            self.leaked.store(true, Relaxed);
+            return Reopen::Never;
+        }
+        let n = self.fails.fetch_add(1, Relaxed) as usize;
+        let c = self.crashes.fetch_add(crash as u32, Relaxed) + crash as u32;
+        match c >= CRASHES {
+            true => Reopen::Never,
+            false => Reopen::After(RETRY[n.min(1)]),
+        }
     }
 
     fn ready(&self) -> Option<Arc<Ready>> {
@@ -923,18 +944,7 @@ impl Render for Agent {
             Err(Fail::At {
                 step, why, crash, ..
             }) => {
-                let reopen = match opened.load(Relaxed) {
-                    // a second device and attach would leak burn's runtime: final for the process
-                    true => Reopen::Never,
-                    false => {
-                        let n = self.fails.fetch_add(1, Relaxed) as usize;
-                        let c = self.crashes.fetch_add(crash as u32, Relaxed) + crash as u32;
-                        match c >= CRASHES {
-                            true => Reopen::Never,
-                            false => Reopen::After(RETRY[n.min(1)]),
-                        }
-                    }
-                };
+                let reopen = self.failed(opened.load(Relaxed), crash);
                 let n = step.map_or(String::new(), |n| format!(" at self-test step {n}"));
                 (s.log)(format!("the GPU did not start{n}: {why}{}", set(&env())));
                 let why = match (crash, &reopen) {
@@ -1218,6 +1228,56 @@ impl Render for Agent {
                 crate::ai::MODELS.trim();
             });
         }
+    }
+
+    /// Its device once it opened one (kept for good, a `Dead` engine's too), also one a failed start left with burn's
+    /// runtime; not after self-test crashes alone (no device: an exec would only reset the crash count and the skip
+    /// list). A start under way, halted by the host's end, is waited for up to [`HALTED`] (its self-test child reaped;
+    /// it may still open the device): still starting then, held (not known to be stuck; it may open the device after).
+    /// Not held while a thread may stay in the driver for good ([`Agent::stays`]).
+    fn held(&self) -> bool {
+        self.held_in(HALTED)
+    }
+}
+
+impl Agent {
+    /// [`Render::held`] with its waits bounded by `bound`.
+    fn held_in(&self, bound: Duration) -> bool {
+        let end = Instant::now() + bound;
+        let mut st = lock(&self.st);
+        while matches!(*st, Eng::Starting) {
+            let left = end.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return true;
+            }
+            st = (self.cv.wait_timeout(st, left))
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
+        drop(st);
+        !self.stays(end) && (self.dev.get().is_some() || self.leaked.load(Relaxed))
+    }
+
+    /// Whether a thread may stay in the driver for good: a lane wedged (its job past its bound), or driver work outside
+    /// the lanes (a probe, a trim) still counted at `end`. An exec waits for every other thread to end (Linux's execve:
+    /// one in an uninterruptible driver wait too), so the front answers on through the window instead, as before
+    /// stage 6. Only reads (not [`Agent::busy`], which ends driver work for the process).
+    fn stays(&self, end: Instant) -> bool {
+        let wedged = |rd: &Ready| {
+            [&rd.still, &rd.export]
+                .iter()
+                .any(|l| lock(&l.wedged).is_some())
+        };
+        if self.dev.get().is_some_and(|rd| wedged(rd)) {
+            return true;
+        }
+        while !matches!(self.drv.load(Acquire), 0 | ENDED) {
+            if Instant::now() >= end {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        false
     }
 }
 

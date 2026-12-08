@@ -247,8 +247,7 @@ impl Hosting {
     /// "Take over now": the busy host is asked again at once, with `force` (its renders cancelled, its recording
     /// stopped).
     pub fn take_now(&self) {
-        self.me.force.store(true, Relaxed);
-        self.me.wake.notify_one()
+        take_now(&self.me)
     }
 
     /// Asks again at once, without `force`: after the window could not host ([`HostSt::Failed`]), or while it waits
@@ -431,6 +430,13 @@ impl Local {
         local(&*self.me.upgrade()?, self.rt.as_ref()?)
     }
 
+    /// "Take over now" ([`Hosting::take_now`]); nothing once the hosting is gone.
+    pub fn take_now(&self) {
+        if let Some(me) = self.me.upgrade() {
+            take_now(&me)
+        }
+    }
+
     /// Which way the window's host is reached now ([`Way`]). `bound` read first: the window stores its host before it
     /// clears `bound` ([`Me::bound`]), so a look that sees the clear sees the host, never the endpoint while it serves.
     pub fn way(&self) -> Way {
@@ -461,6 +467,12 @@ pub enum Way {
     /// at the endpoint: another process hosts there, or nobody does (also once the window's end began, or its host
     /// ended with its camera worker)
     Endpoint,
+}
+
+/// [`Hosting::take_now`].
+fn take_now(me: &Me) {
+    me.force.store(true, Relaxed);
+    me.wake.notify_one()
 }
 
 /// [`Hosting::state`].

@@ -896,6 +896,7 @@ fn kid_every() {
         n,
         "no child after the third crash"
     );
+    assert!(!e.held(), "crashes alone: no device in the process");
     // a crash, then an error on the next adapter
     let body = "case \"$*\" in\n*'\"name\":\"RTX A\"'*) echo '@B'; echo '{\"v\":1,\"ok\":false,\"step\":3,\"why\":\"this GPU cannot decode\"}'; exit 1 ;;\n*) echo '@A'; kill -SEGV $$ ;;\nesac";
     let (s, _) = kid("then-error", body);
@@ -913,6 +914,71 @@ fn kid_every() {
             "{n}"
         );
     }
+}
+
+/// What the engine holds for a front deciding to start its process again (`Render::held`): nothing while off; a start
+/// under way waited for, none once it ended halted before a device; a device a failed start left with burn's runtime.
+#[test]
+fn held() {
+    let e = Arc::new(Agent::new(true));
+    assert!(!e.held(), "off");
+    *lock(&e.st) = Eng::Starting;
+    let e2 = e.clone();
+    let t = thread::spawn(move || {
+        thread::sleep(Duration::from_millis(200));
+        *lock(&e2.st) = Eng::Off;
+        e2.cv.notify_all();
+    });
+    let t0 = Instant::now();
+    assert!(!e.held(), "halted before a device");
+    assert!(
+        t0.elapsed() >= Duration::from_millis(200),
+        "waited for the start"
+    );
+    t.join().unwrap();
+    *lock(&e.st) = Eng::Failed {
+        why: "the GPU's start panicked".into(),
+        step: Some(2),
+        at: Instant::now(),
+        reopen: Reopen::Never,
+    };
+    assert!(!e.held());
+    // a start that failed before its device opened leaves none; one after it, a device with burn's runtime
+    assert!(matches!(e.failed(false, false), Reopen::After(d) if d == RETRY[0]));
+    assert!(!e.held());
+    assert!(matches!(e.failed(true, false), Reopen::Never));
+    assert!(e.held(), "a device left by a failed start");
+}
+
+/// No start again while a thread may stay in the driver for good (`Agent::stays`; an exec would wait for it): a lane
+/// wedged, driver work outside the lanes still running at the bound; driver work that ends within it is waited for.
+/// On the tests' one device.
+#[test]
+fn held_stays() {
+    let (_l, g, cx) = super::super::tests::gpu();
+    let a = Arc::new(engine(&g, &cx, None));
+    let ms = Duration::from_millis;
+    assert!(a.held_in(ms(300)), "a device");
+    let rd = a.dev.get().unwrap().clone();
+    *lock(&rd.export.wedged) = Some("a job past its bound".into());
+    assert!(!a.held_in(ms(300)), "a lane wedged");
+    *lock(&rd.export.wedged) = None;
+    let (tx, rx) = std::sync::mpsc::channel::<()>();
+    let a2 = a.clone();
+    let t = thread::spawn(move || a2.driver(|| rx.recv().is_err()));
+    while a.drv.load(Relaxed) == 0 {
+        thread::sleep(ms(1))
+    }
+    let t0 = Instant::now();
+    assert!(!a.held_in(ms(300)), "driver work past the bound");
+    assert!(t0.elapsed() >= ms(300));
+    let end = thread::spawn(move || {
+        thread::sleep(ms(200));
+        drop(tx)
+    });
+    assert!(a.held_in(Duration::from_secs(10)), "driver work that ended");
+    assert_eq!(t.join().unwrap(), Some(true), "its end: the sender dropped");
+    end.join().unwrap();
 }
 
 /// The only adapter (every Apple-silicon Mac's): a child that crashes on it puts it on the skip list, and the child run

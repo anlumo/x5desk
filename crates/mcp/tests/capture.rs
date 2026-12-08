@@ -23,6 +23,7 @@ async fn host_with(tiers: &str, idle: Duration, rate: u64) -> Arc<Host> {
             rate,
             size: 200_000,
             dir: None,
+            share: false,
         }),
         tiers: Some(Source::Fixed(Tiers::parse(tiers).unwrap())),
         idle,
@@ -955,6 +956,7 @@ async fn verified_later() {
                 rate: 50_000_000,
                 size: 200_000,
                 dir: Some(d.clone()),
+                share: false,
             }),
             tiers: Some(Source::Fixed(
                 Tiers::parse("read,local,camera,delete").unwrap(),
