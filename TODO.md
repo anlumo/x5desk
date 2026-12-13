@@ -793,8 +793,38 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
   Under way on its own branch (`audio-360`, 2026-12-13): the four channels are first-order ambisonics with the omni
   channel (W) first (elements SCE CPE SCE, all decodable by the stock decoder one element at a time); every consumer
   gets W on both sides first, the view-following decode and spatial 360° exports later.
-- [ ] **Wayland frame pacing with the display on.** Open since the plan; I found no measurement on a lit native
-  Wayland display (the tests run under XWayland, as Wayland sends no frame callbacks while the display is off).
+- [x] **Wayland frame pacing with the display on.** Measured 2026-12-07 on COSMIC 1.12 (release build of a5620f0,
+  Radeon 8060S, RADV / Mesa 26.3.1), the window 910 × 431 on a 1920 × 515 output at 59.998 Hz (a 2560 × 1080 one at
+  59.978 Hz beside it; no VRR), RAFT seam on (no hook switches it off), `stats=30` (`loop` on the short clips).
+  Native Wayland (the app's own `xdg_toplevel` in a `WAYLAND_DEBUG=client` trace, no X window): UI frames lock to
+  the refresh, gap p50 16.65–16.68 ms, p99 17.4–17.6 ms; v635 (full and proxy) and v606 at 29.97 fps: every due
+  frame shown, none dropped or late; A/V (shown pts − clock) p50 −16 ms, half a frame. Max gap 30.5–30.8 ms on the
+  full-resolution loops: the trace's frame callbacks show one missed refresh per loop restart (5 in v635's 5 loops),
+  none on the proxy's (likely the seek; not traced further). XWayland on the same display: the same video figures,
+  but twice the UI frames (3583–3600 in 30 s, gap p50 3–15 ms): the X11 swapchain doesn't hold a frame per vblank.
+  GPU (GFX busy) 80–85 % on the 30 fps clips, the `raft playing` thread ~70 % of a core. Scripts and logs:
+  `target/pacing-scratch` (`bin/runs.sh`; `logs-1` is a pass without `loop` and with a broken sampler).
+- [x] **60 fps rides dropped 13–17 % of their frames in the player** (fixed 2026-12-07). Measured on
+  `VID_20260413_173716_00_717` (two HEVC 2880² streams at 59.94 fps): due 1798–1799 in 30 s, dropped 204–315, late 0,
+  on native Wayland and XWayland alike. Not the decode: a per-UI-frame trace showed the queue 3 frames ahead, all
+  decoded on 1794 of 1800 refreshes, the newest 13–40 ms ahead of the clock (p50 25 ms). The audio clock moved once
+  per device buffer (512 frames, 10.7 ms on PipeWire), so from one refresh to the next it read 10.7 or 21.3 ms on
+  (±5.2 ms against wall time): at 59.94 fps a refresh had no new frame due and a later one two (259–321 repeats and as
+  many skips in 30 s, 70–100 % of the skips right after a repeat; no skipped frame ever shown). The RAFT seam backed
+  off on the skips (GFX 9–18 %). The silent clock (2 ms steps) dropped 28. Fix: `media::audio::Clock` runs on wall
+  time between buffers, up to the end of the audio handed over that plays without a gap (±0.1 ms against wall time;
+  pause and underruns still hold it); the frame choice (`clip::pick`) takes the next frame instead of skipping it for
+  one due less than `clip::LAG` (4 ms) ago, which absorbs the UI frames' own timing (±0.6 ms, up to 2.4 ms late; on a
+  smooth clock that alone gave 10–13 repeat/skip pairs in 30 s around the 17 s beat of 59.94 fps on 59.998 Hz); the
+  stats count a frame due `LAG` after its time. After (release build, same display): the ride 1799 shown of 1799,
+  none dropped or late on Wayland, XWayland and the silent clock, 2 repeats in 30 s (the drift asks 1.7), GFX
+  85–90 %, the seam thread 78–81 %; v635 and v606 none dropped or late, v635's frames held 1 or 3 refreshes instead of
+  2 down from 58 to 19. Test: `clip::tests::frame_choice` (2 minutes of refreshes, 59.94/60/29.97/23.976 fps on
+  59.998/60/75/144 Hz with the measured jitter: repeats and skips as the rates ask ±1, never a skip right after a
+  repeat; the old choice gave 159–1827 pairs), media `audio::tests::clock_runs_between_buffers`. Not verified: audio
+  backends other than PipeWire (CoreAudio, Windows), 75/144 Hz and VRR displays outside the unit test, the editor's
+  and `movie.rs` playback (same `take` and clock). Skips a display can't avoid (video faster than it: 120 fps, 60 fps
+  on 50 Hz) still back the seam off, as before. Scripts and logs: `target/ride-scratch`.
 
 ## Colour
 
