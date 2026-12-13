@@ -1960,9 +1960,6 @@ fn settings(
     s
 }
 
-#[cfg(test)]
-mod tests;
-
 /// Whether the child was ended by a signal (never on Windows).
 #[cfg(unix)]
 fn signalled(s: &std::process::ExitStatus) -> bool {
@@ -1973,3 +1970,6 @@ fn signalled(s: &std::process::ExitStatus) -> bool {
 fn signalled(_: &std::process::ExitStatus) -> bool {
     false
 }
+
+#[cfg(test)]
+mod tests;

@@ -3,9 +3,9 @@
 //! same API. A decoded frame's planes come from `Ring::planes` on both.
 mod bits;
 // the Vulkan encoder writes its parameter sets; `check` and the parser tests write test streams
-#[cfg(any(any(target_os = "linux", windows), target_os = "macos", test))]
+#[cfg(any(target_os = "linux", windows, target_os = "macos", test))]
 mod bitw;
-#[cfg(any(any(target_os = "linux", windows), target_os = "macos"))]
+#[cfg(any(target_os = "linux", windows, target_os = "macos"))]
 pub mod check;
 #[cfg(any(target_os = "linux", windows))]
 pub mod decode;
@@ -31,16 +31,16 @@ pub use gpu::VideoQueue;
 
 /// The adapter `--gpu` chose for every `Gpu` of the process: an index in [`gpus`]' list or a part of an adapter's
 /// name ([`pick`]); unset, wgpu's high-performance adapter, as without the flag.
-#[cfg(any(any(target_os = "linux", windows), target_os = "macos"))]
+#[cfg(any(target_os = "linux", windows, target_os = "macos"))]
 pub static PICK: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
 /// [`PICK`] is a preference (the Settings screen's), not `--gpu`'s choice: when its device doesn't open, `Gpu::first`
 /// goes on with the others as without it.
-#[cfg(any(any(target_os = "linux", windows), target_os = "macos"))]
+#[cfg(any(target_os = "linux", windows, target_os = "macos"))]
 pub static PREFER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// The test hook's (`X5DESK_TEST=gpu-open-fail`): the device of the first adapter `Gpu::first` tries does not open.
-#[cfg(any(any(target_os = "linux", windows), target_os = "macos"))]
+#[cfg(any(target_os = "linux", windows, target_os = "macos"))]
 pub static FAIL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Which of the adapters named `n` `w` means: index `w`, else the one whose name has `w` in it, in any case.
@@ -63,7 +63,7 @@ pub fn pick(n: &[String], w: &str) -> std::result::Result<usize, String> {
 }
 
 /// wgpu's high-performance adapter: the one taken without `--gpu`.
-#[cfg(any(any(target_os = "linux", windows), target_os = "macos"))]
+#[cfg(any(target_os = "linux", windows, target_os = "macos"))]
 fn best(i: &wgpu::Instance) -> Result<wgpu::Adapter> {
     pollster::block_on(i.request_adapter(&wgpu::RequestAdapterOptions {
         power_preference: wgpu::PowerPreference::HighPerformance,
@@ -73,7 +73,7 @@ fn best(i: &wgpu::Instance) -> Result<wgpu::Adapter> {
 }
 
 /// The adapter of `Gpu::new`: [`PICK`]'s, else [`best`]. Err: none, or `PICK` names none or several (with the list).
-#[cfg(any(any(target_os = "linux", windows), target_os = "macos"))]
+#[cfg(any(target_os = "linux", windows, target_os = "macos"))]
 fn adapter(i: &wgpu::Instance) -> Result<wgpu::Adapter> {
     let Some(w) = PICK.get() else { return best(i) };
     let mut a = pollster::block_on(i.enumerate_adapters(wgpu::Backends::all()));
@@ -85,7 +85,7 @@ fn adapter(i: &wgpu::Instance) -> Result<wgpu::Adapter> {
 /// The adapters of `Gpu::first`, in the order it tries them: [`adapter`]'s, then, unless `--gpu` chose it (the user
 /// asked for that card: none in its place; a [`PREFER`]red one has them), the others as wgpu ranks them ([`rank`]).
 /// Err: [`adapter`]'s.
-#[cfg(any(any(target_os = "linux", windows), target_os = "macos"))]
+#[cfg(any(target_os = "linux", windows, target_os = "macos"))]
 fn adapters(i: &wgpu::Instance) -> Result<Vec<wgpu::Adapter>> {
     let d = adapter(i)?;
     if PICK.get().is_some() && !PREFER.load(std::sync::atomic::Ordering::Relaxed) {
@@ -98,14 +98,14 @@ fn adapters(i: &wgpu::Instance) -> Result<Vec<wgpu::Adapter>> {
 }
 
 /// Where adapter `x` comes in `Gpu::first`'s order: [`adapter`]'s (`d`) first, then by [`rank`].
-#[cfg(any(any(target_os = "linux", windows), target_os = "macos"))]
+#[cfg(any(target_os = "linux", windows, target_os = "macos"))]
 fn place(x: &wgpu::AdapterInfo, d: &wgpu::AdapterInfo) -> (bool, u8) {
     (x != d, rank(x.device_type))
 }
 
 /// wgpu's rank of an adapter type for high performance, best first (wgpu-core's `request_adapter` takes the first
 /// adapter of the best rank there is).
-#[cfg(any(any(target_os = "linux", windows), target_os = "macos"))]
+#[cfg(any(target_os = "linux", windows, target_os = "macos"))]
 fn rank(t: wgpu::DeviceType) -> u8 {
     use wgpu::DeviceType as D;
     match t {
@@ -119,7 +119,7 @@ fn rank(t: wgpu::DeviceType) -> u8 {
 
 /// `f` on each of `c` in turn until one passes: its answer, and why each one before it failed (`<name>: <error>`, `n`
 /// naming one; `; ` between). Err: the only one's error as it is, every one's when several failed.
-#[cfg(any(any(target_os = "linux", windows), target_os = "macos"))]
+#[cfg(any(target_os = "linux", windows, target_os = "macos"))]
 fn fall<C, T, E: From<Error> + std::fmt::Display>(
     c: impl IntoIterator<Item = C>,
     n: impl Fn(&C) -> String,
@@ -144,7 +144,7 @@ fn fall<C, T, E: From<Error> + std::fmt::Display>(
     }
 }
 
-#[cfg(any(any(target_os = "linux", windows), target_os = "macos"))]
+#[cfg(any(target_os = "linux", windows, target_os = "macos"))]
 impl Gpu {
     /// `Gpu::new`'s adapter, else the next one that comes up: the first of [`adapters`] that `take` accepts whose
     /// device opens and passes `ok` (both given the adapter's place there: 0 is `Gpu::new`'s), with `ok`'s answer;
@@ -178,7 +178,7 @@ impl Gpu {
 
 /// Every adapter of `i` in `--gpu list`'s order (its indices): its info, the H.265 and H.264 it decodes and encodes,
 /// whether it is the default (wgpu's high-performance adapter, the one taken without `--gpu`). Opens no device.
-#[cfg(any(any(target_os = "linux", windows), target_os = "macos"))]
+#[cfg(any(target_os = "linux", windows, target_os = "macos"))]
 pub fn list(i: &wgpu::Instance) -> Vec<(wgpu::AdapterInfo, [String; 2], bool)> {
     let def = best(i).ok().map(|d| d.get_info());
     let a = pollster::block_on(i.enumerate_adapters(wgpu::Backends::all()));
@@ -192,7 +192,7 @@ pub fn list(i: &wgpu::Instance) -> Vec<(wgpu::AdapterInfo, [String; 2], bool)> {
 }
 
 /// [`list`]'s adapters: each one's info and whether it is the default; opens no device.
-#[cfg(any(any(target_os = "linux", windows), target_os = "macos"))]
+#[cfg(any(target_os = "linux", windows, target_os = "macos"))]
 pub fn infos() -> Vec<(wgpu::AdapterInfo, bool)> {
     (list(&gpu::instance()).into_iter())
         .map(|(x, _, d)| (x, d))
@@ -200,7 +200,7 @@ pub fn infos() -> Vec<(wgpu::AdapterInfo, bool)> {
 }
 
 /// The adapters' names in `--gpu list`'s order (its indices); opens no device.
-#[cfg(any(any(target_os = "linux", windows), target_os = "macos"))]
+#[cfg(any(target_os = "linux", windows, target_os = "macos"))]
 pub fn names() -> Vec<String> {
     let i = gpu::instance();
     let a = pollster::block_on(i.enumerate_adapters(wgpu::Backends::all()));
@@ -209,7 +209,7 @@ pub fn names() -> Vec<String> {
 
 /// [`list`]'s adapters as `--gpu list` shows them: index, name, driver, the H.265 and H.264 it decodes and encodes,
 /// the default marked.
-#[cfg(any(any(target_os = "linux", windows), target_os = "macos"))]
+#[cfg(any(target_os = "linux", windows, target_os = "macos"))]
 fn table(a: &[(wgpu::AdapterInfo, [String; 2], bool)]) -> String {
     let mut s = String::from("GPUs, for --gpu <index or a part of the name>:");
     for (k, (x, [d, e], def)) in a.iter().enumerate() {
@@ -228,7 +228,7 @@ fn table(a: &[(wgpu::AdapterInfo, [String; 2], bool)]) -> String {
 }
 
 /// `x5desk --gpu list`: every adapter, as [`table`] shows them.
-#[cfg(any(any(target_os = "linux", windows), target_os = "macos"))]
+#[cfg(any(target_os = "linux", windows, target_os = "macos"))]
 pub fn gpus() -> String {
     table(&list(&gpu::instance()))
 }
@@ -312,7 +312,7 @@ mod tests {
     /// failing, with every one's; none, with that. After the default, wgpu's rank: discrete, integrated, other,
     /// virtual, CPU.
     #[test]
-    #[cfg(any(any(target_os = "linux", windows), target_os = "macos"))]
+    #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
     fn fall() {
         use super::Error;
         let names = ["RTX 4090", "Radeon 8060S", "Arc B580"];
@@ -357,7 +357,7 @@ mod tests {
     /// fails falls back to the next as Automatic would take it, its error kept for the Passed over row; `--gpu`'s pick
     /// is handed over alone and fails with its own error, which stops the start.
     #[test]
-    #[cfg(any(any(target_os = "linux", windows), target_os = "macos"))]
+    #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
     fn prefer() {
         use super::Error;
         use wgpu::DeviceType as D;

@@ -54,7 +54,7 @@ type Shape = (Codec, u32, bool, u32, u32, usize, usize);
 
 /// A decoder's session (with its memory), DPB, bitstream buffer, command buffers and result status queries.
 struct Body {
-    dpb: Vec<(vk::Image, vk::ImageView)>,
+    dpb: Vec<(vk::Image, vk::ImageView, u32)>,
     mem: Vec<vk::DeviceMemory>,
     session: vk::VideoSessionKHR,
     bs: vk::Buffer,
@@ -96,7 +96,7 @@ struct Kit {
     map: *mut u8,
     rbs: (vk::Buffer, *mut u8, bool),
     slot: usize,
-    dpb: Vec<(vk::Image, vk::ImageView)>,
+    dpb: Vec<(vk::Image, vk::ImageView, u32)>,
     imgs: Vec<vk::Image>,
     views: Vec<vk::ImageView>,
     co: bool,
@@ -175,8 +175,7 @@ unsafe fn record(x: &Kit, cb: vk::CommandBuffer, e: &Rec, once: bool, redo: bool
             true => vk::ImageLayout::UNDEFINED,
             false => vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
         };
-        let (out, s) = (x.imgs[k], x.dpb[e.slot[n] as usize].0);
-        let ly = layer(&x.dpb, e.slot[n] as usize);
+        let (out, (s, _, ly)) = (x.imgs[k], x.dpb[e.slot[n] as usize]);
         let (dpb, src) = (
             vk::ImageLayout::VIDEO_DECODE_DPB_KHR,
             vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
@@ -414,10 +413,10 @@ impl Body {
     unsafe fn free(self, d: &ash::Device, vq: &ash::khr::video_queue::Device) {
         unsafe {
             (vq.fp().destroy_video_session_khr)(d.handle(), self.session, ptr::null());
-            for (i, &(img, v)) in self.dpb.iter().enumerate() {
+            for &(img, v, ly) in &self.dpb {
                 d.destroy_image_view(v, None);
-                // the layers of one image share it
-                if i == 0 || self.dpb[i - 1].0 != img {
+                // the layers of one image share it: it goes with its first
+                if ly == 0 {
                     d.destroy_image(img, None);
                 }
             }
@@ -660,7 +659,9 @@ pub struct Decoder {
     // DPB image of each of the parsers' slots (`refs`): the same index unless checked, where the spares in `dpb` stand
     // in for a slot whose image an unchecked decode still reads
     phys: Vec<u8>,
-    dpb: Vec<(vk::Image, vk::ImageView)>,
+    // each slot's image, view and layer: 0, unless the driver has no separate reference images and the slots are the
+    // layers of one image
+    dpb: Vec<(vk::Image, vk::ImageView, u32)>,
     mem: Vec<vk::DeviceMemory>, // session, DPB and bitstream memory
     session: vk::VideoSessionKHR,
     params: vk::VideoSessionParametersKHR,
@@ -722,9 +723,10 @@ pub(crate) unsafe fn caps(
     Ok((caps, dc.flags))
 }
 
-/// The DPB mode a decoder here takes from them, reference images apart either way: Some(false) DPB and output images
-/// distinct, preferred; Some(true) only coinciding (NVIDIA, Intel), which needs transfer on the decode queue for the
-/// copy into the ring; None neither.
+/// The DPB mode a decoder here takes from them (the references in images of their own, or in the layers of one image
+/// where the driver has no separate reference images: `Decoder::new`): Some(false) DPB and output images distinct,
+/// preferred; Some(true) only coinciding (NVIDIA, Intel), which needs transfer on the decode queue for the copy into the
+/// ring; None neither.
 pub(crate) fn coincide(g: &Gpu, dc: vk::VideoDecodeCapabilityFlagsKHR) -> Option<bool> {
     use vk::VideoDecodeCapabilityFlagsKHR as D;
     let copy = || {
@@ -789,15 +791,6 @@ fn barrier(
             base_array_layer: layer,
             ..RANGE
         })
-}
-
-/// The array layer of DPB slot `p`: a driver without separate reference images gets the slots as the layers of one
-/// image (every entry of `dpb` the same image), else each slot is an image of its own.
-fn layer(dpb: &[(vk::Image, vk::ImageView)], p: usize) -> u32 {
-    match dpb.len() > 1 && dpb[0].0 == dpb[1].0 {
-        true => p as u32,
-        false => 0,
-    }
 }
 
 impl Decoder {
@@ -1158,7 +1151,7 @@ impl Decoder {
                     for i in 0..np {
                         let (img, m) = image(u | x, vk::ImageCreateFlags::empty(), &[], 1)?;
                         d.mem.push(m);
-                        d.dpb.push((img, vk::ImageView::null()));
+                        d.dpb.push((img, vk::ImageView::null(), 0));
                         d.dpb[i].1 = iv(img, u, 0)?;
                     }
                 }
@@ -1167,7 +1160,7 @@ impl Decoder {
                     let (img, m) = image(u | x, vk::ImageCreateFlags::empty(), &[], np as u32)?;
                     d.mem.push(m);
                     for i in 0..np {
-                        d.dpb.push((img, vk::ImageView::null()));
+                        d.dpb.push((img, vk::ImageView::null(), i as u32));
                         d.dpb[i].1 = iv(img, u, i as u32)?;
                     }
                 }

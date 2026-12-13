@@ -1,9 +1,10 @@
 # x5desk
 
 An unofficial desktop app for the Insta360 X5 360° camera: a player, an editor, camera control, live output and export.
-It runs on Linux (Wayland or X11, Vulkan), on macOS (Metal) and, experimentally, on Windows (Vulkan); everything from decoding to the AI models runs on the
-GPU, and no FFmpeg is involved. The interface follows your system's language: British English where that is the custom
-(spelling, number plates, dates and a 24-hour clock), US English otherwise (Settings › General › Language overrides it).
+It runs on Linux (Wayland or X11, Vulkan), on macOS (Metal) and, experimentally, on Windows (Vulkan); everything from
+decoding to the AI models runs on the GPU, and no FFmpeg is involved. The interface follows your system's language:
+British English where that is the custom (spelling, number plates, dates and a 24-hour clock), US English otherwise
+(Settings › General › Language overrides it).
 
 [![The Viewer showing a 360° recording of the Brandenburg Gate in the Wide lens preset with Dewarp, paused, the seek bar
 below it and the View, Stabilize, Follow a subject and Privacy settings beside it](docs/screenshots/viewer.webp)](docs/screenshots/viewer.webp)

@@ -39,10 +39,12 @@ use crate::{
 use eframe::{egui, egui_wgpu::RenderState};
 #[cfg(not(target_os = "macos"))]
 use live::dmabuf::Ring;
+#[cfg(unix)]
+use live::obs::Frame;
 use live::{
     dmabuf::Fmt,
     flv,
-    obs::{self, Format, Frame, Server},
+    obs::{self, Format, Server},
     pw,
     rtmp::{self, Rtmp, State},
 };
@@ -55,12 +57,10 @@ use media::{
 };
 #[cfg(target_os = "macos")]
 use std::collections::VecDeque;
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(target_os = "linux")]
 use std::os::fd::AsFd;
 #[cfg(unix)]
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-#[cfg(windows)]
-use std::os::windows::io::{AsHandle, BorrowedHandle, OwnedHandle};
 use std::{
     fmt::Write as _,
     io::Write,
@@ -1047,7 +1047,9 @@ struct Bgs {
 /// The background behind the followed person on OBS's view source ([`Bg`]), while live, OBS shows the view and the
 /// view follows someone: a worker finds the person's mask on a recent output frame handed to it (`effects::Matte`, the
 /// network under `BURN`), and each frame fits the newest one to itself (`effects::Fit`): the output thread never
-/// waits for the worker. Dropping it ends the worker, which no one waits for either.
+/// waits for the worker. Dropping it ends the worker, which no one waits for either. Windows has no OBS output to draw
+/// it on.
+#[cfg_attr(windows, allow(dead_code))]
 struct Bgo {
     sh: Arc<Bsh>,
     th: thread::Thread,
@@ -1127,6 +1129,7 @@ impl Bgo {
 
     /// Frame `img` (drawn; `iv` its view, which this draws into) with the newest mask's background `b`, submitted; the
     /// frame goes to the idle worker too, with the subject's box `bx` on it. Whether a mask was there to apply.
+    #[cfg_attr(windows, allow(dead_code))]
     fn frame(
         &mut self,
         g: &Gpu,
@@ -3975,10 +3978,13 @@ impl Outs {
         // the last reference to a player the UI closed may be this one
         drop(src);
         st.subj = sb.is_some();
+        // the OBS view's background (`Bgo`): Linux and macOS
+        #[cfg(unix)]
         let back = match set.bg {
             Bg::Blur => effects::Back::Blur(set.bgr / 100.0),
             _ => effects::Back::Clear,
         };
+        #[cfg_attr(windows, allow(unused_mut))]
         let mut bga = false;
         if let Some(d) = due {
             match ready {
@@ -4013,7 +4019,8 @@ impl Outs {
                     Err(e) => *t.err.lock().unwrap() = Some(tr!("encoder input: {e}", e)),
                 }
             }
-            #[cfg(not(target_os = "macos"))]
+            // DMA-BUFs: Linux (OBS never starts on Windows)
+            #[cfg(target_os = "linux")]
             if let Some((s, outs)) = obs.as_mut().filter(|_| ready) {
                 for (k, ((id, _, w, h, _), o)) in OBS.iter().zip(outs.iter_mut()).enumerate() {
                     let (Some(i), Some((r, vs, _))) = (ob[k], &o.ring) else {
@@ -7362,18 +7369,5 @@ mod tests {
             Pick::Player
         };
         assert_eq!(l.pick, want);
-    }
-}
-
-/// The stub's handles named as the Linux code's fds (the live outputs never start on Windows).
-#[cfg(windows)]
-trait AsFdCompat {
-    fn as_fd(&self) -> BorrowedHandle<'_>;
-}
-
-#[cfg(windows)]
-impl AsFdCompat for OwnedHandle {
-    fn as_fd(&self) -> BorrowedHandle<'_> {
-        self.as_handle()
     }
 }

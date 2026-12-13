@@ -212,9 +212,8 @@ pub fn h265(g: &Gpu, side: u32, ten_bit: bool) -> Result<(), String> {
     .map_err(|e| format!("H.265 {p}: {e}"))?;
     if decode::coincide(g, dc).is_none() {
         return Err(format!(
-            "H.265 {p}: no DPB mode the decoder takes (decode {dc:?}, {:?}): it wants separate reference images, \
-             and DPB and output images distinct, or coinciding with transfer on the decode queue",
-            c.flags
+            "H.265 {p}: no DPB mode the decoder takes (decode {dc:?}): it wants DPB and output images distinct, or \
+             coinciding with transfer on the decode queue"
         ));
     }
     let m = c.max_coded_extent;

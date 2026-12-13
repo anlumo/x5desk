@@ -925,7 +925,11 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
   1c3ccac: OBS on macOS, above); the camera extension isn't written (plan §3.2).
 - [ ] **Windows port.** Builds and runs (README, Requirements); tried on NVIDIA only, with the DPB in one layered image
   since that driver lacks separate reference images. Needs the WinUSB install, Vulkan Video on AMD and Intel, the virtual
-  camera (its frames cross into the Frame Server's LocalService account) and the MCP server's tests.
+  camera (its frames cross into the Frame Server's LocalService account) and the MCP server's tests. Type-checked here
+  2026-12-14 (`cargo check --target x86_64-pc-windows-msvc`; turso_sdk_kit's build script, under burn, wants `rc.exe`:
+  a symlink named so to `llvm-rc` on PATH serves): the libraries and the app check, with 14 warnings, mostly dead code
+  where the window's hosting of agents is Unix only; the tests don't (`--all-targets`: the app's unit tests and `mcp`,
+  export's `export`, live's `rtmp`, stitch's unit tests use `std::os::unix`, `libc` or `mcp::remote`).
 
 ## AI features
 
