@@ -1471,9 +1471,9 @@ format the SD card.
   the question since stage 7b (Activity's Quitting).
 - [ ] **M4 stage 7b left open** (what the window shows and asks while it hosts agents: Activity's Agents header,
   Stop agents' jobs, the Disconnect question, the Camera, Capture and Library labels, Settings' card on
-  `config::Watch::host` with Take over now and Retry; `press=`, `mslow=`, `shotgate=`). Stage 8 (M4b): the player tier
-  and its tools (mcp's side and R7's warning on the card: stage 8a, below), `open_file` through the inbox and the
-  Viewer's "Opened by an agent" (stage 8b). Stage 9 by hand: Show log on a desktop (under the
+  `config::Watch::host` with Take over now and Retry; `press=`, `mslow=`, `shotgate=`). Stage 8 (M4b) done: the player
+  tier and its tools (mcp's side and R7's warning on the card: stage 8a), `open_file` through the inbox and the
+  Viewer's "Opened by an agent" (stage 8b; their leftovers below). Stage 9 by hand: Show log on a desktop (under the
   hook it only says the path; Finder or `xdg-open` never ran in a test), the Disconnect question and Stop agents' jobs
   with a real X5 recording (stage 9's opt-in run), the header and the questions on Linux (type-checked only here; the
   window cases run under `DISPLAY`), the Disconnect question withdrawn by an unplug (`… withdrawn: the camera is not
@@ -1504,20 +1504,8 @@ format the SD card.
   Escape and clicks, no other keys (the screen under them takes none). Nothing checks the header's layout at the
   Activity place's narrowest width beyond the screenshot at 1600 × 900.
 - [ ] **M4 stage 8a left open** (the player tier and the six tools on mcp's side, against a fake player; the Settings
-  card's Player row and R7's warning). Stage 8b: the app's `mcp::player::Player` over the Library's player
-  (`Attach::player` is `None` in `main::hosting` until then, so the window's host answers the tools "gives agents no
-  player"): `open` through the inbox (`Library::open_agent`: exactly the `Work` mcp checked, as `Player::open` takes
-  it, paired by nothing again; no recents, no tab switch, no raise, marked by an agent; `Open::path` then that `Work`'s
-  path as given; an ask answered `Late` withdrawn, never applied afterwards: the window's taking it and the open's
-  giving up claim one flag by a compare-exchange, as the trait says), `seek` by time (`Player::seek_t`,
-  `clip::frame_at`), `view` (`Player::set_view` from `Aim`: the preset as the Viewer's buttons turn it, then aimed and
-  clamped; what a view following a subject does then is the app's), `settle` (`tick(false)` and `idle()` from the
-  host's thread), `frame` (the live outputs' draw off the screen at the long side asked, the Viewer's shape;
-  `Frame::path`, `playing`, `look` read under the same lock as the draw), `state` (`St::streaming` from a running
-  output on `Pick::Player`, `St::running` from a Deep Track run, auto framing's analysis or a frame grab of the
-  Viewer's, `Open::by_agent`), the Viewer's "Opened by an agent", and the window tests on `synth` (open → seek →
-  `view_frame` decodes and changes; open refused while an output streams; `view_frame` while `min=`). README and Help
-  already describe the tier as stage 8b makes it work.
+  card's Player row and R7's warning). What it left to stage 8b (the app's `mcp::player::Player`, the Viewer's label,
+  the window cases) is done: "M4 stage 8b left open" below.
   Not in 8a: `view_frame` takes no `blur` (frames are the picture without the user's privacy preview; a blurred still
   is `render_still`'s); its name has the stem of the file playing (the `.lrv`'s while the proxy plays); `x5desk mcp
   enable --tiers player` in a terminal does not warn about older `x5desk mcp`s (only the card does); the worker's
@@ -1535,6 +1523,43 @@ format the SD card.
   `remote::cloexec_above`, never run so far, and its `fcntl` loop on a kernel without it, before 5.11); the window
   started from an AppImage with an agent's render, checking that the render worker keeps the runtime's keepalive pipe
   and gets nothing else (`/proc/<pid>/fd`); the Player row and the six tools there.
+- [ ] **M4 stage 8b left open** (the app's player for agents, `library::agent::Viewer`, `Library::open_agent`, the
+  Viewer's "Opened by an agent"; window cases `player`, `playermin`, `playerlib`, `playerout`). Stage 9 by hand: a
+  window covered by others on macOS (AppKit all covered: no UI pass ticks the player, agents' `settle` does; `play` is
+  refused only when eframe knows the window hidden, so a covered window may play with nobody seeing it, as the user's
+  own playback does today), on another Space, and on Linux minimised, obscured on X11 and hidden on Wayland (the open's
+  pass there comes about 250 ms after its ask); the first stitch on a cold kernel cache on a slower GPU (`open_file`
+  settles 20 s and then answers with its note, `view_frame` waits 30 s: here 12 to 15 s for synth on this Mac); real X5
+  recordings (H.265, the trailer's size, the proxy the player switches to when the full resolution falls behind while an
+  agent plays it, a pair opened by its `.lrv` alone); the four window cases on Linux under `DISPLAY`; an agent's `seek`
+  or `set_view` showing at once on a shown, paused Viewer (`Player::wake` asks for one pass: the unit test sees the
+  request, no case looks at the screen); Syphon stopped with its card on and an agent's `open_file` then
+  (`Live::streams` counts it only while live; unit-tested, and in `live::tests::syphon`). `camera_release` keeps stage
+  5's reading of the outputs (`Live::now`, as the output thread published them; fix round 3 undid round 1's change
+  there, pinned by `live::tests::running_now` and `picked`): an output on the Preview keeps the camera only once its
+  thread runs it, not from the pass that pressed Go live as the Stream place's header and `Live::streams` count it, and
+  Syphon's servers kept across Stop with the card on still keep it; counting them as the header does (`live::running`)
+  would change the shared camera's decision, so it is the user's call. Decided here, not tested beyond the cases: an
+  agent's open of the file already open opens it again (paused at its start, the user's place in it lost); one whose
+  trailer or lens calibration does not open is refused with the user's file kept (`Player::check`), one that fails past
+  that (its decoders) leaves the Viewer empty with the error, as the user's own open does; under the hook the first file
+  opened takes the hook's tokens whoever opens it; a Grab still counts as a run on the Viewer while its job runs and the
+  player it grabbed from shows (opening another does not end its job, R3 counts it all the same); a call waits for GATE
+  2 s at most (past that, behind a surface configure the window retries, `settle` answers not settled and mcp steps on
+  within its bound, `frame` fails "call again"; unit-tested with a lock of the Viewer's own held in GATE's place,
+  `Viewer::gated`, never met in a window). The app's refusals are unit-tested (`agent::tests::refusals`,
+  `library::tests::agent_open`: an output streaming the Viewer, at the open and under the player's lock for `seek`,
+  `play`, `pause` and `view`; the read roots gone, a file outside them; a tracking run, auto framing's analysis and the
+  Grab still of the player shown, one of another recording not; `live::tests::picked`: only outputs on the player's
+  source stream the Viewer); only the race between mcp's check from `state` and the app's under the player's lock (an
+  output or a run beginning in between) has no test. A change reaches only the player the slot still names under that
+  lock (`Viewer::change_on`: another open since the call read the slot refuses it); the other order is not caught: mcp's
+  `changing` reads file A, the user opens B, and the agent's `seek`, `play`, `pause` or `set_view` then changes B (the
+  trait's change methods carry no path to compare; they would need the `Open::path` mcp checked, crate mcp's to add).
+  Nothing measures that `view_frame` keeps the player's lock off during its readback (it reads back after the lock,
+  `player::Drawn`). synth's lens pictures are one grey each, which the stitch's colour fit evens out into one grey all
+  round, so the `player` and `playermin` cases patch its I_PCM samples into stripes for views that differ (`striped` in
+  tests/window.rs); a structured synthetic recording in crate export (`export::synth`) would serve other tests too.
 - [ ] **`server::render::tests::polls` is flaky under load** (found in M4 stage 3's review, the same at its base
   7137e6c): with five mcp test processes at once, more than the test-only `TRIM` (1 s) can pass between the fake GPU
   turning Ready and the first export, so the poller trims once early and the count reads 2. Wait for the first trim

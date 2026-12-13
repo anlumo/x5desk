@@ -5,7 +5,9 @@
 //! player of the open work, shared with the live output thread, the viewer of the open photo, or of a plain video (an
 //! export), shown in place of the browser with a way back to it. Export jobs start here: from the player or the photo
 //! (its view), or from an item of the browser. The recordings and photos on this computer, the camera and a card can
-//! be searched by what their pictures show, tagged and their near-duplicates marked (`find`).
+//! be searched by what their pictures show, tagged and their near-duplicates marked (`find`). Agents open recordings in
+//! the Viewer and drive its player through the window's host (`agent`): such a file is marked "Opened by an agent"
+//! until the user opens another, and never joins the recents.
 
 use crate::{
     Test,
@@ -16,7 +18,7 @@ use crate::{
     l10n::t,
     movie, photo,
     player::{self, Player},
-    theme::btn,
+    theme::{AMBER, btn},
     viewer,
 };
 pub use cam::work::{Work, key, pair};
@@ -25,12 +27,13 @@ use eframe::{egui, egui_wgpu::RenderState};
 use std::{
     collections::HashSet,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, mpsc},
+    sync::{Arc, Mutex, Weak, mpsc},
     thread,
     time::{Duration, Instant},
 };
 use video::Gpu;
 
+pub mod agent;
 mod browse;
 mod find;
 
@@ -41,6 +44,8 @@ pub(crate) use browse::{dated, hm2, long, secs, stamp};
 const LOOK: Duration = Duration::from_secs(2);
 /// How long the Grab still's confirmation shows, and its failure.
 const SHOT: [Duration; 2] = [Duration::from_secs(4), Duration::from_secs(7)];
+/// The Viewer's label on a file an agent opened.
+const AGENT: &str = "Opened by an agent";
 
 /// The last Grab still: its job, or why it did not queue; once over, until when its confirmation shows.
 pub type Shot = (Result<Arc<Item>, String>, Option<Instant>);
@@ -114,6 +119,11 @@ pub struct Library {
     player: Option<Arc<Mutex<Player>>>,
     photo: Option<photo::Photo>,
     movie: Option<movie::Movie>,
+    /// an agent opened the open item ([`Library::open_agent`]), and the Viewer said so in the last frame; what agents
+    /// read of the open item (`agent::Viewer`)
+    agent: bool,
+    drew: bool,
+    shown: agent::Slot,
     /// for the export: a source, and a frame grab of it (360 or the view) or None (the Export sheet)
     pub ask: Option<(Spec, Option<bool>)>,
     pub shot: Option<Shot>,
@@ -137,7 +147,8 @@ pub struct Library {
 }
 
 impl Library {
-    /// `still`: the app's RAFT worker (`player::still`); `thumbs`: the thumbnail cache.
+    /// `still`: the app's RAFT worker (`player::still`); `thumbs`: the thumbnail cache; `shown`: where agents read
+    /// what it shows (`agent::Viewer`).
     pub fn new(
         g: &Arc<Gpu>,
         cx: &stitch::Ctx,
@@ -145,6 +156,7 @@ impl Library {
         still: mpsc::Sender<player::Job>,
         thumbs: Cache,
         test: Option<Test>,
+        shown: agent::Slot,
     ) -> Library {
         // a test-hook run neither reads nor writes the user's list or search cache
         let (recent, fdir) = match test {
@@ -177,6 +189,9 @@ impl Library {
             player: None,
             photo: None,
             movie: None,
+            agent: false,
+            drew: false,
+            shown,
             ask: None,
             shot: None,
             grab,
@@ -194,7 +209,8 @@ impl Library {
         }
     }
 
-    /// Opens `p` and shows it; the item open already shows as it was.
+    /// Opens `p` and shows it, as the user opens it (the recents get it; an agent's mark goes); the item open already
+    /// shows as it was, the user's now if an agent opened it.
     pub fn open(&mut self, p: &Path) {
         let p = std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
         let open = match (&self.player, &self.photo, &self.movie) {
@@ -207,11 +223,19 @@ impl Library {
             _ => false,
         };
         if open {
+            if self.agent {
+                // the user's open of the file an agent opened: theirs now, one entry per recording as below
+                let w = pair(&p);
+                let r = w.main.first().or(w.lrv.as_ref()).unwrap_or(&p);
+                self.recent.add(r);
+                self.shows(false);
+            }
             self.viewing = true;
             return;
         }
         // the old player goes first: its decoders free their memory before the new ones allocate
         (self.player, self.photo, self.movie) = (None, None, None);
+        self.shows(false);
         if photo::is(&p) {
             let t = self.test.take();
             let mut ph = photo::Photo::open(
@@ -274,10 +298,72 @@ impl Library {
             Ok(pl) => {
                 self.recent.add(&r);
                 self.player = Some(Arc::new(Mutex::new(pl)));
+                self.shows(false);
                 (self.err, self.viewing) = (None, true);
             }
             Err(e) => self.err = Some(format!("{}: {e}", p.display())),
         }
+    }
+
+    /// An agent's open (`open_file` through the window's host, `agent::Viewer`): recording `w`, exactly its files
+    /// (paired by nothing again), in place of the open item, shown in the Viewer as an open shows it (the window's
+    /// place stays: no tab switched, the window not raised), not added to the recents, marked "Opened by an agent"
+    /// until the user opens a file (this one too). The test hook's tokens go to the first file opened, as with `open`.
+    /// Err: why it did not open: refused with the open item kept when its trailer says so ([`Player::check`]); past
+    /// that, the Library says so too, its old item gone as with `open`.
+    pub fn open_agent(&mut self, w: Work) -> Result<(), String> {
+        let first = (w.main.first().or(w.lrv.as_ref()).cloned()).ok_or(t("nothing to play"))?;
+        Player::check(&w).map_err(|e| format!("{}: {e}", first.display()))?;
+        (self.player, self.photo, self.movie) = (None, None, None);
+        self.shows(false);
+        let (g, cx, ctx) = (&self.g, &self.cx, &self.ctx);
+        match Player::open(g, cx, w, ctx, &self.still, &self.gyro, self.test.take()) {
+            Ok(pl) => {
+                self.player = Some(Arc::new(Mutex::new(pl)));
+                self.shows(true);
+                (self.err, self.viewing) = (None, true);
+                Ok(())
+            }
+            Err(e) => {
+                let e = format!("{}: {e}", first.display());
+                self.err = Some(e.clone());
+                Err(e)
+            }
+        }
+    }
+
+    /// The open item as agents read it (`agent::Shown`), `agent`: whether an agent opened it.
+    fn shows(&mut self, agent: bool) {
+        self.agent = agent;
+        let mut s = self
+            .shown
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        (s.player, s.by_agent) = (
+            self.player.as_ref().map_or_else(Weak::new, Arc::downgrade),
+            agent,
+        );
+    }
+
+    /// The Grab still queued (or why not), its confirmation over the Viewer once over; agents' opens wait for it while
+    /// the player it grabbed from shows.
+    pub fn grabbing(&mut self, r: Result<Arc<Item>, String>) {
+        let p = self.player.as_ref().map_or_else(Weak::new, Arc::downgrade);
+        self.shown
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .grab = r.as_ref().ok().map(|i| (p, i.clone()));
+        self.shot = Some((r, None));
+    }
+
+    /// The recent list (the test hook says it at the end).
+    pub fn recents(&self) -> &[PathBuf] {
+        &self.recent.list
+    }
+
+    /// The Viewer's label on a file an agent opened, as drawn in the last frame (the test hook says it).
+    pub fn label(&self) -> Option<&'static str> {
+        self.drew.then(|| t(AGENT))
     }
 
     /// A file the camera screen downloaded: its recording or the photo joins the downloaded list.
@@ -445,7 +531,7 @@ impl Library {
         cam.dialog(ui.ctx());
         // the next look for the lists' files and the folders, also while nothing else repaints
         ui.ctx().request_repaint_after(LOOK);
-        self.br.shown = false;
+        (self.br.shown, self.drew) = (false, false);
         let open = self.player.is_some() || self.photo.is_some() || self.movie.is_some();
         if !(self.viewing && open) {
             self.viewing = false;
@@ -531,6 +617,13 @@ impl Library {
                 });
                 if let Some(e) = &self.err {
                     ui.colored_label(ui.visuals().error_fg_color, e);
+                }
+                // an agent's open, until the user opens another
+                self.drew = self.agent && self.player.is_some();
+                if self.drew {
+                    let tip = "An agent opened this file through x5desk's player tools; it is not in your recent files";
+                    ui.label(egui::RichText::new(t(AGENT)).size(12.0).color(AMBER))
+                        .on_hover_text(t(tip));
                 }
             });
         let pic = egui::CentralPanel::no_frame().show(ui, |ui| {
@@ -639,7 +732,16 @@ mod tests {
             ))),
         };
         let (still, _jobs) = mpsc::channel();
-        let l = Library::new(&g, &cx, &ctx, still, Cache::at(None), Some(Test::default()));
+        let shown = agent::Slot::default();
+        let l = Library::new(
+            &g,
+            &cx,
+            &ctx,
+            still,
+            Cache::at(None),
+            Some(Test::default()),
+            shown,
+        );
         let q = Arc::new(Mutex::new(cam::dl::Queue::load(None)));
         let (c, up, _cmd) = Cam::headless(std::env::temp_dir().join("x5desk-none"), q);
         (g, rs, l, c, up)
@@ -970,5 +1072,276 @@ mod tests {
         c.agent_card = Some(d.join("other"));
         step(&mut l, &mut c, vec![]);
         assert_eq!(l.note(), None);
+    }
+
+    /// An agent's open (`open_agent`) as agents read the Library (`agent::Viewer` over its slot): a file whose trailer
+    /// does not open is refused with the user's recording left open and no error shown; an open given up at its bound
+    /// is never carried out by the window's pass that takes it later; a recording opens in its place through that pass,
+    /// exactly the files given (its `.lrv` beside it not paired), marked, not in the recents; changing it asks for the
+    /// window's pass (`Player::wake`: a request of the calling thread's); its frame drawn and read back is the
+    /// synthetic grey; a seek past the end shows the last frame; a zoom or a preset keeps a view following a subject,
+    /// a yaw takes over from it; the GPU lock held past its bound reads as not settled for `settle` and fails `frame`
+    /// (a lock of the Viewer's own in GATE's place: GATE held so long would stall the other tests' GPU work in this
+    /// process, the live outputs' threads and gated decoders); an output streaming the Viewer refuses the changes under
+    /// the player's lock, nothing changed; a tracking run or auto framing's analysis on it refuses an open in the
+    /// window's pass until over; the user's own open of that same file makes it theirs (the mark gone, the recents get
+    /// it); its Grab still running refuses an open, one of a recording no longer shown does not; a change on a player
+    /// another open replaced since the call read it is refused, nothing changed; a recording's `.lrv` alone plays its
+    /// proxy, its path as given; a photo the user opens is no recording for agents.
+    #[test]
+    fn agent_open() {
+        use mcp::player::{Aim, Error, Player as _};
+        let _e = crate::gpu::Engine::busy();
+        let (_g, _rs, mut l, _c, _up) = rig();
+        let d = std::env::var_os("X5_FIXTURES")
+            .map_or_else(std::env::temp_dir, PathBuf::from)
+            .join(format!("x5desk-agent-lib-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let d = std::fs::canonicalize(&d).unwrap();
+        let (mine, theirs, proxy) = (
+            d.join("VID_20260116_152935_00_603.insv"),
+            d.join("VID_20260116_152936_00_604.insv"),
+            d.join("LRV_20260116_152936_01_604.lrv"),
+        );
+        for f in [&mine, &theirs, &proxy] {
+            ::export::synth::insv(f, 30, 64).unwrap();
+        }
+        assert_eq!(
+            pair(&theirs).lrv.as_ref(),
+            Some(&proxy),
+            "the user's open pairs it"
+        );
+        let bad = d.join("VID_20260116_152937_00_605.insv");
+        std::fs::write(&bad, b"no trailer").unwrap();
+        let pic = d.join("IMG_20260116_152938_00_606.jpg");
+        std::fs::write(&pic, b"not decoded here").unwrap();
+        l.open(&mine);
+        assert!(l.player.is_some() && l.err.is_none(), "{:?}", l.err);
+        let v = agent::Viewer::new(l.shown.clone(), || None);
+        let shows = |v: &agent::Viewer| v.state().open.map(|o| (o.path, o.by_agent));
+        assert_eq!(shows(&v), Some((mine.clone(), false)));
+        // no trailer: refused, the user's recording as it was
+        let w = |f: &Path| Work {
+            main: vec![f.to_path_buf()],
+            lrv: None,
+        };
+        let e = l.open_agent(w(&bad)).unwrap_err();
+        assert!(e.contains("no Insta360 trailer"), "{e}");
+        assert_eq!(
+            (shows(&v), l.err.as_deref()),
+            (Some((mine.clone(), false)), None)
+        );
+        // an open given up at its bound (`Late`): the window's pass that takes it afterwards never carries it out
+        let pass = agent::Viewer::new(l.shown.clone(), || None);
+        let root = d.clone();
+        pass.roots(move || Some(vec![root.clone()]));
+        let zero = Duration::ZERO;
+        let o = agent::Opening::new(w(&theirs));
+        assert!(matches!(o.wait(zero, zero), Err(Error::Late(_))));
+        pass.take(&o, &mut l);
+        assert_eq!(
+            shows(&v),
+            Some((mine.clone(), false)),
+            "given up: never opened"
+        );
+        // the agent's, as the window's pass carries it out: in place of it, exactly the files given (no proxy), marked,
+        // not in the recents
+        let o = agent::Opening::new(w(&theirs));
+        pass.take(&o, &mut l);
+        assert_eq!(o.wait(zero, zero), Ok(()));
+        assert_eq!(shows(&v), Some((theirs.clone(), true)));
+        let work = |l: &Library| l.player.as_ref().unwrap().lock().unwrap().work.clone();
+        assert_eq!(work(&l), w(&theirs), "paired by nothing again");
+        // synth's 30 frames at 29.97 fps
+        let o = v.state().open.unwrap();
+        let per = 1001.0 / 30000.0;
+        let (n, len, fps) = (o.frames, o.duration_s, o.fps);
+        assert!(!o.proxy && n == 30, "{o:?}");
+        assert!(
+            (len - 30.0 * per).abs() < 1e-6 && (fps - 1.0 / per).abs() < 1e-6,
+            "{o:?}"
+        );
+        assert!(l.agent && l.viewing);
+        assert_eq!(l.recents(), [mine.clone()]);
+        // a change asks for the window's pass, from the calling thread
+        let me = std::thread::current().id();
+        let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let a = asked.clone();
+        l.ctx.set_repaint_observer(move |i| {
+            if std::thread::current().id() == me && i.delay.is_zero() {
+                a.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
+        });
+        let yaw = Aim {
+            yaw: Some(90.0),
+            ..Aim::default()
+        };
+        let changes: [(&str, &dyn Fn() -> Result<(), Error>); 3] = [
+            ("view", &|| v.view(&yaw)),
+            ("seek", &|| v.seek(0.5)),
+            ("pause", &|| v.pause()),
+        ];
+        for (n, f) in changes {
+            asked.store(0, std::sync::atomic::Ordering::Relaxed);
+            f().unwrap();
+            let k = asked.load(std::sync::atomic::Ordering::Relaxed);
+            assert!(k > 0, "{n}: no pass asked for");
+        }
+        // its frame, drawn and read back once the player is let go: synth's grey, not a cleared texture
+        let t0 = Instant::now();
+        let f = loop {
+            match v.frame(160) {
+                Ok(f) => break f,
+                Err(e) => assert!(t0.elapsed() < Duration::from_secs(30), "{e}"),
+            }
+            v.settle().unwrap();
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        assert_eq!((f.w, f.h, f.rgba.len()), (160, 90, 160 * 90 * 4));
+        let rgb = (f.rgba.chunks(4)).map(|x| x[..3].iter().map(|&c| c as u64).sum::<u64>());
+        let mean = rgb.sum::<u64>() / (160 * 90 * 3);
+        assert!(mean > 16, "black: {mean}");
+        // 0.5 s from the first frame: frame 15 (at 0.5005 s, within `clip::frame_at`'s 1 ms)
+        assert_eq!((f.path, f.look.yaw, f.frame), (theirs.clone(), 90.0, 15));
+        // by time from the first frame, as the seek bar: past the end the last frame
+        let at = |v: &agent::Viewer| v.state().open.map(|o| o.frame);
+        v.seek(100.0).unwrap();
+        assert_eq!(at(&v), Some(29));
+        v.seek(0.45).unwrap();
+        assert_eq!(at(&v), Some(13));
+        // a zoom or a preset keeps a view following a subject (tracking, auto framing); a yaw takes over, as a drag
+        let p = l.player.clone().unwrap();
+        {
+            let mut g = p.lock().unwrap();
+            (g.follow, g.framing) = (true, true);
+        }
+        let follows = || {
+            let g = p.lock().unwrap();
+            (g.follow, g.framing)
+        };
+        let aims = [
+            Aim {
+                fov: Some(80.0),
+                ..Aim::default()
+            },
+            Aim {
+                lens: Some(mcp::player::Lens::Narrow),
+                ..Aim::default()
+            },
+        ];
+        for a in aims {
+            v.view(&a).unwrap();
+            assert_eq!(follows(), (true, true), "{a:?}: still following");
+        }
+        v.view(&Aim {
+            yaw: Some(10.0),
+            ..Aim::default()
+        })
+        .unwrap();
+        assert_eq!(follows(), (false, false), "a yaw: taken over");
+        drop(p);
+        // the GPU lock held past the bound (a surface configure the window retries): not settled yet, no frame; the
+        // Viewer's own lock in GATE's place, so that the other tests' GPU work goes on meanwhile
+        static HOLD: std::sync::RwLock<()> = std::sync::RwLock::new(());
+        let held = agent::Viewer::new(l.shown.clone(), || None).gated(&HOLD);
+        {
+            let _w = HOLD.write().unwrap();
+            assert_eq!(held.settle(), Ok(false), "a GPU hold: a step not settled");
+            let e = held.frame(160);
+            let again =
+                "x5desk's window is setting up its picture again (its GPU surface); call again";
+            assert_eq!(e, Err(Error::Failed(again.into())));
+        }
+        // an output streaming the Viewer: the changes refused under the player's lock, nothing changed
+        let out = agent::Viewer::new(l.shown.clone(), || Some("RTMP".into()));
+        let was = out.state().open;
+        let busy = || {
+            let s = "x5desk's window is streaming this player; stop the output first (RTMP)";
+            Err(Error::Busy(s.into()))
+        };
+        let turn = Aim {
+            yaw: Some(200.0),
+            ..Aim::default()
+        };
+        assert_eq!(out.seek(0.9), busy());
+        assert_eq!(out.play(), busy());
+        assert_eq!(out.pause(), busy());
+        assert_eq!(out.view(&turn), busy());
+        assert_eq!(out.state().open, was);
+        // a tracking run on it, then auto framing's analysis: an open refused in the window's pass until over
+        let refused = |l: &mut Library, why: &str| {
+            let o = agent::Opening::new(w(&mine));
+            v.take(&o, l);
+            let r = o.wait(Duration::ZERO, Duration::ZERO);
+            assert!(
+                matches!(&r, Err(Error::Busy(s)) if s.contains(why)),
+                "{why}: {r:?}"
+            );
+        };
+        {
+            let p = l.player.clone().unwrap();
+            let run = |auto| crate::ai::Track::new(theirs.clone(), (None, 0.5), 0, auto);
+            let (trk, frm) = (run(false), run(true));
+            p.lock().unwrap().trk = Some(trk.clone());
+            assert_eq!(p.lock().unwrap().runs(), Some("subject tracking"));
+            assert_eq!(v.state().running.as_deref(), Some("subject tracking"));
+            refused(&mut l, "subject tracking");
+            trk.ended(crate::ai::St::Done);
+            p.lock().unwrap().frm = Some(frm.clone());
+            assert_eq!(
+                v.state().running.as_deref(),
+                Some("auto framing's analysis")
+            );
+            refused(&mut l, "auto framing's analysis");
+            frm.ended(crate::ai::St::Cancelled);
+            let runs = p.lock().unwrap().runs();
+            assert_eq!((runs, v.state().running), (None, None));
+            let mut g = p.lock().unwrap();
+            (g.trk, g.frm) = (None, None);
+        }
+        assert_eq!(shows(&v), Some((theirs.clone(), true)), "still the agent's");
+        // the user opens that same file: theirs now
+        l.open(&theirs);
+        assert_eq!(shows(&v), Some((theirs.clone(), false)));
+        assert!(!l.agent);
+        assert_eq!(l.recents(), [theirs.clone(), mine.clone()]);
+        // its Grab still while its job runs; once the user opened another recording, not the Viewer's
+        let job = |s| Ok(Arc::new(Item::bare(s)));
+        l.grabbing(job(crate::export::St::Cancelled));
+        assert_eq!(v.state().running, None, "over");
+        l.grabbing(job(crate::export::St::Queued));
+        let grab = "a frame grab (Grab still)";
+        assert_eq!(v.state().running.as_deref(), Some(grab));
+        refused(&mut l, grab);
+        // the user opens another: a change on the player read from the slot before (an agent's call meanwhile) is
+        // refused, nothing changed
+        let old = l.player.clone().unwrap();
+        l.open(&mine);
+        assert_eq!(shows(&v), Some((mine.clone(), false)));
+        assert_eq!(v.state().running, None, "another recording's Grab still");
+        let other = "x5desk's Viewer shows another file now (the user or another agent opened it meanwhile): nothing \
+                     changed; call again";
+        let play = |p: &mut Player| p.play();
+        assert_eq!(v.change_on(&old, play), Err(Error::Failed(other.into())));
+        assert!(!old.lock().unwrap().shows().playing, "not played");
+        // a recording's .lrv alone: its proxy plays, its path as given
+        let lrv = Work {
+            main: vec![],
+            lrv: Some(proxy.clone()),
+        };
+        l.open_agent(lrv.clone()).unwrap();
+        let o = v.state().open.unwrap();
+        assert_eq!((o.path, o.proxy, o.by_agent), (proxy.clone(), true, true));
+        assert_eq!(work(&l), lrv);
+        // a photo: no recording for agents
+        l.open(&pic);
+        assert!(l.photo.is_some() && l.player.is_none());
+        assert_eq!(v.state().open, None);
+        assert_eq!(v.seek(1.0), Err(Error::Nothing));
+        assert_eq!(v.frame(160), Err(Error::Nothing));
+        assert_eq!(v.change_on(&old, play), Err(Error::Nothing));
+        drop((old, l));
+        std::fs::remove_dir_all(&d).unwrap();
     }
 }

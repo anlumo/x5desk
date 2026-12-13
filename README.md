@@ -80,9 +80,12 @@ x5desk is a personal project. It is not affiliated with, endorsed by or supporte
   its camera, their renders in a helper process rather than on the window's GPU; when it closes, an agent's
   `x5desk mcp` takes over. The Player tier (on only once you switch it on) lets agents open files in the Viewer, play,
   seek, turn the view and see its picture; it needs the x5desk window open (without it the player tools say so), and an
-  older `x5desk mcp` doesn't know it (Settings warns while it's on). Settings › AI agents says who hosts them: if
-  another program holds the camera when the window starts, the window hosts agents once its own camera is connected;
-  while an agent's `x5desk mcp` finishes a job first, Take over now cancels it, and after a failure Retry tries again.
+  older `x5desk mcp` doesn't know it (Settings warns while it's on). A file an agent opens shows in the Viewer, marked
+  "Opened by an agent" until you open a file yourself (that one too); it doesn't take you to the Library from another
+  place, bring the window forward or join your recent files, and while a live output streams the Viewer agents can only
+  see its picture. Settings › AI agents says who hosts them: if another program holds the camera when the window
+  starts, the window hosts agents once its own camera is connected; while an agent's `x5desk mcp` finishes a job
+  first, Take over now cancels it, and after a failure Retry tries again.
   In Activity, Agents shows the same at the top, with Pause agents while this window is open and Resume (switch tiers
   off in Settings for a lasting stop), Stop agents' jobs (it asks first, then pauses agents, cancels their renders and
   downloads and stops a recording an agent started), the recent calls (agents' and your own Cancel) and Show log.

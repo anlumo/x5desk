@@ -550,8 +550,24 @@ impl Item {
         self.note.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
-    fn over(&self) -> bool {
+    pub fn over(&self) -> bool {
         matches!(self.st(), St::Done(..) | St::Failed(_) | St::Cancelled)
+    }
+
+    /// Test: a job in state `st` that makes nothing.
+    #[cfg(test)]
+    pub(crate) fn bare(st: St) -> Item {
+        Item {
+            name: String::new(),
+            sub: String::new(),
+            path: PathBuf::new(),
+            st: Mutex::new(st),
+            note: Mutex::default(),
+            stop: AtomicBool::new(false),
+            again: None,
+            key: None,
+            seen: AtomicBool::new(false),
+        }
     }
 }
 

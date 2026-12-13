@@ -730,7 +730,8 @@ code uses them.
   no copy of its logic; the local folders looked at every 2 s on a thread with the recent list's files, each file's
   trailer read once per size and mtime, grouped by `album::group`, a file without one dated by its mtime; local
   thumbnails from trailers, lens file then proxy, or a decoded photo, on a thread, in the thumbnail cache; a plain
-  export has none; Grab still's job, `Library::shot`, confirmed over the player's picture by `viewer::toast`) /
+  export has none; Grab still's job, `Library::shot`, confirmed over the player's picture by `viewer::toast`;
+  `agent.rs`: the Viewer's player as agents drive it, "Player for agents" in Agents) /
   `player.rs`, `photo.rs`, `movie.rs`, drawn as the Viewer (`viewer.rs`: the side panel, the View section, seek bar,
   transport, overlays and the Darkroom controls they use; `player::Lens` and `Eye` for the lens presets on edit's
   projection axis, `Eye::view` giving the projection that `Spec.view` carries into exports); `editor.rs` (the Edit
@@ -1693,7 +1694,8 @@ code uses them.
   draws nothing: macOS's occlusion (`HIDDEN`, above), whether the window is shown (minimised or hidden as eframe knows
   it; agents' `status` `window.shown`), the window's inbox (`inbox.rs`: what other threads and AppKit's callbacks ask,
   finder.rs's style, each push a repaint, taken with `mem::take`; `Ask::Close`, a close as by the close button, from
-  macOS's plain Quit and the hook's `askclose=`; stage 8 adds `open_file`'s ask with its answer's sender), and the quit
+  macOS's plain Quit and the hook's `askclose=`; `Ask::Open`, an agent's `open_file` with its answer (stage 8b);
+  `Ask::Show`, the hook's `uopen=`: a file opened as the user opens one, the Library shown with it), and the quit
   trigger. A close requested (the close button, Alt-F4 as eframe delivers them, the macOS Quit rerouted) while work
   would end with it (`quit::Work`: agents' renders and a recording an agent started through the window's host,
   `Hosting::unfinished`, only while the window hosts, so none while another process hosts and none on Windows; the
@@ -1853,7 +1855,7 @@ code uses them.
   gate beside the GPU one refuses them where no window's player is: "needs x5desk's window: these drive its player;
   the user opens x5desk, then call again" (every headless host), or, a window's host without one, that it gives none.
   Pause and the quit's hold refuse them as any new call. The window hands its host an `Arc<dyn Player>`
-  (`Attach::player`; none until stage 8b); the host calls it on blocking threads only (`state`, `open` with the files
+  (`Attach::player`: `agent::Viewer`, below); the host calls it on blocking threads only (`state`, `open` with the files
   it checked, canonical, as a `cam::work::Work`, `seek`, `play`, `pause`, `view`, `settle`, `frame`; `Error`: nothing
   open, busy, late, closing, failed), each answered within a bound of the host's whatever the window does (2 s for the
   quick ones, "x5desk's window's player is busy …; call again", `status` then `{available: true, note}`; an open 25 s;
@@ -1899,6 +1901,71 @@ code uses them.
   seat (`rechecked`), open_file's answers once opened (`opened_then`), another open meanwhile (`replaced_meanwhile`),
   Pause, the paths (a proxy beside its recording and alone), the player's errors and a panic; `config::tests::player`,
   `older` (what this x5desk writes with `player`, as a frozen copy of M4a's host reading takes it: the others on).
+- Player for agents (M4 stage 8b; the app's `library/agent.rs`, `Library::open_agent`, `player.rs`'s agents' part).
+  `agent::Viewer` implements `mcp::player::Player` over the Library's player; `main::hosting` hands it to the window's
+  host (unix, `Attach::player`), so `NO_PLAYER` is unreachable there, and a headless host still answers "needs x5desk's
+  window". Its calls come on the host's blocking threads and never wait for the window's frame but for an open: the
+  Library publishes what it shows in a slot each time its open item changes (`agent::Shown`: a `Weak` of its player,
+  shared with the live outputs; whether an agent opened it; its last Grab still with the player it grabbed from), and a
+  call upgrades it and locks the player as the live outputs' thread does: `seek` (`Player::seek_t`: `clip::frame_at`
+  from the first frame, as the seek bar), `play`, `pause` and `view` refused under the lock while an output streams the
+  Viewer (`Live::streams`, while the source picked is the player, with nothing open too: the outputs `live::running`
+  counts, those the Stream place's header names from the settings and Go live as the screen handed them over, so from
+  the pass that pressed Go live on, and RTMP, OBS or the camera still stopping, never Syphon's servers kept across Stop;
+  `Error::Busy`) or once another open (the user's, another agent's) has replaced the player since the call read the slot
+  (read again under the player's lock: `Error::Failed` "shows another file now", `Error::Nothing` when nothing is shown;
+  the Library swaps players without that lock, so one replaced just past the check was changed a moment before it went;
+  mcp checking one file and the user opening another before the change reaches the player is not caught: the trait
+  carries no path), then the window's next pass asked for (`Player::wake`: only a pass ticks the player and draws the
+  Viewer; a playing one asks for its own); `settle` (`tick(false)`, then `Player::settled`: a frame shown with its
+  stabilisation and, paused, its RAFT stitch; not `idle`, which also waits for tracking runs and the hook's) and `frame`
+  (`Player::picture`: `live::Source::draw` into an `Rgba8Unorm` texture, submitted under the player's lock with
+  `Player::shows` read there too, the frame drawn, its time, the view, the RAFT stitch or not; never the privacy
+  preview's blur; read back once the lock is let go, `player::Drawn`, as the outputs' thread reads its frames after its
+  draws: the readback waits for all the GPU's work, which the window and the outputs would otherwise wait for at the
+  lock) take GATE shared first, waiting 2 s at most (a surface configure the window retries holds it for a frame; past
+  that `settle` answers not settled, so mcp steps on within its own bound, and `frame` fails "call again"), and drop the
+  player's `Arc` after it (a last one joins its decoders, which take GATE). A panic in a call is raised again once the
+  lock is let go, so it is the call's failure and never poisons the lock for the window. `state`: the recording shown
+  (none: nothing, a photo, a plain video; the path the file playing, the `.lrv`'s while it plays the proxy; the equirect
+  size the trailer's, else twice its lens pictures'), a streaming output, a run on it that an open would end
+  (`Player::runs`: subject tracking, auto framing's analysis; its Grab still not over, not one of a recording shown
+  before, which an open does not end). An agent's frame has the Viewer's shape as it drew last, held within 1:1 to 2.4:1
+  (16:9 before it drew; the sphere 2:1; `agent::shape`). `view` maps `Aim` onto the Viewer's controls (`agent::aim`):
+  the preset or sphere turned to as its buttons turn (`Eye::turn`), then the yaw wrapped, the pitch within ±90°, the
+  field of view within the preset's zoom range (the sphere has none, answered 360°); setting where it looks takes over
+  from a view that follows a subject (tracking, auto framing) as a drag does (`Player::set_view`), a preset or zoom
+  alone keeps it following. `open` pushes an `agent::Opening` to the inbox and waits up to `mcp::player::OPEN` (20 s)
+  for the window's `logic` pass (which runs while it is hidden too) to take it, then up to 3 s more for it to be carried
+  out; the pass and the open's giving up claim one atomic by compare-exchange, so an open answered `Late` is never
+  applied. The pass checks again (no output streaming the Viewer, no run on it, each file under the host's read roots,
+  `mcp::window::Local::read_roots`, as `mcp::paths::readable` and `.insv` / `.lrv`), then `Library::open_agent`: refused
+  with the open item kept when the trailer or its lens calibration does not open (`Player::check`, no decoder made);
+  else exactly the `Work` given (paired by nothing again) in place of the open item (one failing past the check leaves
+  the Viewer empty with the error, as the user's own open does), shown in the Viewer as an open shows it (in the
+  Library, in place of the browser), the window's place and the window as they are (no tab switch, no raise), not in the
+  recents, marked opened by an agent. The Viewer then says "Opened by an agent" (amber, under the file's name) until the
+  user opens a file (`Library::open`, which clears the mark; the same file too, which then joins the recents as the
+  user's); the window closing answers an open not taken yet `Error::Closing`. Playing while hidden is as before (mcp
+  refuses `play` then). Hook lines: `tab: <place>`, `library: agent: <label>`, at the end `library: recent [...]`;
+  `uopen=<file>` opens as the user; `press=` presses the rail's places (`rail-library`, …); none of it looked for or
+  formatted without the hook. Tests: `agent::tests::aims`, `shapes`, `checks` (the open's checks again), `opening`
+  (taken before or while it waits, given up and never taken afterwards, taken but never finished), `refusals` (an output
+  streaming, the read roots, a Grab still of a player no longer shown, nothing open); `library::tests::agent_open` (a
+  file without a trailer refused with the user's kept; an open given up (`Late`) that the window's pass takes afterwards
+  not carried out; exactly the files given, its `.lrv` beside it not paired; its length and rate, the mark, the recents,
+  a change asking for a pass, the frame read back, a seek by time and past the end, a zoom or a preset keeping a view
+  that follows a subject and a yaw taking over, the GPU lock held past the bound (the Viewer's own in GATE's place,
+  `Viewer::gated`, waited for 100 ms in unit tests: GATE held so long would stall the other tests' GPU work), the
+  changes refused under the lock while an output streams, a tracking run and auto framing's analysis refusing an open in
+  the window's pass, the user's open of the same file, its Grab still running refusing an open and one of another
+  recording not, a change on a player another open replaced refused, a `.lrv` alone playing its proxy with its path as
+  given, a photo); `live::tests::running_now`, `picked` (the source picked: the Viewer streamed from Go live;
+  `Live::now`, which `main::uses` counts for `camera_release`, still the output thread's published state) and `syphon`
+  (Stop with the card on streams nothing); `tests/window.rs` `player` (its length and rate; the sphere turned a quarter
+  round is its picture shifted a quarter of its width; on a striped synth recording, whose views differ: synth's flat
+  lens greys come out one grey once the stitch's colour fit evened them), `playermin` (the picture and a turned one
+  while minimised), `playerlib` (on the Library's browser; the user's open of the same file; a photo), `playerout`.
 - GPU tools (`server::render`). `catalog` (read): what the other two accept, from the app's tables (presets, the video
   sizes: 360 widths without the photos' 11904 and the flat sizes, codecs, rates and ranges, frame rates, looks with
   their names and aliases, the editor's adjustments, stabilisation modes, the flat projections and the Viewer's lens

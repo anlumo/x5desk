@@ -127,6 +127,19 @@
 //!   hosting and without a camera (`cardmount`: no `msim=`, no USB bus) and while hosting; an agent's `card_open` of
 //!   the simulated camera's card: the Library's note, Back to the camera.
 //!
+//! Stage 8b's cases drive the window's Viewer through the player tier (its tiers file with `player`):
+//! - `player`: an agent's `open_file` keeps the window's place (on Settings: no `tab:` line), the Viewer says "Opened
+//!   by an agent" once shown (the rail's Library pressed, `press=rail-library`); `seek` and `view_frame` (JPEGs that
+//!   differ between two times and two `set_view`s, on synth300 striped), `play`, `pause`; the user's own open
+//!   (`uopen=`) clears the label; the recents hold no agent's open; closed, a headless host answers "needs x5desk's
+//!   window".
+//! - `playermin`: minimised (`min=`), `open_file` and `view_frame` work (the picture, turned by `set_view`) and the
+//!   window stays minimised; `play` refused.
+//! - `playerlib`: on the Library's browser, `open_file` keeps the place and shows the Viewer with its label; the
+//!   user's own open of that file makes it theirs (recents, label gone); a photo the user opens is none for agents.
+//! - `playerout`: a live output streams the Viewer (`rtmp=`): `open_file` and `seek` refused saying so, `view_frame`
+//!   draws the user's file.
+//!
 //! Not libtest (`harness = false`), as the Syphon test: the cases run one after another (each opens the GPU: a window
 //! and a render worker), and where no display exists (no GUI session on macOS, no `DISPLAY` on Linux) it says so and
 //! passes. It reads libtest's arguments as one test named `window` would ([`wanted`]); `X5_WINDOW_CASES=<name>,…` runs
@@ -257,6 +270,10 @@ mod unix {
             ("photo", photo),
             ("deleting", deleting),
             ("cardnote", card_note),
+            ("player", player),
+            ("playermin", player_min),
+            ("playerlib", player_lib),
+            ("playerout", player_out),
         ] {
             if !want(name) {
                 continue;
@@ -4525,6 +4542,397 @@ mod unix {
         assert!(
             !o.contains("x5desk: disconnect: answered") && !o.contains("agents paused"),
             "{o}"
+        );
+        assert!(w.close().success(), "{}", w.out());
+        assert!(a.close().success(), "{}", a.stderr());
+    }
+
+    /// The player tier on for the window started next (its tiers file, `<agents>/mcp`).
+    fn player_tier(t: &Tmp) {
+        std::fs::write(t.d.join("mcp"), "tiers = read,local,camera,player\n").unwrap();
+    }
+
+    /// An `x5desk mcp --sim` with the player tier in its own tiers too (a headless host's): the player tools' client.
+    fn player_kid(t: &Tmp, ep: &Path) -> Kid {
+        let mut c = t.cmd(ep, &format!("mcp-sim-dir={}", t.d.display()));
+        c.env("X5DESK_MCP_TIERS", "read,local,camera,player")
+            .args(["mcp", "--sim"]);
+        let mut k = Kid::spawn(c);
+        k.init();
+        k
+    }
+
+    /// `view_frame`'s answer and the JPEG it saved, decoded: RGBA8, its size.
+    fn frame(a: &mut Kid) -> (Value, Vec<u8>, [usize; 2]) {
+        let r = a.call_in("view_frame", json!({}), 90);
+        assert_eq!(r["result"]["isError"], false, "{r}");
+        let v = data(&r);
+        assert_eq!(r["result"]["content"][1]["type"], "image", "{v}");
+        let jpg = std::fs::read(v["path"].as_str().unwrap()).unwrap();
+        let mut px = vec![];
+        let (w, h) = (media::mjpeg::Mjpeg::default().rgba(&jpg, &mut px))
+            .unwrap_or_else(|e| panic!("not a JPEG: {e}: {v}"));
+        assert_eq!(
+            [v["width"].as_u64(), v["height"].as_u64()],
+            [Some(w as u64), Some(h as u64)]
+        );
+        (v, px, [w, h])
+    }
+
+    /// synth300 striped, in the agent folder: the top half of each macroblock of its pictures (its I_PCM samples, 8
+    /// rows of 16) another grey, so its picture has lines a view turns (synth's own lens pictures are one grey each,
+    /// which the stitch's colour fit evens out into one grey all round: every view of it the same).
+    fn striped(d: &Path) -> PathBuf {
+        let p = d.join("agent").join("striped300.insv");
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        export::synth::insv(&p, 300, 256).unwrap();
+        let mut b = std::fs::read(&p).unwrap();
+        // an I_PCM macroblock's luma: 256 bytes of its grey (16 to 236, never 0 or the chroma's 128) between its
+        // aligned mb_type and its chroma
+        let (mut i, mut n) = (0, 0);
+        while i < b.len() {
+            let x = b[i];
+            let e = (i..b.len()).find(|&j| b[j] != x).unwrap_or(b.len());
+            if e - i == 256 && x != 0 && x != 128 {
+                let y = if x < 128 { x + 100 } else { x - 100 };
+                b[i..i + 128].fill(y);
+                n += 1;
+            }
+            i = e;
+        }
+        // an IDR a GOP (30 frames) per lens, 16 × 16 macroblocks each
+        assert_eq!(n, 10 * 2 * 256, "the macroblocks striped");
+        std::fs::write(&p, b).unwrap();
+        p
+    }
+
+    /// A picture's mean colour level (RGBA8: its RGB).
+    fn grey(a: &[u8]) -> f64 {
+        let n = (a.chunks(4))
+            .map(|x| x[..3].iter().map(|&c| c as u64).sum::<u64>())
+            .sum::<u64>();
+        n as f64 / (a.len() / 4 * 3) as f64
+    }
+
+    /// Picture `a` (RGBA8, `w` wide) with its columns shifted `by` to the right, round.
+    fn roll(a: &[u8], w: usize, by: usize) -> Vec<u8> {
+        let mut b = vec![0; a.len()];
+        for (r, s) in a.chunks(w * 4).zip(b.chunks_mut(w * 4)) {
+            for x in 0..w {
+                let y = (x + by) % w;
+                s[y * 4..y * 4 + 4].copy_from_slice(&r[x * 4..x * 4 + 4]);
+            }
+        }
+        b
+    }
+
+    /// How far apart two pictures of a size are: the mean of their colours' differences.
+    fn apart(a: &[u8], b: &[u8]) -> f64 {
+        assert_eq!(a.len(), b.len());
+        let n = (a.chunks(4).zip(b.chunks(4)))
+            .map(|(x, y)| (0..3).map(|i| x[i].abs_diff(y[i]) as u64).sum::<u64>())
+            .sum::<u64>();
+        n as f64 / (a.len() / 4 * 3) as f64
+    }
+
+    /// The player tools through the window (stage 8b), its tiers with `player`, the window on Settings: an agent's
+    /// `open_file` of a striped synth300 ([`striped`]) opens it in the Viewer with the window's place unchanged (no
+    /// `tab:` line; no raise: `playermin`) and answers its recording (300 frames at 29.97 fps, 10.01 s, its lens
+    /// pictures' size, opened by an agent); shown (the rail's Library pressed), the Viewer says "Opened by an agent";
+    /// `seek` then `view_frame`: a JPEG of the picture as drawn, another at a time of another GOP (other greys) and one
+    /// with `set_view` turned (up and round) each differ; the sphere 2:1, and turned a quarter round by another
+    /// `set_view` its picture shifted a quarter of its width (an equirect, not a flat view stretched); `play` and
+    /// `pause` play and stop it (its time on); the user's own open of synth72 (the hook's `uopen=`) replaces it, the
+    /// label gone (`library: agent: none`), `status` shows that file, not an agent's; at the end the recents hold the
+    /// user's open only. Closed, a headless host answers the player tools "needs x5desk's window".
+    fn player() {
+        let t = Tmp::new("player");
+        let d = t.d.clone();
+        let (src, other) = (striped(&d), short(&d));
+        let ep = t.sock("e1");
+        let uopen = t.t.join("uopen");
+        let more = format!(
+            ",settings,stab=off,uopen={}{}",
+            uopen.display(),
+            presses(&t)
+        );
+        player_tier(&t);
+        let mut w = t.window_with("player", &ep, &d, &d, &more);
+        assert!(until(60.0, || ep.exists()), "no socket:\n{}", w.out());
+        let mut a = player_kid(&t, &ep);
+        a.kind("window", 30.0);
+        w.said("x5desk: tab: settings", 30.0);
+        let st = a.ok("status", json!({}));
+        assert_eq!(st["player"]["available"], true, "{st}");
+        assert_eq!(st["player"]["shows"], Value::Null, "{st}");
+        let t0 = Instant::now();
+        let o = a.ok_in("open_file", json!({ "path": src }), 60);
+        println!("  open_file answered in {}: {o}", secs(t0));
+        let canon = |p: &Path| std::fs::canonicalize(p).unwrap().display().to_string();
+        assert_eq!(o["path"], canon(&src), "{o}");
+        assert_eq!(
+            (&o["frames"], &o["opened_by_agent"], &o["kind"]),
+            (&json!(300), &json!(true), &json!("video"))
+        );
+        // no size in synth's trailer: its lens pictures'
+        assert_eq!(
+            (&o["width"], &o["height"]),
+            (&json!(512), &json!(256)),
+            "{o}"
+        );
+        assert_eq!(o["playing"], false, "{o}");
+        // synth's rate, 29.97 fps
+        let per = 1001.0 / 30000.0;
+        let (len, fps) = (
+            o["duration_s"].as_f64().unwrap(),
+            o["fps"].as_f64().unwrap(),
+        );
+        assert!(
+            (len - 300.0 * per).abs() < 0.002 && (fps - 1.0 / per).abs() < 0.002,
+            "{o}"
+        );
+        // the window's place kept (the label is said only while the Library shows: below)
+        std::thread::sleep(Duration::from_secs(1));
+        let out = w.out();
+        assert!(!out.contains("x5desk: tab: library"), "{out}");
+        // shown: the Viewer's label
+        press(&t, &w, &["rail-library"]);
+        w.said("x5desk: tab: library", 10.0);
+        w.said("x5desk: library: agent: Opened by an agent", 20.0);
+        // seek, then its picture; another GOP's; turned round
+        let at = |a: &mut Kid, s: f64| {
+            let v = a.ok("seek", json!({ "time_s": s }));
+            assert!((v["time_s"].as_f64().unwrap() - s).abs() < 0.05, "{v}");
+            frame(a)
+        };
+        let t1 = Instant::now();
+        let (v1, p1, n1) = at(&mut a, 0.5);
+        println!("  the first view_frame in {}: {v1}", secs(t1));
+        assert_eq!(v1["recording"], canon(&src), "{v1}");
+        assert_eq!(v1["raft"], true, "the paused frame's RAFT stitch: {v1}");
+        let (v2, p2, n2) = at(&mut a, 5.5);
+        assert_eq!(n1, n2);
+        assert!(v2["frame"].as_u64() > v1["frame"].as_u64(), "{v1} {v2}");
+        let d1 = apart(&p1, &p2);
+        println!("  {n1:?}: 0.5 s and 5.5 s {d1:.1} apart");
+        assert!(d1 > 10.0, "another time, another picture: {d1}");
+        let sv = a.ok("set_view", json!({ "yaw_deg": 90, "pitch_deg": 60 }));
+        let turned = (&sv["view"]["yaw_deg"], &sv["view"]["pitch_deg"]);
+        assert_eq!(turned, (&json!(90.0), &json!(60.0)), "{sv}");
+        let (v3, p3, _) = frame(&mut a);
+        assert_eq!(v3["view"], sv["view"], "{v3}");
+        let d2 = apart(&p2, &p3);
+        println!("  turned: {d2:.1} apart");
+        assert!(d2 > 10.0, "another view, another picture: {d2}");
+        // the sphere, level; turned a quarter round: the same picture shifted a quarter of its width
+        let sv = a.ok(
+            "set_view",
+            json!({ "view": "equirect", "yaw_deg": 0, "pitch_deg": 0 }),
+        );
+        assert_eq!(sv["view"]["view"], "equirect", "{sv}");
+        let (_, p4, n4) = frame(&mut a);
+        assert_eq!(n4, [1568, 784], "the sphere 2:1");
+        let sv = a.ok("set_view", json!({ "yaw_deg": 90 }));
+        assert_eq!(sv["view"]["yaw_deg"], 90.0, "{sv}");
+        let (_, p5, _) = frame(&mut a);
+        let d3 = apart(&p4, &p5);
+        let shifted = [392, 1568 - 392].map(|by| apart(&roll(&p4, n4[0], by), &p5));
+        println!("  the sphere turned: {d3:.1} apart, shifted {shifted:.1?}");
+        assert!(d3 > 10.0, "another view, another picture: {d3}");
+        let d4 = shifted[0].min(shifted[1]);
+        assert!(d4 < 4.0, "an equirect turned: shifted: {shifted:?}");
+        // play, pause: its time goes on in between
+        let p = a.ok("play", json!({}));
+        assert_eq!(p["playing"], true, "{p}");
+        let time = |a: &mut Kid| a.ok("status", json!({}))["player"]["shows"]["time_s"].as_f64();
+        assert!(until(20.0, || time(&mut a) > Some(5.6)), "played on");
+        let p = a.ok("pause", json!({}));
+        assert_eq!(p["playing"], false, "{p}");
+        assert!(p["time_s"].as_f64().unwrap() > 5.6, "played: {p}");
+        // the user's own open: the label gone
+        let tmp = t.t.join("uopen.tmp");
+        std::fs::write(&tmp, other.display().to_string()).unwrap();
+        std::fs::rename(&tmp, &uopen).unwrap();
+        w.said("x5desk: library: agent: none", 30.0);
+        let st = a.ok("status", json!({}));
+        let sh = &st["player"]["shows"];
+        assert_eq!(
+            (&sh["path"], &sh["opened_by_agent"]),
+            (&json!(canon(&other)), &json!(false)),
+            "{st}"
+        );
+        assert!(w.close().success(), "{}", w.out());
+        let o = w.out();
+        let rec = (o.lines()).find_map(|l| l.strip_prefix("x5desk: library: recent "));
+        assert_eq!(rec, Some(format!("[{:?}]", canon(&other)).as_str()), "{o}");
+        // a headless host: the player tools need the window
+        a.kind("headless", 20.0);
+        let e = error(&a.call("open_file", json!({ "path": src })));
+        assert!(e.contains("needs x5desk's window"), "{e}");
+        let e = error(&a.call("view_frame", json!({})));
+        assert!(e.contains("needs x5desk's window"), "{e}");
+        assert!(a.close().success(), "{}", a.stderr());
+    }
+
+    /// The player tools while the window is minimised (`min=`, before any): `open_file` goes through its pass and
+    /// opens synth300 striped ([`striped`]) without showing the window again (no raise), `view_frame` settles and
+    /// draws it off the screen (16:9: the Viewer never drew; its picture, not black), and again once `set_view` turned
+    /// it (another picture: the draw follows the player while hidden), `play` is refused (it would only play sound),
+    /// `status` says it is not shown.
+    fn player_min() {
+        let t = Tmp::new("playermin");
+        let d = t.d.clone();
+        let src = striped(&d);
+        let ep = t.sock("e1");
+        player_tier(&t);
+        let mut w = t.window_with("playermin", &ep, &d, &d, ",stab=off,min=2");
+        assert!(until(60.0, || ep.exists()), "no socket:\n{}", w.out());
+        let mut a = player_kid(&t, &ep);
+        a.kind("window", 30.0);
+        w.said("x5desk: window: hidden after ", 30.0);
+        let s = a.kind("window", 5.0);
+        assert_eq!(s["host"]["window"]["shown"], false, "{s}");
+        let t0 = Instant::now();
+        let o = a.ok_in("open_file", json!({ "path": src }), 60);
+        println!("  open_file while minimised answered in {}", secs(t0));
+        assert_eq!(
+            (&o["frames"], &o["opened_by_agent"]),
+            (&json!(300), &json!(true)),
+            "{o}"
+        );
+        a.ok("seek", json!({ "time_s": 2 }));
+        let (v, p1, n) = frame(&mut a);
+        println!("  view_frame while minimised: {v}");
+        assert_eq!(n, [1568, 882], "16:9");
+        assert!(grey(&p1) > 16.0, "black: {}", grey(&p1));
+        a.ok("set_view", json!({ "yaw_deg": 90, "pitch_deg": 60 }));
+        let (_, p2, _) = frame(&mut a);
+        let d1 = apart(&p1, &p2);
+        println!("  turned while minimised: {d1:.1} apart");
+        assert!(d1 > 10.0, "another view, another picture: {d1}");
+        let e = error(&a.call("play", json!({})));
+        assert!(e.starts_with("the window is hidden"), "{e}");
+        assert_eq!(a.ok("status", json!({}))["player"]["window_shown"], false);
+        let o = w.out();
+        assert!(
+            !o.contains("x5desk: window: shown again"),
+            "not raised: {o}"
+        );
+        assert!(w.close().success(), "{}", w.out());
+        assert!(a.close().success(), "{}", a.stderr());
+    }
+
+    /// The player tools with the window on the Library's browser: an agent's `open_file` keeps the place (its first
+    /// `tab:` line the only one) and shows the file in the Viewer in place of the browser, which says "Opened by an
+    /// agent"; the user's own open of that same file (`uopen=`) makes it theirs (the label gone, `status` not an
+    /// agent's, the recents get it); then the user's photo (the JPEG `view_frame` saved): no recording for agents
+    /// (`status` shows none; `seek`, `set_view` and `view_frame` say so). At the end the recents hold the photo, then
+    /// the recording.
+    fn player_lib() {
+        let t = Tmp::new("playerlib");
+        let d = t.d.clone();
+        let src = synth(&d);
+        let ep = t.sock("e1");
+        let uopen = t.t.join("uopen");
+        let more = format!(",stab=off,uopen={}", uopen.display());
+        player_tier(&t);
+        let mut w = t.window_with("playerlib", &ep, &d, &d, &more);
+        assert!(until(60.0, || ep.exists()), "no socket:\n{}", w.out());
+        let mut a = player_kid(&t, &ep);
+        a.kind("window", 30.0);
+        w.said("x5desk: tab: library", 30.0);
+        let o = a.ok_in("open_file", json!({ "path": src }), 60);
+        assert_eq!(o["opened_by_agent"], true, "{o}");
+        w.said("x5desk: library: agent: Opened by an agent", 20.0);
+        let (v, _, _) = frame(&mut a);
+        let tabs = |w: &Win| w.out().matches("x5desk: tab:").count();
+        assert_eq!(tabs(&w), 1, "the place kept: {}", w.out());
+        // the user's own open of that file: theirs now
+        let user = |p: &Path| {
+            let tmp = t.t.join("uopen.tmp");
+            std::fs::write(&tmp, p.display().to_string()).unwrap();
+            std::fs::rename(&tmp, &uopen).unwrap();
+        };
+        user(&src);
+        w.said("x5desk: library: agent: none", 30.0);
+        let canon = |p: &Path| std::fs::canonicalize(p).unwrap().display().to_string();
+        let st = a.ok("status", json!({}));
+        let sh = &st["player"]["shows"];
+        assert_eq!(
+            (&sh["path"], &sh["opened_by_agent"]),
+            (&json!(canon(&src)), &json!(false)),
+            "{st}"
+        );
+        // the user's photo: no recording for agents
+        let jpg = PathBuf::from(v["path"].as_str().unwrap());
+        user(&jpg);
+        let mut st = json!(null);
+        let none = until(30.0, || {
+            st = a.ok("status", json!({}));
+            st["player"]["shows"].is_null()
+        });
+        assert!(none, "the photo: {st}");
+        let nothing = "x5desk's Viewer shows no X5 recording: open_file opens one";
+        assert_eq!(error(&a.call("seek", json!({ "time_s": 1 }))), nothing);
+        assert_eq!(
+            error(&a.call("set_view", json!({ "yaw_deg": 10 }))),
+            nothing
+        );
+        assert_eq!(error(&a.call("view_frame", json!({}))), nothing);
+        assert_eq!(tabs(&w), 1, "the place kept: {}", w.out());
+        assert!(w.close().success(), "{}", w.out());
+        let o = w.out();
+        let rec = (o.lines()).find_map(|l| l.strip_prefix("x5desk: library: recent "));
+        let want = format!("[{:?}, {:?}]", canon(&jpg), canon(&src));
+        assert_eq!(rec, Some(want.as_str()), "{o}");
+        assert!(a.close().success(), "{}", a.stderr());
+    }
+
+    /// A live output streams the Viewer (the hook's `rtmp=` to a port nothing listens on: from Go live on, before the
+    /// user's file shows, and while its publisher keeps trying): `open_file` and `seek` are refused saying so,
+    /// `view_frame` draws the file shown.
+    fn player_out() {
+        let t = Tmp::new("playerout");
+        let d = t.d.clone();
+        let (src, other) = (synth(&d), short(&d));
+        let ep = t.sock("e1");
+        let port = (std::net::TcpListener::bind("127.0.0.1:0").unwrap())
+            .local_addr()
+            .unwrap()
+            .port();
+        let more = format!(",stab=off,rtmp=rtmp://127.0.0.1:{port}/live/k");
+        player_tier(&t);
+        let mut w = t.window_at("playerout", Some(&ep), &d, &d, &more, &[&src]);
+        assert!(until(60.0, || ep.exists()), "no socket:\n{}", w.out());
+        let mut a = player_kid(&t, &ep);
+        a.kind("window", 30.0);
+        // streaming from Go live on (the hook's, at the start), before the user's file shows
+        let mut st = a.ok("status", json!({}));
+        assert_eq!(st["player"]["streaming"], "RTMP", "{st}");
+        let on = until(60.0, || {
+            st = a.ok("status", json!({}));
+            st["player"]["streaming"] == "RTMP" && !st["player"]["shows"].is_null()
+        });
+        assert!(on, "the stream and the user's file: {st}");
+        assert_eq!(st["player"]["shows"]["opened_by_agent"], false, "{st}");
+        let e = error(&a.call("open_file", json!({ "path": other })));
+        assert_eq!(
+            e,
+            "x5desk's window is streaming this player; stop the output first (RTMP)"
+        );
+        let e = error(&a.call("seek", json!({ "time_s": 1 })));
+        assert!(
+            e.starts_with("x5desk's window is streaming this player"),
+            "{e}"
+        );
+        let (v, _, _) = frame(&mut a);
+        let canon = std::fs::canonicalize(&src).unwrap();
+        assert_eq!(v["recording"], canon.display().to_string(), "{v}");
+        let st = a.ok("status", json!({}));
+        assert_eq!(
+            st["player"]["shows"]["path"],
+            canon.display().to_string(),
+            "still the user's: {st}"
         );
         assert!(w.close().success(), "{}", w.out());
         assert!(a.close().success(), "{}", a.stderr());

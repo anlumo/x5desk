@@ -359,6 +359,15 @@ fn guide(p: Page) -> Guide {
                      audio, and the cuts land on its beats.",
                 ),
                 (
+                    "Agents",
+                    "With the Player tier on (Settings › AI agents), an agent can open a recording in the Viewer in \
+                     place of the file open, seek, play, pause, turn the view and take pictures of it. Its file shows \
+                     Opened by an agent under the name until you open a file yourself, that one too; the place you are \
+                     on stays (in the Library the Viewer shows the file in place of the list) and the window does not \
+                     come forward, and the file does not join your recent files. While a live output streams the \
+                     Viewer, agents can only take its picture.",
+                ),
+                (
                     "Grab still",
                     "Grab still makes a JPEG of the frame as shown (the view, or the 360 frame with the whole sphere \
                      showing) at once, with the JPEG quality and noise reduction set under Still of this frame in \
@@ -715,11 +724,11 @@ fn guide(p: Page) -> Guide {
                     "What an agent may do through x5desk mcp, tier by tier (read, local, camera, delete, untested, \
                      player), as x5desk mcp enable sets it; a server running picks a change up within 2 s. Player lets \
                      agents open files in the Viewer, play, seek, turn the view and see its picture, only while this \
-                     window is open; an older x5desk mcp does not know it (the card says so while it is on). A tier a \
-                     later x5desk wrote that this one does not know is named and left as it is. While this window is \
-                     open agents work through it; the line under the text says who hosts them, with Take over now \
-                     while an agent's x5desk mcp finishes a job first and Retry after this window could not host. \
-                     Copy gives the command that adds x5desk to Claude Code.",
+                     window is open (Help › Viewer › Agents); an older x5desk mcp does not know it (the card says so \
+                     while it is on). A tier a later x5desk wrote that this one does not know is named and left as it \
+                     is. While this window is open agents work through it; the line under the text says who hosts \
+                     them, with Take over now while an agent's x5desk mcp finishes a job first and Retry after this \
+                     window could not host. Copy gives the command that adds x5desk to Claude Code.",
                 ),
                 #[cfg(not(target_os = "macos"))]
                 (

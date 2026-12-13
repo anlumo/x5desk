@@ -519,6 +519,14 @@ impl Local {
         h.stop_own()
     }
 
+    /// The read roots of the window's host now (`file_info`'s: the agent folder, the download folders, the mounted
+    /// cards), which the window checks an agent's open against again (`Attach::player`'s `open`); none while it has no
+    /// host, or once the hosting is gone.
+    pub fn read_roots(&self) -> Option<Vec<PathBuf>> {
+        let h = self.me.upgrade()?.host.lock().unwrap().clone()?;
+        Some(h.sh.read_roots())
+    }
+
     /// Which way the window's host is reached now ([`Way`]). `bound` read first: the window stores its host before it
     /// clears `bound` ([`Me::bound`]), so a look that sees the clear sees the host, never the endpoint while it serves.
     pub fn way(&self) -> Way {

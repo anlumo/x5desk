@@ -1529,19 +1529,30 @@ impl Live {
 
     /// What the outputs do now, for other threads (the window's agents' host, `mcp::window`): whether one runs that
     /// encodes (the RTMP stream), and whether one runs on the camera's live preview. As their thread handed it over
-    /// last, under its short lock: no UI frame waited for.
+    /// last, under its short lock: no UI frame waited for ([`now`]).
     pub fn now(&self) -> impl Fn() -> (bool, bool) + Send + Sync + 'static {
         let sh = self.sh.clone();
+        move || now(&sh.lock().unwrap_or_else(std::sync::PoisonError::into_inner))
+    }
+
+    /// The outputs that stream the Viewer's player now, for other threads (agents' player tools, `library::agent`),
+    /// as [`Live::now`] under the short lock ([`streams`]).
+    pub fn streams(&self) -> impl Fn() -> Option<String> + Send + Sync + 'static {
+        let (sh, k) = (self.sh.clone(), self.kind());
         move || {
             let s = sh.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            let x = &s.st;
-            #[cfg(target_os = "macos")]
-            let sy = x.sy.is_some();
-            #[cfg(not(target_os = "macos"))]
-            let sy = false;
-            let on = x.rtmp.is_some() || x.obs.is_some() || x.cam.is_some() || sy;
-            (x.rtmp.is_some(), on && s.pick == Pick::Preview)
+            streams(&s, k)
         }
+    }
+
+    /// What [`states`] takes of this system besides the settings: whether OBS has its socket (or needs none), why OBS
+    /// doesn't run here, why Syphon doesn't.
+    fn kind(&self) -> Kind {
+        #[cfg(target_os = "macos")]
+        let syno = self.syno;
+        #[cfg(not(target_os = "macos"))]
+        let syno = None;
+        (self.sock.is_some() || !OBS_HERE, self.no, syno)
     }
 
     /// Test hook: the following state `follow` asks for is reached (the people boxed, someone followed for 1.5 s and
@@ -1608,19 +1619,8 @@ impl Live {
                 }
             }
         }
-        #[cfg(target_os = "macos")]
-        let syno = self.syno;
-        #[cfg(not(target_os = "macos"))]
-        let syno = None;
-        let ons = states(
-            &self.set,
-            self.live,
-            &st,
-            self.sock.is_some() || !OBS_HERE,
-            self.no,
-            syno,
-            LINUX,
-        );
+        let (sock, no, syno) = self.kind();
+        let ons = states(&self.set, self.live, &st, sock, no, syno, LINUX);
         egui::Panel::top("stream head")
             .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(20, 14)))
             .show(ui, |ui| self.head(ui, &ons));
@@ -2726,6 +2726,44 @@ impl On {
 /// on macOS: a `syphon=1` elsewhere stays off.
 fn outs(s: &Set, live: bool) -> [bool; 4] {
     [s.rtmp, s.obs, s.cam, s.sy && cfg!(target_os = "macos")].map(|o| o && live)
+}
+
+/// [`states`]' view of this system ([`Live::kind`]): OBS's socket there (or none needed), why OBS doesn't run here,
+/// why Syphon doesn't.
+type Kind = (bool, Option<&'static str>, Option<&'static str>);
+
+/// The outputs running now (RTMP, OBS, the camera, Syphon) as agents' player tools read them ([`Live::streams`]):
+/// those the header names ([`states`]' running ones, from Go live as the screen handed it over, so from the pass that
+/// pressed it on, before the thread started any), and RTMP, OBS or the camera the thread still ran at its last pass
+/// (one stopping). Syphon's servers, kept across Stop, run only while live.
+fn running(s: &Sh, (sock, no, syno): Kind) -> [bool; 4] {
+    let o = states(&s.set, s.live, &s.st, sock, no, syno, LINUX);
+    let st = &s.st;
+    let had = [st.rtmp.is_some(), st.obs.is_some(), st.cam.is_some(), false];
+    std::array::from_fn(|i| o[i].runs() || had[i])
+}
+
+/// [`Live::now`]: whether an output encodes (the RTMP stream) and whether one runs on the camera's live preview, which
+/// the window's host counts as the window using the camera (`main::uses`), as the output thread handed them over last
+/// (stage 5's reading, kept: not from Go live as [`running`] counts, and Syphon's servers kept across Stop too).
+fn now(s: &Sh) -> (bool, bool) {
+    let x = &s.st;
+    #[cfg(target_os = "macos")]
+    let sy = x.sy.is_some();
+    #[cfg(not(target_os = "macos"))]
+    let sy = false;
+    let on = x.rtmp.is_some() || x.obs.is_some() || x.cam.is_some() || sy;
+    (x.rtmp.is_some(), on && s.pick == Pick::Preview)
+}
+
+/// [`Live::streams`]: the outputs running ([`running`]) while the source picked is the player ([`NAMES`], joined; with
+/// nothing open too: an open would go out); none: none runs, or another source (the preview, Webcam Mode) is picked.
+fn streams(s: &Sh, k: Kind) -> Option<String> {
+    let n: Vec<&str> = (NAMES.iter().zip(running(s, k)))
+        .filter(|x| x.1)
+        .map(|x| *x.0)
+        .collect();
+    (s.pick == Pick::Player && !n.is_empty()).then(|| n.join(", "))
 }
 
 /// The outputs' states (RTMP, OBS, the camera, Syphon) from the settings, Go live and the output thread's last state;
@@ -6149,16 +6187,21 @@ mod tests {
         };
         let ids0 = ids(&l);
         assert!(ids0.is_some());
+        assert_eq!(l.streams()().as_deref(), Some(SY_NAME), "live");
         go(&l, false, true);
+        // stopped, its servers kept: nothing streams the player (agents' player tools may change it)
+        assert_eq!(l.streams()(), None, "Stop: kept servers stream nothing");
         wait("not cleared at Stop", &|| nz() == 0);
         let n = p.lock().unwrap().n;
         run(&mut l, &p, 0.3, |_| {});
         assert_eq!(p.lock().unwrap().n, n, "rendered while stopped");
         assert!(c.valid() && ids(&l) == ids0, "Stop retired the servers");
         assert_eq!(nz(), 0);
+        assert_eq!(l.streams()(), None, "Stop: kept servers stream nothing");
         // Go live: the same servers, the client hears of frames again
         let f = c.frames();
         go(&l, true, true);
+        assert_eq!(l.streams()().as_deref(), Some(SY_NAME), "Go live");
         run(&mut l, &p, 0.5, |_| {});
         assert!(
             c.frames() > f + 5,
@@ -6724,6 +6767,105 @@ mod tests {
         let sy = Set { sy: true, ..s };
         assert_eq!(outs(&sy, true)[3], cfg!(target_os = "macos"));
         assert!(!outs(&sy, false)[3]);
+    }
+
+    /// The outputs agents' player tools read as running ([`running`]): Go live from the pass that pressed it, before
+    /// the thread started any; one the thread still ran at Stop (stopping); never the Syphon servers kept across Stop,
+    /// nor an output that failed or needs something first. The window's use of the camera on the preview ([`now`])
+    /// stays the thread's published state (stage 5's): nothing at Go live before the thread runs an output, and the
+    /// Syphon servers kept across Stop count.
+    #[test]
+    fn running_now() {
+        let set = Set {
+            url: "rtmp://a.example/live/k".into(),
+            rtmp: true,
+            obs: true,
+            sy: true,
+            ..Set::default()
+        };
+        let k: Kind = (true, None, None);
+        let mac = cfg!(target_os = "macos");
+        // Go live just pressed: the thread has published nothing yet
+        let mut s = Sh {
+            set,
+            live: true,
+            pick: Pick::Preview,
+            ..Default::default()
+        };
+        assert_eq!(running(&s, k), [true, true, false, mac]);
+        assert_eq!(now(&s), (false, false), "nothing published yet");
+        // RTMP failed, OBS's socket missing: neither runs
+        s.st.err[0] = Some("refused".into());
+        assert_eq!(running(&s, (false, None, None)), [false, false, false, mac]);
+        // Stop: OBS still served at the thread's last pass, Syphon's servers kept (cleared)
+        s.st = Stat {
+            obs: Some(Default::default()),
+            ..Default::default()
+        };
+        #[cfg(target_os = "macos")]
+        {
+            s.st.sy = Some(Default::default());
+        }
+        s.live = false;
+        assert_eq!(running(&s, k), [false, true, false, false]);
+        assert_eq!(now(&s), (false, true), "OBS stopping on the preview");
+        s.st.obs = None;
+        assert_eq!(running(&s, k), [false; 4]);
+        assert_eq!(
+            now(&s),
+            (false, mac),
+            "the kept Syphon servers use the camera"
+        );
+        // live again: the kept servers run
+        s.live = true;
+        assert_eq!(running(&s, k), [true, true, false, mac]);
+        assert_eq!(now(&s), (false, mac));
+    }
+
+    /// What other threads read of the outputs by the source picked ([`streams`], [`now`]): RTMP from Go live, before
+    /// the thread published its encoder (none encodes yet), streams the Viewer only while the player is picked; an
+    /// output the thread runs (OBS here) uses the camera (`camera_release` leaves it connected) only while the preview
+    /// is; Webcam Mode's is neither.
+    #[test]
+    fn picked() {
+        let set = Set {
+            url: "rtmp://a.example/live/k".into(),
+            rtmp: true,
+            obs: false,
+            cam: false,
+            sy: false,
+            ..Set::default()
+        };
+        let mut s = Sh {
+            set,
+            live: true,
+            ..Default::default()
+        };
+        let k: Kind = (true, None, None);
+        for (p, st) in [
+            (Pick::Player, Some("RTMP")),
+            (Pick::Preview, None),
+            (Pick::Webcam, None),
+        ] {
+            s.pick = p;
+            assert_eq!(streams(&s, k).as_deref(), st, "{p:?}");
+            assert_eq!(now(&s), (false, false), "{p:?}: nothing published yet");
+        }
+        s.st.obs = Some(Default::default());
+        for (p, cam) in [
+            (Pick::Player, false),
+            (Pick::Preview, true),
+            (Pick::Webcam, false),
+        ] {
+            s.pick = p;
+            assert_eq!(now(&s), (false, cam), "{p:?}");
+        }
+        // stopped: nothing
+        (s.live, s.st.obs) = (false, None);
+        for p in [Pick::Player, Pick::Preview, Pick::Webcam] {
+            s.pick = p;
+            assert_eq!((streams(&s, k), now(&s)), (None, (false, false)));
+        }
     }
 
     /// The outputs' states and the header's line: switched off, ready, RTMP without a URL, starting, live, reconnecting

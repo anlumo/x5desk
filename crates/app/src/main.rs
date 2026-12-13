@@ -137,7 +137,10 @@
 //! album|new|card` (the browser's source at start; `album` and `new` follow no USB bus: with `replay=` the simulated
 //! camera's), `pick=<text>` (select the first tile with a file whose name holds this, once it shows; among the picture
 //! search's matches once the search has settled), `find=<words>` (the picture search's words, over this computer's
-//! files and the album shown), `tag=<name>` (its tag filter, e.g. `city`). Locale: `lang=en-US|en-GB` (the text's
+//! files and the album shown), `tag=<name>` (its tag filter, e.g. `city`), `uopen=<file>` (each time that file appears,
+//! the file whose path it holds opened as the user opens one, a drop's way: the Library shown with it; `x5desk:
+//! uopen=<file>: <path>`; the file then removed: write it whole, by a rename); at the end the recent list (`x5desk:
+//! library: recent [...]`: the user's opens, never an agent's). Locale: `lang=en-US|en-GB` (the text's
 //! locale, picked as in Settings' Language; without it the `prefs=` file's choice, else en-US: under the hook never
 //! the system's). Activity: `activity[=downloads|exports|agents]` (start on Activity showing that kind, else all),
 //! `agents=<dir>` (the agents' jobs from the MCP host's files in `dir`, as `x5desk mcp --sim` with
@@ -176,10 +179,11 @@
 //! it shows again also how often its pass read that while the window was hidden, `(AppKit: visible; read <k> times
 //! while hidden)`, and `x5desk: window: AppKit says all covered|visible` when that changes, `x5desk: window: the app
 //! hidden|shown` when the app's Cmd-H state does), and a window restored to ask focused once it shows (`x5desk: window:
-//! focused again once restored`). Agents' parts: `press=<file>` (each time that file appears, the buttons it names,
-//! one per word, pressed in that order as clicks on them, one a UI pass: Activity's Agents header `take`, `retry`,
-//! `pause`, `resume`, `stop`, `log`, its Stop confirmation's `stop-yes`, `stop-no`, Settings' AI agents line's `take`,
-//! `retry`, the Camera place's `disconnect` and its question's `disc-yes`, `disc-no`, the Library's `back`; `x5desk:
+//! focused again once restored`). Agents' parts: `press=<file>` (each time that file appears, the buttons it names, one
+//! per word, pressed in that order as clicks on them, one a UI pass: Activity's Agents header `take`, `retry`, `pause`,
+//! `resume`, `stop`, `log`, its Stop confirmation's `stop-yes`, `stop-no`, Settings' AI agents line's `take`, `retry`,
+//! the Camera place's `disconnect` and its question's `disc-yes`, `disc-no`, the Library's `back`, the rail's places
+//! `rail-library`, `rail-edit`, `rail-camera`, `rail-stream`, `rail-activity`, `rail-settings`, `rail-help`; `x5desk:
 //! press: <name>` once taken, `… <name>: not shown` when no button of that pass took it; the file then removed: write
 //! it whole, by a rename), `mslow=<code>/<ms>` (the window's simulated camera, `msim=`, answers that request code of
 //! `link::code`, e.g. 3 for a photo, so many ms later), `shotgate=<file>` (with `X5DESK_SHOT` the screenshot waits
@@ -187,14 +191,15 @@
 //! (`x5desk: activity: head: <its texts and buttons in drawing order, joined by " | ">`, `Head::drew`), the Camera
 //! place's wait text and the Capture screen's agent's photo as drawn while the Camera place shows (`x5desk: camera:
 //! wait: <text>`, `x5desk: capture: agent: <text>`, `… none` once gone), the Library's note on an agent's card as drawn
-//! (`x5desk: library: note: <text>`), the questions (`x5desk: activity: stop asked: <text> <lines joined by "; ">`, `…
-//! stop answered yes|no`, `… stop: agents paused` once its yes paused them, `… stopped agents' jobs: <n>; their
-//! recording: <what came of it>`; `x5desk: disconnect: asked: <text>`, `… answered yes|no`, `… agents paused` once its
-//! yes paused them, `… the agent's recording: <what came of it>; disconnecting`, `… withdrawn: <why>` when its camera
-//! is no longer connected or the recording ended, `… pressed again: the agent's recording is being stopped` for a
-//! Disconnect while its yes still stops it), the Camera place's chip on an agent's delete as drawn (`x5desk: camera:
-//! deleting: <text>`, `… none` once gone), and Show log's file, said instead of shown in a file manager (`x5desk:
-//! activity: show log: <path>`).
+//! (`x5desk: library: note: <text>`) and the Viewer's label on a file an agent opened (`x5desk: library: agent: Opened
+//! by an agent`, `… none`), the place shown (`x5desk: tab: library|editor|camera|live|activity|settings|help`), the
+//! questions (`x5desk: activity: stop asked: <text> <lines joined by "; ">`, `… stop answered yes|no`, `… stop: agents
+//! paused` once its yes paused them, `… stopped agents' jobs: <n>; their recording: <what came of it>`; `x5desk:
+//! disconnect: asked: <text>`, `… answered yes|no`, `… agents paused` once its yes paused them, `… the agent's
+//! recording: <what came of it>; disconnecting`, `… withdrawn: <why>` when its camera is no longer connected or the
+//! recording ended, `… pressed again: the agent's recording is being stopped` for a Disconnect while its yes still
+//! stops it), the Camera place's chip on an agent's delete as drawn (`x5desk: camera: deleting: <text>`, `… none` once
+//! gone), and Show log's file, said instead of shown in a file manager (`x5desk: activity: show log: <path>`).
 // wgpu's types nest deeper than 128 when checked for Send / Sync (rust-lang/rust#159228)
 #![recursion_limit = "256"]
 
@@ -379,6 +384,8 @@ pub struct Test {
     pub shotgate: Option<PathBuf>,
     /// the lost GPU alert's choice made once this file exists (`lostfile=`)
     pub lostfile: Option<PathBuf>,
+    /// each time this file appears, the file it names opened as the user opens one (`uopen=`)
+    pub uopen: Option<PathBuf>,
 }
 
 /// `x0/y0/x1/y1`.
@@ -594,6 +601,7 @@ impl Test {
                 }
                 "shotgate" => t.shotgate = Some(v.into()),
                 "lostfile" => t.lostfile = Some(v.into()),
+                "uopen" => t.uopen = Some(v.into()),
                 // main's, before the MCP dispatch
                 "zoom" => t.zoom = v.parse().ok(),
                 "gpu-open-fail" => {}
@@ -673,6 +681,8 @@ struct Window<'a> {
     sim: bool,
     /// the window shown (`App::logic`): agents' `status`
     visible: Arc<AtomicBool>,
+    /// its Viewer's player for agents' player tools
+    viewer: Arc<library::agent::Viewer>,
 }
 
 /// x5desk's window hosts agents at endpoint `ep` (`mcp::window::Hosting`: the takeover on its runtime, then a host
@@ -682,7 +692,8 @@ struct Window<'a> {
 /// worker process (`x5desk mcp render-worker`, on `gpu` when the window has its own pick: `mcp::remote::Remote`, the
 /// catalog from the tables, no engine here), never on the window's GPU. The host reads, off the UI thread, whether the
 /// window uses the camera's session (its live preview runs, an output shows the preview, the Camera place shows) and
-/// what it encodes (the RTMP stream, the user's video export). Err: no runtime (said on stderr).
+/// what it encodes (the RTMP stream, the user's video export). Agents' player tools drive its Viewer's player
+/// (`library::agent`), its opens checked against the host's read roots. Err: no runtime (said on stderr).
 #[cfg(unix)]
 fn hosting(
     ep: PathBuf,
@@ -708,8 +719,7 @@ fn hosting(
         uses: Arc::new(u),
         encoding: Arc::new(e),
         shown: w.visible,
-        // the Viewer's player for the player tools: M4 stage 8b
-        player: None,
+        player: Some(w.viewer.clone()),
     };
     let exe = mcp::cli::exe();
     let x = exe.clone().unwrap_or_else(|| "x5desk".into());
@@ -725,7 +735,10 @@ fn hosting(
         gpu_child: exe,
         ..Default::default()
     };
-    mcp::window::Hosting::start(o, a, ep).inspect_err(|e| eprintln!("x5desk: {e}"))
+    let h = mcp::window::Hosting::start(o, a, ep).inspect_err(|e| eprintln!("x5desk: {e}"))?;
+    let l = h.handle();
+    w.viewer.roots(move || l.read_roots());
+    Ok(h)
 }
 
 /// This window's hosting from its start `h` (none: no endpoint), and why it hosts none, as Settings' AI agents says
@@ -1003,6 +1016,11 @@ fn route<'a>(
     }
 }
 
+/// A place's name for the test hook's `press=`: `rail-<its name, lower case>`.
+fn rail((name, ..): Place) -> String {
+    format!("rail-{}", name.to_lowercase())
+}
+
 /// A place on the rail: its icon over its name, or the icon alone with the name as tooltip when the window is too low
 /// for names (`full` false); `n`: a count on its corner (0: none).
 fn spot(ui: &mut egui::Ui, (name, d, _): Place, on: bool, full: bool, n: usize) -> bool {
@@ -1118,6 +1136,8 @@ struct App {
     unhosted: Option<String>,
     /// the Camera place shows (an agents' host reads it: `camera_release` leaves the session then)
     shown: Arc<AtomicBool>,
+    /// the Viewer's player as agents drive it: the window's pass takes their opens
+    viewer: Arc<library::agent::Viewer>,
     tab: Tab,
     /// per place, the screen it showed last
     last: [Tab; 7],
@@ -1444,6 +1464,9 @@ impl App {
         let mut cap = capture::Capture::new(&g, &cx, &cc.egui_ctx, cam.tap.clone(), ch.clone());
         cap.real = real;
         let mut live = live::Live::new(&g, &cx, &cc.egui_ctx, test.as_ref().map(|t| t.out.clone()));
+        // what the Library shows, as agents' player tools read it
+        let slot = library::agent::Slot::default();
+        let viewer = Arc::new(library::agent::Viewer::new(slot.clone(), live.streams()));
         // the RAFT worker the player and the editor share
         let still = player::still(&g, &cx);
         let mut ed = editor::Editor::new(&g, &cx, &cc.egui_ctx, still.clone(), hook);
@@ -1539,6 +1562,7 @@ impl App {
                 shown: shown.clone(),
                 sim: msim.is_some(),
                 visible: visible.clone(),
+                viewer: viewer.clone(),
             };
             hosting(ep, dir, tiers, gpu, w)
         });
@@ -1688,10 +1712,23 @@ impl App {
                 }
             });
         }
+        // `uopen=`: each time the file appears, the file it names opened as the user opens one; the file then removed
+        if let Some(p) = test.as_ref().and_then(|t| t.uopen.clone()) {
+            std::thread::spawn(move || {
+                loop {
+                    if let Ok(s) = std::fs::read_to_string(&p) {
+                        _ = std::fs::remove_file(&p);
+                        eprintln!("x5desk: uopen={}: {}", p.display(), s.trim());
+                        inbox::push(inbox::Ask::Show(s.trim().into()))
+                    }
+                    std::thread::sleep(Duration::from_millis(100))
+                }
+            });
+        }
         let quitq = test.as_ref().map_or(vec![], |t| t.quitq.clone());
         let qshot = test.as_ref().is_some_and(|t| t.askclose.is_some());
         let shotgate = test.as_ref().and_then(|t| t.shotgate.clone());
-        let mut lib = library::Library::new(&g, &cx, &cc.egui_ctx, still, thumbs, test);
+        let mut lib = library::Library::new(&g, &cx, &cc.egui_ctx, still, thumbs, test, slot);
         for p in cam.done() {
             lib.downloaded(&p);
         }
@@ -1722,6 +1759,7 @@ impl App {
             #[cfg(unix)]
             unhosted,
             shown,
+            viewer,
             tab,
             last: PLACES.map(|p| p.2[0].0),
             lib,
@@ -2104,8 +2142,15 @@ impl eframe::App for App {
     /// the exit is bounded from here ([`watch`]: longer by the agents' host's bound while the window hosts), then the
     /// agents' host hands the endpoint back within that bound (`mcp::window::END`: the fronts elect again, its render
     /// worker ends; agents' renders swept, a recording an agent started stopped), then the runs no screen's drop ends
-    /// stop (the user's exports with `Exp`'s drop).
+    /// stop (the user's exports with `Exp`'s drop). An agent's open not taken yet is answered that the window closes.
     fn on_exit(&mut self) {
+        for a in inbox::take() {
+            if let inbox::Ask::Open(o) = a
+                && o.take()
+            {
+                o.answer(Err(mcp::player::Error::Closing))
+            }
+        }
         #[cfg(unix)]
         let h = self.hosting.take();
         #[cfg(unix)]
@@ -2128,13 +2173,14 @@ impl eframe::App for App {
             }
         }
         // the test hook: what the Library lists as downloaded, and the camera's download rows (an agent's download
-        // joins neither)
+        // joins neither); its recent list (an agent's open does not join it)
         if self.hook {
             let rows: Vec<_> = self.cam.rows().into_iter().map(|r| r.name).collect();
             eprintln!(
                 "x5desk: library: downloaded {:?}; download rows {rows:?}",
                 self.lib.downloads()
             );
+            eprintln!("x5desk: library: recent {:?}", self.lib.recents());
         }
         self.ed.stop();
         self.lab.stop();
@@ -2206,6 +2252,13 @@ impl eframe::App for App {
         for a in inbox::take() {
             match a {
                 inbox::Ask::Close => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+                // the tab and the window stay as they are
+                inbox::Ask::Open(o) => self.viewer.take(&o, &mut self.lib),
+                inbox::Ask::Show(p) => {
+                    self.tab = Tab::Library;
+                    self.lib.open(&p);
+                    ctx.request_repaint()
+                }
             }
         }
         if close && !MAY_CLOSE.load(Relaxed) && !self.work().is_empty() {
@@ -2426,7 +2479,7 @@ impl eframe::App for App {
                 None => self.exp.open(s),
                 Some(p) => {
                     self.exp.source(s);
-                    self.lib.shot = Some((self.exp.grab(p), None))
+                    self.lib.grabbing(self.exp.grab(p))
                 }
             }
         }
@@ -2473,7 +2526,7 @@ impl eframe::App for App {
             live::Pick::Preview => self.cap.source(capture::Src::Preview),
             live::Pick::Webcam => self.cap.source(capture::Src::Webcam),
         });
-        let cur = place(self.tab);
+        let (cur, hook) = (place(self.tab), self.hook);
         self.last[cur] = self.tab;
         egui::Panel::left("rail")
             .resizable(false)
@@ -2485,6 +2538,8 @@ impl eframe::App for App {
             )
             .show(ui, |ui| {
                 let full = ui.available_height() >= FULL;
+                // the test hook's presses of the places, never looked for without it
+                let pressed = |p: Place| hook && press::hit(&rail(p));
                 ui.spacing_mut().item_spacing.y = 4.0;
                 let mut go = None;
                 ui.vertical_centered(|ui| {
@@ -2509,7 +2564,7 @@ impl eframe::App for App {
                         ui.add_space(10.0);
                     }
                     for (i, p) in PLACES.into_iter().enumerate().take(TOP) {
-                        if spot(ui, p, i == cur, full, 0) {
+                        if spot(ui, p, i == cur, full, 0) || pressed(p) {
                             go = Some(i)
                         }
                     }
@@ -2524,7 +2579,7 @@ impl eframe::App for App {
                         } else {
                             0
                         };
-                        if spot(ui, p, i == cur, full, n) {
+                        if spot(ui, p, i == cur, full, n) || pressed(p) {
                             go = Some(i)
                         }
                     }
@@ -2602,16 +2657,22 @@ impl eframe::App for App {
         if let Some(e) = keys {
             ctx.input_mut(|i| i.events = e);
         }
-        // as drawn (said under the hook): Activity's Agents header, the Library's note on a card an agent opened, the
-        // Camera place's wait text and agent's delete, the Capture screen's agent's photo
+        // as drawn (said under the hook): the place shown, Activity's Agents header, the Library's note on a card an
+        // agent opened and the Viewer's label on a file an agent opened, the Camera place's wait text and agent's
+        // delete, the Capture screen's agent's photo
+        if self.hook {
+            self.say("tab", Some(format!("{:?}", self.tab).to_lowercase()));
+        }
         match self.tab {
             Tab::Activity if self.hook => {
                 let h = self.act.head.as_ref().map(|h| h.drew.join(" | "));
                 self.say("activity: head", h.filter(|s| !s.is_empty()))
             }
-            Tab::Library => {
+            Tab::Library if self.hook => {
                 let n = self.lib.note().map(String::from);
-                self.say("library: note", n)
+                self.say("library: note", n);
+                let l = self.lib.label().map(String::from);
+                self.say("library: agent", l)
             }
             Tab::Camera => {
                 self.say("camera: wait", self.cam.drew_wait.clone());
