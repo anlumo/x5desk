@@ -6,6 +6,7 @@
 //! such a stream) hands the clock to a stand-in that runs on wall time, as the silent player's, from where it stood.
 
 use crate::{
+    aacsplit::{self, Split},
     mp4::{Codec, Mp4, asc_info},
     resample::Resampler,
 };
@@ -34,42 +35,79 @@ fn err(e: impl std::error::Error + Send + Sync + 'static) -> io::Error {
 }
 
 pub struct Aac {
-    dec: AacDecoder,
-    out: Option<SampleBuffer<f32>>,
+    dec: Dec,
     pub rate: u32,
+    /// Channels: 1–6, or 8 for configuration 7.
     pub ch: u16,
 }
 
+enum Dec {
+    /// Channel configurations 1 and 2: symphonia's decoder on the whole access unit.
+    One(Box<AacDecoder>, Option<SampleBuffer<f32>>),
+    /// 3–7: each channel element on a stock decoder of its own.
+    Split(Split),
+}
+
 impl Aac {
+    /// [`Aac::any`] of one or two channels: the consumers take no more yet. More are refused from the ASC alone,
+    /// before any decoder is built (the live outputs ask again on every pass).
     pub fn new(asc: &[u8]) -> io::Result<Aac> {
-        let (rate, ch) = asc_info(asc)?;
+        let (_, cc) = asc_info(asc)?;
+        if cc > 2 {
+            return Err(io::Error::other(match aacsplit::channels(cc) {
+                Some(ch) => format!("AAC of {ch} channels: not supported yet"),
+                None => format!("AAC channel configuration {cc}"),
+            }));
+        }
+        Aac::any(asc)
+    }
+
+    /// AAC-LC of channel configuration 1 to 7. Configurations 1 and 2 run on symphonia's decoder alone; 3–7 split each
+    /// access unit into its channel elements for decoders of one or two channels (`aacsplit`), the planes in ffmpeg's
+    /// order (configuration 4, the X5's 360° audio: CPE.L = W, CPE.R, SCE 0, SCE 1). A program config element
+    /// (configuration 0) or a coupling channel element is refused.
+    pub fn any(asc: &[u8]) -> io::Result<Aac> {
+        let (rate, cc) = asc_info(asc)?;
+        if cc >= 3 {
+            let s = Split::new(asc)?;
+            let ch = s.ch;
+            return Ok(Aac {
+                dec: Dec::Split(s),
+                rate,
+                ch,
+            });
+        }
         let mut p = CodecParameters::new();
         p.for_codec(CODEC_TYPE_AAC).with_extra_data(asc.into());
+        let dec = AacDecoder::try_new(&p, &DecoderOptions::default()).map_err(err)?;
         Ok(Aac {
-            dec: AacDecoder::try_new(&p, &DecoderOptions::default()).map_err(err)?,
-            out: None,
+            dec: Dec::One(Box::new(dec), None),
             rate,
-            ch,
+            ch: cc,
         })
     }
 
     /// Decodes one raw AAC frame to interleaved f32 (1024 frames for AAC-LC). An error concerns this packet only.
     pub fn decode(&mut self, pkt: &[u8]) -> io::Result<&[f32]> {
+        let (dec, out) = match &mut self.dec {
+            Dec::One(dec, out) => (dec, out),
+            Dec::Split(s) => return s.decode(pkt),
+        };
         // symphonia 0.5 takes packets by boxed slice: one small allocation per frame
-        let d = self
-            .dec
+        let d = dec
             .decode(&Packet::new_from_slice(0, 0, 0, pkt))
             .map_err(err)?;
-        let o = self
-            .out
-            .get_or_insert_with(|| SampleBuffer::new(d.capacity() as u64, *d.spec()));
+        let o = out.get_or_insert_with(|| SampleBuffer::new(d.capacity() as u64, *d.spec()));
         o.copy_interleaved_ref(d);
         Ok(o.samples())
     }
 
     /// Forgets the overlap state, before decoding from a new position.
     pub fn reset(&mut self) {
-        self.dec.reset()
+        match &mut self.dec {
+            Dec::One(dec, _) => dec.reset(),
+            Dec::Split(s) => s.reset(),
+        }
     }
 }
 
@@ -605,15 +643,21 @@ mod tests {
     use crate::tests::{fixtures, samples};
     use std::time::Instant;
 
-    fn snr(r: &[f32], x: &[f32]) -> f64 {
-        let (s, n) = r.iter().zip(x).fold((0f64, 0f64), |(s, n), (&a, &b)| {
-            (s + (a as f64).powi(2), n + (a as f64 - b as f64).powi(2))
-        });
-        10.0 * (s / n.max(1e-300)).log10()
+    /// SNR (dB) of `x` against `r` per channel, `ch` interleaved.
+    fn snrs(r: &[f32], x: &[f32], ch: usize) -> Vec<f64> {
+        let one = |c| {
+            let (r, x) = (r.iter().skip(c).step_by(ch), x.iter().skip(c).step_by(ch));
+            let (s, n) = r.zip(x).fold((0f64, 0f64), |(s, n), (&a, &b)| {
+                (s + (a as f64).powi(2), n + (a as f64 - b as f64).powi(2))
+            });
+            10.0 * (s / n.max(1e-300)).log10()
+        };
+        (0..ch).map(one).collect()
     }
 
-    /// Whole AAC track through our demuxer and decoder, and FFmpeg's decode of the same file.
-    fn decode_both(name: &str) -> (Vec<f32>, Vec<f32>) {
+    /// Whole AAC track through our demuxer and decoder (any channel count), and FFmpeg's decode of the same file; the
+    /// channel count.
+    fn decode_both(name: &str) -> (Vec<f32>, Vec<f32>, usize) {
         let p = samples().unwrap().join(name);
         let m = Mp4::open(&p).unwrap();
         let t = m
@@ -624,7 +668,7 @@ mod tests {
         let Codec::Aac { asc, .. } = &t.codec else {
             unreachable!()
         };
-        let mut a = Aac::new(asc).unwrap();
+        let mut a = Aac::any(asc).unwrap();
         let (mut ours, mut b) = (vec![], vec![]);
         let t0 = Instant::now();
         for s in &t.samples {
@@ -646,27 +690,47 @@ mod tests {
             .iter()
             .map(|c| f32::from_le_bytes(*c))
             .collect();
+        let secs = ours.len() as f64 / a.ch as f64 / a.rate as f64;
         println!(
-            "{name}: {} samples ({} ch, {} Hz) in {ms:.1} ms, ffmpeg {} samples",
+            "{name}: {} samples ({} ch, {} Hz) in {ms:.1} ms ({:.2} ms per s), ffmpeg {} samples",
             ours.len(),
             a.ch,
             a.rate,
+            ms / secs,
             r.len()
         );
-        (ours, r)
+        (ours, r, a.ch as usize)
     }
 
+    /// Our decode against FFmpeg's, per channel (the X5's 360° audio has channels about 20 dB apart: one SNR over all
+    /// would hide a bad quiet one). The X5's 2-channel recordings (v635, v627, v001) and 4-channel ones (360° audio:
+    /// v718, its proxy, v722); a file not in `X5_SAMPLES` is skipped.
     #[test]
     fn aac_matches_ffmpeg() {
-        if samples().is_none() {
-            return;
-        }
-        for name in ["v635.insv", "v635.lrv", "v627.insv"] {
-            let (ours, r) = decode_both(name);
+        let Some(d) = samples() else { return };
+        let rows = [
+            ("v635.insv", 2, None),
+            ("v635.lrv", 2, None),
+            ("v627.insv", 2, None),
+            ("v001.insv", 2, None),
+            ("v718.insv", 4, Some(427008)),
+            ("v718.lrv", 4, Some(427008)),
+            ("v722.insv", 4, None),
+        ];
+        for (name, n, frames) in rows {
+            if !d.join(name).exists() {
+                eprintln!("{name}: not in X5_SAMPLES: skipped");
+                continue;
+            }
+            let (ours, r, ch) = decode_both(name);
             assert_eq!(ours.len(), r.len(), "{name}");
-            let s = snr(&r, &ours);
-            println!("{name}: SNR {s:.1} dB");
-            assert!(s > 120.0, "{name}");
+            assert_eq!(ch, n, "{name}");
+            if let Some(f) = frames {
+                assert_eq!(ours.len(), f * ch, "{name}");
+            }
+            let s = snrs(&r, &ours, ch);
+            println!("{name}: SNR {s:.1?} dB");
+            assert!(s.iter().all(|&s| s > 120.0), "{name}");
         }
     }
 
@@ -675,7 +739,7 @@ mod tests {
     #[test]
     fn ring_seek_and_clock() {
         let Some(d) = samples() else { return };
-        let (full, _) = decode_both("v635.insv");
+        let (full, ..) = decode_both("v635.insv");
         let m = Mp4::open(d.join("v635.insv")).unwrap();
         let Codec::Aac { asc, .. } = &m.tracks[2].codec else {
             panic!()
@@ -929,7 +993,7 @@ mod tests {
     fn bad_packet_keeps_time() {
         use std::io::{Seek, Write};
         let Some(d) = samples() else { return };
-        let (full, _) = decode_both("v635.lrv");
+        let (full, ..) = decode_both("v635.lrv");
         let bad = fixtures().join("bad_packet.lrv");
         std::fs::copy(d.join("v635.lrv"), &bad).unwrap();
         let m = Mp4::open(&bad).unwrap();

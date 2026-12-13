@@ -774,25 +774,46 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
 - [ ] **Four-channel AAC** (found by S9's real-X5 run, 2026-12-13, outside M4). The X5's recordings in that run have
   4-channel AAC (LC, 48 kHz, layout 4.0: the camera's "360° audio" setting, which the user records with since then); the
   user's own older sample `VID_20251128_134229_00_001.insv` has 2-channel AAC. symphonia-codec-aac 0.5.5 refuses more
-  than 2 channels ("aac: aac too complex", its `src/aac/mod.rs:456`), already at `media::audio::Aac::new`, so:
-  - the player (the Viewer, also for agents) plays such a file silently: "unsupported feature: aac: aac too complex:
-    silent clock" (`app/src/player.rs`, `audio::Player::open_on` failing; `audio::Conv` would refuse 4 channels too,
+  than 2 channels ("aac: aac too complex", its `src/aac/mod.rs:456`), already at `media::audio::Aac::new`; since S1
+  media's own check there refuses them first, from the ASC alone ("AAC of 4 channels: not supported yet", the text
+  quoted below), so:
+  - the player (the Viewer, also for agents) plays such a file silently: "AAC of 4 channels: not supported yet: silent
+    clock" (`app/src/player.rs`, `audio::Player::open_on` failing; `audio::Conv` would refuse 4 channels too,
     taking one or two only);
   - the editor's preview sound mixes no such clip (its mixer reports the error and plays silence on, the clip's
     `Voice::new` in `editor/sound.rs`), and the timeline draws no waveform for it (`sound::peaks` fails);
   - exports that copy the source's AAC (the Viewer's and agents' exports, a plain cut of the editor's at 1×) copy the
     4-channel track as it is, so other players hear it; exports that mix (an editor timeline with speed, volume, music,
     or the wind filter or denoise on, which a Viewer or agent export with `wind` or `denoise` asks for too) fail when
-    they reach such a clip ("clip k: AAC: unsupported feature: aac: aac too complex", `export::Voice::new`), so the
+    they reach such a clip ("clip k: AAC: AAC of 4 channels: not supported yet", `export::Voice::new`), so the
     wind filter and RNNoise never run on it;
   - the live outputs (RTMP, OBS) get no sound from such a file played in the Viewer: `live::Outs::audio` decodes
     nothing (RTMP's track stays silent, OBS gets none); the camera's preview carries no audio either way;
   - the Auto edit fails outright on such a clip, not silently: its run scores loudness (`ai.rs`,
-    `track::high::Scores::audio`), whose decoder refuses the track, so the whole run ends with "<file>: unsupported
-    feature: aac: aac too complex".
+    `track::high::Scores::audio`), whose decoder refuses the track, so the whole run ends with "<file>: AAC of 4
+    channels: not supported yet".
   Under way on its own branch (`audio-360`, 2026-12-13): the four channels are first-order ambisonics with the omni
   channel (W) first (elements SCE CPE SCE, all decodable by the stock decoder one element at a time); every consumer
   gets W on both sides first, the view-following decode and spatial 360° exports later.
+  - Settled (S1, the decoder): `media::audio::Aac::any` decodes AAC-LC of channel configurations 1–7 at every standard
+    rate. Configurations 3–7 are split into their channel elements, each decoded on a stock symphonia decoder
+    (`media::aacsplit`: no fork); the planes come out in ffmpeg's order, so the X5's W is plane 0 (for configuration 7,
+    ffmpeg 8.1's 7.1 order). Elements are matched to the configuration by position and channel count, as symphonia
+    matches them, so an LFE coded where an SCE belongs, or the reverse (4.0 and 5.1 as some encoders write them),
+    decodes as in ffmpeg. Tested bit-exact against per-element decodes (every scalefactor band of every rate included, a
+    single wrong table value caught without ffmpeg) and at > 120 dB per channel against ffmpeg, the user's 360° clips
+    included. A packet it refuses reaches no element's decoder (it checks what the stock decoder checks, scalefactor
+    ranges included, each check with a test of its own, the limits it takes tested too), so no element runs a frame
+    ahead of the others.
+  - Still open: `Aac::new`, which every consumer above calls, refuses more than two channels until they take W (S3,
+    S4). Music import refuses them too: M4A / MP4 music through `Aac::new` (`music.rs`'s `mp4`; the symphonia
+    registry it falls back to refuses as well), ADTS music through symphonia's registry. Once `Aac::new` takes more
+    than two channels, `music.rs`'s MP4 path, which keeps the first two planes, must mix them down by the AAC layout
+    (ffmpeg's order, as its symphonia path mixes by symphonia's channels) or go on refusing them. A PCE or a CCE stays
+    unsupported.
+  - Found by S1, pre-existing: symphonia's decoder panics on a malformed packet whose max_sfb is past the scalefactor
+    bands, or that has more than 64 sections. The element path refuses such packets before they reach it, but the
+    1–2 channel path, unchanged, still hands them over.
 - [x] **Wayland frame pacing with the display on.** Measured 2026-12-07 on COSMIC 1.12 (release build of a5620f0,
   Radeon 8060S, RADV / Mesa 26.3.1), the window 910 × 431 on a 1920 × 515 output at 59.998 Hz (a 2560 × 1080 one at
   59.978 Hz beside it; no VRR), RAFT seam on (no hook switches it off), `stats=30` (`loop` on the short clips).

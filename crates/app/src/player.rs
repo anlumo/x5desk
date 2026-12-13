@@ -2950,8 +2950,9 @@ mod tests {
     }
 
     /// The audio goes to the default output only when the stream on the picked device failed (media hands cpal's
-    /// error over inside an `Other`): a 5.1 AAC-LC file, which symphonia's decoder refuses (`Other` as well), is no
-    /// stream failure and goes to the silent clock without a second open, nor is a file without an AAC track.
+    /// error over inside an `Other`): a 5.1 AAC-LC file, which `media::audio::Aac::new` still refuses (`Other` as
+    /// well), is no stream failure and goes to the silent clock without a second open, nor is a file without an AAC
+    /// track.
     #[test]
     fn fallback_kind() {
         let f = std::env::var_os("X5_FIXTURES")
