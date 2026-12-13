@@ -10,6 +10,7 @@
 //! them, sizes in decimal units.
 
 use crate::{
+    activity::head::HostAct,
     album,
     camera::Cam,
     editor::doc,
@@ -634,7 +635,7 @@ pub const SECS: [&str; 8] = [
 ];
 
 /// The tiers as AI agents lists them: what each lets an agent do.
-const TIERS: [(Tier, &str, &str); 5] = [
+const TIERS: [(Tier, &str, &str); 6] = [
     (
         Tier::Read,
         "Read",
@@ -656,44 +657,131 @@ const TIERS: [(Tier, &str, &str); 5] = [
         "Untested",
         "Modes, settings and shutters x5desk has not run on an X5, and favorites",
     ),
+    (
+        Tier::Player,
+        "Player",
+        "Agents may open files in the Viewer, play, seek, turn the view and see its picture",
+    ),
 ];
+
+/// What AI agents says while the player tier is on: an older x5desk mcp (an agent's own install) does not know it.
+const OLDER: &str = "An x5desk mcp older than this x5desk does not know Player: it leaves it off, and one from \
+                     before agents could work through this window enables no tier at all while Player is on.";
+
+/// AI agents' line on this window's hosting: what it says, its tooltip (the reason in full), whether it says that the
+/// window hosts no agents because something is wrong (the danger colour).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Hosts {
+    pub text: String,
+    pub tip: Option<String>,
+    pub bad: bool,
+}
+
+impl Hosts {
+    /// This window hosts no agents because of `why` (its endpoint, its host's start).
+    pub fn none(why: &str) -> Hosts {
+        Hosts {
+            text: tr!("This window hosts no agents: {why}", why),
+            tip: None,
+            bad: true,
+        }
+    }
+}
+
+/// AI agents' line for this window's hosting in state `st` (`mcp::window::Hosting::state`): who hosts agents, or why
+/// this window does not.
+#[cfg(unix)]
+pub fn hosts(st: &mcp::window::HostSt) -> Hosts {
+    use mcp::{endpoint, window};
+    let line = |text: String| Hosts {
+        text,
+        tip: None,
+        bad: false,
+    };
+    match st {
+        window::HostSt::Starting => line(t("This window is taking the agents over").into()),
+        window::HostSt::Waiting { .. } => line(
+            t("An agent's x5desk mcp finishes its jobs first; this window hosts agents then").into(),
+        ),
+        window::HostSt::Hosting { clients } => line(trn!(
+            *clients,
+            "Agents work through this window: {n} agent connected",
+            "Agents work through this window: {n} agents connected",
+            n = *clients
+        )),
+        window::HostSt::Client { why } if why == endpoint::WINDOW || why == endpoint::ANOTHER => line(
+            t("Another x5desk window hosts agents; this one takes over once it closes").into(),
+        ),
+        window::HostSt::Client { why } if why == window::OLD => line(
+            t("An older x5desk mcp hosts agents and cannot hand them to this window; restart the agent's session")
+                .into(),
+        ),
+        window::HostSt::Client { why } if why.starts_with(window::SPLIT) => Hosts {
+            text: t(
+                "Another process holds the camera (an x5desk mcp on another endpoint, or another app): this window \
+                 hosts agents once its own camera is connected",
+            )
+            .into(),
+            tip: Some(why.clone()),
+            bad: true,
+        },
+        window::HostSt::Client { why } => line(tr!(
+            "An agent's x5desk mcp hosts: {why}; this window asks again every {s} s",
+            why,
+            s = window::AGAIN.as_secs()
+        )),
+        window::HostSt::Failed(why) => Hosts::none(why),
+        window::HostSt::Ending => line(t("This window hands the agents back").into()),
+    }
+}
 
 /// The design's dropdown chevron.
 const CHEVRON: &str = "M6 9l6 6 6-6";
 /// The design's warning sign.
 const WARN: &str = "M12 3.5l9.5 16.5h-19z M12 10v4.5 M12 17.2v.3";
 
-/// What agents may do: the tiers file of `mcp::config` (`<config>/x5desk/mcp`), read with its [`config::Watch`]
-/// (again when the file changes: `x5desk mcp enable` in a terminal) and written with `enable_at`, as `x5desk mcp
-/// enable` and `disable` write it; without a file (a test hook's run without `agents=`) only on the page.
+/// What agents may do: the tiers file of `mcp::config` (`<config>/x5desk/mcp`), read as a host reads it
+/// ([`config::Watch::host`]: a tier name this x5desk does not know, a later x5desk's, is skipped and said, the others
+/// count; again when the file changes: `x5desk mcp enable` in a terminal) and written as `x5desk mcp enable` writes it
+/// (the `tiers` line whole, the file's other lines kept), the names it does not know kept in the line; without a file
+/// (a test hook's run without `agents=`) only on the page.
 struct Mcp {
     file: Option<PathBuf>,
     watch: Option<config::Watch>,
     on: Tiers,
+    /// the tier names the file holds that this x5desk does not know
+    unknown: Vec<String>,
     /// why the last write failed
     err: Option<String>,
 }
 
 impl Mcp {
     fn new(file: Option<PathBuf>) -> Mcp {
-        let watch = (file.clone()).map(|f| config::Watch::new(config::Source::File(f), None));
+        let watch = (file.clone()).map(|f| config::Watch::host(config::Source::File(f), None));
         let on = watch.as_ref().map_or(Tiers::NONE, |w| w.tiers());
+        let unknown = watch.as_ref().map_or(vec![], |w| w.unknown().to_vec());
         Mcp {
             file,
             watch,
             on,
+            unknown,
             err: None,
         }
     }
 
     /// The file read again if it changed.
     fn poll(&mut self) {
-        if let Some(t) = self.watch.as_mut().and_then(|w| w.poll()) {
+        let Some(w) = self.watch.as_mut() else { return };
+        if let Some(t) = w.poll() {
             self.on = t
+        }
+        if w.unknown() != self.unknown {
+            self.unknown = w.unknown().to_vec()
         }
     }
 
-    /// `t` switched: the set written whole (the file's other lines kept), as `enable` writes it.
+    /// `t` switched: the `tiers` line written whole (the file's other lines kept), as `enable` writes it, with the
+    /// names this x5desk does not know kept at its end; then read back as a host reads it.
     fn flip(&mut self, t: Tier) {
         let n = (Tier::ALL.into_iter())
             .filter(|x| self.on.has(*x) != (*x == t))
@@ -702,8 +790,13 @@ impl Mcp {
             self.on = n;
             return;
         };
-        match config::enable_at(f, n) {
-            Ok(n) => (self.on, self.err) = (n, None),
+        let line: Vec<String> = (n.iter().map(|x| x.name().to_string()))
+            .chain(self.unknown.iter().cloned())
+            .collect();
+        let r = config::set(f, "tiers", &line.join(","))
+            .and_then(|_| std::fs::read_to_string(f).map(|s| config::parse_lax(&s)));
+        match r {
+            Ok((n, u)) => (self.on, self.unknown, self.err) = (n, u, None),
             Err(e) => self.err = Some(format!("{}: {e}", f.display())),
         }
     }
@@ -746,6 +839,11 @@ pub struct Settings {
     go: Option<usize>,
     /// the GPU lost last time (Graphics says it; the alert asks)
     pub lost: Option<Gone>,
+    /// who hosts agents, or why this window does not (AI agents says it; the window sets it while the page shows),
+    /// the button beside it (Take over now, Retry), and that button pressed
+    pub hosts: Option<Hosts>,
+    pub hosts_act: Option<HostAct>,
+    pub hosts_hit: Option<HostAct>,
 }
 
 type Usage = (usize, u64);
@@ -760,6 +858,36 @@ pub fn driver(i: &wgpu::AdapterInfo) -> String {
     match v.is_empty() {
         true => format!("{:?}", i.backend),
         false => v.join(" "),
+    }
+}
+
+/// The header's line: where the settings are saved (`cfg`; none: not saved, as in a test hook's run) and the
+/// thumbnails and what the library search saw (`cache`; none: no cache).
+fn saved(cfg: Option<&Path>, cache: Option<&Path>) -> String {
+    let c = match cfg {
+        Some(d) => tr!(
+            "Saved as you change them, in {config}",
+            config = sheet::tilde(d)
+        ),
+        None => t("Not saved: they last until the app quits").into(),
+    };
+    let k = match cache {
+        Some(d) => tr!(
+            "thumbnails and what the library search saw: {cache}",
+            cache = sheet::tilde(d)
+        ),
+        None => t("no thumbnail cache").into(),
+    };
+    format!("{c} · {k}")
+}
+
+/// Graphics' Type row: the adapter's kind, backend and PCI vendor and device, those left out where both are 0 (Metal
+/// reports none).
+fn ty(i: &wgpu::AdapterInfo) -> String {
+    let k = format!("{} · {:?}", t(kind(i.device_type)), i.backend);
+    match (i.vendor, i.device) {
+        (0, 0) => k,
+        (v, d) => format!("{k} · {v:04x}:{d:04x}"),
     }
 }
 
@@ -1099,10 +1227,7 @@ impl Settings {
             vec![
                 ("Video decode", "VideoToolbox: H.264, H.265".into()),
                 ("Video encode", "VideoToolbox: H.264, H.265".into()),
-                (
-                    "DMA-BUF export",
-                    "no (OBS, PipeWire camera: Linux only)".into(),
-                ),
+                ("DMA-BUF export", "no (PipeWire camera: Linux only)".into()),
             ],
         ]
         .concat();
@@ -1136,6 +1261,9 @@ impl Settings {
             copied: None,
             go,
             lost: None,
+            hosts: None,
+            hosts_act: None,
+            hosts_hit: None,
         }
     }
 
@@ -1200,12 +1328,14 @@ impl Settings {
             .frame(egui::Frame::new().inner_margin(Margin::symmetric(20, 14)))
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 2.0;
-                ui.label(RichText::new(t("Settings")).font(semibold(20.0)).color(TEXT));
-                let d = |d: Option<&Path>| d.map_or(t("none").to_string(), sheet::tilde);
-                let s = tr!(
-                    "Saved as you change them, in {config} · thumbnails and what the library search saw: {cache}",
-                    config = d(self.p.file.as_deref().and_then(Path::parent)),
-                    cache = d(self.cache.dir().and_then(Path::parent))
+                ui.label(
+                    RichText::new(t("Settings"))
+                        .font(semibold(20.0))
+                        .color(TEXT),
+                );
+                let s = saved(
+                    self.p.file.as_deref().and_then(Path::parent),
+                    self.cache.dir().and_then(Path::parent),
                 );
                 ui.add(Label::new(RichText::new(s).size(12.0).color(QUIET)).wrap());
             });
@@ -1445,16 +1575,9 @@ impl Settings {
                 );
             }
             let i = &self.run;
-            let ty = format!(
-                "{} · {:?} · {:04x}:{:04x}",
-                t(kind(i.device_type)),
-                i.backend,
-                i.vendor,
-                i.device
-            );
             let mut rows = vec![
                 (t("Adapter"), i.name.clone(), false),
-                (t("Type"), ty, false),
+                (t("Type"), ty(i), false),
             ];
             rows.extend((self.gpu.iter()).map(|(k, v)| (t(k), t(v).to_string(), false)));
             #[cfg(target_os = "linux")]
@@ -1547,10 +1670,19 @@ impl Settings {
             ),
         };
         ui.add(Label::new(RichText::new(s).size(12.0).color(TEXT)).wrap());
+        // --gpu's example: a part of a name this system's GPUs have
         note(
             ui,
-            "--gpu on the command line overrides this: x5desk --gpu radeon, or a GPU's number from x5desk --gpu \
-             list. x5desk mcp takes --gpu too.",
+            match cfg!(target_os = "macos") {
+                true => {
+                    "--gpu on the command line overrides this: x5desk --gpu apple, or a GPU's number from x5desk \
+                     --gpu list. x5desk mcp takes --gpu too."
+                }
+                false => {
+                    "--gpu on the command line overrides this: x5desk --gpu radeon, or a GPU's number from x5desk \
+                     --gpu list. x5desk mcp takes --gpu too."
+                }
+            },
         );
     }
 
@@ -1648,18 +1780,38 @@ impl Settings {
         }
     }
 
-    /// AI agents: what x5desk mcp is, the tiers, the folders, the command that adds it. Its rect and that of the part
-    /// from the agent folder on.
+    /// AI agents: what x5desk mcp is, who hosts agents, the tiers, the folders, the command that adds it. Its rect and
+    /// that of the part from the agent folder on.
     fn agents(&mut self, ui: &mut Ui) -> [Rect; 2] {
         let mut add = Rect::NOTHING;
         let r = card(ui, "AI agents", |ui| {
             viewer::text(
                 ui,
                 "x5desk mcp is an MCP server. Through it an agent such as Claude Code lists and downloads the album, \
-                 renders stills and runs exports, as far as the tiers here allow. It runs apart from this window; its \
-                 jobs show in Activity.",
+                 renders stills and runs exports, as far as the tiers here allow. While this window is open, agents \
+                 work through it and share its camera; when it closes, an agent's x5desk mcp takes over. Their jobs \
+                 show in Activity.",
                 13.0,
                 SECOND,
+            );
+            if let Some(h) = &self.hosts {
+                let c = if h.bad { DANGER } else { TEXT };
+                let r = ui.add(Label::new(RichText::new(&h.text).size(12.0).color(c)).wrap());
+                if let Some(tip) = &h.tip {
+                    r.on_hover_text(tip);
+                }
+                // Take over now while an agent's x5desk mcp finishes its jobs first, Retry after a failure
+                if let Some(a) = self.hosts_act
+                    && (btn(ui, None, a.label(), false, false, None, true).clicked()
+                        || crate::press::hit(a.name()))
+                {
+                    self.hosts_hit = Some(a)
+                }
+            }
+            note(
+                ui,
+                "With Auto-connect on (the Camera place), this window also reconnects an agent's camera session \
+                 after a lost link.",
             );
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 8.0;
@@ -1687,8 +1839,20 @@ impl Settings {
                         self.mcp.flip(k)
                     }
                 }
+                // an older x5desk mcp reading the line: player off, or (from before M4) every tier
+                if self.mcp.on.has(Tier::Player) {
+                    ui.add(Label::new(RichText::new(t(OLDER)).size(12.0).color(AMBER)).wrap());
+                }
                 if let Some(e) = &self.mcp.err {
                     ui.add(Label::new(RichText::new(e).size(12.0).color(DANGER)).wrap());
+                }
+                if !self.mcp.unknown.is_empty() {
+                    let s = tr!(
+                        "The tiers file also names {names}, which this x5desk does not know (a later x5desk's): \
+                         left off here, kept in the file",
+                        names = self.mcp.unknown.join(", ")
+                    );
+                    ui.add(Label::new(RichText::new(s).size(12.0).color(SECOND)).wrap());
                 }
             });
             note(
@@ -1962,6 +2126,44 @@ mod tests {
         std::fs::remove_dir_all(&d).unwrap();
     }
 
+    /// The header's line: where the settings and the thumbnails go; neither under the test hook, which said "in none".
+    #[test]
+    fn saved_in() {
+        let (c, k) = (Path::new("/n/x5desk"), Path::new("/n/cache/x5desk"));
+        assert_eq!(
+            saved(Some(c), Some(k)),
+            "Saved as you change them, in /n/x5desk · thumbnails and what the library search saw: /n/cache/x5desk"
+        );
+        assert_eq!(
+            saved(None, None),
+            "Not saved: they last until the app quits · no thumbnail cache"
+        );
+    }
+
+    /// Graphics' Type row: kind, backend, PCI ids; none where the backend reports 0 for both (Metal), not 0000:0000.
+    #[test]
+    fn gpu_type() {
+        let i = |vendor, device, t, b| wgpu::AdapterInfo {
+            name: "x".into(),
+            vendor,
+            device,
+            ..wgpu::AdapterInfo::new(t, b)
+        };
+        use wgpu::{Backend as B, DeviceType as D};
+        assert_eq!(
+            ty(&i(0x10de, 0x2684, D::DiscreteGpu, B::Vulkan)),
+            "Discrete · Vulkan · 10de:2684"
+        );
+        assert_eq!(
+            ty(&i(0x1002, 0, D::IntegratedGpu, B::Vulkan)),
+            "Integrated · Vulkan · 1002:0000"
+        );
+        assert_eq!(
+            ty(&i(0, 0, D::IntegratedGpu, B::Metal)),
+            "Integrated · Metal"
+        );
+    }
+
     /// The lost GPU alert's choices: Keep changes nothing, the marker stays; Always makes the GPU running now the GPU
     /// to use (saved, read back as the next start's pick) and clears the marker; Again clears it alone (x5desk then
     /// starts again: `main::again`). A marker gone already is no error; one that can't go is, and stays.
@@ -1997,9 +2199,10 @@ mod tests {
         std::fs::remove_dir_all(&d).unwrap();
     }
 
-    /// AI agents' tiers: read from the tiers file with mcp's reader (none when it is missing or its line doesn't
-    /// parse), a switch writing the set whole through mcp's `enable_at` (its other lines kept, a bad line replaced),
-    /// a change from elsewhere (`x5desk mcp enable`) picked up; without a file only on the page.
+    /// AI agents' tiers: read from the tiers file as a host reads it (none when it is missing; a name this x5desk does
+    /// not know, a later one's, left off and said), a switch writing the line whole as `enable` does (the file's other
+    /// lines kept, the names it does not know kept in the line), a change from elsewhere (`x5desk mcp enable`) picked
+    /// up; without a file only on the page.
     #[test]
     fn tiers() {
         let d = tmp("tiers");
@@ -2013,27 +2216,49 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&f).unwrap(), "tiers = read,local\n");
         m.flip(Tier::Read);
         assert_eq!(std::fs::read_to_string(&f).unwrap(), "tiers = local\n");
-        // a file that doesn't parse: nothing on; a switch writes the line anew, the others stay
-        std::fs::write(&f, "id = keep\ntiers = read,all\n").unwrap();
+        // a tier this x5desk does not know (a later one's): the others on, that one said; a switch keeps the other
+        // tiers and that name, and the file's other lines
+        std::fs::write(&f, "id = keep\ntiers = read,later,local\n").unwrap();
         let mut m = Mcp::new(Some(f.clone()));
-        assert_eq!(m.on, Tiers::NONE);
+        let on = |m: &Mcp| (m.on.to_string(), m.unknown.join(","));
+        assert_eq!(on(&m), ("read,local".into(), "later".into()));
         m.flip(Tier::Camera);
         let s = std::fs::read_to_string(&f).unwrap();
         assert_eq!(
-            (config::parse(&s), config::get(&s, "id")),
-            (m.on, Some("keep"))
+            (config::get(&s, "tiers"), config::get(&s, "id")),
+            (Some("read,local,camera,later"), Some("keep"))
         );
-        assert_eq!(m.on.to_string(), "camera");
+        assert_eq!(on(&m), ("read,local,camera".into(), "later".into()));
+        m.flip(Tier::Read);
+        m.flip(Tier::Local);
+        let s = std::fs::read_to_string(&f).unwrap();
+        assert_eq!(config::get(&s, "tiers"), Some("camera,later"));
+        assert_eq!(on(&m), ("camera".into(), "later".into()));
         // `x5desk mcp enable`'s write
         config::enable_at(&f, Tiers::parse("read,delete").unwrap()).unwrap();
         m.poll();
-        assert_eq!(m.on.to_string(), "read,delete");
+        assert_eq!(on(&m), ("read,delete".into(), String::new()));
         config::enable_at(&f, Tiers::NONE).unwrap();
         m.poll();
         assert_eq!(m.on, Tiers::NONE);
         let mut n = Mcp::new(None);
         n.flip(Tier::Untested);
         assert_eq!((n.on.to_string(), n.err), ("untested".into(), None));
+        // the player tier: written by name at its place in the line, the names it does not know still kept after
+        // it; read back (the strict reading too), and by a host's reading as one it knows
+        std::fs::write(&f, "tiers = read,later\n").unwrap();
+        let mut m = Mcp::new(Some(f.clone()));
+        m.flip(Tier::Player);
+        let s = std::fs::read_to_string(&f).unwrap();
+        assert_eq!(config::get(&s, "tiers"), Some("read,player,later"));
+        assert_eq!(on(&m), ("read,player".into(), "later".into()));
+        config::enable_at(&f, Tiers::parse("player,local").unwrap()).unwrap();
+        assert_eq!(config::load(&f).to_string(), "local,player");
+        m.poll();
+        assert_eq!(on(&m), ("local,player".into(), String::new()));
+        assert_eq!(Mcp::new(Some(f.clone())).on.to_string(), "local,player");
+        m.flip(Tier::Player);
+        assert_eq!(on(&m), ("local".into(), String::new()));
         // an unwritable place: the error, the set as it was
         let mut b = Mcp::new(Some(d.join("settings-file").join("mcp")));
         std::fs::write(d.join("settings-file"), "").unwrap();
@@ -2183,6 +2408,7 @@ mod tests {
             None,
             (crate::bt::sim(false), vec![]),
             false,
+            false,
         );
         let mut exp = export::Exp::new(&g, &cx, &ctx, Some(d.join("out")), false);
         let mut s = Settings::new(&g, p, None, None, None);
@@ -2268,5 +2494,195 @@ mod tests {
             "{r}"
         );
         assert!(r.ends_with(", 0 could not be decoded"), "{r}");
+    }
+
+    /// AI agents' line on this window's hosting: hosting with its agents counted, another window hosting (or taking
+    /// over), an older x5desk mcp, the split endpoint (the danger colour, mcp's reason as the tooltip), another host
+    /// that stays for another reason, a failure, and the passing states.
+    #[cfg(unix)]
+    #[test]
+    fn hosts_line() {
+        use mcp::{endpoint, window::HostSt::*};
+        let l = |st| {
+            let h = hosts(&st);
+            (h.text, h.bad)
+        };
+        let ok = |s: &str| (s.to_string(), false);
+        assert_eq!(
+            l(Hosting { clients: 0 }),
+            ok("Agents work through this window: 0 agents connected")
+        );
+        assert_eq!(
+            l(Hosting { clients: 1 }),
+            ok("Agents work through this window: 1 agent connected")
+        );
+        let other = ok("Another x5desk window hosts agents; this one takes over once it closes");
+        for why in [endpoint::WINDOW, endpoint::ANOTHER] {
+            assert_eq!(l(Client { why: why.into() }), other);
+        }
+        assert_eq!(
+            l(Client {
+                why: mcp::window::OLD.into()
+            }),
+            ok(
+                "An older x5desk mcp hosts agents and cannot hand them to this window; restart the agent's \
+                 session"
+            )
+        );
+        let why = format!(
+            "{}; it hosts them once its own camera is connected",
+            mcp::window::SPLIT
+        );
+        let h = hosts(&Client { why: why.clone() });
+        assert_eq!(
+            (h.text.as_str(), h.bad, h.tip),
+            (
+                "Another process holds the camera (an x5desk mcp on another endpoint, or another app): this \
+                 window hosts agents once its own camera is connected",
+                true,
+                Some(why)
+            )
+        );
+        assert_eq!(
+            l(Client {
+                why: mcp::window::DROPPED.into()
+            }),
+            ok(
+                "An agent's x5desk mcp hosts: the x5desk mcp that hosts closed the connection without answering; \
+                 this window asks again every 30 s"
+            )
+        );
+        let e = "the agents' endpoint: Permission denied (os error 13)";
+        assert_eq!(
+            l(Failed(e.into())),
+            (format!("This window hosts no agents: {e}"), true)
+        );
+        assert_eq!(Hosts::none(e), hosts(&Failed(e.into())));
+        let busy = endpoint::Busy {
+            renders: vec![("h-1".into(), "export".into(), 0.4)],
+            recording: None,
+            deleting: false,
+            timed: false,
+            lent: true,
+            retry: Duration::from_secs(5),
+        };
+        assert_eq!(
+            l(Waiting { busy }),
+            ok("An agent's x5desk mcp finishes its jobs first; this window hosts agents then")
+        );
+        assert_eq!(l(Starting), ok("This window is taking the agents over"));
+        assert_eq!(l(Ending), ok("This window hands the agents back"));
+    }
+
+    /// AI agents says that agents work through this window while it is open, then draws the line on its hosting (the
+    /// text colour while it hosts; the danger colour for the split endpoint, mcp's reason as its tooltip on hover) and
+    /// the note that Auto-connect also reconnects an agent's session; no line while it has none (a window that hosts
+    /// nothing of its own); the note on a tier name the tiers file holds that this x5desk does not know.
+    #[cfg(unix)]
+    #[test]
+    fn agents_card() {
+        use egui::{Color32, Shape, epaint::ClippedShape};
+        let g = Gpu::new().unwrap();
+        let mut s = Settings::new(&g, Prefs::load(None), None, None, None);
+        let ctx = egui::Context::default();
+        ctx.global_style_mut(|st| {
+            st.interaction.tooltip_delay = 0.0;
+            st.interaction.show_tooltips_only_when_still = false;
+        });
+        let screen = Rect::from_min_size(pos2(0.0, 0.0), vec2(420.0, 1600.0));
+        let frame = |s: &mut Settings, at: Option<egui::Pos2>| {
+            let input = egui::RawInput {
+                screen_rect: Some(screen),
+                events: at.map(egui::Event::PointerMoved).into_iter().collect(),
+                ..Default::default()
+            };
+            let mut o = ctx.run_ui(input, |ui| {
+                s.agents(ui);
+            });
+            // no renderer takes them
+            o.textures_delta.clear();
+            o.shapes
+        };
+        // the texts drawn: what each says, its colour, where
+        fn walk(s: &Shape, v: &mut Vec<(String, Color32, Rect)>) {
+            match s {
+                Shape::Text(t) => {
+                    let c = (t.galley.job.sections.first())
+                        .map_or(t.fallback_color, |x| x.format.color);
+                    let r = t.galley.rect.translate(t.pos.to_vec2());
+                    v.push((t.galley.text().to_string(), c, r))
+                }
+                Shape::Vec(x) => x.iter().for_each(|s| walk(s, v)),
+                _ => {}
+            }
+        }
+        let texts = |c: Vec<ClippedShape>| {
+            let mut v = vec![];
+            c.iter().for_each(|c| walk(&c.shape, &mut v));
+            v
+        };
+        let find = |v: &[(String, Color32, Rect)], s: &str| v.iter().find(|x| x.0 == s).cloned();
+        let note = "With Auto-connect on (the Camera place), this window also reconnects an agent's camera session \
+                    after a lost link.";
+        let v = texts(frame(&mut s, None));
+        let body = "While this window is open, agents work through it and share its camera; when it closes, an \
+                    agent's x5desk mcp takes over.";
+        assert!(v.iter().any(|x| x.0.contains(body)), "{v:?}");
+        assert!(
+            !v.iter().any(|x| x.0.contains("apart from this window")),
+            "{v:?}"
+        );
+        assert!(find(&v, note).is_some(), "{v:?}");
+        assert!(!v.iter().any(|x| x.0.starts_with("Agents work")), "{v:?}");
+        s.hosts = Some(hosts(&mcp::window::HostSt::Hosting { clients: 1 }));
+        let v = texts(frame(&mut s, None));
+        let l = find(&v, "Agents work through this window: 1 agent connected");
+        assert_eq!(l.map(|x| x.1), Some(TEXT), "{v:?}");
+        let why = format!(
+            "{}; it hosts them once its own camera is connected",
+            mcp::window::SPLIT
+        );
+        s.hosts = Some(hosts(&mcp::window::HostSt::Client { why: why.clone() }));
+        let v = texts(frame(&mut s, None));
+        let l = find(
+            &v,
+            "Another process holds the camera (an x5desk mcp on another endpoint, or another app): this window hosts \
+             agents once its own camera is connected",
+        );
+        let Some((_, c, r)) = l else { panic!("{v:?}") };
+        assert_eq!(c, DANGER);
+        assert!(find(&v, note).is_some(), "{v:?}");
+        // hovered: its tooltip (an area sized in a pass of its own first)
+        let tip = (0..4).any(|_| find(&texts(frame(&mut s, Some(r.center()))), &why).is_some());
+        assert!(tip, "no tooltip with mcp's reason");
+        // the Player row; the warning on older x5desk mcps while it is on, in amber
+        let v = texts(frame(&mut s, None));
+        let row =
+            "Agents may open files in the Viewer, play, seek, turn the view and see its picture";
+        assert!(
+            find(&v, "Player").is_some() && find(&v, row).is_some(),
+            "{v:?}"
+        );
+        assert!(find(&v, OLDER).is_none(), "{v:?}");
+        let d = tmp("agentsplayer");
+        let f = d.join("mcp");
+        std::fs::write(&f, "tiers = read,player\n").unwrap();
+        s.mcp = Mcp::new(Some(f));
+        let v = texts(frame(&mut s, None));
+        assert_eq!(find(&v, OLDER).map(|x| x.1), Some(AMBER), "{v:?}");
+        s.mcp.flip(Tier::Player);
+        assert!(find(&texts(frame(&mut s, None)), OLDER).is_none());
+        std::fs::remove_dir_all(&d).unwrap();
+        // a tiers file naming a tier this x5desk does not know (a later one's): said under the switches
+        let later = "The tiers file also names later, which this x5desk does not know (a later x5desk's): left off \
+                     here, kept in the file";
+        assert!(!texts(frame(&mut s, None)).iter().any(|x| x.0 == later));
+        let d = tmp("agentscard");
+        let f = d.join("mcp");
+        std::fs::write(&f, "tiers = read,later\n").unwrap();
+        s.mcp = Mcp::new(Some(f));
+        let v = texts(frame(&mut s, None));
+        assert_eq!(find(&v, later).map(|x| x.1), Some(SECOND), "{v:?}");
+        std::fs::remove_dir_all(&d).unwrap();
     }
 }

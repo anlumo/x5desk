@@ -33,7 +33,7 @@ use media::{
 use std::{
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, PoisonError,
         atomic::{AtomicBool, Ordering::Relaxed},
         mpsc,
     },
@@ -550,8 +550,24 @@ impl Item {
         self.note.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
-    fn over(&self) -> bool {
+    pub fn over(&self) -> bool {
         matches!(self.st(), St::Done(..) | St::Failed(_) | St::Cancelled)
+    }
+
+    /// Test: a job in state `st` that makes nothing.
+    #[cfg(test)]
+    pub(crate) fn bare(st: St) -> Item {
+        Item {
+            name: String::new(),
+            sub: String::new(),
+            path: PathBuf::new(),
+            st: Mutex::new(st),
+            note: Mutex::default(),
+            stop: AtomicBool::new(false),
+            again: None,
+            key: None,
+            seen: AtomicBool::new(false),
+        }
     }
 }
 
@@ -630,6 +646,8 @@ pub struct Exp {
     pub err: Option<String>,
     /// test hook: print each job's end (how many printed)
     log: Option<usize>,
+    /// the video export running now (its name), as its thread says: [`Exp::running`]
+    run: Arc<Mutex<Option<String>>>,
 }
 
 impl Exp {
@@ -643,7 +661,10 @@ impl Exp {
     ) -> Exp {
         let (tx, rx) = mpsc::channel();
         let (g, cx, c) = (g.clone(), cx.clone(), ctx.clone());
-        let th = crate::gpu::spawn("export", move || worker(g, cx, c, rx)).expect("export thread");
+        let run = Arc::new(Mutex::new(None));
+        let r2 = run.clone();
+        let th =
+            crate::gpu::spawn("export", move || worker(g, cx, c, rx, r2)).expect("export thread");
         Exp {
             ctx: ctx.clone(),
             src: None,
@@ -662,7 +683,14 @@ impl Exp {
             idlg: None,
             err: None,
             log: log.then_some(0),
+            run,
         }
+    }
+
+    /// The name of the video export of the user's running now (a still or frame grab encodes no video: none), read off
+    /// the UI thread (the window's agents' host holds agents' exports meanwhile, `mcp::window`).
+    pub fn running(&self) -> Arc<Mutex<Option<String>>> {
+        self.run.clone()
     }
 
     /// Makes `s` the source: the whole clip, its stabilisation (its view is in that frame), its face and plate blur
@@ -1028,7 +1056,13 @@ struct Keep {
     fx: Option<fx::Ctx>,
 }
 
-fn worker(g: Arc<Gpu>, cx: Ctx, ctx: egui::Context, rx: mpsc::Receiver<Task>) {
+fn worker(
+    g: Arc<Gpu>,
+    cx: Ctx,
+    ctx: egui::Context,
+    rx: mpsc::Receiver<Task>,
+    run: Arc<Mutex<Option<String>>>,
+) {
     let mut k = Keep::default();
     for t in rx {
         if t.it.stop.load(Relaxed) {
@@ -1037,11 +1071,15 @@ fn worker(g: Arc<Gpu>, cx: Ctx, ctx: egui::Context, rx: mpsc::Receiver<Task>) {
         }
         let _a = crate::awake::hold();
         let t0 = Instant::now();
+        // a video encodes (a timeline's too); a still or a frame grab does not
+        let video = t.ed.is_some() || !(t.spec.photo || t.grab);
+        *run.lock().unwrap_or_else(PoisonError::into_inner) = video.then(|| t.it.name.clone());
         let r = scoped(&g.device, || match (&t.ed, t.spec.photo) {
             (Some(e), _) => k.timeline(&g, &cx, &t, e, &ctx),
             (_, true) => k.photo(&g, &cx, &t),
             _ => k.video(&g, &cx, &t, &ctx),
         });
+        *run.lock().unwrap_or_else(PoisonError::into_inner) = None;
         t.it.set(match r {
             Ok(p) => St::Done(p, t0.elapsed().as_secs_f64()),
             Err(_) if t.it.stop.load(Relaxed) => St::Cancelled,

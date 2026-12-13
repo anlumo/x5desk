@@ -767,6 +767,18 @@ impl Seam {
     }
 }
 
+/// macOS: a strained tick at `now` counted in `w` (the second since the first strained tick in it, and their count);
+/// true at the tick that makes them a tenth of a second's frames at `fps`, once per such second.
+#[cfg(target_os = "macos")]
+fn strain(w: &mut Option<(Instant, u32)>, now: Instant, fps: f64) -> bool {
+    let (t0, n) = w.get_or_insert((now, 0));
+    if now - *t0 >= Duration::from_secs(1) {
+        (*t0, *n) = (now, 0);
+    }
+    *n += 1;
+    *n == (fps / 10.0).ceil().max(1.0) as u32
+}
+
 /// Lens picture copies for a RAFT job: luma and chroma per lens, through one staging buffer.
 pub(crate) struct Snap {
     y: [wgpu::Texture; 2],
@@ -1065,6 +1077,9 @@ pub struct Player {
     /// the RAFT seam option: RAFT on played frames too; its state for the source playing
     pub flow: bool,
     seam: Option<Seam>,
+    /// macOS: the outputs' strained ticks ([`crate::live::Source::strained`]) in the second since the first of them
+    #[cfg(target_os = "macos")]
+    strain: Option<(Instant, u32)>,
     stats: Stats,
     show_stats: bool,
     /// test hook: measure for this long once playing, then report; repaint period instead of vblank; no
@@ -1114,20 +1129,7 @@ impl Player {
         gyro: &mpsc::Sender<gyro::Req>,
         test: Option<Test>,
     ) -> Result<Player, String> {
-        let first = work
-            .main
-            .first()
-            .or(work.lrv.as_ref())
-            .ok_or(t("nothing to play"))?
-            .clone();
-        let tr = Trailer::open(&first).map_err(|e| tr!("no Insta360 trailer ({e})", e))?;
-        let marks = tr
-            .marks()
-            .map_err(|e| format!("{}: {e}", first.display()))?;
-        let meta = tr.meta;
-        if meta.calib.is_empty() {
-            return Err(t("no lens calibration in the trailer").into());
-        }
+        let (first, marks, meta) = Player::trailer(&work)?;
         let cur = work.main.is_empty() as usize;
         let files = if cur == 0 {
             work.main.clone()
@@ -1191,6 +1193,8 @@ impl Player {
             pano: None,
             flow: true,
             seam: None,
+            #[cfg(target_os = "macos")]
+            strain: None,
             stats: Stats::new(),
             show_stats: false,
             measure: None,
@@ -1297,6 +1301,43 @@ impl Player {
         self.playing = false;
         self.resume = false;
         self.audio.cmd(Cmd::Pause);
+    }
+
+    /// The first file of `work` and its trailer as [`Player::open`] reads them first: the highlight marks, the
+    /// metadata with a lens calibration; why it does not open.
+    fn trailer(work: &Work) -> Result<(PathBuf, Vec<f64>, Meta), String> {
+        let first = (work.main.first().or(work.lrv.as_ref()))
+            .ok_or(t("nothing to play"))?
+            .clone();
+        let tr = Trailer::open(&first).map_err(|e| tr!("no Insta360 trailer ({e})", e))?;
+        let marks = tr
+            .marks()
+            .map_err(|e| format!("{}: {e}", first.display()))?;
+        let meta = tr.meta;
+        if meta.calib.is_empty() {
+            return Err(t("no lens calibration in the trailer").into());
+        }
+        Ok((first, marks, meta))
+    }
+
+    /// Whether `work` opens as far as its trailer and lens calibration say, no decoder made: an agent's open checks it
+    /// before the open item goes (`Library::open_agent`). Why not.
+    pub fn check(work: &Work) -> Result<(), String> {
+        let (.., meta) = Player::trailer(work)?;
+        Calib::parse(&meta.calib).map(drop)
+    }
+
+    /// Shows the frame at `t` s from the first frame (past the end: the last) as the seek bar does
+    /// ([`clip::frame_at`]; nothing when it shows that frame already): agents' `seek` (`library::agent`).
+    pub fn seek_t(&mut self, t: f64) {
+        let times = &self.s().v.times;
+        let (j, k) = (
+            clip::frame_at(times, times[0] + t),
+            self.want.or(self.held.map(|p| p.k)).unwrap_or(0),
+        );
+        if j != k {
+            self.seek(j);
+        }
     }
 
     fn step(&mut self, d: isize) {
@@ -1482,7 +1523,14 @@ impl Player {
             .flatten()
             .map(|l| (now_i - l).as_secs_f32() * 1e3);
         if self.playing {
-            match self.tick {
+            // all covered (macOS), the window presents without waiting for vblank: a timer, as with `novsync`, at twice
+            // the clip's rate (60 Hz at least), so no frame is skipped for want of a repaint
+            let hid = crate::hidden().then(|| {
+                let s = self.s();
+                let fps = s.v.times.len() as f64 / s.v.end.max(1e-3);
+                Duration::from_secs_f64(1.0 / (2.0 * fps).max(60.0))
+            });
+            match self.tick.or(hid) {
                 Some(d) => self.ctx.request_repaint_after(d),
                 None => self.ctx.request_repaint(),
             }
@@ -1731,14 +1779,20 @@ impl Player {
         }
     }
 
-    /// Nothing pending: a frame is shown and, paused, its RAFT stitch too (or RAFT is off); a requested
-    /// measurement is done.
-    pub fn idle(&self) -> bool {
+    /// A frame is shown (no seek under way) with its stabilisation and, paused, its RAFT stitch (or RAFT is off): what
+    /// agents' frames wait for (`library::agent`), not the runs the test hook's [`Player::idle`] waits for too.
+    pub fn settled(&self) -> bool {
         let raft = self.playing
             || self.raft_off
             || self
                 .held
                 .is_some_and(|p| self.pano.as_ref().is_some_and(|x| x.0 == self.pose(&p).1));
+        self.want.is_none() && self.held.is_some() && self.stab.ready() && raft
+    }
+
+    /// Nothing pending: [`Player::settled`]; a requested measurement, tracking and auto framing runs, the blur
+    /// preview's and tracking pick's searches, the hook's box and restabilisation done.
+    pub fn idle(&self) -> bool {
         let faces = !(self.blur || self.plates)
             || self.playing
             || (self.fkey()).is_some_and(|k| self.regs.as_ref().is_some_and(|r| r.0 == k));
@@ -1746,10 +1800,7 @@ impl Player {
             && (!self.arm
                 || self.playing
                 || (self.pkey()).is_some_and(|k| self.dets.as_ref().is_some_and(|x| x.0 == k)));
-        self.want.is_none()
-            && self.held.is_some()
-            && self.stab.ready()
-            && raft
+        self.settled()
             && self.measure.is_none_or(|_| self.done)
             && self.tbox.is_none()
             && self.restab.is_none()
@@ -2403,6 +2454,125 @@ impl Player {
         (self.view, self.eye) = (self.eye.turn(to, &self.view), to);
         self.dirty = true;
     }
+
+    /// The view shown.
+    pub fn view(&self) -> View {
+        self.view
+    }
+
+    /// Shows preset `e` with view `v` (agents' `set_view`, `library::agent::aim`); `looked`: where it looks was set,
+    /// which takes over from the follow view as a hand on the picture does.
+    pub fn set_view(&mut self, e: Eye, v: View, looked: bool) {
+        (self.eye, self.view, self.dirty) = (e, v, true);
+        if looked {
+            (self.follow, self.framing) = (false, false);
+        }
+    }
+
+    /// One pass of the window asked for, which shows a change made from another thread (agents' `seek`, `play`,
+    /// `pause`, `set_view`): only a pass ticks the player and draws the Viewer, and a playing one asks for its own.
+    pub fn wake(&self) {
+        self.ctx.request_repaint()
+    }
+
+    /// What agents read of it (`library::agent`).
+    pub fn shows(&self) -> Shows {
+        let s = self.s();
+        let times = &s.v.times;
+        let k = self.want.or(self.held.map(|p| p.k)).unwrap_or(0);
+        let path = match self.cur {
+            0 => self.work.main.first(),
+            _ => self.work.lrv.as_ref(),
+        };
+        let raft = |p: &Pic| self.pano.as_ref().is_some_and(|x| x.0 == self.pose(p).1);
+        Shows {
+            path: path.cloned().unwrap_or_default(),
+            proxy: self.cur == 1,
+            len: s.v.end - times[0],
+            frames: times.len(),
+            fps: times.len() as f64 / s.v.end.max(1e-3),
+            // a trailer without it: the lens pictures', twice as wide
+            size: match self.facts().1 {
+                [0, _] | [_, 0] => [2 * self.iw as u32, self.iw as u32],
+                d => d,
+            },
+            k,
+            t: times[k] - times[0],
+            held: self.held.map(|p| (p.k, p.t - times[0])),
+            raft: !self.playing && self.held.is_some_and(|p| raft(&p)),
+            playing: self.playing,
+            eye: self.eye,
+            view: self.view,
+            shape: self.size,
+        }
+    }
+
+    /// The frame shown drawn off the screen at `size` as the live outputs draw it ([`crate::live::Source::draw`]: the
+    /// view, the paused frame's RAFT stitch, never the privacy preview's blur) and submitted, for agents' `view_frame`
+    /// (`library::agent`, holding GATE shared as the outputs' thread does) to read back once it let the player go
+    /// ([`Drawn::read`]). None while none is shown.
+    pub fn picture(&mut self, [w, h]: [u32; 2]) -> Option<Drawn> {
+        self.held?;
+        let t = self.g.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("agent's frame"),
+            size: wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: FMT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        crate::live::Source::draw(self, &t.create_view(&Default::default()), [w, h], false);
+        Some(Drawn(self.g.clone(), t))
+    }
+
+    /// What runs on this clip that closing it ends ([`Drop`]): subject tracking, auto framing's analysis.
+    pub fn runs(&self) -> Option<&'static str> {
+        let on = |t: &Option<Arc<ai::Track>>| t.as_ref().is_some_and(|t| !t.st().over());
+        match (on(&self.trk), on(&self.frm)) {
+            (true, _) => Some("subject tracking"),
+            (_, true) => Some("auto framing's analysis"),
+            _ => None,
+        }
+    }
+}
+
+/// An agent's frame drawn and submitted ([`Player::picture`]).
+pub struct Drawn(Arc<Gpu>, wgpu::Texture);
+
+impl Drawn {
+    /// Its RGBA8 rows, read back: waits for all the GPU's work so far (the window's, the outputs', exports'), so not
+    /// under the player's lock, which the window and the outputs' thread take every frame.
+    pub fn read(&self) -> Vec<u8> {
+        stitch::read_texture(&self.0.device, &self.0.queue, &self.1)
+    }
+}
+
+/// What agents read of a player ([`Player::shows`]): the file playing (the `.lrv` while it plays the proxy), its
+/// length from the first frame, its frames and rate, the picture's equirect size (the trailer's, else its lens
+/// pictures'); the frame shown or a seek's target and its time from the first frame, the frame drawn now and its time
+/// (none before the first), whether that is the paused frame's RAFT stitch; whether it plays, the view; the Viewer's
+/// picture as drawn last (px; 0: never).
+pub struct Shows {
+    pub path: PathBuf,
+    pub proxy: bool,
+    pub len: f64,
+    pub frames: usize,
+    pub fps: f64,
+    pub size: [u32; 2],
+    pub k: usize,
+    pub t: f64,
+    pub held: Option<(usize, f64)>,
+    pub raft: bool,
+    pub playing: bool,
+    pub eye: Eye,
+    pub view: View,
+    pub shape: [u32; 2],
 }
 
 /// The player as a live source: the frame shown now, drawn like the viewer draws it (the RAFT stitch when paused);
@@ -2506,6 +2676,21 @@ impl crate::live::Source for Player {
         }
     }
 
+    /// RAFT seams back off as for a late frame (in time they give up), once per second in which a tenth of the ticks
+    /// or more were strained: the outputs need the GPU they take. A short burst (a catch-up, going live) costs one
+    /// step, which frames on time undo.
+    #[cfg(target_os = "macos")]
+    fn strained(&mut self) {
+        let s = self.src[self.cur].as_ref().unwrap();
+        let (id, fps) = (s.id, s.v.times.len() as f64 / s.v.end.max(1e-3));
+        if strain(&mut self.strain, Instant::now(), fps)
+            && let Some(f) = self.seam.as_mut().filter(|f| self.playing && f.id == id)
+            && f.pace(true, fps)
+        {
+            self.note = Some(t("RAFT seam: the GPU can't keep up while playing").into());
+        }
+    }
+
     /// The tracked subject's box as the Viewer boxes it (missing or lost, their last one), while the view follows them
     /// (the run over); none for the whole sphere, which is drawn letterboxed.
     fn subject(&mut self, size: [u32; 2]) -> Option<Option<[f32; 4]>> {
@@ -2541,6 +2726,30 @@ mod verify;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// macOS: the outputs' strained ticks step RAFT back once per second with a tenth of its ticks strained: a burst of
+    /// 5 (going live, a catch-up) one step, not the 5 that turned RAFT off at 29.97 fps; 3 a second for 5 s, 5 steps.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn strain_steps() {
+        let (t0, fps) = (Instant::now(), 30000.0 / 1001.0);
+        let ms = |m: u64| t0 + Duration::from_millis(m);
+        let mut w = None;
+        let burst = (0..5).filter(|&i| strain(&mut w, ms(i * 34), fps)).count();
+        assert_eq!(burst, 1);
+        let mut w = None;
+        let steady = (0..5)
+            .flat_map(|s| (0..3).map(move |i| 2000 + s * 1000 + i * 100))
+            .filter(|&m| strain(&mut w, ms(m), fps))
+            .count();
+        assert_eq!(steady, 5);
+        // 2 a second: no step
+        let mut w = None;
+        let few = (0..10)
+            .filter(|&i| strain(&mut w, ms(i * 500), fps))
+            .count();
+        assert_eq!(few, 0);
+    }
 
     /// Shift+← / → go a second from the frame shown, to the frame showing then: at 30 fps 30 frames, from a frame
     /// between the start and a second the first, near the end the last.

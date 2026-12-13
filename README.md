@@ -62,19 +62,41 @@ x5desk is a personal project. It is not affiliated with, endorsed by or supporte
   modes and settings, the shutter with timelapse, self-timer and highlight marks, its details and clock; the album in
   the Library with thumbnails and resumable downloads (listed in Activity), import from the card. The X5's Webcam Mode
   works as a source as well.
-- **Stream.** Send the player, the live preview or the webcam picture to an RTMP server, to OBS (a source plugin, whose
-  view source can leave out or blur the background behind the person it follows) or to other apps as a PipeWire camera,
-  with one Go live; the view can follow a person, in a recording or on the live camera.
+- **Stream.** Send the player, the live preview or the webcam picture to an RTMP server, to OBS (a source plugin, on
+  Linux and on macOS, whose view source can leave out or blur the background behind the person it follows; on macOS
+  also a Syphon output for OBS's Syphon Client source and VJ apps) or to other apps as a PipeWire camera, with one Go
+  live; the view can follow a person, in a recording or on the live camera.
 - **Export.** H.265 (8 or 10 bit) and H.264, as 360 video with spherical metadata or flat along the view, with the
   options above. Every Export… opens a sheet over what you're looking at: presets or your own size, codec and rate,
   the range, a look, the seam, stabilization, blur and audio filters, and where the file goes, with its size estimated;
   for a flat export that follows a person, a color, a picture or a blur behind them.
   The job runs in Activity, with the camera's downloads and the jobs agents start through `x5desk mcp`; there you
-  follow, cancel or retry it.
+  follow, cancel or retry it. Closing x5desk while exports run asks first: quit when they're done, quit now (they're
+  canceled) or cancel.
 - **For AI agents.** `x5desk mcp` is an MCP server that lets an agent list and download the album, render stills and run
   exports (the 360 sphere or a flat view, the Viewer's lens presets too), in tiers you enable in Settings › AI agents
   (or `x5desk mcp enable`); the command that adds x5desk to Claude Code is there too (`x5desk mcp --print-config` also
-  prints Claude Desktop's entry).
+  prints Claude Desktop's entry). While the x5desk window is open (Linux and macOS), agents work through it and share
+  its camera, their renders in a helper process rather than on the window's GPU; when it closes, an agent's
+  `x5desk mcp` takes over. The Player tier (on only once you switch it on) lets agents open files in the Viewer, play,
+  seek, turn the view and see its picture; it needs the x5desk window open (without it the player tools say so), and an
+  older `x5desk mcp` doesn't know it (Settings warns while it's on). A file an agent opens shows in the Viewer, marked
+  "Opened by an agent" until you open a file yourself (that one too); it doesn't take you to the Library from another
+  place, bring the window forward or join your recent files, and while a live output streams the Viewer agents can only
+  see its picture. Settings › AI agents says who hosts them: if another program holds the camera when the window
+  starts, the window hosts agents once its own camera is connected; while an agent's `x5desk mcp` finishes a job
+  first, Take over now cancels it, and after a failure Retry tries again.
+  In Activity, Agents shows the same at the top, with Pause agents while this window is open and Resume (switch tiers
+  off in Settings for a lasting stop), Stop agents' jobs (it asks first, then pauses agents, cancels their renders and
+  downloads and stops a recording an agent started), the recent calls (agents' and your own Cancel) and Show log.
+  Disconnecting the camera while an agent's recording runs on it asks first, then pauses agents and stops that recording
+  before it disconnects (if the recording ends while it asks, it just disconnects). The Camera place says when an agent
+  is taking a photo or deleting files on the camera, and the Library says when an agent opened a card, with Back to the
+  camera. Closing the window while an agent's render or recording runs asks first, listing them: Quit when done (agents
+  get no new jobs meanwhile, and the window closes once they end; an agent's export waiting for your RTMP stream, which
+  ends only with the window, isn't waited for), Quit now (renders canceled, the recording stopped) or Cancel; agents'
+  downloads go on when an agent next uses x5desk. On macOS Cmd-Q and the Dock's Quit ask the same way; logging out,
+  restarting or shutting down doesn't ask (x5desk hands the agents over and quits).
 
 The app's Help has a page for each place, with its keys. Settings x5desk has not been run with on a real X5 are marked
 untested in the app. `ARCHITECTURE.md` describes the code, `TODO.md` what is open.
@@ -93,7 +115,7 @@ untested in the app. `ARCHITECTURE.md` describes the code, `TODO.md` what is ope
   `x5desk --gpu <number or part of the name>` (e.g. `--gpu radeon`) overrides it for one start, and `x5desk --gpu list`
   lists the GPUs with what they decode and encode; `x5desk mcp` takes `--gpu` too.
 - An Insta360 X5. Other Insta360 cameras have not been tried.
-- macOS 15 or later also works (Metal, VideoToolbox); see "macOS" in `ARCHITECTURE.md`.
+- macOS 15 or later on Apple silicon also works (Metal, VideoToolbox); see "macOS" below and in `ARCHITECTURE.md`.
 - Windows 10 or later is experimental. It needs a GPU driver with Vulkan Video (tried on an NVIDIA RTX 3080, driver
   621.47): playback, export and the camera's album and live preview work. The camera in app mode needs a WinUSB
   driver bound to it, which the app doesn't install yet; the camera's U-disk mode needs none. Not done: Webcam Mode,
@@ -189,17 +211,149 @@ the udev rule are in `packaging/`, the AUR package's `PKGBUILD` in `packaging/au
 The OBS source plugin is built separately and is not part of the release archive. It is licensed under the GPL,
 version 2 or later (`crates/obs/LICENSE`), as OBS requires of its plugins: `cargo build --release --locked -p
 obs` makes `target/release/libx5desk_obs.so`, which OBS loads as
-`~/.config/obs-studio/plugins/x5desk-obs/bin/64bit/x5desk-obs.so`.
+`~/.config/obs-studio/plugins/x5desk-obs/bin/64bit/x5desk-obs.so`. On macOS it is a bundle, `x5desk-obs.plugin`,
+which x5desk.app carries and copies into OBS (macOS, below).
 
 `cargo test --workspace` runs the tests. Those that need footage read X5 recordings of your own from the folder named
-by `X5_SAMPLES` and skip without it; the repository contains no footage.
+by `X5_SAMPLES` and skip without it; the repository contains no footage. On macOS crate obs's `layout` test, which
+checks the plugin's FFI against libobs's headers, needs `X5_OBS_SRC`: the `libobs` directory of obs-studio 33.0.3's
+source (OBS.app ships no headers; they are all it reads, so a shallow clone of tag 33.0.3 will do); without it the test
+prints a note and passes.
+
+## macOS
+
+There is no macOS download yet: build it from source as above (the Linux packages aside), on Apple silicon with Xcode
+and its Metal Toolchain (`xcodebuild -downloadComponent MetalToolchain`, once). Then build Syphon.framework, which
+the Syphon output needs (from source, at a pinned commit, into `target/syphon`; `cargo run` and the tests load it from
+there, and the Syphon tests fail without it), and the OBS plugin:
+
+```bash
+packaging/macos/syphon.sh
+```
+
+```bash
+packaging/macos/obs-plugin.sh --sign -
+```
+
+`obs-plugin.sh` builds crate obs for release (arm64, macOS 13 as OBS 33 needs, in `target/obs-plugin/build`) and lays
+out `target/obs-plugin/x5desk-obs.plugin` (`--out <dir>` puts it elsewhere): the binary, its Info.plist
+(`packaging/macos/obs-plugin.plist`; its CFBundleVersion is the build's UTC time, so x5desk tells a new build from the
+copy in OBS), the GPL text, the commit it was built from and the notices of the crates compiled into it. It checks the
+binary (arm64 only, system libraries only, every libobs symbol it imports present in `/Applications/OBS.app`'s libobs
+(or `X5_OBS_APP_DIR`'s; without an OBS.app only a note), no build paths, a notice for every crate) and signs the bundle
+with the hardened runtime: `--sign -` ad hoc, which a development build's Install in OBS copies as it is; without
+`--sign` with `signing-identity` in `crates/app/Cargo.toml`, the maintainer's Developer ID, which needs the login
+keychain. `--install` copies it into `~/Library/Application Support/obs-studio/plugins/` itself (with OBS closed; start
+OBS again).
+
+`cargo packager --release` (`cargo install cargo-packager --locked`) runs both scripts too, then makes
+`target/release/x5desk.app` with the framework and the plugin inside, and a disk image. It signs them with
+`signing-identity`: put your own there, one with a Team ID (Apple Development or Developer ID Application). The plugin
+goes into Contents/Resources (cargo-packager 0.11.8 fills no Contents/PlugIns), and the packager signs it again, as a
+bundle, with the app's identity, the hardened runtime and a timestamp: that signature ships. An ad hoc identity (`-`)
+packages too, but the app, signed with the hardened runtime, then refuses the ad hoc framework, and the Syphon card
+shows the load error.
+
+A build that ships is packaged from a clean, pushed commit: the plugin's `SOURCE` file names the commit for the GPL
+source offer, and `obs-plugin.sh` only marks a dirty tree `-dirty`. To notarize it, it must be signed with a Developer
+ID Application identity (Apple Development code comes back Invalid); give notarytool a keychain profile once (it asks
+for an app-specific password and keeps it in the keychain; the Team ID is the one in `signing-identity`):
+
+```bash
+xcrun notarytool store-credentials <profile> --apple-id <Apple ID> --team-id <Team ID>
+```
+
+Then send the disk image, which covers the app, the framework and the plugin in it, and staple the ticket to the disk
+image and to the app (should the submission come back Invalid, `xcrun notarytool log <submission id>
+--keychain-profile <profile>` says why):
+
+```bash
+xcrun notarytool submit target/release/x5desk_<version>_aarch64.dmg --keychain-profile <profile> --wait
+```
+
+```bash
+xcrun stapler staple target/release/x5desk_<version>_aarch64.dmg
+```
+
+```bash
+xcrun stapler staple target/release/x5desk.app
+```
+
+`spctl -a -vv target/release/x5desk.app` and `spctl -a -vv -t open --context context:primary-signature
+target/release/x5desk_<version>_aarch64.dmg` then say "source=Notarized Developer ID" (a plain `spctl -a` rejects any
+disk image as not an app). The app inside the disk image carries no ticket of its own (`syspolicy_check distribution`
+says so); spctl accepts it all the same, by its code's hash. No notarized copy has been launched yet, from Finder or
+otherwise, online or offline. With `APPLE_KEYCHAIN_PROFILE=<profile>` in the environment (or the Apple credentials
+listed in `crates/app/Cargo.toml`'s comment), `cargo packager --release` notarizes and staples the app itself before
+it makes the disk image, which it signs but doesn't notarize, so the image's app would carry its own ticket; that is
+untried, and the disk image still needs the steps above.
+
+OBS gets x5desk's picture through our plugin, as on Linux, in OBS 33 or later (its Apple silicon build) on both of its
+renderers, OpenGL and Metal. On the Stream place the **OBS source** card says whether OBS has the plugin x5desk
+carries; **Install in OBS** (**Update in OBS** when OBS has another build) copies it into OBS's plugin folder, and OBS
+loads it at its next start: restart OBS if it was running. Switch the card on and Go live; in OBS add **X5 Camera
+(x5desk)** and pick `360` (the 3840 × 1920 equirect) or `view` (the 1920 × 1080 view) in its properties. Frames reach
+OBS as IOSurfaces without a copy, with the Player's sound in sync; the background behind a followed person set to
+Transparent needs nothing checked in OBS. For heavy OBS scenes keep OBS on its OpenGL renderer: there the plugin hands
+a replaced frame back to x5desk once OBS's GPU is done with it, while on Metal nothing tells it when, so it hands it
+back two OBS frames later, and a scene that keeps OBS's GPU further behind may then show a frame x5desk is already
+drawing over. A scene that heavy (30 sharpened 4K items on an M4) also slows the source itself to about 8 to 11 fps
+on OpenGL, while OBS keeps its own rate.
+
+Syphon is the other way, for OBS's Syphon Client source and other Syphon apps; it is off by default. On the Stream place
+switch on **Syphon** and Go live; in OBS add a **Syphon Client** source and pick `[x5desk] view` or `[x5desk] 360`.
+Frames stay on the GPU; each renders while a Syphon client on it exists, shown or hidden, and Stop clears it in OBS. The
+servers stay while the card is on, so OBS keeps them across Stop and Go live; switching the card off or quitting x5desk
+retires them. Set x5desk's frame rate to OBS's. With the background behind a followed person set to Transparent, check
+**Allow Transparency** on the Syphon Client source. Syphon works only on OBS's default OpenGL renderer: OBS 33's Metal
+renderer shows a Syphon source as a single color. Sound doesn't go through Syphon: the OBS source carries it (with
+Syphon alone, add a **macOS Audio Capture** source in OBS with Application x5desk; OBS needs the Screen Recording
+permission, and x5desk must play the sound).
+
+The plugin's end-to-end test (`crates/obs/tests/e2e.rs`) runs OBS.app with the plugin, once per renderer, and drives
+it over obs-websocket: a test sender's sources compared pixel for pixel, straight alpha, a restart of the sender, the
+sound, and x5desk itself serving OBS (`app`). It runs only with `X5_OBS` set, `app` on any x5desk binary (here a debug
+build):
+
+```bash
+cargo build -p app
+```
+
+```bash
+X5_OBS=<scratch>/obs X5_OBS_APP=<scratch>/obs-app X5_APP=$PWD/target/debug/x5desk X5_SAMPLES=<samples> cargo test -p obs --test e2e -- --test-threads=1
+```
+
+- `X5_OBS`: a fresh dir the test owns (it deletes only trees it marked as its own). OBS runs on a throwaway home in it
+  (`HOME`, `CFFIXED_USER_HOME` and `TMPDIR` there), never on your settings; the dir may not be your home, above it, or
+  in its Library or Movies.
+- `X5_OBS_APP` (another fresh dir), `X5_APP` (an absolute path) and `X5_SAMPLES` (a folder with `v635.insv`) are for
+  `app`. With `X5_OBS` set a missing one fails the test; `X5_OBS_NO_APP=1` skips `app`, saying the app-to-OBS path was
+  not checked.
+- `X5_OBS_RENDERER`: `OpenGL`, `Metal` or `both` (the default).
+- `X5_OBS_BUNDLE`: a bundle to install as it is, such as the script's, instead of one made from the test build. The
+  shipped pieces: `X5_OBS_BUNDLE=$PWD/target/release/x5desk.app/Contents/Resources/x5desk-obs.plugin` with
+  `X5_APP=$PWD/target/release/x5desk.app/Contents/MacOS/x5desk`.
+- `X5_OBS_LOAD`: the scene items of the load phases at the end of `obs` on OpenGL, rising (default `12,30`); the
+  heaviest must put OBS's GPU behind. The test sets `X5_OBS_PROBE=1` in OBS's environment: on OpenGL a debug build of
+  the plugin then checks that it handed no frame back before OBS's GPU was done with it (a release bundle has no such
+  probe).
+
+OBS starts only from a GUI login and while no other OBS runs: quit yours first. Before each start the test notes your
+own OBS files (settings, preferences, saved state, caches) and fails if they changed; once per run it copies them, if
+there are any, to `<X5_OBS>.user-obs-backup-<pid>`. The test's OBS runs in a process group of its own, which a
+terminal's Ctrl-C doesn't reach: the test passes a Ctrl-C (or SIGTERM) on to it, so that OBS quits too.
 
 ## License
 
 x5desk is licensed under the [PolyForm Noncommercial License 1.0.0](LICENSE): you may use, change and share it for any
 non-commercial purpose. The OBS source plugin (`crates/obs`) is the exception: it is licensed under the
-GPL, version 2 or later, and the one file it shares with the app (`crates/live/src/obs.rs`, the frame protocol
-between them) is available under either license.
+GPL, version 2 or later, and the files it shares with the app (`crates/live/src/obs.rs` with its transports
+`obs_unix.rs` and `obs_mach.rs`, the frame protocol between them) and those that build the macOS plugin
+(`packaging/macos/obs-plugin.sh` and `obs-plugin.plist`) are available under either license. The macOS bundle,
+`x5desk-obs.plugin`, carries in its Contents/Resources the GPL's text (`LICENSE`), `SOURCE` (this repository and the
+commit it was built from, whose source is the plugin's), `THIRD-PARTY.txt` (the notices of libc and mach2, and of
+addr2line and object, which Rust's standard library compiles in) and `RUST-STD-COPYRIGHT.html` (rustc's notice for the
+standard library); x5desk's About page shows its license text too.
 
 That covers what you do with the app, not only its code: making videos for a commercial purpose with x5desk (paid
 work, footage for sale, a monetized channel) is a commercial use and not permitted. The license makes no claim on what
@@ -230,6 +384,11 @@ converted. No Insta360 model is used.
 The interface's fonts, Inter (4.001) and JetBrains Mono (2.304), are compiled into the app unmodified; both are
 licensed under the SIL Open Font License 1.1. The About page and the release archive (`licenses/fonts`) carry their
 license texts; `crates/app/fonts/README` records where they came from.
+
+On macOS, x5desk.app carries Syphon.framework for the Syphon output, built unmodified from
+[Syphon-Framework](https://github.com/Syphon/Syphon-Framework) at commit f476167 by `packaging/macos/syphon.sh`. It is
+under a BSD license (3-clause; its Metal files 2-clause), whose text the About page shows
+(`crates/live/LICENSE-syphon`).
 
 The Rust crates the app is built from are under permissive licenses (MIT, Apache-2.0, BSD, ISC, Zlib, Unicode-3.0),
 a few under MPL-2.0 (Symphonia and three small crates, used unmodified from crates.io). The release archive carries

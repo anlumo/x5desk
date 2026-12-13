@@ -65,6 +65,7 @@ async fn host(tiers: Tiers, rate: u64, size: usize) -> Arc<Host> {
             rate,
             size,
             dir: None,
+            share: false,
         }),
         tiers: Some(Source::Fixed(tiers)),
         ..Default::default()
@@ -413,6 +414,65 @@ async fn narrowed_connection() {
         "{i}"
     );
     h.shutdown().await;
+}
+
+/// Tier names this x5desk does not know (a later one's; "later" stands in for one such as M4b's player) are skipped
+/// with a warning and the others count: in the tiers file, and in a call's `_meta` from a later front (said once per
+/// connection), which narrows by the rest.
+#[tokio::test(flavor = "multi_thread")]
+async fn unknown_tiers() {
+    let d = std::env::temp_dir().join(format!("x5desk-mcp-unknown-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    let f = d.join("mcp");
+    std::fs::write(&f, "tiers = read,later,local\n").unwrap();
+    let h = Host::new(Opts {
+        sim: Some(sim::Opts {
+            rate: 8_000_000,
+            size: 1000,
+            dir: None,
+            share: false,
+        }),
+        tiers: Some(Source::File(f.clone())),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    assert_eq!(h.tiers().to_string(), "read,local");
+    let c = connect(&h, false).await;
+    let mut all = READ.to_vec();
+    all.extend(["album_download", "job_cancel"]);
+    all.sort();
+    assert_eq!(names(&c).await, all);
+    let narrowed = async |name: &str, t: &str| {
+        let mut p = CallToolRequestParams::new(name.to_string())
+            .with_arguments(json!({ "keys": ["x"] }).as_object().unwrap().clone());
+        if name == "status" {
+            p.arguments = None
+        }
+        let mut m = rmcp::model::RequestMetaObject::default();
+        m.insert(mcp::front::NARROW.into(), json!(t));
+        p.meta = Some(m);
+        c.s.call_tool(p).await.unwrap()
+    };
+    let r = narrowed("status", "read,later").await;
+    assert_eq!(r.is_error, Some(false), "{}", text(&r));
+    assert_eq!(r.structured_content.unwrap()["tiers"], json!(["read"]));
+    let r = narrowed("album_download", "later,read").await;
+    assert!(text(&r).contains("--tiers leaves out"), "{}", text(&r));
+    let log = std::fs::read_to_string(&h.sim().unwrap().log).unwrap();
+    assert!(
+        log.contains("unknown tiers [\"later\"] skipped (written by a later x5desk?)"),
+        "{log}"
+    );
+    assert_eq!(
+        log.matches("unknown tiers [\"later\"] in a call's x5desk/tiers skipped")
+            .count(),
+        1,
+        "{log}"
+    );
+    h.shutdown().await;
+    std::fs::remove_dir_all(&d).unwrap();
 }
 
 /// The files of an item in the agent folder equal the camera's.
@@ -1066,6 +1126,7 @@ async fn across_hosts() {
             rate: 400_000,
             size: 3_000_000,
             dir: Some(d.clone()),
+            share: false,
         }),
         tiers: Some(Source::Fixed(Tiers::SIM)),
         ..Default::default()
@@ -1401,6 +1462,7 @@ async fn held_up() {
             rate,
             size: 4_000_000,
             dir: Some(d.clone()),
+            share: false,
         }),
         tiers: Some(Source::Fixed(Tiers::SIM)),
         ..Default::default()

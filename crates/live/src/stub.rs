@@ -1,14 +1,16 @@
-//! Outside Linux: the DMA-BUF export, OBS frame protocol and PipeWire camera node have nothing to talk to (they are
-//! Linux kernel and desktop interfaces), so these stand-ins keep the API the app builds against and refuse to start:
-//! `obs::Server::bind`, `pw::Cam::new` and `dmabuf::Image::new` fail with [`unsupported`], and the app shows that.
+//! Outside Linux: the DMA-BUF export and PipeWire camera node (and outside Linux and macOS the OBS frame protocol)
+//! have nothing to talk to (they are Linux kernel and desktop interfaces), so these stand-ins keep the API the app
+//! builds against and refuse to start: `obs::Server::bind`, `pw::Cam::new` and `dmabuf::Image::new` fail with
+//! [`unsupported`], and the app shows that.
 use std::io;
 
-/// Why an output does not start here.
+/// Why an output does not start here (macOS: the DMA-BUF export and the PipeWire camera; its OBS protocol is real).
 pub fn unsupported() -> io::Error {
-    io::Error::new(
-        io::ErrorKind::Unsupported,
-        "only on Linux (DMA-BUF, OBS plugin, PipeWire)",
-    )
+    #[cfg(target_os = "macos")]
+    let why = "only on Linux (DMA-BUF, PipeWire)";
+    #[cfg(not(target_os = "macos"))]
+    let why = "only on Linux (DMA-BUF, PipeWire) and, for the OBS plugin, macOS";
+    io::Error::new(io::ErrorKind::Unsupported, why)
 }
 
 pub mod dmabuf {
@@ -121,6 +123,7 @@ pub mod dmabuf {
     }
 }
 
+#[cfg(not(target_os = "macos"))]
 pub mod obs {
     #[cfg(unix)]
     use std::os::fd::BorrowedFd;

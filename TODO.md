@@ -751,7 +751,9 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
      first mask and the last box held while lost (the export blanks lost stretches over 1 s), 2026-12-01; Stream's
      preview shows the view as OBS gets it (a checkerboard behind the person, or blurred) since `readme-shots`. Left:
      Webcam Mode not run; the real X5; OBS scaling the transparent source (a possible fringe with straight alpha); the
-     live preview's edges coarser than an export's; macOS (no OBS source there).
+     live preview's edges coarser than an export's. macOS: through Syphon since 2026-12-04 (Other platforms), the
+     Transparent view byte for byte in OBS 33 on OpenGL; through our plugin since 2026-12-06 on OpenGL and Metal
+     (straight alpha byte for byte, the e2e's `alpha`; the app's `obs_bg`).
   3. README screenshots (the user, 2026-11-30: "When you're done with the UI updates, add some (simulated) action
      screenshots to the readme file, so a user discovering this project on github knows what it looks like before
      downloading it"), once the redesign's stages are built: the places in use, the camera's on the simulated X5
@@ -769,6 +771,28 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
 
 ## Player
 
+- [ ] **Four-channel AAC** (found by S9's real-X5 run, 2026-12-13, outside M4). The X5's recordings in that run have
+  4-channel AAC (LC, 48 kHz, layout 4.0: the camera's "360° audio" setting, which the user records with since then); the
+  user's own older sample `VID_20251128_134229_00_001.insv` has 2-channel AAC. symphonia-codec-aac 0.5.5 refuses more
+  than 2 channels ("aac: aac too complex", its `src/aac/mod.rs:456`), already at `media::audio::Aac::new`, so:
+  - the player (the Viewer, also for agents) plays such a file silently: "unsupported feature: aac: aac too complex:
+    silent clock" (`app/src/player.rs`, `audio::Player::open_on` failing; `audio::Conv` would refuse 4 channels too,
+    taking one or two only);
+  - the editor's preview sound mixes no such clip (its mixer reports the error and plays silence on, the clip's
+    `Voice::new` in `editor/sound.rs`), and the timeline draws no waveform for it (`sound::peaks` fails);
+  - exports that copy the source's AAC (the Viewer's and agents' exports, a plain cut of the editor's at 1×) copy the
+    4-channel track as it is, so other players hear it; exports that mix (an editor timeline with speed, volume, music,
+    or the wind filter or denoise on, which a Viewer or agent export with `wind` or `denoise` asks for too) fail when
+    they reach such a clip ("clip k: AAC: unsupported feature: aac: aac too complex", `export::Voice::new`), so the
+    wind filter and RNNoise never run on it;
+  - the live outputs (RTMP, OBS) get no sound from such a file played in the Viewer: `live::Outs::audio` decodes
+    nothing (RTMP's track stays silent, OBS gets none); the camera's preview carries no audio either way;
+  - the Auto edit fails outright on such a clip, not silently: its run scores loudness (`ai.rs`,
+    `track::high::Scores::audio`), whose decoder refuses the track, so the whole run ends with "<file>: unsupported
+    feature: aac: aac too complex".
+  Under way on its own branch (`audio-360`, 2026-12-13): the four channels are first-order ambisonics with the omni
+  channel (W) first (elements SCE CPE SCE, all decodable by the stock decoder one element at a time); every consumer
+  gets W on both sides first, the view-following decode and spatial 360° exports later.
 - [x] **Wayland frame pacing with the display on.** Measured 2026-12-07 on COSMIC 1.12 (release build of a5620f0,
   Radeon 8060S, RADV / Mesa 26.3.1), the window 910 × 431 on a 1920 × 515 output at 59.998 Hz (a 2560 × 1080 one at
   59.978 Hz beside it; no VRR), RAFT seam on (no hook switches it off), `stats=30` (`loop` on the short clips).
@@ -809,8 +833,88 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
 
 ## Other platforms
 
-- [ ] **macOS virtual camera.** The macOS build signs and notarizes with a Developer ID; the camera extension isn't
-  written (plan §3.2).
+- [ ] **OBS on macOS.** Our plugin was Linux only (DMA-BUF); the user chose a Syphon server first, then the plugin's
+  macOS port (2026-12-04). Syphon: done 2026-12-04 (branch `syphon`; ARCHITECTURE.md, macOS, Syphon output). The card
+  "Syphon (OBS)", servers `[x5desk] 360` and `[x5desk] view` for OBS's own Syphon Client source, each rendered while
+  live and a client is connected, kept across Stop while the card is on (Stop clears their pictures; the user's call,
+  2026-12-05; OBS 33.0.3 started while x5desk was live, a stale UUID saved, back after Stop and Go live, also when Stop
+  retired them, 2026-12-06), retired, cleared first, when it is switched off or at quit, those without a client made
+  again 7 s after the start and 7 s after that (a relaunch after a crash: OBS back in 7.1 s, 14.2 s), one x5desk per
+  user (a lock in the user's own temp dir), App Nap held while live, no sound (the card points to OBS's macOS Audio
+  Capture). Review fixes 2026-12-05: a stop waits for the last frame's command buffer (Syphon's completion handler used
+  the freed connection manager), the framework looked for where the script builds it, its stamp hashing the script and
+  the framework, the e2e reading libtest's arguments. Syphon.framework built from source at f476167, unpatched
+  (`packaging/macos/syphon.sh`, Xcode's Metal Toolchain), carried in x5desk.app and signed with the Developer ID as the
+  app is. Tests: live's `syphon`, the app's `syphon`, `syphon_bg`, `syphon_card` and `tests/syphon.rs` (a second
+  process, OBS 33's source modelled, a kill and relaunch), also against the signed bundle. OBS 33.0.3 with a throwaway
+  config: on OpenGL the view byte for byte, the right way up (the surface bottom row first, as OBS draws it),
+  transparency, cleared at quit; its Metal renderer draws a Syphon source as one texel (OBS's bug, no fix on our side).
+  The plugin: done 2026-12-06 (branch `obs-macos` on `syphon`, pushed: 770c29e the clock, 3762971 the Mach transport,
+  1b0b447 the IOSurface ring, 1e29d64 the app and Install in OBS, 1ed12d3 the plugin and
+  `packaging/macos/obs-plugin.sh`, 527ee11 the e2e; ARCHITECTURE.md, macOS, OBS plugin). `cam::mono` on CLOCK_UPTIME_RAW
+  (OBS's `os_gettime_ns`); the frame protocol over Mach messages (`obs_mach.rs`, a service checked in as
+  `io.github.anlumo.x5desk.obs`, tests and hook runs on names of their own); frames as BGRA IOSurfaces sent once their
+  GPU work is done; the OBS card is our plugin's on macOS too, Syphon a fourth card ("Syphon", off by default) sharing
+  each size's draw; x5desk.app carries the plugin (the user's choice, Q1) and its card installs it into OBS (a copy
+  without quarantine swapped in by renames; restart OBS), telling OBS's copy by CFBundleVersion, the build's time; About
+  lists it with its GPL text; libobs 33.0.3's headers fetched into a build dir for the `layout` test (Q2, `X5_OBS_SRC`).
+  The release, decided by the e2e's probe: a frame back one OBS tick after it was replaced (the spec's R1) held at 12
+  sharpened 4K items but not at 30, where OBS still rendered 59 fps (357 of 394 still in use), so OpenGL hands a frame
+  back once a GL fence behind OBS's draws signalled (looked up in the loaded OpenGL.framework, nothing linked) and
+  Metal, which no fence reaches, two ticks on; a queue of 1 on Metal cost frames, so the queue is 2 on both and HOLD 5
+  on macOS (Linux 4), the app's rings 6. The RAFT seams back off while a live output is short of GPU time, debounced per
+  second (the user kept it, Q8); a playing player repaints on a timer while all windows are covered. OBS 33.0.3 isolated
+  (a throwaway home, the user's OBS closed and its files compared after each launch), all of the e2e on OpenGL and on
+  Metal in one run: three BGRA sources and straight alpha byte for byte (max error 0), the properties, a sender restart
+  reconnected in about 0.95 s, the sound, x5desk itself (the grabs byte for byte, hidden stops it, paused 30.0 fps,
+  playing 28.6-29.6 then 30.0 against 27); the script's ad hoc release bundle passes `obs` on both; the probe found no
+  frame handed back early at 12 and 30 items. Developer ID signing of the script's bundle checked (TeamIdentifier
+  G96388C3P5, a timestamp); 2026-12-06 `cargo packager --release` with the Developer ID: the plugin in
+  Contents/Resources signed again (TeamIdentifier G96388C3P5, the hardened runtime, a timestamp; its own `--verify
+  --strict`), the app `--verify --strict --deep`, spctl accepting the app and rejecting the disk image as unnotarised;
+  the e2e with `X5_OBS_BUNDLE` that plugin and `X5_APP` the packaged binary 4 of 4 on OpenGL and Metal, twice.
+  Notarised 2026-12-07: the disk image packaged from 1c3ccac (clean, pushed; the plugin's `SOURCE` names it) sent with
+  the user's notarytool profile "x5desk" (README, macOS), accepted with no issues. The ticket lists the code hashes of
+  the disk image, the app and its binary, the framework and `x5desk-obs.plugin/Contents/MacOS/x5desk-obs`: Apple takes
+  the plugin's code in Contents/Resources and the framework without the hardened runtime. Stapled to the disk image and
+  the app; spctl "source=Notarized Developer ID" for the app (`-a -vv`), the image and a quarantined copy (`-a -vv -t
+  open --context context:primary-signature`), and the app inside it; `syspolicy_check distribution` passes the stapled
+  app. Each new package needs the same steps, from a clean, pushed commit (the GPL source offer must name a commit that
+  exists; the script allows a dirty tree, Q6).
+  Left:
+  - The app inside the disk image has no ticket stapled to it (`syspolicy_check`: "Notary Ticket Missing"); spctl
+    accepts it, and a copy taken out of the image, by its code hash (online lookup or this Mac's ticket store), which
+    doesn't show what an offline Mac does. To staple it too: `APPLE_KEYCHAIN_PROFILE=x5desk cargo packager --release`
+    (cargo-packager 0.11.8 notarises and staples the app before it makes the disk image, which it signs but doesn't
+    notarise), then notarytool and stapler on the image: two submissions, untried. No notarised copy has been launched
+    yet (from Finder, quarantined, online or offline): only spctl and syspolicy_check judged it.
+  - A plugin shipped apart from the app: notarised as a zip (`obs-plugin.sh --notarize <profile>`, not written).
+  - The user's Linux run before the merge (the spec's runs A-C in one: live `--test obs --test obs_stall` and `--lib`,
+    obs `--lib` and `guard`, `cargo test -p cam`, the app's `live::tests`, the help test, the e2e with `X5_OBS_APP`,
+    `X5_APP` and `X5_SAMPLES` on fresh dirs). Changed for Linux in stage 6 and untried there: the plugin's shutdown
+    audio gate (`free_type_data`) is registered on Linux too, and the e2e finds the built `.so` with `built::dylib()`
+    (cargo's newer build-dir layout). Until then only the cross-check ran. The Linux agent's instructions:
+    `target/syphon-wt/target/om/linux-handoff.md` in the main checkout, untracked (`/target` is ignored), so the user
+    copies it over.
+  - Metal's release is a heuristic: two OBS ticks after the replacement, as nothing tells when OBS's Metal GPU is done.
+    OpenGL forced to tick + 2 at 30 sharpened 4K items (OBS still 58 fps) handed back 389 of 454 replaced frames
+    (86 %) while OBS's GPU still read them; so heavy scenes belong on OpenGL (README says so). An idea: raise `LAG`
+    while `obs_get_average_frame_time_ns` nears the frame interval (HOLD would have to grow with it).
+  - A heavy OBS scene starves our source: 30 sharpened 4K items on OpenGL keep OBS at 58 fps but the source at about
+    8-11 fps (nearly every replaced frame still unread a tick on, so the app's ring waits for OBS's GPU).
+  - The e2e's `app` margin: its first playing window reads 27.5-29.6 fps (stage 7's four runs on the packaged app; the
+    window before it, not checked, 25.4-27.6) against 27, as RAFT's back-off still settles there (about 5-6 s after
+    playback starts; the second window is 30.0). A window's shift, a slower GPU or a heavier clip could fail it; an
+    option: `strain` turning RAFT off at once when a third of a second's ticks are strained.
+  - Linux has the same RAFT starvation of the outputs but no back-off.
+  - If cargo-packager learns to fill Contents/PlugIns, the plugin moves there from Contents/Resources (the app looks in
+    PlugIns first).
+  - The checklists with the X5 (ARCHITECTURE.md, macOS: OBS plugin, then Syphon output): Install in OBS from the dmg's
+    app, the user's own OBS on both renderers with the plugin, Syphon on OpenGL; the live preview over Wi-Fi, fast pans,
+    sleep and wake, the sound and its offset (the plugin's; macOS Audio Capture with Syphon), Stop / Cmd-Q / force quit
+    by hand, a heavy scene on Metal against OpenGL.
+- [ ] **macOS virtual camera.** The macOS build signs with a Developer ID; its disk image is notarised by hand (done for
+  1c3ccac: OBS on macOS, above); the camera extension isn't written (plan §3.2).
 - [ ] **Windows port.** Builds and runs (README, Requirements); tried on NVIDIA only, with the DPB in one layered image
   since that driver lacks separate reference images. Needs the WinUSB install, Vulkan Video on AMD and Intel, the virtual
   camera (its frames cross into the Frame Server's LocalService account) and the MCP server's tests.
@@ -1221,6 +1325,422 @@ format the SD card.
   of a dead link (26 s → ~6 s: `link::io` sent each connection's close through the dead transport), the live view
   saying after 2 s without a picture that it shows the camera's last one, the note and the cut download saying the
   camera disconnected, and the download's time left (a 3 s exponential mean of the rate instead of the last 500 ms).
+- [ ] **M4 stage 1 left open** (the camera worker's seams for an agents' host). A pass of the app's own delete is one
+  DELETE_FILES of up to 200 URIs (the batch size its tests pin), an agent's beside it of 10 (a headless host's 200, as
+  before: stage 2); how long the X5 takes for 200 is unmeasured, so a Disconnect may wait for one such request of the
+  app's: time it in the real-X5 run (stage 9; run by S9's real-X5 run, its case `x5delete`: `X5_CAMERA_WINDOW=<scratch
+  dir> cargo test -p app --test window`, the X5 in Android App mode), smaller batches if long, and see whether 10 a
+  request makes an agent's long delete slow. Run on 2026-12-13 (S9's run, `x5delete`, the X5 on firmware v1.13.21
+  over USB): one item (2 files) alone took 1884 ms and 1132 ms, 6 items (12 files) in one request 1764 ms, each call
+  with the album listed after it; about 1457 ms a request plus 26 ms a file, so the app's request of 200 files takes
+  about 6.6 s and an agent's of 10 about 1.7 s (a straight line through three calls, not a 200-file request timed).
+  For the batch question: 200 a request is not long (a Disconnect waits up to about 7 s for one of the app's), so no
+  smaller batches; 10 a request costs an agent's delete beside the window's queue about 0.17 s a file against about
+  0.03 s in one request (100 files: about 17 s against 4 s), the price of keeping the window's queue moving; left as
+  it is. Count there too the delete notifications (8279) the X5 sends during a long delete: their relists wait for its
+  end (not counted by that run). A favourite flag still runs in one go (100 a request). Letting go of the
+  agents' lane holds the worker up to 2 s. A stopped delete counts its last round's answered files as done without a
+  listing (so nothing holds a Disconnect up): the agents' host checks them against its next album (done in stage 2, as
+  is R8's refused delete).
+- [ ] **M4 stage 2 left open** (the host attached to the window, `Host::attach`). Headless `camera_delete` now goes the
+  asked way too (one path for both kinds; its answers and `camera_status`'s notes say what they said, the pump noting
+  and logging each outcome as it comes); cam sizes an asked delete's requests by its worker (10 URIs beside the window's
+  queue, else 200 as at this stage's base), so a headless host's go as before (the tool waits 60 s + 0.25 s a file as
+  before, attached 0.5 s). Since stage 7b the Settings card reads the tiers file as a host does (`config::Watch::host`,
+  R7): a later x5desk's tier name is left off and named on the card, and a switch keeps it at the `tiers` line's end
+  (any name it does not know, `all` too). An agent's session is followed by the camera's serial across reconnects; the
+  window's own connect ends it by its clock note, but one whose clock sync fails (or that sets no clock: no IANA zone,
+  Windows) still counts as the agent's. The window's downloads count as verified copies only while the app runs (their
+  sizes are not kept in its queue file). `camera_connect` leaves the album on a card the window shows (one that appeared
+  while no camera was connected) and says so in a note; the Library's note (stage 7b) is for an agent's `card_open`
+  only (the host's word, `Host::opened`; not a card the camera worker shows by itself), as that card is the window's.
+  The window's App Nap hold per call (`Shared::call`) is not observable in tests; check it in the hidden-window runs
+  (stage 9). `Host::stop_own` does not hold the camera writes' turn (it blocks, and may be called inside a runtime):
+  stage 7b's Disconnect question pauses agents first (`Host::pause`), and a recording's start looks at Pause again under
+  `st`, where `stop_own` reads `rec` (`server::held_off` in `Shared::ask_with`'s closure), so none starts in between,
+  also from a call already under way. The attached end takes up to about 6.1 s (stop 3 s, lane 3 s
+  by R5), more than the hand-back's `end_blocking(4 s)` (merged design §2): stage 3 gives `window::END` (7 s) for it;
+  since stage 4 the renders run in the helper child, ended beside those within `host::WORKER` (1 s; measured 0.12–0.15 s
+  with an export running in the test's child, 0.09–0.13 s for the real worker's own end mid-export, 1.1 s with the child
+  stopped; a killed child not reaped 2 s after the kill has its runs read cancelled without it, so about 3 s at worst),
+  so they add nothing.
+- [ ] **M4 stage 3 left open** (the takeover, `endpoint::take`, `x5desk/yield`, `mcp::window::Hosting`). `on_exit` ends
+  hosting with `window::END` (7 s, stage 5a), which lets the attached end finish; whether macOS tolerates that (plus the
+  exit's 5 s) at logout is unverified (since stage 7a a logout's quit goes on to `terminate:` and `on_exit` with no
+  question; checked by hand in stage 9; a shorter bound, the merged design's 4 s, leaves the rest to the next host);
+  `end_blocking` and `Hosting`'s drop block for up to the bound, on a runtime's thread too (the end then runs on a
+  thread of its own), so neither belongs in async code. Since stage 7b `Hosting::state` shows in the Camera pane's text
+  during the wait, Activity's host line and Settings' line, with "Take over now" (`take_now`) beside the last two. A
+  waiting window asks every 5 s over a new connection, so the busy host's `mcp.log` gets "endpoint N connected" and
+  "gone" every 5 s for as long as its export runs. The window holds the election's lock from a yield's answer until it
+  binds: while the host waits for a camera write (up to 10 s) and with `force` stops its recording (up to 5.5 s), fronts
+  and new `x5desk mcp` starts wait that long. If the window's own connect after a lend is refused as "in use" (the
+  host's session or its USB claim took longer to go), it is tried again every 250 ms within 5 s (stage 5a); one still
+  refused then is noted and not retried while the window waits; it goes again once the window bound. One that came on is
+  seen so only at the next ask's read (5 s): a Disconnect of the user's before it is undone by the connect once the
+  window hosts. A host that keeps dropping the yield's connection while its socket takes connections gets 20 probe
+  connections a second for 1 s after each drop, three drops an ask, an ask every 30 s (an x5desk host logs each). A
+  window that turns client after a lend (the host stops answering or drops the yield mid-wait) keeps the camera's
+  session it made, so the host's reconnect when the wait lapses fails ("in use"). A lend right after a lapse's reconnect
+  (the window missed its asks for 15 s) reads the camera Off and records no session, so that wait's own lapse leaves the
+  host without one. A window that is a client (another window, an older `x5desk mcp`, one that did not answer, or did
+  not end after it said it yields) asks again every 30 s, so a second window takes over once the first quits; each ask
+  is a connection on the other's host (logged). One that could not host (the endpoint, its bind, its host's start) asks
+  again only on `Hosting::retry`: since stage 7b Retry beside the error; a headless host still yields
+  once to a window whose host then fails to start (its options are checked only by `Host::attach`). 2026-07-28 clients
+  get no `tools/list_changed` after a switch (they replay nothing; their `subscriptions/listen` ends with -32603). The
+  takeover is unix-only: on Windows the window stays a client of the pipe's host (the host's side of `x5desk/yield`
+  builds there).
+- [ ] **M4 stage 4 left open** (the render worker, `mcp::remote::Remote`, `x5desk mcp render-worker`, the encoder wait).
+  Stage 5a wires it (`main::hosting`; a `Hosting` reopens its backend before each attach, `Render::reopen`, as a host
+  that ended before it served ended it). Only an export not yet on its lane waits for the window's encoder: one queued
+  in the worker's export lane behind another starts when its turn comes, and a running one goes on, even if the window
+  began encoding since. The window's host refuses every yield, so the yield's busy answer (headless hosts only, which
+  have no encoder flag) never lists a waiting export; `unfinished` and `job_list` do. A worker that lost its device or
+  has a wedged lane is retired (the
+  next GPU call starts another): one with a wedged lane runs on until its other renders end, so for that long two
+  workers hold a device each (a loss of the newer one stops only its own runs, `Run::epoch`); a call or a run of a
+  retired worker hung in the driver keeps it, and its device, until the host ends. `Remote`'s calls wait for their
+  answers without a bound, as the in-process engine's would for a driver that hangs (the host's end kills the worker).
+  `Remote::end` returns within its bound and 2 s more (`REAP`), the runs of a killed worker that is not reaped by then
+  read cancelled; its reader thread then looks for the reaping every 50 ms for as long as the teardown hangs (one thread
+  per such worker, nothing else waits on it). A worker's end is seen apart from its stdout too (a thread per worker
+  looks for its exit every 50 ms), so `lingers`, whose grandchild holds that pipe, no longer reaches `REAP`'s path: no
+  test covers it (nothing makes a killed process unreapable on demand). Its halt of a start under way, and the earlier
+  look at a window host's cancel before the RAFT re-check (it only saves a check), are not covered by tests of their
+  own. The yielded headless proxy's GPU device (R1) was measured in stage 6 and goes with its process, which starts
+  again (stage 6's item). `Remote` is unix-only, as the window's hosting; the worker's loop builds on Windows.
+- [ ] **M4 stage 5 left open** (the window hosts: `main::hosting`, the deferred connect, the split endpoint, `on_exit`,
+  the hooks `msim=`, `close=`, `mcp-sim-dir=<dir>`; Activity over the window's own connection, Settings' line, stage
+  5b). Activity uses the window's own connection once the window has a host (`window::Local::way`; during its claim
+  too), the endpoint while another process hosts or the takeover has not bound yet, and nothing from just before the
+  window's bind (`endpoint::Ask::bound`) until its host (its attach, up to `HANDOVER` while another host holds the kept
+  files): then it shows the files without the host's reading and a Cancel waits (no Cancel-failed line), as nobody would
+  read the window's socket before it serves. Only a connect of Activity's begun between its look at `way()` and the bind
+  can still land in that backlog: if the window then serves within Activity's 10 s read timeout, that connection is an
+  ordinary `endpoint N` client of the window's host for its life (logged, under the tiers), so a Cancel pressed then is
+  refused with `local` off (R6); otherwise its Cancel fails rather than run later, as below. Activity could drop an
+  endpoint connection once `way()` reads `Own`. A panic of the takeover's task
+  leaves the window hosting no agents until it starts again (`Failed`, nothing asks again; the Retry shown beside it
+  since stage 7b does not either); one between the attach and the accept loop (only a poisoned lock there) leaves its
+  unserved host to Activity (`Own`) until the end. A headless host also binds before it serves (`Elect::host`:
+  `Host::new` waits up to `HANDOVER` for the kept files), which Activity cannot tell from outside: while the window is a
+  client, Activity's `job_list` there may wait in that socket's backlog up to its 10 s read timeout (the rows without a
+  reading, then an error line); its Cancel goes only over a connection that answered once, so it fails then rather than
+  run later as that host's client. A switch while Activity holds a connection is stage 6's `switch` window test (a
+  download at a crawl). Activity reads only jobs kept in its dir: a window's host that keeps its files in memory
+  (another process holds `mcp-downloads.lock`) shows none there, as a headless host's (since stage 7b Activity's Agents
+  header says so, `Hosting::memory`). Settings' line says who hosts or why not, with Take over now and Retry since stage
+  7b, but while waiting not what for (`Busy`: Activity's header says it); it is read again each second while Settings
+  shows (a repaint a second while the window hosts or tries to). The split endpoint is told by the window's own connect
+  only: with its auto-connect off, the camera not plugged in for the app, or on Wi-Fi, it hosts beside the other host
+  (its agents' `camera_connect` "in use"); another app holding the camera reads as a split too (the window then hosts no
+  agents; an agent's headless host on its endpoint gets the same "in use"); a host of its own endpoint stuck past
+  `ENDING` and `CLAIM` still holding the camera after it handed the kept files on is misread until it lets go. While
+  split the window tries no claim of its own (as a refused auto-connect was never retried before stage 5a): it hosts
+  once its camera is connected (the user's Connect, a replug's auto-connect), and every 30 s it looks at its endpoint
+  (`x5desk/look`: a host there that holds the camera or is a window's is asked as at first); with the other process gone
+  and nobody connecting, it stays split (its agents get a headless host of its endpoint, which can connect the camera,
+  whereupon the window takes over). On Linux with one XDG_CONFIG_HOME and two XDG_RUNTIME_DIRs the window's attach first
+  waits `HANDOVER` (15 s) for the kept files the other host holds, then refuses. Bound with nobody there before (no
+  socket, not even a stale one), the window's first refused connect decides: a host that ended on its own and removed
+  its socket just before the window started, its USB claim still going, so reads as a split until its camera is
+  connected. `uses`' "the Camera place shows" is set in UI frames only: hidden there, the window keeps the agents'
+  `camera_release` from disconnecting until it shows again. `encoding` counts the RTMP stream and the user's video
+  exports (not OBS, Syphon or the PipeWire camera, which encode nothing, nor stills and frame grabs). `--gpu=<pick>`
+  goes to the render worker only while the window runs on its pick (on Automatic after the pick failed: none), and a GPU
+  the window avoids because it was lost last time (`gpu::Lost`) can still be the worker's Automatic one. The attached
+  host keeps the newest 32 thumbnails the window's worker sends (up to about 6.4 MB, shared with nothing once the
+  window's textures took them) for an `album_thumbnail` that may never come, also with every tier off; a tee's copy of a
+  thumbnail costs no pixels (`Up::Thumb` holds an `Arc<Vec<u8>>`, the decoded buffer moved in). Processes on one
+  `mcp-sim-dir=<dir>` share one fake card since stage 6 (`sim::ALBUM`). While split, the window's look at a live
+  endpoint is a connection of that host's (its log's `endpoint N connected` and `gone` every 30 s). A lost device here
+  ends the window by egui's renderer panicking before the lost GPU alert shows (`gpu-lose`): the App's drop ends the
+  hosting (the window `lost` test: an agent's export settled as the window's close), but no restart follows (as before
+  stage 5). The alert's restart is tested through `lostfile=` with a lost GPU that is not here (the hook's `lost=again`
+  prints instead of `exec`; on this one-GPU Mac its button is off, the hook chooses all the same; a window started next
+  takes over). `Info::held` is cleared when a Wi-Fi connect begins too, untested (that test would open a network
+  connection). Not covered by a test: a real logout reaching `on_exit` (stage 7a's `reroute` sends the window a logout's
+  quit event, which does; Cmd-Q's key itself, pressed through the menu item by `askquit=`), a window covered or on
+  another Space while it hosts, App Nap (stage 9's runs; a minimised one is stage 7a's `hidden`), the window tests on
+  Linux (type-checked only here), the split's detection on a real X5 (nusb's `Busy` behind `link::Error::in_use`:
+  `nusb::Error` has no public constructor, so `link::tests::in_use` covers the simulated camera's `ResourceBusy` only;
+  stage 9: two processes, one holding the X5, the second's connect gives `Info::held` on macOS,
+  `kIOReturnExclusiveAccess` 0xe00002c5, and on Linux, `EBUSY`, and a window on a split endpoint refuses to host; run
+  by S9's real-X5 run, its case `x5held`, `X5_CAMERA_WINDOW=<scratch dir> X5_WINDOW_CASES=x5held cargo test -p app
+  --test window`; macOS done on 2026-12-13: the real X5's text "could not open interface for exclusive access (error
+  0xe00002c5)", the window hosted nobody, and after the release its Connect connected and it hosted in 0.6 s; Linux's
+  EBUSY not run), the
+  end of the window's claim loop at `CLAIM` under a steady stream of other reports (by reading: the deadline is checked
+  before each wait), and no claim sent after `CLAIM` when the loop's wait wakes late (by reading: the send checks the
+  bound; `claim_late` would see one, but a late wake cannot be made at will).
+- [ ] **M4 stage 6 left open** (the switch tests, the shared fake card, the yielded proxy started again). The proxy's
+  start again is unix-only (the takeover is too). On macOS (`current_exe`, a path) an x5desk replaced since the process
+  started (an update during an agent's session) is not exec'd: said, and the process goes on in process with its device
+  as after a failed exec, until its client starts it again; Linux's `/proc/self/exe` starts the running inode, replaced
+  or not. A hand-over the new image cannot read (`cli::HANDOVER`'s version, a file cut short) ends it with exit 1, so
+  the client starts the server again. A failed `exec` (said on stderr; the `noexec` window test, `mcp-noexec`) leaves
+  the process in process as before stage 6: its device kept, its idle memory freed after the next election. No start
+  again either while the engine may have a thread in the driver for good (a lane wedged, or a probe or trim still
+  running 5 s after the host ended: `Agent::stays`), as an exec would wait for it; a GPU start still under way after
+  those 5 s is restarted all the same (it is not known to be stuck, and it may open the device after), so a start hung
+  in the driver could hold the exec on Linux. A signal is looked at once the yielded host shut down and again once
+  everything the client was sent is written; one that comes in the microseconds after that (the hand-over file, the
+  descriptors' flags) is lost (the new image never sees it). Before the `exec` the protocol's writer is waited for as
+  long as it takes (a client that reads nothing more but keeps its end open, and sends no signal, keeps the process
+  waiting there instead of proxying). stdin's reader now waits in `poll` and reads under its lock (every headless
+  `x5desk mcp`; no idle wake-ups; a non-blocking stdin is read on at EAGAIN, where its first EAGAIN ended the session
+  before); a stdin poll(2) cannot wait on (macOS's devices: `/dev/tty`, `/dev/null`) is read as before stage 6 and that
+  process never starts again (its device kept after a yield, as before). The `X5DESK_MCP_AGAIN` variable stays in the
+  new image's environment (removing it needs `unsafe` with other threads possibly running); it counts only in the
+  process with its pid, so a child that inherits it starts afresh. Descriptors the process inherited are kept at the
+  exec (an AppImage's keepalive pipe and mount dir: from the runtime's design; no AppImage was run here). The shared
+  card's first connect on a new dir writes the card's initial files (about 4.2 MB under `album/`); a late capture state
+  from `Capt::lag` (in-process tests only) is written at the session's next request; a file whose bytes did not read at
+  a connect stays listed (and on disk) even when that process deletes it from the card. `natural`'s export must still
+  run at the window's first ask (here 19 of its 360 frames were done 0.2 s after the window's start); a machine many
+  times faster would fail it there, not pass it wrongly. Not covered: the window lease variant with SIGSTOP (a stopped
+  window keeps its USB claim, so the host's reconnect at the lapse is refused "in use", as the stage 3 item says of a
+  client window), a 2026-07-28 client's `subscriptions/listen` again after a switch (the merged design's "B's
+  re-listen"), and the switch tests on Linux (type-checked only; `window.rs`' `devices` reads `/proc/<pid>/fd` there,
+  and `proxygpu` and `noexec` skip their device checks, said, where a software Vulkan opens no device file).
+- [ ] **M4 stage 7a left open** (the window's `logic` pass, its inbox, the quit question, macOS's Quit rerouted). The
+  question shows only while the window draws (a covered window is raised by `Focus`, which an X11 window manager may
+  refuse; Wayland cannot un-minimise a window, so there it shows once the user brings the window back; on macOS a hidden
+  app is unhidden and the app activated, and a restored window focused again once it shows), and Linux runs none of it
+  here (type-checked only). Not seen here (the screen locked through every stage 7a run): that the Dock's Quit on a
+  minimised x5desk, another app in front, brings the restored window to the front with the question
+  (`activateIgnoringOtherApps` and the second `Focus`; the `hidden` case checks only that the second `Focus` is sent):
+  stage 9 by hand. Not tried: a real logout, restart or shutdown (System Events' `log out` would quit the user's apps):
+  stage 9 checks by hand, x5desk hosting with an agent's export running, that logging out shows no question, is not held
+  up, and hands the endpoint back (and how long applicationWillTerminate is given), and that the Dock's Quit asks, also
+  with x5desk hidden (Cmd-H). A quit event from another process is tested only where sending one needs no consent prompt
+  (here it would: `AEDeterminePermissionToAutomateTarget` -1744), so the `reroute` case sends the window its own by pid
+  from its main thread's run loop (`aequit=`, through the Apple event manager); Cmd-Q's key is stood in for by the menu
+  item's own action (`askquit=`, pressed from the run loop as the key's is). A plain quit event is answered at once (the
+  question comes later), so a script's `quit` returns as if x5desk quit; kAEQuitAll counts as the session's end (the
+  header lists it with the session's reasons), an unknown reason asks. Without a test: the handler's fallback for an
+  event sent from another thread of the process (the close asked, AppKit untouched; nothing sends one now); the screen
+  under the question taking no keys (no hook types into the window); `x5desk: quit: answered` said after the answer took
+  effect (the race it closes is too short to show). `uses`' Camera-place flag is still set in UI frames only (the pass
+  could keep it current; unchanged). The occlusion probe's move into `logic` is checked by the passes' reads while the
+  window was hidden (`hidden`), not by what AppKit reports, which a locked screen leaves at "all covered": stage 9
+  checks a change while eframe draws nothing (a playing file behind another app's window, Cmd-H, the live outputs' pace)
+  by hand. A close within about 12 s of a file showing waits in the teardown for the player's first RAFT stitch (burn
+  tuning its kernels; `gpu::live` names `raft`) and can pass the exit's bound (`_exit(1)`, "teardown still runs
+  (raft)"): seen in stage 7a's `quitrtmp`, which now asks only once the Library is idle (`reroute`'s logout too waits
+  for that); the teardown and the RAFT worker are as before (not tried at the base). An untimed agent recording at Quit
+  when done or Quit now is stopped by the window's end (`host::WINDOW_STOPPING`, 3 s), as at any close; a timed one
+  whose stop keeps failing past its timer is waited for `quit::GRACE` (10 s), then left to that end too. `hiddenwd`
+  shows Quit when done's close made by a hidden window's logic pass, not the 250 ms look alone: the simulated camera's
+  worker wakes the hidden window about once a second anyway, so a wait without the look closed as fast there. Help has
+  the question since stage 7b (Activity's Quitting).
+- [ ] **M4 stage 7b left open** (what the window shows and asks while it hosts agents: Activity's Agents header,
+  Stop agents' jobs, the Disconnect question, the Camera, Capture and Library labels, Settings' card on
+  `config::Watch::host` with Take over now and Retry; `press=`, `mslow=`, `shotgate=`). Stage 8 (M4b) done: the player
+  tier and its tools (mcp's side and R7's warning on the card: stage 8a), `open_file` through the inbox and the
+  Viewer's "Opened by an agent" (stage 8b; their leftovers below). Stage 9 by hand: Show log on a desktop (under the
+  hook it only says the path; Finder or `xdg-open` never ran in a test), the Disconnect question and Stop agents' jobs
+  with a real X5 recording (stage 9's opt-in run; run by S9's real-X5 run, its case `x5disc`, `X5_CAMERA_WINDOW=<scratch
+  dir> X5_WINDOW_CASES=x5disc cargo test -p app --test window`; passed on 2026-12-13 with real recordings, and so did
+  `x5quit`, Cmd-Q's question with an agent's recording, Quit now), the header and the questions on Linux (type-checked
+  only here; the window cases run under `DISPLAY`), the Disconnect question withdrawn by an unplug (`… withdrawn: the
+  camera is not connected`: no window case unplugs the simulated camera of a window; `discend` covers the recording's
+  own end). Pause, Stop agents' jobs and the recent calls are the window's own host's: while another process hosts the
+  header shows that host's line, Take over now while it waits, and Show log (the agents' log is that host's too).
+  `stop_own` runs one at a time within each caller's own bound: the window's end gives up on a stop of Stop agents' jobs
+  or the Disconnect question still waiting for the camera past `host::WINDOW_STOPPING` and logs that the recording may
+  still run (that stop goes on on its thread until the process exits; `attached::stop_end`). Retry is offered only while
+  the takeover's task runs (`Hosting::can_retry`): after its panic and after the served host ended with the window's
+  camera worker the failure shows without it, until the window starts again. The wait texts' recording time is the busy
+  host's last answer's (asked every 5 s), so it steps; the window repaints as the hosting's state changes
+  (`Hosting::on_change`), not when a panic of the takeover's task sets its failure (Activity and Settings look each
+  second, the Camera place does not show failures). The Camera place's "An agent is deleting N files" counts the files
+  the delete asked for, not those left (the worker's passes report no progress to the host). The Library's note is the
+  window's host's `card_open` (`Host::opened`) only: a card an agent opened through a headless host before the window
+  took over has none. The Settings card keeps every tier name it does not know at the `tiers` line's end, `all` and
+  typos too (an older x5desk's strict reading, before M4a, enables nothing for such a line, as before). Stop agents'
+  jobs and the Disconnect question leave agents paused until Resume. When the recording ends while the Disconnect
+  question shows, the window disconnects at once, so an agent's own `capture_record stop` answers only once its look for
+  the clip in the album ran out (10 s, `in_album` false). The window's re-check of the state before Take over now and
+  Retry (`App::agents_acts`) has no test of its own (the race it closes is one pass long); mcp's side, `take_now`
+  forcing only while waiting and `force` dropped as the state leaves it, has (`window::tests::wraps`, `force_kept`; the
+  interleaving itself, a press between the driver's look and its store, is closed by both being under the state's lock,
+  not shown by a test). `card_open` counts its card seen on the first report of it after the call (`State::opened`); a
+  report of that card the worker sent before it processed the window's earlier pick, still unread by the host's pump
+  when the call came, would count early (a window of the pump's lag, not the worker's queue: `attached::opened_late`
+  covers the queue). The questions take Escape and clicks, no other keys (the screen under them takes none). Nothing
+  checks the header's layout at the Activity place's narrowest width beyond the screenshot at 1600 × 900.
+- [ ] **M4 stage 8a left open** (the player tier and the six tools on mcp's side, against a fake player; the Settings
+  card's Player row and R7's warning). What it left to stage 8b (the app's `mcp::player::Player`, the Viewer's label,
+  the window cases) is done: "M4 stage 8b left open" below.
+  Not in 8a: `view_frame` takes no `blur` (frames are the picture without the user's privacy preview; a blurred still
+  is `render_still`'s); its name has the stem of the file playing (the `.lrv`'s while the proxy plays); `x5desk mcp
+  enable --tiers player` in a terminal does not warn about older `x5desk mcp`s (only the card does); the worker's
+  descriptor cleanup marks descriptors up to the highest open one plus 1024 (`remote::ROOM`): one made at a number
+  above that between its look and the fork (an explicit `dup2` there, a burst of over 1024) would still go with it.
+  The host's bounds on player calls (fix round 1) answer the agent, but a call past its bound stays on its blocking
+  thread until the app returns: a window whose player is stuck for good keeps up to `server::player::CALLS` (4) such
+  threads, after which every player tool answers busy until one returns (fix round 2), so 8b's implementation must
+  still never wait for the window's frame (the GATE after a failed configure).
+  `open_file` hands the app the files it checked, canonical; one replaced by a link out of the root between the check
+  and the open is still opened (the same race as `file_info`'s and `render_still`'s checks). `status` stays in the read
+  tier (fix round 3): a client with `player` alone, which the card allows, has the six tools but no `status`; the
+  instructions say it is in the read tier, and the texts that point to it name `view_frame` beside it.
+  Stage 9 on Linux: `cargo test -p mcp --lib remote::` (the `close_range(CLOSE_RANGE_CLOEXEC)` path of
+  `remote::cloexec_above`, never run so far, and its `fcntl` loop on a kernel without it, before 5.11); the window
+  started from an AppImage with an agent's render, checking that the render worker keeps the runtime's keepalive pipe
+  and gets nothing else (`/proc/<pid>/fd`); the Player row and the six tools there.
+- [ ] **M4 stage 8b left open** (the app's player for agents, `library::agent::Viewer`, `Library::open_agent`, the
+  Viewer's "Opened by an agent"; window cases `player`, `playermin`, `playerlib`, `playerout`). Stage 9 by hand: a
+  window covered by others on macOS (AppKit all covered: no UI pass ticks the player, agents' `settle` does; `play` is
+  refused only when eframe knows the window hidden, so a covered window may play with nobody seeing it, as the user's
+  own playback does today), on another Space, and on Linux minimised, obscured on X11 and hidden on Wayland (the open's
+  pass there comes about 250 ms after its ask); the first stitch on a cold kernel cache on a slower GPU (`open_file`
+  settles 20 s and then answers with its note, `view_frame` waits 30 s: here 12 to 15 s for synth on this Mac); real X5
+  recordings (H.265, the trailer's size, the proxy the player switches to when the full resolution falls behind while an
+  agent plays it, a pair opened by its `.lrv` alone; run by S9's real-X5 run, its case `x5player`, `X5_CAMERA_WINDOW=
+  <scratch dir> X5_WINDOW_CASES=x5player cargo test -p app --test window`, but for the proxy switch while playing; run
+  on 2026-12-13 on its own 3 s clip: hvc1, 3840 × 1920, 2:1 from the trailer's [1920,1920]; `open_file` took 12.2 s,
+  slow: the run's dirs were new, so most likely the first RAFT stitch on a cold kernel cache as above, while the
+  Library fetched 38 thumbnails over the same USB link, 141.8 MB in 7.15 s (the logs do not say which weighed more);
+  its sound silent, the clip's 4-channel AAC (Player, "Four-channel AAC"); then its second seek, 1 s, fell past the
+  clip's end, which held 0.868 s (S9b: the seeks fit the clip, and the timed clip holds its seconds), so the `.lrv`
+  alone was not reached: a rerun is due); the
+  four window cases on Linux under `DISPLAY`; an agent's `seek`
+  or `set_view` showing at once on a shown, paused Viewer (`Player::wake` asks for one pass: the unit test sees the
+  request, no case looks at the screen); Syphon stopped with its card on and an agent's `open_file` then
+  (`Live::streams` counts it only while live; unit-tested, and in `live::tests::syphon`). `camera_release` keeps stage
+  5's reading of the outputs (`Live::now`, as the output thread published them; fix round 3 undid round 1's change
+  there, pinned by `live::tests::running_now` and `picked`): an output on the Preview keeps the camera only once its
+  thread runs it, not from the pass that pressed Go live as the Stream place's header and `Live::streams` count it, and
+  Syphon's servers kept across Stop with the card on still keep it; counting them as the header does (`live::running`)
+  would change the shared camera's decision, so it is the user's call. Decided here, not tested beyond the cases: an
+  agent's open of the file already open opens it again (paused at its start, the user's place in it lost); one whose
+  trailer or lens calibration does not open is refused with the user's file kept (`Player::check`), one that fails past
+  that (its decoders) leaves the Viewer empty with the error, as the user's own open does; under the hook the first file
+  opened takes the hook's tokens whoever opens it; a Grab still counts as a run on the Viewer while its job runs and the
+  player it grabbed from shows (opening another does not end its job, R3 counts it all the same); a call waits for GATE
+  2 s at most (past that, behind a surface configure the window retries, `settle` answers not settled and mcp steps on
+  within its bound, `frame` fails "call again"; unit-tested with a lock of the Viewer's own held in GATE's place,
+  `Viewer::gated`, never met in a window). The app's refusals are unit-tested (`agent::tests::refusals`,
+  `library::tests::agent_open`: an output streaming the Viewer, at the open and under the player's lock for `seek`,
+  `play`, `pause` and `view`; the read roots gone, a file outside them; a tracking run, auto framing's analysis and the
+  Grab still of the player shown, one of another recording not; `live::tests::picked`: only outputs on the player's
+  source stream the Viewer); only the race between mcp's check from `state` and the app's under the player's lock (an
+  output or a run beginning in between) has no test. A change reaches only the player the slot still names under that
+  lock (`Viewer::change_on`: another open since the call read the slot refuses it); the other order is not caught: mcp's
+  `changing` reads file A, the user opens B, and the agent's `seek`, `play`, `pause` or `set_view` then changes B (the
+  trait's change methods carry no path to compare; they would need the `Open::path` mcp checked, crate mcp's to add).
+  Nothing measures that `view_frame` keeps the player's lock off during its readback (it reads back after the lock,
+  `player::Drawn`). synth's lens pictures are one grey each, which the stitch's colour fit evens out into one grey all
+  round, so the `player` and `playermin` cases patch its I_PCM samples into stripes for views that differ (`striped` in
+  tests/window.rs); a structured synthetic recording in crate export (`export::synth`) would serve other tests too.
+- [ ] **M4 stage 9a left open** (the opt-in real-X5 run of the window hosting agents, app's `tests/window/x5.rs`; its
+  dry run on the simulated camera, `X5_WINDOW_CASES=x5`). Written and dry-run only: never run against the X5 in stage
+  9a. To be run by S9's real-X5 run on macOS, the X5 plugged in, Android App chosen on its USB menu, idle in plain Video
+  or Photo, 360, at least 150 s of video left, no other app connected to it: `X5_CAMERA_WINDOW=<new or empty absolute
+  dir> cargo test -p app --test window` (about 10 minutes, 15 at most; `X5_WINDOW_CASES=x5held,…` narrows it). It
+  answers the items marked "run by S9's real-X5 run" above and the merged design's §8 Real X5 list (the USB hand-over,
+  lending while a host renders, a capture through the window's preview, the clock, a download resumed on the lane,
+  Cmd-Q with an agent recording). Not in it: the Linux run (the code builds there; its refusal text is taken to hold
+  "busy", nusb's EBUSY, unverified; no Cmd-Q, the close button instead), App Nap, a logout, covered windows and other
+  Spaces, the player's proxy switch while an agent plays, the count of delete notifications (8279) during a long delete.
+  The headless hosts' `mcp-dir=` hook is checked by its unit test only (`cli::tests::hook_dirs`): an `x5desk mcp`
+  without `--sim` was kept out of this stage's runs, so the real run is its first use in a process. What the dry run
+  cannot show and the real run's checks take instead: the clock (whole-second `clock_offset_s` before and after agents'
+  connects, and their connect notes without "camera clock set to"; through the window's host also no "connected by
+  x5desk's window" line and no new note of a connect with the clock; the window's own connect has just set the clock to
+  the Mac's, so a set to the same time would not show in the offset: the notes and the session are the evidence), the
+  preview (the hook's `capture: preview` lines; the simulated camera streams none), H.265 and the trailer's size (an
+  H.264 recording reads "not reached"; synth's trailer has no size), a real `.lrv` alone (the dry run opens a link to
+  synth named as one), and the resumed download's evidence on the X5 (no request log there: each file's sidecar never
+  says less of it than at the takeover, its bytes through the window's host never below A's, and the same bytes as a
+  second, uninterrupted download; the dry run cuts the simulated card's own 1 MB recording mid-file and checks the
+  window's GETs, which catch a lane that starts over). A capture a failure leaves pending whose recording still runs
+  with no host's stop line is stopped and claimed only when the camera's capture time puts its start at the run's
+  start call (the dry run's `x5crash` shows it: a window SIGKILLed with the run's recording, the simulated camera's
+  capture time kept on its shared card); on the X5 a recording of unknown start is left running and counted wrong at
+  the end, and while a capture of the run's is unsettled the cases left read "not run" (one capture pending at a
+  time). `x5resume` needs the download to outlast the takeover: its clip is as long as the measured rate asks for 12 s
+  of download (5 to 30 s), doubled once, else "not reached" (the dry run's first try ends first on purpose, so the
+  retry runs there; it runs the rate probe too, its value unused); on the X5 a takeover between the clip's files (no
+  file cut mid-way, so no partial file resumed) counts the same way. A failed case's downloads are forgotten, not
+  resumed (the run's agents' dir only): mcp refuses a delete whose items a kept download still wants, so the end could
+  not delete them otherwise; the end also tries a refused delete again an item at a time, and sets the mode and white
+  balance back before it. The run ends its processes in order, also past a bound (a window by its `close=` file, up to
+  15 s, before any SIGKILL, which may leave the X5 to fall back to its disk mode after about 15 s); it waits for app
+  mode again, saying so, up to 60 s at each case's first connect. The 15 minutes keep about 6 for what may follow
+  each case (its overrun, the clean-up and the end, each with theirs), so if the cases run long the last ones read
+  "not run": run them narrowed (`X5_WINDOW_CASES`). With `X5_CAMERA_WINDOW` set, arguments that leave the test out,
+  no display, or an `X5_WINDOW_CASES` naming anything but its cases (a typo, `x5guards`, a window case) fail the run
+  rather than pass it.
+  Run on 2026-12-13 (S9's run: the X5 on firmware v1.13.21 over USB on this Mac, f1fe365's binaries, the user
+  present): 10 of 12 passed in 212 s, `x5resume` and `x5player` failed; the end left the camera as it began (8 items
+  made and 8 deleted, VIDEO_NORMAL, white balance 2400, idle, released, all 26 processes ended). `x5handover`: each step
+  within 2.6 s. `x5held`: the stage 5 item above. `x5clock`: the X5 reports no `clock_offset_s` (null), so the evidence
+  is the connects' notes: no agent's connect set the clock. `x5lend`: lent at 4 of 360 frames, the window connected
+  0.7 s later, A yielded once its export was done. `x5capture`: the photo's call took 16.6 s after the switch to
+  PHOTO_SINGLE (1.95 s), the 3 s clip was taken, the preview still showed pictures. `x5quit` and `x5disc`: passed on
+  real recordings. `x5player`: the stage 8b item above. `x5resume`: the window's lane finished both files (A had 4096 B
+  at the takeover), then it failed on the album's size: right after the stop the X5 listed the clip at 54,362,894 B
+  and served 65,982,815 B, exactly its Insta360 trailer (11,619,921 B) more; likewise 7,935,270 B listed, 19,583,326 B
+  served (trailer 11,648,056 B). The run also showed agents' timed clips short by the camera's start: 3 s held 0.868 s
+  of video, 12 s held 8.976 s (mcp counted `seconds` from the start's call; the X5 answered starts after 3 to 5 s).
+  Fixed in S9b: the timed clip (mcp's own fix, M4 stage 9b below); `x5resume` checks each file against the size the
+  camera served it at and the main file against a fresh listing after the downloads (a listing under the file is said, a
+  file under the listing fails), says the probe clip's listed size at its answer and 2, 5 and 10 s after, and takes its
+  rate from the bytes served and the video they hold; `x5player`'s seeks fit the clip however short; on the X5 a timed
+  clip of the run's must hold its seconds within 0.5 s (`x5resume`'s and `x5player`'s). Rerun on 2026-12-13 on 9bc87da's
+  binaries (the user present, the camera's 360° audio on): 12 of 12 passed in 198 s; the end left the camera as it began
+  (7 items made and 7 deleted, VIDEO_NORMAL, white balance 2400, idle, released, all 24 processes ended). Timed clips
+  now hold their seconds: the probe's 3 s held 3.136 s of video, the main clip's 14 s 14.248 s (427 frames). The listing
+  never catches up: the probe's `.insv` was listed at 14,692,247 B at its answer and 2.8, 5.7 and 11.3 s after, and a
+  fresh listing after the main clip's download was still 11,953,543 B (its trailer, exactly) under the 69,390,690 B
+  served. `x5delete`: alone 1271 and 926 ms, 5 items (10 files) in one request 1944 ms, about 887 ms a request and 106
+  ms a file.
+- [x] **M4 stage 9b left open** (fixes from S9's real-X5 run: a timed clip's `seconds` counted from the camera's capture
+  start, `host::Rec::until`; the run's size, length and seek checks). Settled by the rerun above (2026-12-13): the timed
+  clips held their seconds plus 0.136 and 0.248 s, and the X5's listing leaves a video's trailer out for good, so
+  `album_list`'s description says so (M4 stage 9c); the Library's sizes of camera items stay the trailer short, display
+  only, and the thumbnail caches never fetch again for it. On the X5 the clip should hold about its seconds plus half a
+  second to a second: S9's evidence puts the first frame about half a second before the host saw the camera capturing,
+  and the stop's own way (a status read, then the stop) adds to it; if a camera's first frame came well after its
+  capture state says it records, a clip would fall short by the difference (the run's check allows 0.5 s). The camera's
+  capture time (`elapsed`) is taken as whole seconds, as everywhere; a bad one could only move the count to the camera's
+  answer to the start, no earlier. A just-recorded clip's listed size: right after its stop the X5 lists its `.insv`
+  without the Insta360 trailer (exactly); whether a later listing includes it, the rerun's prints say (a fresh listing
+  2, 5 and 10 s after the answer, and after the download). Meanwhile nothing x5desk does goes by a listed size:
+  downloads take the size the camera serves (the job's totals and progress, link's sidecar), the verified-copy check of
+  `camera_delete` compares with the bytes the camera sent (`job::File::size`), what counts as downloaded goes by name
+  (mcp's `local`, the app's `have`), deletes count files, and no free-space check reads album sizes (an export's
+  estimate reads the source file). What shows it: `album_list`'s `size_bytes` (capture answers name no size) and the
+  Library's tile and Files sizes of a camera item not downloaded, each the trailer short; and the thumbnail caches
+  (cam's `album::Cache`, the Library's search entries, `library::find::thumbed`), keyed by the listed size too, would
+  fetch an item's thumbnail again (about 3.7 MB from an X5 clip's trailer) once a listing gives its full size.
+- [ ] **`server::render::tests::polls` is flaky under load** (found in M4 stage 3's review, the same at its base
+  7137e6c): with five mcp test processes at once, more than the test-only `TRIM` (1 s) can pass between the fake GPU
+  turning Ready and the first export, so the poller trims once early and the count reads 2. Wait for the first trim
+  only after `keep` is set, or raise `TRIM` under cfg(test).
+- [ ] **Two older mcp tests failed once each while committing M4 stage 7b** (five full `cargo test -p mcp` runs on
+  macOS; both passed alone and in the other runs): `endpoint::unix::tests::client_only` and `election` together ("a
+  stale socket": a closed listener still took connections, as when a child spawned by another test at that moment
+  inherited it; macOS std sets CLOEXEC after `socket()`; fixed in stage 8a: their own children, the render worker and
+  the `gpu-check` children of the headless host and the worker get their stdio only and what the process inherited,
+  `remote::stdio_only`, `remote::tests::stdio_alone`, `inherited_stay`, which ends a copy that outlived the exec; a
+  child still holds one from its fork to its exec, so mcp's tests start every child under a shared hold of
+  `remote::FORKS` and close the checked descriptors under it alone, fix round 3: `remote:: endpoint::` failed 9 of 10
+  runs without the hold, none of 15 with it), and, still open, `tests/tools.rs` `held_up` (its download at 0.4 MB/s
+  not done within `job_wait`'s 50 s, on a busy Mac). Also open: the window's other children (ffmpeg probes, `lsof`,
+  `open` or `xdg-open`, `plutil`, `ditto`) still start with whatever is open, so on macOS a socket another thread makes
+  just then (the endpoint's listener, a client's connection) goes with them for their short lives.
+- [ ] **A headless host never cancels the run of a submit under way at a device loss** (found in M4 stage 4b's fix
+  round, the same since M3): `Shared::lost` marks the job, so it is settled failed with the loss `GRACE` after, but no
+  cancel reaches the run its submit then returns (the runs already on their lanes are cancelled). On a device that is
+  really lost the run fails by itself; after a false loss (a probe that timed out) it renders on into a `.part` that was
+  removed. `server::render::submit` could cancel it when its `Live` carries a loss's mark.
+- [x] **Activity listed jobs of one ms in record order** (M4 stage 4b's fix round 2; fixed in stage 5b):
+  `activity::host::read` sorts by `(at, job::seq)` as `job_list` does (`activity::tests::read_order`).
 - [ ] **Link idle timeout 30 s against the app's 10 s USB watchdog:** a camera that takes data but sends nothing is
   given up after 30 s (`IDLE`).
 - [x] **The header said Wi-Fi** between the bus reporting the camera gone and its session's end (2026-12-06). The
@@ -1313,4 +1833,9 @@ format the SD card.
   `exit()`, an abort turned into a code) counts as a crash on it (hook `gpu-check-exit`, `target/small-scratch`; on
   the Radeon alone and with both GPUs listed, the 4090 never opened); one that exits 0 that way still counts as an
   error. Not covered: the window runs no self-test, so a 4090 that opens but decodes wrongly is still taken (the host's
-  child at every start would find it, +0.15–1.2 s a start). Not compiled for macOS here.
+  child at every start would find it, +0.15–1.2 s a start). On macOS (2026-12-04) wgpu's Metal backend reports vendor 0,
+  device 0 and no driver for every adapter, so one skipped adapter skipped them all and the host could open one its
+  child passed over: the host now tells adapters apart by name too, and burn's cache dir adds the name where both ids
+  are 0 (`0000-0000-Apple-M4`); a start whose every adapter crashed, hung or ended without an answer (one alone: every
+  Apple-silicon Mac) fails with those and no step, not step 1's "no GPU to try" (`gpu-check-crash` on the M4;
+  `gpu-check-exit` not run on macOS yet). A Mac with two GPUs not tried.

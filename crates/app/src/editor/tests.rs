@@ -1606,11 +1606,23 @@ fn deck_exact() {
 fn count() {
     let w = out("count.wav");
     chord(&w, 6.0);
+    // Homebrew's ffmpeg has no libvorbis: FFmpeg's own Vorbis encoder (experimental, stereo only) makes the Ogg there
+    let lib = std::process::Command::new("ffmpeg")
+        .args(["-hide_banner", "-encoders"])
+        .output()
+        .is_ok_and(|o| {
+            (String::from_utf8_lossy(&o.stdout).lines())
+                .any(|l| l.split_whitespace().nth(1) == Some("libvorbis"))
+        });
+    let ogg = match lib {
+        true => &["-c:a", "libvorbis", "-f", "ogg"][..],
+        false => &["-c:a", "vorbis", "-strict", "-2", "-f", "ogg"][..],
+    };
     let mut v = vec![];
     for (f, args) in [
         ("count.aac", &["-c:a", "aac", "-f", "adts"][..]),
         ("count.mp3", &["-c:a", "libmp3lame", "-f", "mp3"][..]),
-        ("count.ogg", &["-c:a", "libvorbis", "-f", "ogg"][..]),
+        ("count.ogg", ogg),
         // through a pipe: the STREAMINFO keeps no sample count
         ("count.flac", &["-c:a", "flac", "-f", "flac"][..]),
     ] {

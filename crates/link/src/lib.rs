@@ -120,6 +120,18 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
+impl Error {
+    /// Whether the camera's USB interface is another process's: nusb's busy claim (macOS `kIOReturnExclusiveAccess`
+    /// at the interface's open, Linux `EBUSY` at its claim), or [`std::io::ErrorKind::ResourceBusy`] (a simulated
+    /// camera another process holds). Never retried by itself: that process may hold it for long.
+    pub fn in_use(&self) -> bool {
+        let Error::Io(e) = self else { return false };
+        e.kind() == std::io::ErrorKind::ResourceBusy
+            || (e.get_ref().and_then(|i| i.downcast_ref::<nusb::Error>()))
+                .is_some_and(|n| n.kind() == nusb::ErrorKind::Busy)
+    }
+}
+
 impl From<std::io::Error> for Error {
     fn from(e: std::io::Error) -> Self {
         Error::Io(e)

@@ -1,7 +1,8 @@
 //! Help, by the rail's places: Keyboard and mouse (every place's keys, [`KEYS`]), a page per place ([`guide`]: headed
 //! paragraphs, the place's keys beside them) and About: versions, the licences of every bundled model and table with
-//! what is known about their training data (texts from `crates/*/models/`), and of the fonts (`fonts/`). The texts
-//! here are source text, looked up where they show (`l10n`); a text's `{cmd}` is the shortcuts' modifier.
+//! what is known about their training data (texts from `crates/*/models/`), of the fonts (`fonts/`) and, on macOS, of
+//! what x5desk.app carries besides (Syphon.framework, our OBS plugin). The texts here are source text, looked up where
+//! they show (`l10n`); a text's `{cmd}` is the shortcuts' modifier.
 
 use crate::{l10n::t, theme::*};
 use eframe::egui::{
@@ -117,10 +118,13 @@ impl Page {
 }
 
 /// The test hook's `help=<page>[:<row>]`: the page by its hook name (today's or one of [`OLD`]) or title, else Keys;
-/// the first of About's rows (models, then fonts) whose name holds `row`, any case.
+/// the first of About's rows (models, then fonts, then the libraries on macOS) whose name holds `row`, any case.
 fn hook(h: &str) -> (Page, Option<usize>) {
     let (p, r) = h.split_once(':').map_or((h, None), |(p, r)| (p, Some(r)));
-    let mut names = MODELS.iter().map(|m| m.0).chain(FONTS.iter().map(|f| f.0));
+    let names = MODELS.iter().map(|m| m.0).chain(FONTS.iter().map(|f| f.0));
+    #[cfg(target_os = "macos")]
+    let names = names.chain(LIBS.iter().map(|l| l.0));
+    let mut names = names;
     let r = r.and_then(|r| names.position(|n| n.to_lowercase().contains(&r.to_lowercase())));
     (Page::parse(p).unwrap_or(Page::Keys), r)
 }
@@ -275,7 +279,9 @@ fn guide(p: Page) -> Guide {
                     "Cards",
                     "When the X5 is plugged in as a USB disk (mass storage) or its card is in a reader, and the \
                      desktop mounts it, it shows under Card reader. Import copies the picked items into the download \
-                     folder; an interrupted import resumes. Open from the card shows one where it is.",
+                     folder; an interrupted import resumes. Open from the card shows one where it is. When an agent \
+                     opens a card through this window, the Library shows it and says so (not for a card it shows by \
+                     itself); Back to the camera shows the camera's files again.",
                 ),
                 (
                     "Picture search",
@@ -351,6 +357,15 @@ fn guide(p: Page) -> Guide {
                      editor timeline of the clip's highlights, framed automatically; every highlight mark is among \
                      them. With Auto edit music chosen in Edit, the music plays under them, ducked under their \
                      audio, and the cuts land on its beats.",
+                ),
+                (
+                    "Agents",
+                    "With the Player tier on (Settings › AI agents), an agent can open a recording in the Viewer in \
+                     place of the file open, seek, play, pause, turn the view and take pictures of it. Its file shows \
+                     Opened by an agent under the name until you open a file yourself, that one too; the place you are \
+                     on stays (in the Library the Viewer shows the file in place of the list) and the window does not \
+                     come forward, and the file does not join your recent files. While a live output streams the \
+                     Viewer, agents can only take its picture.",
                 ),
                 (
                     "Grab still",
@@ -535,6 +550,17 @@ fn guide(p: Page) -> Guide {
                     "The camera's album and a mounted card show in the Library; their downloads and imports run in \
                      Activity.",
                 ),
+                (
+                    "Agents and the camera",
+                    "While agents work through this window they share its camera. Disconnect while a recording an \
+                     agent started runs asks first: Stop it and disconnect pauses agents until Resume in Activity, \
+                     stops that recording, then disconnects; Cancel leaves it all as it was. If the recording ends \
+                     while it asks, x5desk disconnects as asked. Unplugging the camera cannot ask: the recording runs \
+                     on in the camera. While an agent takes a photo, its self-timer too, the shutter says so; while \
+                     an agent deletes files on the camera, the bar with its battery and card says how many. While an \
+                     agent's own x5desk mcp still has the camera, finishing a job, the screen says so; this window \
+                     takes the camera over once it is done.",
+                ),
             ],
         ),
         Page::Stream => (
@@ -547,16 +573,32 @@ fn guide(p: Page) -> Guide {
                      preview, or its Webcam Mode with its microphone. A source that isn't running says where to \
                      start it.",
                 ),
+                #[cfg(not(target_os = "macos"))]
                 (
                     "Outputs",
                     "Switch the outputs on, then Go live: RTMP (server URL, stream key, size, rate, bitrate), the \
                      OBS source (add \"X5 Camera (x5desk)\" in OBS, plugin x5desk-obs.so; frames arrive without \
-                     copies) and the PipeWire camera (other apps see it as a camera). Stop ends them all. OBS and \
-                     the PipeWire camera are Linux only. On the OBS card, Background behind the person makes the view \
+                     copies) and the PipeWire camera (other apps see it as a camera). Stop ends them all. The \
+                     PipeWire camera is Linux only. On the OBS card, Background behind the person makes the view \
                      source transparent around the person the view follows, or blurs the rest; put your own \
                      background under it in OBS. It works while live and following someone; the preview then shows \
                      the view source as OBS gets it (Transparent over a checkerboard), unless RTMP is on: then it \
                      shows RTMP's picture. Its label says which.",
+                ),
+                #[cfg(target_os = "macos")]
+                (
+                    "Outputs",
+                    "Switch the outputs on, then Go live: RTMP (server URL, stream key, size, rate, bitrate), the \
+                     OBS source (add \"X5 Camera (x5desk)\" in OBS, our plugin x5desk-obs.plugin, which Install in \
+                     OBS on its card puts into OBS; restart OBS then. Frames arrive without copies, with the \
+                     Player's sound in sync, on OBS's OpenGL or Metal renderer), Syphon (for OBS's Syphon Client and \
+                     other Syphon apps: pick [x5desk] view or [x5desk] 360; no sound; keep OBS on its OpenGL renderer \
+                     for it) and the PipeWire camera, which is Linux only. Stop ends them all. On the OBS card, \
+                     Background behind the person makes the view transparent around the person the view follows, or \
+                     blurs the rest, on the OBS source and on Syphon alike (on a Syphon Client source turn on Allow \
+                     Transparency); put your own background under it in OBS. It works while live and following \
+                     someone; the preview then shows the view as OBS gets it (Transparent over a checkerboard), unless \
+                     RTMP is on: then it shows RTMP's picture. Its label says which.",
                 ),
                 (
                     "Preview and following",
@@ -599,8 +641,28 @@ fn guide(p: Page) -> Guide {
                 ),
                 (
                     "Agents' jobs",
-                    "Agents' jobs run in x5desk mcp, apart from the window: Cancel stops one there. They write only \
-                     into the agent folder; what agents may do is set in Settings › AI agents.",
+                    "Agents' jobs run through this window while it is open, else in an agent's own x5desk mcp: \
+                     Cancel stops one there. They write only into the agent folder; what agents may do is set in \
+                     Settings › AI agents.",
+                ),
+                (
+                    "Agents",
+                    "At the top of Agents: who hosts agents (this window, with its camera session and GPU, and how \
+                     many are connected; an agent's x5desk mcp finishing a job first, with Take over now, which \
+                     cancels that job; Retry after this window could not host). Pause agents while this window is open \
+                     refuses their new requests until Resume, while what runs goes on; to stop them for good, switch \
+                     their tiers off in Settings › AI agents. Stop agents' jobs asks first, then pauses agents, \
+                     cancels their renders and downloads (a download keeps what it fetched) and stops a recording an \
+                     agent started; nothing an agent asked for just before begins after that. Recent calls lists the \
+                     last 20 requests to this window's host, agents' and your own Cancel in Activity, passwords \
+                     masked; Show log shows the agents' log file.",
+                ),
+                (
+                    "Quitting",
+                    "Closing x5desk while your exports, or an agent's render or recording, still run asks first and \
+                     lists them: Quit when done (agents get no new requests meanwhile, and x5desk quits once they \
+                     end), Quit now (they end, your exports too) or Cancel. Agents' downloads go on when an agent \
+                     next uses x5desk.",
                 ),
                 (
                     "Where files go",
@@ -659,9 +721,14 @@ fn guide(p: Page) -> Guide {
                 ),
                 (
                     "AI agents",
-                    "What an agent may do through x5desk mcp, tier by tier (read, local, camera, delete, untested), \
-                     as x5desk mcp enable sets it; a server running picks a change up within 2 s. Copy gives the \
-                     command that adds x5desk to Claude Code.",
+                    "What an agent may do through x5desk mcp, tier by tier (read, local, camera, delete, untested, \
+                     player), as x5desk mcp enable sets it; a server running picks a change up within 2 s. Player lets \
+                     agents open files in the Viewer, play, seek, turn the view and see its picture, only while this \
+                     window is open (Help › Viewer › Agents); an older x5desk mcp does not know it (the card says so \
+                     while it is on). A tier a later x5desk wrote that this one does not know is named and left as it \
+                     is. While this window is open agents work through it; the line under the text says who hosts \
+                     them, with Take over now while an agent's x5desk mcp finishes a job first and Retry after this \
+                     window could not host. Copy gives the command that adds x5desk to Claude Code.",
                 ),
                 #[cfg(not(target_os = "macos"))]
                 (
@@ -839,6 +906,29 @@ const FONTS: [(&str, &str, &str, &str); 2] = [
         "timecodes, numbers and paths",
         "2.304, JetBrains/JetBrainsMono; Copyright 2020 The JetBrains Mono Project Authors",
         include_str!("../fonts/LICENSE-jetbrains-mono"),
+    ),
+];
+
+/// What x5desk.app carries besides (macOS): name, what it serves, licence, version, source and copyright; licence
+/// text (packaging/macos/syphon.sh checks Syphon's against the source's; the plugin's is crate obs's own).
+#[cfg(target_os = "macos")]
+const LIBS: [(&str, &str, &str, &str, &str); 2] = [
+    (
+        "Syphon",
+        "the Syphon output (live)",
+        "BSD-3-Clause AND BSD-2-Clause",
+        "Syphon.framework built from Syphon/Syphon-Framework at f476167; Copyright 2010 bangnoise (Tom Butterworth) & \
+         vade (Anton Marini), its Metal parts 2020-2023 Maxime Touroute & Philippe Chaurand (millumin.com), bangnoise \
+         & vade",
+        include_str!("../../live/LICENSE-syphon"),
+    ),
+    (
+        "x5desk-obs.plugin",
+        "the OBS source plugin, inside x5desk.app: Install in OBS copies it into OBS (obs)",
+        "GPL-2.0-or-later",
+        "built from this x5desk's source, crate crates/obs (with crate live's obs.rs, obs_mach.rs and obs_unix.rs), \
+         public at github.com/anlumo/x5desk; Copyright 2026 Andreas Monitzer",
+        include_str!("../../obs/LICENSE"),
     ),
 ];
 
@@ -1191,6 +1281,21 @@ impl Help {
             let head = ["Font", "Used for", "License", "Version and source"];
             self.table(ui, head, &rows, MODELS.len());
         });
+        #[cfg(target_os = "macos")]
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 6.0;
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new(t("Bundled libraries"))
+                    .font(semibold(15.0))
+                    .color(TEXT),
+            );
+            let rows: Vec<Row> = (LIBS.iter())
+                .map(|l| Row(l.0, t(l.1), l.2, t(l.3), false, None, "", l.4))
+                .collect();
+            let head = ["Library", "Used for", "License", "Version and source"];
+            self.table(ui, head, &rows, MODELS.len() + FONTS.len());
+        });
     }
 
     /// The design's table of About: a row each, opened by a click (one at a time) for its source, data and licence text
@@ -1442,8 +1547,8 @@ fn small(ui: &mut Ui, s: &str, on: bool) -> egui::Response {
 mod tests {
     use super::*;
 
-    /// Every place of the rail has its page, every page its text, every hook name of before its page, every model its
-    /// licence text.
+    /// Every place of the rail has its page, every page its text, every hook name of before its page, every model, font
+    /// and library its licence text.
     #[test]
     fn pages() {
         assert_eq!(Page::parse("about"), Some(Page::About));
@@ -1505,6 +1610,63 @@ mod tests {
         for f in &FONTS {
             assert!(f.3.contains("SIL OPEN FONT LICENSE Version 1.1"), "{}", f.0);
         }
+        // Syphon's notice: its License.txt (3-clause) and the Metal files' header (2-clause), as the column says
+        #[cfg(target_os = "macos")]
+        for k in [
+            "Copyright 2010 bangnoise",
+            "Copyright 2020-2023 Maxime Touroute",
+            "in binary form",
+        ] {
+            assert!(LIBS[0].4.contains(k), "{k}");
+        }
+        #[cfg(target_os = "macos")]
+        assert_eq!(LIBS[0].2, "BSD-3-Clause AND BSD-2-Clause");
+        // the OBS plugin x5desk.app carries: built from crate obs (the column names the crate), the GPL, its full
+        // text, where its source is
+        #[cfg(target_os = "macos")]
+        {
+            let p = &LIBS[1];
+            assert_eq!((p.0, p.2), ("x5desk-obs.plugin", "GPL-2.0-or-later"));
+            assert!(p.1.ends_with(" (obs)"), "{}", p.1);
+            assert!(
+                p.3.contains("github.com/anlumo/x5desk") && p.3.contains("crates/obs"),
+                "{}",
+                p.3
+            );
+            assert!(
+                p.4.contains("GNU GENERAL PUBLIC LICENSE") && p.4.contains("Version 2, June 1991")
+            );
+            assert!(p.4.contains("END OF TERMS AND CONDITIONS") && p.4.len() > 17000);
+        }
+        // the Stream page as this system has it: on macOS our plugin and Syphon, no Linux plugin, only the camera
+        // Linux only
+        let stream = guide(Page::Stream)
+            .2
+            .iter()
+            .map(|p| p.1)
+            .collect::<String>();
+        assert!(stream.contains("X5 Camera (x5desk)"));
+        let mac = [
+            "x5desk-obs.plugin",
+            "Install in OBS",
+            "on OBS's OpenGL or Metal renderer",
+            "Syphon Client",
+            "[x5desk] view",
+            "Allow Transparency",
+            "the PipeWire camera, which is Linux only",
+        ];
+        for k in mac {
+            assert_eq!(stream.contains(k), cfg!(target_os = "macos"), "{k}");
+        }
+        for k in ["x5desk-obs.so", "The PipeWire camera is Linux only."] {
+            assert_eq!(stream.contains(k), !cfg!(target_os = "macos"), "{k}");
+        }
+        for k in [
+            "macOS Audio Capture",
+            "OBS and the PipeWire camera are Linux only",
+        ] {
+            assert!(!stream.contains(k), "{k}");
+        }
         assert!(env!("X5_DEPS").contains("eframe 0.37"));
     }
 
@@ -1544,6 +1706,16 @@ mod tests {
     fn hooks() {
         assert_eq!(hook("about:TinyCLIP"), (Page::About, Some(7)));
         assert_eq!(hook("about:inter"), (Page::About, Some(MODELS.len())));
+        #[cfg(target_os = "macos")]
+        assert_eq!(
+            hook("about:syphon"),
+            (Page::About, Some(MODELS.len() + FONTS.len()))
+        );
+        #[cfg(target_os = "macos")]
+        assert_eq!(
+            hook("about:x5desk-obs"),
+            (Page::About, Some(MODELS.len() + FONTS.len() + 1))
+        );
         assert_eq!(hook("viewer"), (Page::Viewer, None));
         assert_eq!(hook("lab"), (Page::Edit, None));
         assert_eq!(hook(""), (Page::Keys, None));

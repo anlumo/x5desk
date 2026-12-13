@@ -114,6 +114,7 @@ fn replay_path() {
     }
     let f = c.feed.as_ref().unwrap().lock().unwrap();
     let (k, s) = (f.counts(), &f.stats);
+    let shown = s.shown;
     println!("replay: {}", f.report());
     assert!(f.err().is_none(), "{:?}", f.err());
     assert_eq!(f.from, "v3");
@@ -130,6 +131,8 @@ fn replay_path() {
     // the view, and the whole sphere at the same size; into `X5_FIXTURES` for a look if set
     let px = stitch::read_texture(&g.device, &g.queue, &t);
     drop(f);
+    // the hook's `capture: preview` count (`main::preview_said`) is the preview's own
+    assert_eq!(c.pictures(), Some(shown));
     {
         let mut f = c.feed.as_ref().unwrap().lock().unwrap();
         f.eye = Eye::of(Look::Equirect);
@@ -165,7 +168,7 @@ fn idle_without_conf() {
     until(&mut c, 20.0, |c| c.st.on);
     assert_eq!(c.st.mode.as_deref(), Some("VIDEO_NORMAL"));
     assert!(
-        c.st.conf.is_none() && c.idle(),
+        c.st.conf.is_none() && c.idle(false),
         "waits for a /CONF that is not there"
     );
 }
@@ -183,8 +186,78 @@ fn idle_webcam_error() {
         ..Default::default()
     };
     let mut c = Capture::new(&g, &cx, &egui::Context::default(), Taps::default(), Some(h));
-    until(&mut c, 10.0, |c| c.idle());
+    until(&mut c, 10.0, |c| c.idle(false));
     assert!(c.done && c.web.as_ref().unwrap().lock().unwrap().err().is_some());
+}
+
+/// `capture` with no camera: the live preview asked for waits while a camera may come, and is ready once the Camera
+/// place has none to come (it used to wait for the 120 s late path).
+#[test]
+fn idle_no_camera() {
+    let g = Arc::new(Gpu::new().unwrap());
+    let cx = Ctx::new(&g.device, &g.queue);
+    let h = Hook {
+        on: true,
+        ..Default::default()
+    };
+    let mut c = Capture::new(&g, &cx, &egui::Context::default(), Taps::default(), Some(h));
+    c.tick();
+    assert!(c.feed.is_none() && !c.idle(false) && c.idle(true));
+}
+
+/// The live preview's pictures shown, as the test hook says them (`capture: preview`, `main::preview_said`): its
+/// feed's own count while the screen shows the preview; none without a feed, nor on Webcam Mode (the webcam's pictures
+/// are not the preview's).
+#[test]
+fn preview_pictures() {
+    let g = Arc::new(Gpu::new().unwrap());
+    let cx = Ctx::new(&g.device, &g.queue);
+    let h = Hook {
+        on: true,
+        ..Default::default()
+    };
+    let mut c = Capture::new(&g, &cx, &egui::Context::default(), Taps::default(), Some(h));
+    assert_eq!((c.src, c.pictures()), (Src::Preview, None), "no feed");
+    let (tx, rx) = std::sync::mpsc::channel();
+    let f = Arc::new(Mutex::new(Feed::new(
+        &g,
+        &cx,
+        rx,
+        Arc::default(),
+        "test",
+        || {},
+    )));
+    f.lock().unwrap().stats.shown = 7;
+    c.feed = Some(f.clone());
+    assert_eq!(c.pictures(), Some(7));
+    f.lock().unwrap().stats.shown = 150;
+    assert_eq!(c.pictures(), Some(150));
+    c.src = Src::Webcam;
+    assert_eq!(c.pictures(), None, "Webcam Mode");
+    c.src = Src::Preview;
+    c.feed = None;
+    drop((tx, f));
+    assert_eq!(c.pictures(), None);
+}
+
+/// Webcam Mode's UVC capture where it doesn't run (V4L2: 64-bit Linux) is neither started nor waited for; on Linux it
+/// starts (and fails: a hook run without `realcam` opens no device). A capture replayed runs anywhere.
+#[test]
+fn webcam_here() {
+    let g = Arc::new(Gpu::new().unwrap());
+    let cx = Ctx::new(&g.device, &g.queue);
+    let h = Hook {
+        on: true,
+        webcam: Some(webcam::Input::Uvc(2880, 1440)),
+        ..Default::default()
+    };
+    let mut c = Capture::new(&g, &cx, &egui::Context::default(), Taps::default(), Some(h));
+    c.real = false;
+    c.tick();
+    assert_eq!((c.web_ok(), c.web.is_some()), (webcam::UVC, webcam::UVC));
+    until(&mut c, 10.0, |c| c.idle(false));
+    c.web_in = webcam::Input::File("/nonexistent/x5.mjpg".into());
+    assert!(c.web_ok());
 }
 
 /// The replayed preview (sent in pairs, as the X5 does) as a live source: 10 s of a 30 fps output clock taking and
@@ -552,10 +625,47 @@ fn stale_report() {
     let (b, _eb, _sb) = sim(0);
     set(&b, 2);
     c.tick();
-    let (on, note, idle) = (c.st.on, c.st.note.clone(), c.idle());
+    let (on, note, idle) = (c.st.on, c.st.note.clone(), c.idle(false));
     // the new session's requests end with its session, so the screen's worker can quit
     b.close().wait().unwrap();
     assert!(!on && note.is_none() && !idle, "{on} {note:?} {idle}");
+}
+
+/// What an agents' host takes from the screen: the worker's commands and a tee of its reports; an asked command's
+/// outcome reaches the tee, and the screen's own channel too.
+#[test]
+fn host_seams() {
+    let g = Arc::new(Gpu::new().unwrap());
+    let cx = Ctx::new(&g.device, &g.queue);
+    let tap = Taps::default();
+    let mut c = Capture::new(&g, &cx, &egui::Context::default(), tap.clone(), None);
+    let (cam, _e, _s) = Camera::sim(|_, _| (200, vec![]), |_| None, 1).unwrap();
+    {
+        let mut t = tap.lock().unwrap();
+        (t.cam, t.sid) = (Some(cam.clone()), 1);
+    }
+    until(&mut c, 10.0, |c| c.st.on);
+    let rx = c.tee();
+    let ask = Cmd::Ask {
+        n: 5,
+        c: Box::new(Cmd::Mark),
+        seen: None,
+    };
+    c.cmds().send(ask).unwrap();
+    let t = Instant::now();
+    let (sid, out) = loop {
+        let (sid, st) = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        if let Some(o) = st.out {
+            break (sid, o);
+        }
+        assert!(t.elapsed() < Duration::from_secs(10));
+    };
+    assert_eq!((sid, out.0), (1, 5));
+    until(&mut c, 10.0, |c| {
+        c.st.out.as_ref().is_some_and(|o| o.0 == 5)
+    });
+    drop(c);
+    cam.close().wait().unwrap();
 }
 
 /// A Capture screen and a camera worker on the real X5 (no window), what the worker reported, every notification
@@ -1595,7 +1705,7 @@ fn real_ilog() {
 }
 
 /// A RenderState on `g` for one frame of a screen without a window.
-fn render(g: &Gpu) -> RenderState {
+pub(crate) fn render(g: &Gpu) -> RenderState {
     let f = wgpu::TextureFormat::Bgra8Unorm;
     RenderState {
         adapter: g.adapter.clone(),
@@ -1682,6 +1792,7 @@ fn webcam_looks() {
 /// screen's stream at 2880 × 1440 with the views of the 360 picture on offer, its size switched to 1920 × 1080 while
 /// the Live screen's output holds the source (as during one of its passes) with none on offer, stopped and started,
 /// and the device free for a new stream the moment the screen is gone.
+#[cfg(all(target_os = "linux", target_pointer_width = "64"))]
 #[test]
 fn real_webcam() {
     let Ok(dev) = media::uvc::Uvc::find() else {

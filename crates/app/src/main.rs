@@ -1,14 +1,14 @@
 //! x5desk: desktop app for the Insta360 X5. One eframe window on the shared Vulkan device (`video::Gpu`), in the
 //! Darkroom look (`theme.rs`); a rail of places switches screens.
-//! `x5desk [file]` opens a file; on macOS so do Finder, the Dock and `open` (`finder.rs`), as a drop on the window
-//! would. `x5desk mcp …` is the MCP server instead (crate `mcp`), with no window; its GPU tools run on this app's
-//! engine (`export::agent`; `X5DESK_TEST=mcp-noattach` keeps burn off its device). One GPU setup for both (`gpu.rs`),
-//! on the adapter `--gpu <index or part of the name>` names anywhere in either's arguments (`video::PICK`), the window
-//! else on the one picked in Settings (`settings::pick`: its index, when it is here; `video::PREFER`: Automatic when
-//! its device doesn't open); `--gpu list` prints the adapters and exits. Without either, an adapter whose device
-//! doesn't open (an MCP host: or that fails its self-test) is passed over for the next (`video::Gpu::first`). The
-//! window remembers an adapter whose device it lost beside the settings file (`gpu::Lost`): a start without `--gpu`
-//! that would take it comes up on another adapter and asks (`settings::Settings::alert`).
+//! `x5desk [file]` opens a file; on macOS so do Finder, the Dock and `open` (`finder.rs`), in the Library whatever
+//! place shows ([`route`]). `x5desk mcp …` is the MCP server instead (crate `mcp`), with no window; its GPU tools run
+//! on this app's engine (`export::agent`; `X5DESK_TEST=mcp-noattach` keeps burn off its device). One GPU setup for
+//! both (`gpu.rs`), on the adapter `--gpu <index or part of the name>` names anywhere in either's arguments
+//! (`video::PICK`), the window else on the one picked in Settings (`settings::pick`: its index, when it is here;
+//! `video::PREFER`: Automatic when its device doesn't open); `--gpu list` prints the adapters and exits. Without
+//! either, an adapter whose device doesn't open (an MCP host: or that fails its self-test) is passed over for the next
+//! (`video::Gpu::first`). The window remembers an adapter whose device it lost beside the settings file (`gpu::Lost`):
+//! a start without `--gpu` that would take it comes up on another adapter and asks (`settings::Settings::alert`).
 //!
 //! Test hooks: `X5DESK_SHOT=<file.png>` (with `X5DESK_SHOT_AFTER=<s>`, default 1) saves a screenshot once that time has
 //! passed and the player has nothing pending, then exits. `X5DESK_TEST=<tokens>` (comma separated) sets up the first
@@ -29,8 +29,13 @@
 //! (queue a download, repeatable),
 //! `live` (start on the Stream place), `end` (show the Stream place's columns scrolled to their ends), `rtmp=<url>`
 //! (stream there once the file shows a picture; the key is the URL's last segment), `res=1080|1440|360`, `fps=<n>`,
-//! `kbps=<n>`, `obs` (serve the OBS source), `pwcam` (publish the PipeWire camera); these outputs are switched on and
-//! live (Go live pressed) unless `notlive` (they wait for Go live), `lstats` (the Stream place's statistics shown),
+//! `kbps=<n>`, `obs` (serve the OBS source; on macOS under `io.github.anlumo.x5desk.test.hook.<pid>` unless
+//! `obsaddr=`), `syphon` (macOS: the Syphon servers), `obsaddr=<socket path|service name>` (where the OBS source is
+//! served: a plugin under test connects there), `syname=<suffix>` (macOS: the Syphon servers' names and their lock end
+//! in it, so runs side by side don't meet), `lcycle=<s>/<s>[/<s>]` (Stop, Go live again, then the OBS and Syphon cards
+//! switched off, these many seconds after the start), `pwcam` (publish the PipeWire camera); these
+//! outputs are switched on and live (Go live pressed) unless `notlive` (they wait for Go live), `lstats` (the Stream
+//! place's statistics shown),
 //! `lfollow=arm|first|lost|wait` (following on the live preview or Webcam Mode: Pick someone once it shows; then the
 //! most confident person found followed; `lost`: until they are lost; `wait`: then a subject tracking run on
 //! `$X5_SAMPLES/v627.insv` holding the models; the shot waits for the people boxed, 1.5 s followed, lost, waiting),
@@ -44,9 +49,10 @@
 //! again later; asked again whenever it is not, 3 s in all, and the screenshot is taken while it is maximised, or at
 //! the size it got once the asks are spent). Under the hook the Stream place neither reads nor writes the user's live
 //! settings, and the live output thread prints its state every 5 s. Capture: `capture` (start on the Camera place
-//! with the live preview running), `cmode=<mode>` (once the camera's `/CONF` is read, switch to this mode of it, e.g.
-//! `PHOTO_SINGLE`, as a click on its card would; the shot waits for it), `crec` (then press the shutter of its
-//! recording or timelapse; the shot waits for the capture), `cmore` (More settings open),
+//! with the live preview running; with no camera to come the shot waits for none), `cmode=<mode>` (once the camera's
+//! `/CONF` is read, switch to this mode of it, e.g. `PHOTO_SINGLE`, as a click on its card would; the shot waits for
+//! it), `crec` (then press the shutter of its recording or timelapse; the shot waits for the capture), `cmore` (More
+//! settings open),
 //! `replay=<rec.h264>` (a simulated camera streaming that `x5 live` recording in real time instead of the X5, with
 //! the calibration of `$X5_SAMPLES/v635.insv` and `/CONF` from `conf=<file>` or `$X5_CONF`, and an album of a fake
 //! card (`replay::album`: recordings, a photo, an AEB shot) whose thumbnails are `$X5_SAMPLES`' clips'; `battery=<%>`:
@@ -69,12 +75,14 @@
 //! `flat1080`; looks by their first word: vivid, warm, cool, film, black, teal; `bg=` the background behind the
 //! subject a flat export follows (`box=`), `bgc=` its colour, `bgr=` the blur radius in % of the frame's height, `bgi=`
 //! its still, a path without a colon; `name=`, last, its Save as name),
-//! `frame=360|flat` (a frame grab of the frame shown, repeatable), `dest=<dir>` (where they go),
+//! `frame=360|flat` (a frame grab of the frame shown, repeatable), `exportfile=<file>` (those queued only once that
+//! file exists, looked for every 100 ms; said on stderr once they wait for it alone, and once they are queued:
+//! `x5desk: exportfile: queued, <n> running or waiting`), `dest=<dir>` (where they go),
 //! `aim=<yaw>/<pitch>[/<fov>]` (the first file's view, degrees); Activity shows, each job's end is printed, and the run
 //! ends (or takes its screenshot) once the queue is done, or with `xover=<n>` once n jobs are over (done, failed or
 //! cancelled). `xsheet[=custom|end|bg]`: the Export sheet over the first file once it shows, or with the editor's
 //! tokens over its timeline once it is set up (Custom… open, or scrolled to the sheet's end, or to its Background row
-//! with the colour picker open); the screenshot waits for it.
+//! with the colour picker open); the screenshot waits for it, faded in.
 //! Over a file, `xsheet=cancel:<export= tokens>` and `xsheet=export:<export= tokens>` set those in the sheet as the
 //! user would, then Cancel or Export, and open the sheet again. `xgrab`: the Viewer's Grab still, as shown, once the
 //! screenshot is otherwise ready; the screenshot then waits for the still, its confirmation over the Viewer.
@@ -122,21 +130,78 @@
 //! first adapter tried doesn't open, `video::FAIL`: in the window's process and `x5desk mcp`'s and its child's),
 //! `gpu-lose[=<s>]` (the window's device destroyed after s seconds, default 3: `Device::destroy`, lost as a real loss
 //! is, remembered beside `prefs=`'s file), `lost=keep|always|again` (the lost GPU alert's choice, made once it shows;
-//! `again` says what it would start instead of starting it).
+//! `again` says what it would start instead of starting it), `lostfile=<file>` (`lost=`'s choice made only once that
+//! file exists, the alert shown until then).
 //! Window: `zoom=<factor>` (the interface's size, as Ctrl+Minus and Ctrl+Plus set it: a window lower than the rail's
 //! full height, e.g. on a host without a monitor, shows the rail's names at 0.75). Library: `lib=folder|exports|recent|
 //! album|new|card` (the browser's source at start; `album` and `new` follow no USB bus: with `replay=` the simulated
 //! camera's), `pick=<text>` (select the first tile with a file whose name holds this, once it shows; among the picture
 //! search's matches once the search has settled), `find=<words>` (the picture search's words, over this computer's
-//! files and the album shown), `tag=<name>` (its tag filter, e.g. `city`). Locale: `lang=en-US|en-GB` (the text's
+//! files and the album shown), `tag=<name>` (its tag filter, e.g. `city`), `uopen=<file>` (each time that file appears,
+//! the file whose path it holds opened as the user opens one, a drop's way: the Library shown with it; `x5desk:
+//! uopen=<file>: <path>`; the file then removed: write it whole, by a rename); at the end the recent list (`x5desk:
+//! library: recent [...]`: the user's opens, never an agent's). Locale: `lang=en-US|en-GB` (the text's
 //! locale, picked as in Settings' Language; without it the `prefs=` file's choice, else en-US: under the hook never
 //! the system's). Activity: `activity[=downloads|exports|agents]` (start on Activity showing that kind, else all),
 //! `agents=<dir>` (the agents' jobs from the MCP host's files in `dir`, as `x5desk mcp --sim` with
 //! `X5DESK_TEST=mcp-sim-dir` keeps them, its agent folder `<dir>/agent`, its endpoint `X5DESK_MCP_ENDPOINT`; Settings'
 //! AI agents read and write the tiers in `<dir>/mcp`, as `x5desk mcp enable` writes `<config>/x5desk/mcp`; without it
-//! a hook run reads no agents' jobs and no tiers file), `acancel` (Cancel on the first agent's job running once the
-//! host's reading shows it; the screenshot waits until it ended), `reveal=<file>` (Show in folder on it at the start,
-//! as Activity's button does: the program the app starts, e.g. `xdg-open`, as it gets it).
+//! a hook run reads no agents' jobs and no tiers file), `acancel[=<file>]` (Cancel on each agent's job running once
+//! the host's reading shows it, with a file only while that file exists; the screenshot waits until they ended),
+//! `arows` (the agents' jobs as Activity's worker read them last, on stderr each time they change),
+//! `reveal=<file>` (Show in folder on it at the start, as Activity's button does: the program the app starts, e.g.
+//! `xdg-open`, as it gets it). Agents: a hook run hosts agents only with `X5DESK_MCP_ENDPOINT` (unix), its host's agent
+//! folder, log, kept files and tiers file in `agents=`'s dir (else its files in `$TMPDIR/x5desk-window-<pid>`, its
+//! tiers from `X5DESK_MCP_TIERS`); while Settings shows, AI agents' line on the window's hosting goes to stderr each
+//! time it changes (`x5desk: settings: agents: <line>`); `msim=<dir>` (the window's camera is mcp's simulated X5 in
+//! `<dir>`, plugged in for the app: one camera and one fake card with the `x5desk mcp --sim` processes given
+//! `X5DESK_TEST=mcp-sim-dir=<dir>`, a session holding `<dir>/usb.lock`; `drate=` its rate per connection, default 8),
+//! `close=<file>` (the window closes once that file exists, looked for every 100 ms, also while it is hidden: with no
+//! quit question, as every close of the hook's), `takenow=<file>` (the window's hosting takes over now, as "Take over
+//! now" would, once that file exists, looked for every 100 ms, and the window waits for a busy host, looked at every
+//! 50 ms up to 30 s: `x5desk: takenow=<file>: taking over now`, else `… the window does not wait: <state>` and
+//! nothing). Quit: `askclose=<file>` (once that file exists, a close
+//! as by the window's close button, through the window's inbox: the quit question may come first; with `X5DESK_SHOT`
+//! the screenshot waits until the question has shown for half a second), `askquit=<file>` (macOS: the app menu's Quit
+//! pressed as Cmd-Q presses it, from the main thread's run loop, once that file exists), `hide=<file>` (macOS: the app
+//! hidden as by Cmd-H once that file exists; `x5desk: window: the app hidden`), `aequit=<file>` (macOS: each time
+//! that file appears, a kAEQuitApplication Apple event sent to this process by its pid, as the Dock's Quit or the
+//! session's end sends one, its kAEQuitReason the file's four characters, e.g. `rlgo`, none when it is empty; the file
+//! then removed: write it whole, by a rename), `aeopen=<file>` (macOS: likewise a kAEOpenDocuments with the file whose
+//! path that file holds, as Finder's Open sends one; `x5desk: finder: asked to open <path>` once the window takes it,
+//! `x5desk: finder: <path> shown, the Library idle` once the Library is idle with it), `quitq=<answer>[+<answer>…]`
+//! (`when-done`, `now`, `cancel`: the quit question answered so each time it shows, the next answer at each showing,
+//! Quit when done's wait a showing of its own that `when-done` leaves unanswered, the last answer again once they are
+//! spent); the question's lines on stderr when it shows (`x5desk: quit: <lines, joined by "; ">`; while Quit when done
+//! waits `x5desk: quit: waiting: <lines>`), its answers once given (`x5desk: quit: answered <answer>`), and the window
+//! hidden or shown again with the UI passes it drew so far (`x5desk: window: hidden after <n> UI passes`, `… shown
+//! again after <n> UI passes`; macOS with what AppKit said last of its occlusion, `(AppKit: all covered|visible)`, as
+//! it shows again also how often its pass read that while the window was hidden, `(AppKit: visible; read <k> times
+//! while hidden)`, and `x5desk: window: AppKit says all covered|visible` when that changes, `x5desk: window: the app
+//! hidden|shown` when the app's Cmd-H state does), and a window restored to ask focused once it shows (`x5desk: window:
+//! focused again once restored`). Agents' parts: `press=<file>` (each time that file appears, the buttons it names, one
+//! per word, pressed in that order as clicks on them, one a UI pass: Activity's Agents header `take`, `retry`, `pause`,
+//! `resume`, `stop`, `log`, its Stop confirmation's `stop-yes`, `stop-no`, Settings' AI agents line's `take`, `retry`,
+//! the Camera place's `connect` (not connected, the camera on USB in app mode), `disconnect` and its question's
+//! `disc-yes`, `disc-no`, the Library's `back`, the rail's places `rail-library`, `rail-edit`, `rail-camera`,
+//! `rail-stream`, `rail-activity`, `rail-settings`, `rail-help`; `x5desk: press: <name>` once taken, `… <name>: not
+//! shown` when no button of that pass took it; the file then removed: write it whole, by a rename), `mslow=<code>/<ms>`
+//! (the window's simulated camera, `msim=`, answers that request code of `link::code`, e.g. 3 for a photo, so many ms
+//! later), `shotgate=<file>` (with `X5DESK_SHOT` the screenshot waits until that file exists); what they say on stderr
+//! when it changes: Activity's header as drawn while it shows (`x5desk: activity: head: <its texts and buttons in
+//! drawing order, joined by " | ">`, `Head::drew`), the Camera place's wait text and the Capture screen's agent's photo
+//! as drawn while the Camera place shows (`x5desk: camera: wait: <text>`, `x5desk: capture: agent: <text>`, `… none`
+//! once gone) and its live preview's pictures shown, in steps of 150 (`x5desk: capture: preview: <n> pictures shown`,
+//! `… none` once it stopped), the Library's note on an agent's card as drawn (`x5desk: library: note: <text>`) and the
+//! Viewer's label on a file an agent opened (`x5desk: library: agent: Opened by an agent`, `… none`), the place shown
+//! (`x5desk: tab: library|editor|camera|live|activity|settings|help`), the questions (`x5desk: activity: stop asked:
+//! <text> <lines joined by "; ">`, `… stop answered yes|no`, `… stop: agents paused` once its yes paused them, `…
+//! stopped agents' jobs: <n>; their recording: <what came of it>`; `x5desk: disconnect: asked: <text>`, `… answered
+//! yes|no`, `… agents paused` once its yes paused them, `… the agent's recording: <what came of it>; disconnecting`, `…
+//! withdrawn: <why>` when its camera is no longer connected or the recording ended, `… pressed again: the agent's
+//! recording is being stopped` for a Disconnect while its yes still stops it), the Camera place's chip on an agent's
+//! delete as drawn (`x5desk: camera: deleting: <text>`, `… none` once gone), and Show log's file, said instead of shown
+//! in a file manager (`x5desk: activity: show log: <path>`).
 // wgpu's types nest deeper than 128 when checked for Send / Sync (rust-lang/rust#159228)
 #![recursion_limit = "256"]
 
@@ -148,6 +213,8 @@ mod bt;
 mod camera;
 mod capture;
 mod clip;
+#[cfg(unix)]
+mod confirm;
 mod editor;
 mod export;
 mod feed;
@@ -156,6 +223,7 @@ mod finder;
 mod gpu;
 mod gyro;
 mod help;
+mod inbox;
 mod lab;
 mod library;
 mod live;
@@ -163,6 +231,8 @@ mod movie;
 mod photo;
 mod player;
 mod png;
+mod press;
+mod quit;
 mod replay;
 mod settings;
 mod theme;
@@ -234,6 +304,8 @@ pub struct Test {
     pub dgap: Option<(f64, f64)>,
     pub export: Vec<String>,
     pub frame: Vec<bool>,
+    /// the exports and frame grabs queued only once this file exists (`exportfile=`)
+    pub exportfile: Option<PathBuf>,
     /// the player's (or photo's) view: yaw, pitch, field of view (°)
     pub aim: Option<[f32; 3]>,
     pub dest: Option<PathBuf>,
@@ -273,16 +345,49 @@ pub struct Test {
     pub tag: Option<String>,
     /// the text's locale (`l10n::LOCALES`)
     pub lang: Option<usize>,
-    /// start on Activity showing this kind (none: all); the MCP host's files (`agents=`); cancel its first job
-    /// running (`acancel`)
+    /// start on Activity showing this kind (none: all); the MCP host's files (`agents=`); cancel each of its jobs
+    /// running (`acancel`), only while this file exists (`acancel=<file>`)
     pub act: Option<Option<activity::Kind>>,
     pub agents: Option<PathBuf>,
     pub acancel: bool,
+    pub agate: Option<PathBuf>,
     /// Show in folder on this file at the start (`reveal=`)
     pub reveal: Option<PathBuf>,
     /// the window's device destroyed after this many seconds (`gpu-lose`); the lost GPU alert's choice (`lost=`)
     pub lose: Option<f64>,
     pub lost: Option<settings::Choice>,
+    /// the window's camera is mcp's simulated one in this dir (`msim=`)
+    pub msim: Option<PathBuf>,
+    /// the window closes once this file exists (`close=`)
+    pub close: Option<PathBuf>,
+    /// the window's hosting takes over now once this file exists (`takenow=`)
+    pub takenow: Option<PathBuf>,
+    /// a close as by the close button once this file exists (`askclose=`); macOS: the app menu's Quit (`askquit=`),
+    /// the app hidden as by Cmd-H (`hide=`); the quit question's answers, one each time it shows (`quitq=`)
+    pub askclose: Option<PathBuf>,
+    #[cfg(target_os = "macos")]
+    pub askquit: Option<PathBuf>,
+    #[cfg(target_os = "macos")]
+    pub hide: Option<PathBuf>,
+    /// macOS: a kAEQuitApplication sent to this process each time this file appears, its reason the file's (`aequit=`);
+    /// a kAEOpenDocuments with the file it names likewise (`aeopen=`)
+    #[cfg(target_os = "macos")]
+    pub aequit: Option<PathBuf>,
+    #[cfg(target_os = "macos")]
+    pub aeopen: Option<PathBuf>,
+    pub quitq: Vec<quit::Answer>,
+    /// Activity's agents' rows on stderr when they change (`arows`)
+    pub arows: bool,
+    /// buttons of the window's agents' parts pressed by name each time this file appears (`press=`, `press.rs`)
+    pub press: Option<PathBuf>,
+    /// the window's simulated camera (`msim=`) answers this request code so many ms later (`mslow=`)
+    pub mslow: Option<(u16, u64)>,
+    /// the screenshot waits until this file exists (`shotgate=`)
+    pub shotgate: Option<PathBuf>,
+    /// the lost GPU alert's choice made once this file exists (`lostfile=`)
+    pub lostfile: Option<PathBuf>,
+    /// each time this file appears, the file it names opened as the user opens one (`uopen=`)
+    pub uopen: Option<PathBuf>,
 }
 
 /// `x0/y0/x1/y1`.
@@ -388,6 +493,17 @@ impl Test {
                 "fps" => t.out.fps = v.parse().ok(),
                 "kbps" => t.out.kbps = v.parse().ok(),
                 "obs" => t.out.obs = true,
+                "syphon" => t.out.sy = true,
+                "obsaddr" => t.out.sock = Some(v.into()),
+                "syname" => t.out.syname = Some(v.into()),
+                "lcycle" => {
+                    let s: Option<Vec<f64>> = v.split('/').map(|s| s.parse().ok()).collect();
+                    t.out.cycle = s.and_then(|s| match s[..] {
+                        [a, b] => Some([a, b, f64::INFINITY]),
+                        [a, b, c] => Some([a, b, c]),
+                        _ => None,
+                    });
+                }
                 "pwcam" => t.out.cam = true,
                 "notlive" => t.out.wait = true,
                 "lstats" => t.out.stats = true,
@@ -400,6 +516,7 @@ impl Test {
                 "min" => t.min = v.parse().ok(),
                 "max" => t.max = true,
                 "export" => t.export.push(v.into()),
+                "exportfile" => t.exportfile = Some(v.into()),
                 "frame" => t.frame.push(v != "flat"),
                 "aim" => {
                     let a: Vec<f32> = v.split('/').filter_map(|x| x.parse().ok()).collect();
@@ -461,10 +578,32 @@ impl Test {
                 "lang" => t.lang = l10n::find(v),
                 "activity" => t.act = Some(activity::Kind::parse(v)),
                 "agents" => t.agents = Some(v.into()),
-                "acancel" => t.acancel = true,
+                "acancel" => (t.acancel, t.agate) = (true, (!v.is_empty()).then(|| v.into())),
                 "reveal" => t.reveal = Some(v.into()),
                 "gpu-lose" => t.lose = Some(v.parse().unwrap_or(3.0)),
                 "lost" => t.lost = settings::Choice::parse(v),
+                "msim" => t.msim = Some(v.into()),
+                "close" => t.close = Some(v.into()),
+                "takenow" => t.takenow = Some(v.into()),
+                "askclose" => t.askclose = Some(v.into()),
+                #[cfg(target_os = "macos")]
+                "askquit" => t.askquit = Some(v.into()),
+                #[cfg(target_os = "macos")]
+                "hide" => t.hide = Some(v.into()),
+                #[cfg(target_os = "macos")]
+                "aequit" => t.aequit = Some(v.into()),
+                #[cfg(target_os = "macos")]
+                "aeopen" => t.aeopen = Some(v.into()),
+                "quitq" => t.quitq = v.split('+').filter_map(quit::Answer::parse).collect(),
+                "arows" => t.arows = true,
+                "press" => t.press = Some(v.into()),
+                "mslow" => {
+                    let (c, ms) = v.split_once('/').unwrap_or((v, ""));
+                    t.mslow = c.parse().ok().zip(ms.parse().ok())
+                }
+                "shotgate" => t.shotgate = Some(v.into()),
+                "lostfile" => t.lostfile = Some(v.into()),
+                "uopen" => t.uopen = Some(v.into()),
                 // main's, before the MCP dispatch
                 "zoom" => t.zoom = v.parse().ok(),
                 "gpu-open-fail" => {}
@@ -532,6 +671,150 @@ fn disks(real: bool, mount: Vec<PathBuf>) -> Option<disk::Watch> {
     }
 }
 
+/// The live preview's pictures a step of the hook's `capture: preview` line takes: about 5 s at the camera's 30 fps.
+const PREVIEW_STEP: u64 = 150;
+
+/// What the test hook says of the Capture screen's live preview while the Camera place shows (`x5desk: capture:
+/// preview: <n> pictures shown`, `… none` once it stopped): the pictures it showed (`n`,
+/// [`capture::Capture::pictures`]), in steps of [`PREVIEW_STEP`], so a line comes every few seconds while it runs; none
+/// without a preview.
+fn preview_said(n: Option<u64>) -> Option<String> {
+    n.map(|n| format!("{} pictures shown", n - n % PREVIEW_STEP))
+}
+
+/// What of the window its agents' host takes ([`hosting`]): the camera and capture workers, what its outputs and
+/// exports encode, whether the Camera place shows (`shown`), whether its camera is mcp's simulated one (`msim=`).
+#[cfg(unix)]
+struct Window<'a> {
+    cam: &'a camera::Cam,
+    cap: &'a capture::Capture,
+    live: &'a live::Live,
+    exp: &'a export::Exp,
+    shown: Arc<AtomicBool>,
+    sim: bool,
+    /// the window shown (`App::logic`): agents' `status`
+    visible: Arc<AtomicBool>,
+    /// its Viewer's player for agents' player tools
+    viewer: Arc<library::agent::Viewer>,
+}
+
+/// x5desk's window hosts agents at endpoint `ep` (`mcp::window::Hosting`: the takeover on its runtime, then a host
+/// over the window's own camera and capture workers): with `dir` (under the hook) the agent folder, log and kept files
+/// there, the tiers from `tiers` (else the environment's, as a hook's `x5desk mcp`); without it the user's, as `x5desk
+/// mcp` keeps them. Tiers come from the agents' own config only, never from the window's settings. Renders run in its
+/// worker process (`x5desk mcp render-worker`, on `gpu` when the window has its own pick: `mcp::remote::Remote`, the
+/// catalog from the tables, no engine here), never on the window's GPU. The host reads, off the UI thread, whether the
+/// window uses the camera's session (its live preview runs, an output shows the preview, the Camera place shows) and
+/// what it encodes (the RTMP stream, the user's video export). Agents' player tools drive its Viewer's player
+/// (`library::agent`), its opens checked against the host's read roots. Err: no runtime (said on stderr).
+#[cfg(unix)]
+fn hosting(
+    ep: PathBuf,
+    dir: Option<PathBuf>,
+    tiers: Option<mcp::config::Source>,
+    gpu: Option<String>,
+    w: Window,
+) -> Result<mcp::window::Hosting, String> {
+    let tap = w.cam.tap.clone();
+    let outs = Arc::new(w.live.now());
+    let (o2, t2, shown, run) = (outs.clone(), tap.clone(), w.shown, w.exp.running());
+    let (u, e) = (
+        move || uses(&t2, &shown, o2()),
+        move || encoding(outs(), &run),
+    );
+    let a = mcp::host::Attach {
+        cam: w.cam.cmds(),
+        cap: w.cap.cmds(),
+        tap,
+        queue: w.cam.queue(),
+        auto: w.cam.auto(),
+        sim: w.sim,
+        uses: Arc::new(u),
+        encoding: Arc::new(e),
+        shown: w.visible,
+        player: Some(w.viewer.clone()),
+    };
+    let exe = mcp::cli::exe();
+    let x = exe.clone().unwrap_or_else(|| "x5desk".into());
+    let r = mcp::remote::Remote::new(export::agent::catalog(), move || {
+        worker_cmd(&x, gpu.as_deref())
+    });
+    let o = mcp::Opts {
+        tiers,
+        dir,
+        backend: mcp::render::Backend {
+            render: Some(Arc::new(r)),
+        },
+        gpu_child: exe,
+        ..Default::default()
+    };
+    let h = mcp::window::Hosting::start(o, a, ep).inspect_err(|e| eprintln!("x5desk: {e}"))?;
+    let l = h.handle();
+    w.viewer.roots(move || l.read_roots());
+    Ok(h)
+}
+
+/// This window's hosting from its start `h` (none: no endpoint), and why it hosts none, as Settings' AI agents says
+/// it: the start's failure, else `why` (the endpoint's); none while it hosts or with neither (under the hook without
+/// an endpoint).
+#[cfg(unix)]
+fn hosted<H>(h: Option<Result<H, String>>, why: Option<String>) -> (Option<H>, Option<String>) {
+    match h {
+        Some(Ok(h)) => (Some(h), None),
+        Some(Err(e)) => (None, Some(e)),
+        None => (None, why),
+    }
+}
+
+/// Settings' AI agents' line: this window's hosting in state `st` while it has one, else why it hosts none
+/// ([`hosted`]); none with neither.
+#[cfg(unix)]
+fn hosts_line(st: Option<mcp::window::HostSt>, why: Option<&str>) -> Option<settings::Hosts> {
+    match st {
+        Some(st) => Some(settings::hosts(&st)),
+        None => why.map(settings::Hosts::none),
+    }
+}
+
+/// Whether the window uses its camera's session, which an agent's `camera_release` then leaves ([`hosting`]): its
+/// live preview runs (the tap's frame channel), the Camera place shows (`shown`), or a live output runs on the
+/// preview (`outs`, as [`live::Live::now`] gives them: an encoder runs, an output runs on the preview).
+#[cfg(unix)]
+fn uses(tap: &cam::camera::Taps, shown: &AtomicBool, outs: (bool, bool)) -> bool {
+    let preview = (tap.lock().unwrap_or_else(PoisonError::into_inner).frames).is_some();
+    preview || shown.load(Relaxed) || outs.1
+}
+
+/// What the window encodes now, which agents' exports wait for ([`hosting`]): its RTMP stream (`outs.0`), else its
+/// user's video export (`run`, [`export::Exp::running`]); none.
+#[cfg(unix)]
+fn encoding(outs: (bool, bool), run: &Mutex<Option<String>>) -> Option<String> {
+    match outs.0 {
+        true => Some("its live stream (RTMP)".to_string()),
+        false => (run.lock().unwrap_or_else(PoisonError::into_inner).clone())
+            .map(|n| format!("its user's export {n}")),
+    }
+}
+
+/// The GPU of the window's render worker for agents ([`worker_cmd`]): the one picked (`--gpu`, Settings), when the
+/// window runs on it (none after it failed to open: Automatic, as the window's was).
+#[cfg(unix)]
+fn worker_gpu(pick: Option<&String>, passed_over: bool) -> Option<String> {
+    pick.filter(|_| !passed_over).cloned()
+}
+
+/// The window's render worker for agents ([`hosting`]): `exe mcp render-worker`, with `--gpu=<gpu>` when the window
+/// runs on its pick.
+#[cfg(unix)]
+fn worker_cmd(exe: &std::path::Path, gpu: Option<&str>) -> std::process::Command {
+    let mut c = std::process::Command::new(exe);
+    c.args(["mcp", "render-worker"]);
+    if let Some(g) = gpu {
+        c.arg(format!("--gpu={g}"));
+    }
+    c
+}
+
 /// wgpu-core's `Surface::configure` waits for the queue to go idle and fails (`GpuWaitTimeout`) when another thread
 /// submits meanwhile. egui-wgpu then draws the new window size into the old swapchain, and on native Wayland nothing
 /// reports that swapchain `Outdated`. So the app retries it: the threads of its own that submit on their own hold
@@ -550,6 +833,25 @@ pub static GATE: RwLock<()> = RwLock::new(());
 pub static BURN: Mutex<()> = Mutex::new(());
 /// a configure failed that way; the next frame retries it
 static RACE: AtomicBool = AtomicBool::new(false);
+/// macOS: none of the app's windows can be seen (all covered), as AppKit says at each `App::logic` pass (before each
+/// UI frame, and while eframe runs that pass alone for a window it knows hidden: minimised, or covered as winit
+/// reports it). winit may not report it (a window covered from the start gets no occlusion event), so eframe paints
+/// on, and its presents then don't wait for vblank: a playing player repaints on a timer instead ([`hidden`]), also
+/// while only the live outputs tick it.
+#[cfg(target_os = "macos")]
+static HIDDEN: AtomicBool = AtomicBool::new(false);
+
+/// The window's next close goes through without the quit question (`quit.rs`): the test hooks' closes, the lost GPU
+/// alert's restart, the question's own Quit now and Quit when done. Once set it stays: the window closes.
+static MAY_CLOSE: AtomicBool = AtomicBool::new(false);
+
+/// Whether the app's windows are all covered (macOS; elsewhere never).
+pub fn hidden() -> bool {
+    #[cfg(target_os = "macos")]
+    return HIDDEN.load(Relaxed);
+    #[cfg(not(target_os = "macos"))]
+    false
+}
 
 thread_local! {
     /// the UI thread's hold on [`BURN`] and [`GATE`] during a retry
@@ -713,6 +1015,25 @@ fn place(t: Tab) -> usize {
         .unwrap_or(0)
 }
 
+/// Where this frame's files go, the editor's and the Library's: those `dropped` on the Edit place onto its timeline,
+/// elsewhere the first into the Library. What Finder, the Dock or `open` `asked` to open is no drop: the Library opens
+/// it whatever place shows.
+fn route<'a>(
+    tab: Tab,
+    dropped: &'a [PathBuf],
+    asked: &'a [PathBuf],
+) -> (&'a [PathBuf], Option<&'a PathBuf>) {
+    match tab {
+        Tab::Editor => (dropped, asked.first()),
+        _ => (&[], dropped.first().or(asked.first())),
+    }
+}
+
+/// A place's name for the test hook's `press=`: `rail-<its name, lower case>`.
+fn rail((name, ..): Place) -> String {
+    format!("rail-{}", name.to_lowercase())
+}
+
 /// A place on the rail: its icon over its name, or the icon alone with the name as tooltip when the window is too low
 /// for names (`full` false); `n`: a count on its corner (0: none).
 fn spot(ui: &mut egui::Ui, (name, d, _): Place, on: bool, full: bool, n: usize) -> bool {
@@ -820,6 +1141,16 @@ struct Shot {
 }
 
 struct App {
+    /// x5desk's window hosting agents (unix): dropped first, as it ends over the camera and capture workers
+    #[cfg(unix)]
+    hosting: Option<mcp::window::Hosting>,
+    /// why it hosts none (its endpoint, its runtime), as Settings' AI agents says
+    #[cfg(unix)]
+    unhosted: Option<String>,
+    /// the Camera place shows (an agents' host reads it: `camera_release` leaves the session then)
+    shown: Arc<AtomicBool>,
+    /// the Viewer's player as agents drive it: the window's pass takes their opens
+    viewer: Arc<library::agent::Viewer>,
     tab: Tab,
     /// per place, the screen it showed last
     last: [Tab; 7],
@@ -834,8 +1165,11 @@ struct App {
     lab: lab::Lab,
     set: settings::Settings,
     help: help::Help,
-    /// test hook: the exports and the frame grab (360?) to queue once the first file shows
+    /// test hook: the exports and the frame grab (360?) to queue once the first file shows (and `exportfile=`'s file
+    /// exists)
     auto: Option<(Vec<String>, Vec<bool>)>,
+    /// that file; whether it was said that they wait for it alone
+    exportfile: Option<(PathBuf, bool)>,
     /// test hook: the Export sheet to open (`xsheet=`'s value), the jobs over that make the run ready
     xsheet: Option<String>,
     xover: Option<usize>,
@@ -849,8 +1183,51 @@ struct App {
     max: Option<(Duration, u8)>,
     /// the test hook's simulated camera never answers: the screenshot doesn't wait for its connection
     hold: bool,
+    /// the test hook's simulated camera (`replay=`) opened: the live preview waits for it
+    sim: bool,
     /// the test hook's loss: when, the device
     lose: Option<(Duration, wgpu::Device)>,
+    /// the test hook's choice in the lost GPU alert, made once that file exists (`lostfile=`)
+    lostfile: Option<(PathBuf, settings::Choice)>,
+    /// a test-hook run: what the Library lists as downloaded is said at the end
+    hook: bool,
+    /// the quit question while it shows; the test hook's answers to it, the next first (`quitq=`)
+    quit: Option<quit::Ask>,
+    quitq: Vec<quit::Answer>,
+    /// under the hook's `askclose=` the screenshot shows the quit question: when that first showed
+    qshot: bool,
+    qseen: Option<Instant>,
+    /// the hook's screenshot waits for this file (`shotgate=`)
+    shotgate: Option<PathBuf>,
+    /// Activity's Stop agents' jobs asks (and whether it showed); the Camera place's Disconnect asks, an agent's
+    /// recording that long running (`confirm.rs`)
+    stop: Option<bool>,
+    disc: Option<(Duration, bool)>,
+    /// the Disconnect question's yes stops the agent's recording, then disconnects: Disconnect asks nothing more
+    /// meanwhile
+    #[cfg(unix)]
+    discing: Arc<AtomicBool>,
+    /// this zone's offset from UTC (the recent calls' times) and when it was looked up (again after a minute)
+    #[cfg(unix)]
+    zone: Option<(Instant, i64)>,
+    /// under the hook: what the window's agents' parts said last on stderr, by key ([`App::say`])
+    said: std::collections::HashMap<&'static str, String>,
+    /// UI passes drawn so far; whether the window is hidden (minimised or covered, as eframe knows it), as said last
+    /// under the hook, and as agents' `status` reads it (`visible`: shown); a window restored to ask is focused once
+    /// it shows (`App::logic`)
+    passes: u64,
+    hid: bool,
+    visible: Arc<AtomicBool>,
+    refocus: bool,
+    /// macOS: AppKit's occlusion read while the window was hidden last, said under the hook as it shows again
+    #[cfg(target_os = "macos")]
+    hidreads: u64,
+    /// macOS: whether the app is hidden (Cmd-H), as said last under the hook
+    #[cfg(target_os = "macos")]
+    apphid: bool,
+    /// macOS, under the hook: the file Finder last opened in the Library, until the Library is idle with it
+    #[cfg(target_os = "macos")]
+    fopen: Option<PathBuf>,
     snap: Option<Snaps>,
     t0: Instant,
 }
@@ -920,6 +1297,7 @@ impl App {
             .as_ref()
             .filter(|t| !t.export.is_empty() || !t.frame.is_empty())
             .map(|t| (t.export.clone(), t.frame.clone()));
+        let exportfile = (test.as_ref()).and_then(|t| Some((t.exportfile.clone()?, false)));
         // `lab=`: the Effects tab on the first file, the timeline's clip
         let hook = (test.as_ref())
             .map(|t| {
@@ -1002,7 +1380,28 @@ impl App {
                 }
             }
         });
-        let sim = rep.clone().map(replay::connect);
+        // `msim=`: mcp's simulated camera in that dir, which `x5desk mcp --sim` processes on it share (one camera)
+        let msim = (test.as_ref().and_then(|t| t.msim.clone())).and_then(|d| {
+            let x = mcp::sim::Opts::default();
+            let o = mcp::sim::Opts {
+                dir: Some(d.clone()),
+                // one fake card with theirs
+                share: true,
+                rate: test.as_ref().and_then(|t| t.drate).unwrap_or(x.rate),
+                ..x
+            };
+            (mcp::sim::Sim::new(&o))
+                .map_err(|e| eprintln!("x5desk: msim={}: {e}", d.display()))
+                .ok()
+        });
+        // `mslow=`: its answer to one request code comes so much later (an agent's photo that takes a while)
+        if let (Some(s), Some((c, ms))) = (&msim, test.as_ref().and_then(|t| t.mslow)) {
+            (s.fake.lock().unwrap().slow).insert(c, Duration::from_millis(ms));
+        }
+        let sim = match &msim {
+            Some(s) => Some(s.connect()),
+            None => rep.clone().map(replay::connect),
+        };
         for m in test.iter().flat_map(|t| t.unreal(sim.is_some())) {
             eprintln!("x5desk: {}: {m}", camera::NOREAL)
         }
@@ -1036,6 +1435,19 @@ impl App {
         {
             t.lib = t.lib.or(Some(library::Src::Card))
         }
+        let replayed = sim.is_some();
+        // x5desk's window hosts agents at the endpoint (unix; under the hook `X5DESK_MCP_ENDPOINT` alone): its camera
+        // worker connects nothing on its own until the takeover's outcome (`mcp::window`)
+        #[cfg(unix)]
+        let (hep, unhosted) = match mcp::endpoint::path(test.is_some()) {
+            Ok(p) => (p, None),
+            Err(e) => {
+                eprintln!("x5desk: the agents' endpoint: {e}; this window hosts no agents");
+                (None, Some(format!("the agents' endpoint: {e}")))
+            }
+        };
+        #[cfg(not(unix))]
+        let hep: Option<PathBuf> = None;
         let mut cam = camera::Cam::new(
             &cc.egui_ctx,
             pane,
@@ -1047,6 +1459,7 @@ impl App {
             disks(real, mount.clone()),
             (open, first),
             test.is_none(),
+            hep.is_some(),
         );
         if let Some(t) = &test {
             cam.import = t.import;
@@ -1064,6 +1477,9 @@ impl App {
         let mut cap = capture::Capture::new(&g, &cx, &cc.egui_ctx, cam.tap.clone(), ch.clone());
         cap.real = real;
         let mut live = live::Live::new(&g, &cx, &cc.egui_ctx, test.as_ref().map(|t| t.out.clone()));
+        // what the Library shows, as agents' player tools read it
+        let slot = library::agent::Slot::default();
+        let viewer = Arc::new(library::agent::Viewer::new(slot.clone(), live.streams()));
         // the RAFT worker the player and the editor share
         let still = player::still(&g, &cx);
         let mut ed = editor::Editor::new(&g, &cx, &cc.egui_ctx, still.clone(), hook);
@@ -1100,19 +1516,6 @@ impl App {
             None => mcp::config::file()
                 .and_then(|f| Some((f.parent()?.to_path_buf(), mcp::paths::agent()))),
         };
-        // the hook's endpoint is `X5DESK_MCP_ENDPOINT` alone
-        let ep = match at {
-            Some(_) => mcp::endpoint::path(test.is_some()).map_err(|e| e.to_string()),
-            None => Ok(None),
-        };
-        let mut agents = activity::Agents::new(&cc.egui_ctx, at.clone(), ep);
-        agents.hook = test.as_ref().is_some_and(|t| t.acancel);
-        let show = match (test.as_ref().and_then(|t| t.act), pane) {
-            (Some(k), _) => k,
-            (_, Some(camera::Pane::Downloads)) => Some(activity::Kind::Download),
-            _ => None,
-        };
-        let act = activity::Activity::new(agents, show);
         let thumbs = prefs.thumbs();
         let hold = test.as_ref().is_some_and(|t| t.hold);
         let snap = test
@@ -1138,21 +1541,220 @@ impl App {
         let (sec, passed) = test
             .as_ref()
             .map_or((None, None), |t| (t.sec, t.passed.clone()));
-        let mut set = settings::Settings::new(&g, prefs, at, sec, passed);
+        let mut set = settings::Settings::new(&g, prefs, at.clone(), sec, passed);
+        let (lostfile, hook) = (
+            (test.as_ref()).and_then(|t| Some((t.lostfile.clone()?, t.lost?))),
+            test.is_some(),
+        );
         set.lost = lost.map(|l| settings::Gone {
-            auto: test.as_ref().and_then(|t| t.lost),
+            auto: (test.as_ref().and_then(|t| t.lost)).filter(|_| lostfile.is_none()),
             ..l
         });
-        let mut lib = library::Library::new(&g, &cx, &cc.egui_ctx, still, thumbs, test);
+        let shown = Arc::new(AtomicBool::new(false));
+        let visible = Arc::new(AtomicBool::new(false));
+        #[cfg(unix)]
+        let hosting = hep.map(|ep| {
+            // under the hook the agents' files in `agents=`'s dir (its tiers file too, as Settings' AI agents), else in
+            // one of this process's; never the user's
+            let adir = test.as_ref().map(|t| t.agents.clone());
+            let tiers = adir
+                .clone()
+                .flatten()
+                .map(|d| mcp::config::Source::File(d.join("mcp")));
+            let dir = adir.map(|d| {
+                d.unwrap_or_else(|| {
+                    std::env::temp_dir().join(format!("x5desk-window-{}", std::process::id()))
+                })
+            });
+            let gpu = worker_gpu(video::PICK.get(), g.passed_over.is_some());
+            let w = Window {
+                cam: &cam,
+                cap: &cap,
+                live: &live,
+                exp: &exp,
+                shown: shown.clone(),
+                sim: msim.is_some(),
+                visible: visible.clone(),
+                viewer: viewer.clone(),
+            };
+            hosting(ep, dir, tiers, gpu, w)
+        });
+        // why this window hosts no agents, Settings' AI agents says (none under the hook without an endpoint)
+        #[cfg(unix)]
+        let (hosting, unhosted) = hosted(hosting, unhosted);
+        #[cfg(unix)]
+        match &hosting {
+            None => cam.tap.lock().unwrap().defer = false,
+            // what shows its state (the Camera place's wait text) repaints as it changes
+            Some(h) => {
+                let c = cc.egui_ctx.clone();
+                h.on_change(move || c.request_repaint())
+            }
+        }
+        // the hook's endpoint is `X5DESK_MCP_ENDPOINT` alone; while this window hosts, Activity reaches its host over
+        // the window's own connection
+        let ep = match at {
+            Some(_) => mcp::endpoint::path(test.is_some()).map_err(|e| e.to_string()),
+            None => Ok(None),
+        };
+        #[cfg(unix)]
+        let own = (hosting.as_ref()).map(|h| Box::new(h.handle()) as Box<dyn activity::Own>);
+        #[cfg(not(unix))]
+        let own = None;
+        let mut agents = activity::Agents::with(&cc.egui_ctx, at, ep, own);
+        (agents.hook, agents.gate) = test
+            .as_ref()
+            .map_or((false, None), |t| (t.acancel, t.agate.clone()));
+        agents.say = test.as_ref().is_some_and(|t| t.arows);
+        let show = match (test.as_ref().and_then(|t| t.act), pane) {
+            (Some(k), _) => k,
+            (_, Some(camera::Pane::Downloads)) => Some(activity::Kind::Download),
+            _ => None,
+        };
+        let act = activity::Activity::new(agents, show);
+        // `close=`: closed once the file is there, also while the window is hidden, with no quit question
+        if let Some(p) = test.as_ref().and_then(|t| t.close.clone()) {
+            let c = cc.egui_ctx.clone();
+            std::thread::spawn(move || {
+                while !p.exists() {
+                    std::thread::sleep(Duration::from_millis(100))
+                }
+                eprintln!("x5desk: close={}: closing", p.display());
+                MAY_CLOSE.store(true, Relaxed);
+                c.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Close);
+                c.request_repaint();
+            });
+        }
+        // `askclose=` (and on macOS `askquit=`, `hide=`): a close as the user's, which may ask, the app menu's Quit
+        // pressed, the app hidden, once the file is there
+        let asks = test.as_ref().map_or(vec![], |t| {
+            let close = || inbox::push(inbox::Ask::Close);
+            let v: [(_, fn(), _); 1] = [(t.askclose.clone(), close, "askclose: asking to quit")];
+            #[cfg(target_os = "macos")]
+            let v = v.into_iter().chain([
+                (
+                    t.askquit.clone(),
+                    finder::press_quit as fn(),
+                    "askquit: asking to quit",
+                ),
+                (t.hide.clone(), finder::hide, "hide: hiding the app"),
+            ]);
+            v.into_iter()
+                .filter_map(|(p, f, n)| Some((p?, f, n)))
+                .collect::<Vec<_>>()
+        });
+        for (p, f, n) in asks {
+            let c = cc.egui_ctx.clone();
+            std::thread::spawn(move || {
+                while !p.exists() {
+                    std::thread::sleep(Duration::from_millis(100))
+                }
+                let (k, w) = n.split_once(": ").unwrap();
+                eprintln!("x5desk: {k}={}: {w}", p.display());
+                f();
+                // passes for 2 s, which say what came of it (AppKit hides an app, or performs, a little later)
+                for _ in 0..20 {
+                    std::thread::sleep(Duration::from_millis(100));
+                    c.request_repaint()
+                }
+            });
+        }
+        // macOS `aequit=`, `aeopen=`: each time the file appears, a quit Apple event to this process by its pid, its
+        // reason the file's four characters (none when empty), or an open-documents one with the file it names; the
+        // file then removed
+        #[cfg(target_os = "macos")]
+        if let Some(t) = &test {
+            let evs = [(t.aequit.clone(), true), (t.aeopen.clone(), false)];
+            for (p, quit) in evs.into_iter().filter_map(|(p, q)| Some((p?, q))) {
+                std::thread::spawn(move || {
+                    loop {
+                        if let Ok(s) = std::fs::read_to_string(&p) {
+                            _ = std::fs::remove_file(&p);
+                            let (s, d) = (s.trim(), p.display());
+                            if quit {
+                                let w = <[u8; 4]>::try_from(s.as_bytes()).ok();
+                                eprintln!("x5desk: aequit={d}: a quit event, reason {w:?}");
+                                finder::send_quit(w.map(u32::from_be_bytes))
+                            } else {
+                                eprintln!("x5desk: aeopen={d}: an open event, {s}");
+                                finder::send_open(std::path::Path::new(s))
+                            }
+                        }
+                        std::thread::sleep(Duration::from_millis(100))
+                    }
+                });
+            }
+        }
+        // `takenow=`: the hosting's "Take over now" once the file is there and the window waits (up to 30 s more), as
+        // the Agents header's button does only then
+        #[cfg(unix)]
+        if let (Some(p), Some(h)) = (test.as_ref().and_then(|t| t.takenow.clone()), &hosting) {
+            let l = h.handle();
+            std::thread::spawn(move || {
+                while !p.exists() {
+                    std::thread::sleep(Duration::from_millis(100))
+                }
+                let t = Instant::now();
+                let waits = || matches!(l.state(), mcp::window::HostSt::Waiting { .. });
+                while !waits() && t.elapsed() < Duration::from_secs(30) {
+                    std::thread::sleep(Duration::from_millis(50))
+                }
+                match waits() {
+                    true => eprintln!("x5desk: takenow={}: taking over now", p.display()),
+                    false => eprintln!(
+                        "x5desk: takenow={}: the window does not wait: {:?}",
+                        p.display(),
+                        l.state()
+                    ),
+                }
+                l.take_now();
+            });
+        }
+        // `press=`: each time the file appears, the buttons it names pressed (`press.rs`); the file then removed
+        if let Some(p) = test.as_ref().and_then(|t| t.press.clone()) {
+            let c = cc.egui_ctx.clone();
+            std::thread::spawn(move || {
+                loop {
+                    if let Ok(s) = std::fs::read_to_string(&p) {
+                        _ = std::fs::remove_file(&p);
+                        let v: Vec<String> = s.split_whitespace().map(String::from).collect();
+                        eprintln!("x5desk: press={}: {}", p.display(), v.join(" "));
+                        press::push(&c, v)
+                    }
+                    std::thread::sleep(Duration::from_millis(100))
+                }
+            });
+        }
+        // `uopen=`: each time the file appears, the file it names opened as the user opens one; the file then removed
+        if let Some(p) = test.as_ref().and_then(|t| t.uopen.clone()) {
+            std::thread::spawn(move || {
+                loop {
+                    if let Ok(s) = std::fs::read_to_string(&p) {
+                        _ = std::fs::remove_file(&p);
+                        eprintln!("x5desk: uopen={}: {}", p.display(), s.trim());
+                        inbox::push(inbox::Ask::Show(s.trim().into()))
+                    }
+                    std::thread::sleep(Duration::from_millis(100))
+                }
+            });
+        }
+        let quitq = test.as_ref().map_or(vec![], |t| t.quitq.clone());
+        let qshot = test.as_ref().is_some_and(|t| t.askclose.is_some());
+        let shotgate = test.as_ref().and_then(|t| t.shotgate.clone());
+        let mut lib = library::Library::new(&g, &cx, &cc.egui_ctx, still, thumbs, test, slot);
         for p in cam.done() {
             lib.downloaded(&p);
         }
         if let Some(f) = file {
             lib.open(&f);
         }
-        // the launch's files from Finder are queued already: the first frame takes them
+        // the launch's files from Finder are queued already: the first frame takes them; so does a Quit asked already
         #[cfg(target_os = "macos")]
         finder::wake(&cc.egui_ctx);
+        inbox::wake(&cc.egui_ctx);
+        // macOS: the app menu's Quit (Cmd-Q) asks first, as the close button does (winit's menu is up by now)
+        #[cfg(target_os = "macos")]
+        finder::reroute();
         let shot = std::env::var_os("X5DESK_SHOT").map(|p| Shot {
             path: p.into(),
             after: Duration::from_secs_f64(
@@ -1165,6 +1767,12 @@ impl App {
             done: Arc::new(AtomicBool::new(false)),
         });
         App {
+            #[cfg(unix)]
+            hosting,
+            #[cfg(unix)]
+            unhosted,
+            shown,
+            viewer,
             tab,
             last: PLACES.map(|p| p.2[0].0),
             lib,
@@ -1177,6 +1785,7 @@ impl App {
             set,
             help,
             auto,
+            exportfile,
             xsheet,
             xover,
             live,
@@ -1186,23 +1795,534 @@ impl App {
             min,
             max,
             hold,
+            sim: replayed,
             lose,
+            lostfile,
+            hook,
+            quit: None,
+            quitq,
+            qshot,
+            qseen: None,
+            shotgate,
+            stop: None,
+            disc: None,
+            #[cfg(unix)]
+            discing: Arc::default(),
+            #[cfg(unix)]
+            zone: None,
+            said: Default::default(),
+            passes: 0,
+            hid: false,
+            visible,
+            refocus: false,
+            #[cfg(target_os = "macos")]
+            hidreads: 0,
+            #[cfg(target_os = "macos")]
+            apphid: false,
+            #[cfg(target_os = "macos")]
+            fopen: None,
             snap,
             t0: Instant::now(),
+        }
+    }
+
+    /// What a close would end now (`quit.rs`): agents' work through the window's host while it hosts (none on Windows,
+    /// where the window hosts nothing), the user's exports, whether the RTMP stream runs.
+    fn work(&self) -> quit::Work {
+        #[cfg(unix)]
+        let agents = (self.hosting.as_ref()).map_or_else(Default::default, |h| h.unfinished());
+        #[cfg(not(unix))]
+        let agents = Default::default();
+        quit::Work {
+            agents,
+            exports: self.exp.busy(),
+            stream: self.live.now()().0,
+        }
+    }
+
+    /// The window quits once its running work ends (`on`: agents' new calls refused, saying so), or stays open.
+    fn quitting(&self, on: bool) {
+        #[cfg(unix)]
+        if let Some(h) = &self.hosting {
+            h.quitting(on)
+        }
+        _ = on;
+    }
+
+    /// The quit question's answer `a`: Quit when done refuses agents' new calls and waits (`App::logic` closes once
+    /// the work is done; its wait a showing of its own), Quit now closes, Cancel lets agents on again after Quit when
+    /// done. Said under the hook once it took effect.
+    fn answer(&mut self, ctx: &egui::Context, a: quit::Answer) {
+        let Some(q) = &self.quit else { return };
+        match a {
+            quit::Answer::WhenDone => {
+                if !q.when {
+                    self.quitting(true);
+                    self.quit = Some(quit::Ask {
+                        when: true,
+                        ..Default::default()
+                    });
+                }
+                ctx.request_repaint()
+            }
+            quit::Answer::Now => {
+                self.quit = None;
+                MAY_CLOSE.store(true, Relaxed);
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close)
+            }
+            quit::Answer::Cancel => {
+                if self.quit.take().is_some_and(|q| q.when) {
+                    self.quitting(false)
+                }
+            }
+        }
+        if self.hook {
+            eprintln!("x5desk: quit: answered {}", a.name())
+        }
+    }
+
+    /// Under the hook: what the window's agents' part `key` says now (`s`; none: nothing), on stderr when it changed
+    /// (`x5desk: <key>: <s>`, `… none` once it said something).
+    fn say(&mut self, key: &'static str, s: Option<String>) {
+        if !self.hook {
+            return;
+        }
+        let was = self.said.get(key);
+        let s = match (s, was) {
+            (Some(s), _) => s,
+            (None, Some(_)) => "none".into(),
+            (None, None) => return,
+        };
+        if was != Some(&s) {
+            eprintln!("x5desk: {key}: {s}");
+            self.said.insert(key, s);
+        }
+    }
+
+    /// What the shown place says of agents, set before it draws (unix: this window's hosting, or why it has none):
+    /// Activity's Agents header while it shows (under the Agents filter, again each second; under All while agents
+    /// are paused), the button beside Settings' AI agents line, the Camera place's agent's recording (its Disconnect
+    /// asks then), its agent's delete, what the takeover waits for and the Capture screen's agent's photo (looked at
+    /// every 500 ms while the Camera place shows something of agents' or agents are connected to the camera's session;
+    /// the wait's text as the hosting's state changes, [`mcp::window::Hosting::on_change`]), the card an agent opened
+    /// (the Library's note, while its album shows a card); the header said under the hook (the Camera place's and the
+    /// Library's texts as drawn, after the panel). The hosting's state read only where it shows.
+    #[cfg(unix)]
+    fn agents_state(&mut self, ctx: &egui::Context) {
+        use activity::head;
+        use mcp::window::HostSt;
+        let h = self.hosting.as_ref();
+        match self.tab {
+            Tab::Activity => {
+                let agents = self.act.show == Some(activity::Kind::Agent);
+                let off = match self.zone {
+                    Some((at, o)) if at.elapsed() < Duration::from_secs(60) => o,
+                    _ => {
+                        let o = cam::camera::clock().2 as i64;
+                        self.zone = Some((Instant::now(), o));
+                        o
+                    }
+                };
+                self.act.head = match h {
+                    Some(h) if agents || (self.act.show.is_none() && h.paused()) => {
+                        let st = h.state();
+                        Some(head::Head {
+                            line: head::line(&st, h.can_retry()),
+                            hosts: matches!(st, HostSt::Hosting { .. }),
+                            paused: h.paused(),
+                            memory: h.memory(),
+                            calls: h.calls(),
+                            log: h.log(),
+                            off,
+                            drew: vec![],
+                        })
+                    }
+                    Some(_) => None,
+                    _ => self
+                        .unhosted
+                        .as_deref()
+                        .filter(|_| agents)
+                        .map(|w| head::Head {
+                            line: head::none(w),
+                            hosts: false,
+                            paused: false,
+                            memory: None,
+                            calls: vec![],
+                            log: None,
+                            off,
+                            drew: vec![],
+                        }),
+                };
+                if h.is_some() && agents {
+                    ctx.request_repaint_after(Duration::from_secs(1))
+                }
+            }
+            Tab::Settings => {
+                self.set.hosts_act = h.and_then(|h| head::line(&h.state(), h.can_retry()).act)
+            }
+            Tab::Camera => {
+                let st = h.map(|h| h.state());
+                let hosts = matches!(st, Some(HostSt::Hosting { .. }));
+                let h = h.filter(|_| hosts);
+                self.cam.agent_rec = h.and_then(|h| h.recording()).map(|r| r.since);
+                self.cam.wait = match &st {
+                    Some(HostSt::Waiting { busy }) => Some(head::camera(busy)),
+                    _ => None,
+                };
+                self.cam.agent_del = h.and_then(|h| h.deleting()).map(|n| match n {
+                    1 => t("An agent is deleting 1 file").into(),
+                    n => tr!("An agent is deleting {n} files", n),
+                });
+                let photo = h.is_some_and(|h| h.shooting());
+                self.cap.agent = photo.then(|| t("An agent is taking a photo").into());
+                // what can change here unasked: an agent's recording, delete or photo (one shown, or agents connected
+                // while the camera is: they need it); the wait's text repaints as the state changes
+                let on = self.cam.info.conn == camera::Conn::On;
+                let clients = on && matches!(st, Some(HostSt::Hosting { clients }) if clients > 0);
+                let shown = self.cam.agent_rec.is_some() || self.cam.agent_del.is_some() || photo;
+                if clients || shown {
+                    ctx.request_repaint_after(Duration::from_millis(500))
+                }
+            }
+            // only while the album shows a card (the note is on that card)
+            Tab::Library => {
+                let card = self.cam.card().is_some();
+                self.cam.agent_card = h.filter(|_| card).and_then(|h| h.card())
+            }
+            _ => {}
+        }
+    }
+
+    #[cfg(not(unix))]
+    fn agents_state(&mut self, _: &egui::Context) {}
+
+    /// What was pressed of agents' parts this pass, and their questions (`confirm.rs`), drawn before the quit question
+    /// (which stays on top): the host line's Take over now and Retry (Activity's, Settings'; only in the state that
+    /// offers them, as it is now), Pause and Resume (in memory), Stop agents' jobs (asked first; then agents paused,
+    /// their renders and downloads cancelled, an agent's recording stopped on a thread of its own), Show log (under
+    /// the hook said instead), the Camera place's Disconnect while an agent's recording runs (asked first; then agents
+    /// paused, that recording stopped, then the camera disconnected, on a thread of its own; the host refuses a call
+    /// that would begin a job or a recording once paused, also one already under way: nothing of agents' runs on
+    /// after them; Disconnect pressed again meanwhile asks nothing, the yes's Disconnect follows). The Disconnect
+    /// question goes once its camera is not connected (an unplug), or once the recording ended (then the Disconnect
+    /// asked for goes as without one). Retry only while it can act ([`mcp::window::Hosting::can_retry`]). Said under
+    /// the hook.
+    #[cfg(unix)]
+    fn agents_acts(&mut self, ctx: &egui::Context) {
+        use activity::head::{Act, HostAct};
+        use mcp::window::HostSt;
+        let disc = std::mem::take(&mut self.cam.disc);
+        let Some(h) = &self.hosting else {
+            (self.stop, self.disc) = (None, None);
+            return;
+        };
+        // the state may have moved on since the button was drawn
+        let host = |a: HostAct| match (a, h.state()) {
+            (HostAct::Take, HostSt::Waiting { .. }) => h.take_now(),
+            (HostAct::Retry, HostSt::Failed(_)) if h.can_retry() => h.retry(),
+            _ => {}
+        };
+        if let Some(a) = self.set.hosts_hit.take() {
+            host(a)
+        }
+        match self.act.hit.take() {
+            Some(Act::Host(a)) => host(a),
+            Some(Act::Pause) => h.pause(true),
+            Some(Act::Resume) => h.pause(false),
+            Some(Act::Stop) => self.stop = Some(false),
+            Some(Act::Log) => match (h.log(), self.hook) {
+                (Some(p), true) => eprintln!("x5desk: activity: show log: {}", p.display()),
+                (Some(p), false) => self.act.err = export::reveal(&p).err(),
+                (None, _) => {}
+            },
+            None => {}
+        }
+        // the recording may have ended meanwhile: Disconnect as without one; nothing while a yes still stops it (its
+        // Disconnect follows)
+        if disc {
+            match (self.discing.load(Relaxed), h.recording()) {
+                (true, _) => {
+                    if self.hook {
+                        eprintln!(
+                            "x5desk: disconnect: pressed again: the agent's recording is being stopped"
+                        )
+                    }
+                }
+                (false, Some(r)) => self.disc = Some((r.since, false)),
+                (false, None) => drop(self.cam.cmds().send(camera::Cmd::Disconnect)),
+            }
+        }
+        if let Some(shown) = self.stop {
+            let a = confirm::stop(&h.unfinished());
+            if !shown && self.hook {
+                eprintln!(
+                    "x5desk: activity: stop asked: {} {}",
+                    a.intro,
+                    a.lines.join("; ")
+                )
+            }
+            self.stop = Some(true);
+            if let Some(yes) = confirm::show(ctx, &a) {
+                self.stop = None;
+                if self.hook {
+                    let s = if yes { "yes" } else { "no" };
+                    eprintln!("x5desk: activity: stop answered {s}")
+                }
+                if yes {
+                    h.pause(true);
+                    if self.hook && h.paused() {
+                        eprintln!("x5desk: activity: stop: agents paused")
+                    }
+                    let n = h.stop_jobs();
+                    let (l, hook) = (h.handle(), self.hook);
+                    std::thread::spawn(move || {
+                        let r = l.stop_own();
+                        if hook {
+                            let r = r.as_deref().unwrap_or("none");
+                            eprintln!(
+                                "x5desk: activity: stopped agents' jobs: {n}; their recording: {r}"
+                            )
+                        }
+                    });
+                }
+            }
+        }
+        // the question's premise gone: the camera not connected, or the agent's recording ended (Disconnect then)
+        if self.disc.is_some() {
+            let gone = match (self.cam.info.conn == camera::Conn::On, h.recording()) {
+                (false, _) => Some("the camera is not connected"),
+                (true, None) => {
+                    let _ = self.cam.cmds().send(camera::Cmd::Disconnect);
+                    Some("the agent's recording ended; disconnecting")
+                }
+                (true, Some(_)) => None,
+            };
+            if let Some(w) = gone {
+                self.disc = None;
+                if self.hook {
+                    eprintln!("x5desk: disconnect: withdrawn: {w}")
+                }
+            }
+        }
+        if let Some((since, shown)) = self.disc {
+            let since = h.recording().map_or(since, |r| r.since);
+            let a = confirm::disconnect(since);
+            if !shown && self.hook {
+                eprintln!("x5desk: disconnect: asked: {}", a.intro)
+            }
+            self.disc = Some((since, true));
+            if let Some(yes) = confirm::show(ctx, &a) {
+                self.disc = None;
+                if self.hook {
+                    let s = if yes { "yes" } else { "no" };
+                    eprintln!("x5desk: disconnect: answered {s}")
+                }
+                if yes {
+                    h.pause(true);
+                    if self.hook && h.paused() {
+                        eprintln!("x5desk: disconnect: agents paused")
+                    }
+                    let (l, tx, hook) = (h.handle(), self.cam.cmds(), self.hook);
+                    let busy = self.discing.clone();
+                    busy.store(true, Relaxed);
+                    std::thread::spawn(move || {
+                        let r = l.stop_own();
+                        if hook {
+                            let r = r.as_deref().unwrap_or("none");
+                            eprintln!(
+                                "x5desk: disconnect: the agent's recording: {r}; disconnecting"
+                            )
+                        }
+                        let _ = tx.send(camera::Cmd::Disconnect);
+                        busy.store(false, Relaxed);
+                    });
+                }
+            }
+        }
+    }
+
+    #[cfg(not(unix))]
+    fn agents_acts(&mut self, _: &egui::Context) {
+        if std::mem::take(&mut self.cam.disc) {
+            let _ = self.cam.cmds().send(camera::Cmd::Disconnect);
         }
     }
 }
 
 impl eframe::App for App {
-    /// The window closed: the runs no screen's drop ends stop, and the exit is bounded from here ([`watch`]).
+    /// The window closed (its close button, Alt-F4, a plain Quit on macOS, once the quit question let it; a logout,
+    /// restart or shutdown, through AppKit's `terminate:`, `finder.rs`; the lost GPU alert's restart, the test hooks):
+    /// the exit is bounded from here ([`watch`]: longer by the agents' host's bound while the window hosts), then the
+    /// agents' host hands the endpoint back within that bound (`mcp::window::END`: the fronts elect again, its render
+    /// worker ends; agents' renders swept, a recording an agent started stopped), then the runs no screen's drop ends
+    /// stop (the user's exports with `Exp`'s drop). An agent's open not taken yet is answered that the window closes.
     fn on_exit(&mut self) {
+        for a in inbox::take() {
+            if let inbox::Ask::Open(o) = a
+                && o.take()
+            {
+                o.answer(Err(mcp::player::Error::Closing))
+            }
+        }
+        #[cfg(unix)]
+        let h = self.hosting.take();
+        #[cfg(unix)]
+        watch(h.as_ref().map_or(Duration::ZERO, |_| mcp::window::END));
+        #[cfg(not(unix))]
+        watch(Duration::ZERO);
+        #[cfg(unix)]
+        if let Some(h) = h {
+            let hosted = matches!(h.state(), mcp::window::HostSt::Hosting { .. });
+            let t = Instant::now();
+            let done = h.end_blocking(mcp::window::END);
+            let s = t.elapsed().as_secs_f64();
+            match (hosted, done) {
+                (false, _) => {}
+                (true, true) => eprintln!("x5desk: agents: the endpoint handed back in {s:.1} s"),
+                (true, false) => eprintln!(
+                    "x5desk: agents: the endpoint handed back, its host not ended in {s:.1} s: the next host settles \
+                     what it left"
+                ),
+            }
+        }
+        // the test hook: what the Library lists as downloaded, and the camera's download rows (an agent's download
+        // joins neither); its recent list (an agent's open does not join it)
+        if self.hook {
+            let rows: Vec<_> = self.cam.rows().into_iter().map(|r| r.name).collect();
+            eprintln!(
+                "x5desk: library: downloaded {:?}; download rows {rows:?}",
+                self.lib.downloads()
+            );
+            eprintln!("x5desk: library: recent {:?}", self.lib.recents());
+        }
         self.ed.stop();
         self.lab.stop();
-        watch()
+    }
+
+    /// Before each UI frame, and alone while eframe draws nothing for the hidden window (minimised, covered as winit
+    /// reports it) after a repaint request; twice in a discarded pass. No UI here: macOS's occlusion ([`HIDDEN`]),
+    /// whether the window is shown (agents' `status`), the asks of other threads and AppKit's callbacks (`inbox.rs`),
+    /// the quit trigger (a close while work would end with it is held up: `CancelClose`, a minimised window restored,
+    /// a hidden app unhidden and the app activated (macOS), the window focused, again once it shows after a restore,
+    /// the quit question then shown by `ui`), Quit when done's close once the work is done (looked at every 250 ms
+    /// while it waits). Nothing here repaints at frame rate.
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        let (hid, close, min) = ctx.input(|i| {
+            let v = i.viewport();
+            let min = v.minimized == Some(true);
+            (min || v.occluded == Some(true), v.close_requested(), min)
+        });
+        // off the main thread (the UI test) there is no NSApplication to ask; under the hook a change is said, and
+        // the reads while the window is hidden counted
+        #[cfg(target_os = "macos")]
+        let app =
+            objc2::MainThreadMarker::new().map(objc2_app_kit::NSApplication::sharedApplication);
+        #[cfg(target_os = "macos")]
+        if let Some(app) = &app {
+            use objc2_app_kit::NSApplicationOcclusionState as O;
+            let h = !app.occlusionState().contains(O::Visible);
+            if hid {
+                self.hidreads = if self.hid { self.hidreads + 1 } else { 1 }
+            }
+            if HIDDEN.swap(h, Relaxed) != h && self.hook {
+                let s = if h { "all covered" } else { "visible" };
+                eprintln!("x5desk: window: AppKit says {s}")
+            }
+            let a = app.isHidden();
+            if a != self.apphid && self.hook {
+                let s = if a { "hidden" } else { "shown" };
+                eprintln!("x5desk: window: the app {s}")
+            }
+            self.apphid = a;
+        }
+        if self.hook && hid != self.hid {
+            #[cfg(target_os = "macos")]
+            let k = match (HIDDEN.load(Relaxed), hid) {
+                (true, true) => " (AppKit: all covered)".to_string(),
+                (false, true) => " (AppKit: visible)".to_string(),
+                (h, false) => format!(
+                    " (AppKit: {}; read {} times while hidden)",
+                    if h { "all covered" } else { "visible" },
+                    self.hidreads
+                ),
+            };
+            #[cfg(not(target_os = "macos"))]
+            let k = "";
+            let s = if hid { "hidden" } else { "shown again" };
+            eprintln!("x5desk: window: {s} after {} UI passes{k}", self.passes)
+        }
+        self.hid = hid;
+        self.visible.store(!hid, Relaxed);
+        // a window restored to ask is focused again once it is no longer minimised: winit's focus does nothing while
+        // it still is (macOS), and the restore and the first focus go out together; once, as each command repaints
+        if self.refocus && !min {
+            self.refocus = false;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            if self.hook {
+                eprintln!("x5desk: window: focused again once restored")
+            }
+        }
+        for a in inbox::take() {
+            match a {
+                inbox::Ask::Close => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+                // the tab and the window stay as they are
+                inbox::Ask::Open(o) => self.viewer.take(&o, &mut self.lib),
+                inbox::Ask::Show(p) => {
+                    self.tab = Tab::Library;
+                    self.lib.open(&p);
+                    ctx.request_repaint()
+                }
+            }
+        }
+        if close && !MAY_CLOSE.load(Relaxed) && !self.work().is_empty() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            if min {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+                self.refocus = true;
+            }
+            #[cfg(target_os = "macos")]
+            if let Some(app) = &app {
+                // a hidden app's windows are ordered out, which `Focus` leaves so (the Dock's Quit does not unhide it)
+                if app.isHidden() {
+                    app.unhide(None)
+                }
+                // the Dock's Quit leaves another app in front, and a minimised window's `Focus` activates nothing
+                // (`activate` is macOS 14's; winit's `Focus` calls this one too)
+                #[allow(deprecated)]
+                app.activateIgnoringOtherApps(true);
+            }
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            self.quit.get_or_insert_default();
+            ctx.request_repaint();
+        }
+        let w = (self.quit.as_ref())
+            .is_some_and(|q| q.when)
+            .then(|| self.work());
+        if let Some(w) = w
+            && let Some(q) = &mut self.quit
+        {
+            if w.ran_out() {
+                q.out.get_or_insert_with(Instant::now);
+            }
+            match w.done(q.out) {
+                true => {
+                    self.quit = None;
+                    MAY_CLOSE.store(true, Relaxed);
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    if self.hook {
+                        eprintln!("x5desk: quit: the work is done; closing")
+                    }
+                }
+                false => ctx.request_repaint_after(Duration::from_millis(250)),
+            }
+        }
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        self.passes += 1;
+        // the hook's next button to press by name (`press=`)
+        press::begin(&ctx);
         if let Some(w) = &mut self.snap {
             w.tick(&ctx, &self.cam)
         }
@@ -1225,20 +2345,35 @@ impl eframe::App for App {
                 .map(|f| f.path().to_path_buf())
                 .collect()
         });
-        // what Finder, the Dock or `open` asked to open counts as dropped
+        // what Finder, the Dock or `open` asked to open (under the hook said)
         #[cfg(target_os = "macos")]
-        let dropped = [dropped, finder::take()].concat();
-        if let Some(p) = dropped.first() {
-            match self.tab {
-                Tab::Editor => {
-                    for p in &dropped {
-                        self.ed.dropped(p);
-                    }
-                }
-                _ => {
-                    self.tab = Tab::Library;
-                    self.lib.open(p);
-                }
+        let asked = finder::take();
+        #[cfg(target_os = "macos")]
+        if self.hook {
+            for p in &asked {
+                eprintln!("x5desk: finder: asked to open {}", p.display())
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        let asked = Vec::new();
+        let (ed, lib) = route(self.tab, &dropped, &asked);
+        for p in ed {
+            self.ed.dropped(p);
+        }
+        if let Some(p) = lib {
+            self.tab = Tab::Library;
+            self.lib.open(p);
+        }
+        // under the hook: said once the Library is idle with what Finder opened (its first RAFT stitch done)
+        #[cfg(target_os = "macos")]
+        if self.hook {
+            if let Some(p) = lib.filter(|p| asked.contains(p)) {
+                self.fopen = Some(p.clone())
+            }
+            if self.lib.idle()
+                && let Some(p) = self.fopen.take()
+            {
+                eprintln!("x5desk: finder: {} shown, the Library idle", p.display())
             }
         }
         self.lib.tick([self.cam.dest(), &self.exp.dest]);
@@ -1256,7 +2391,29 @@ impl eframe::App for App {
         self.exp.tick();
         // the MCP host's live reading only while Activity shows it
         (self.act.agents.look).store(self.tab == Tab::Activity, Relaxed);
+        self.shown.store(self.tab == Tab::Camera, Relaxed);
         self.act.agents.tick();
+        // AI agents' line on this window's hosting while Settings shows (again each second while it hosts or tries
+        // to); under the hook said on stderr when it changes
+        #[cfg(unix)]
+        if self.tab == Tab::Settings {
+            let h = hosts_line(
+                self.hosting.as_ref().map(|h| h.state()),
+                self.unhosted.as_deref(),
+            );
+            if let Some(x) = h
+                .as_ref()
+                .filter(|x| self.hook && Some(*x) != self.set.hosts.as_ref())
+            {
+                eprintln!("x5desk: settings: agents: {}", x.text)
+            }
+            self.set.hosts = h;
+            if self.hosting.is_some() {
+                ctx.request_repaint_after(Duration::from_secs(1))
+            }
+        }
+        // what the shown place says of agents (Activity's header, Settings' button, the Camera place's)
+        self.agents_state(&ctx);
         self.ed.tick(self.tab == Tab::Editor);
         // the Effects tab: the selected clip's recording, a finished tracking and auto framing run of it (the
         // editor's, else the Viewer's)
@@ -1335,11 +2492,25 @@ impl eframe::App for App {
                 None => self.exp.open(s),
                 Some(p) => {
                     self.exp.source(s);
-                    self.lib.shot = Some((self.exp.grab(p), None))
+                    self.lib.grabbing(self.exp.grab(p))
                 }
             }
         }
+        // `exportfile=`: looked for every 100 ms until it exists; said once the exports wait for it alone
+        let gate = (self.exportfile.as_ref()).is_none_or(|(p, _)| p.exists());
+        if self.auto.is_some() && !gate {
+            if let Some((p, said)) = &mut self.exportfile
+                && !*said
+                && self.lib.idle()
+                && self.lib.spec().is_some()
+            {
+                *said = true;
+                eprintln!("x5desk: exportfile: the exports wait for {}", p.display())
+            }
+            ctx.request_repaint_after(Duration::from_millis(100))
+        }
         if self.auto.is_some()
+            && gate
             && self.lib.idle()
             && let Some(s) = self.lib.spec()
             && let Some((ex, fr)) = self.auto.take()
@@ -1355,6 +2526,12 @@ impl eframe::App for App {
                     eprintln!("x5desk: frame: {e}");
                 }
             }
+            if self.exportfile.is_some() {
+                eprintln!(
+                    "x5desk: exportfile: queued, {} running or waiting",
+                    self.exp.busy()
+                )
+            }
             self.tab = Tab::Activity;
         }
         self.live.tick(match self.live.pick {
@@ -1362,7 +2539,7 @@ impl eframe::App for App {
             live::Pick::Preview => self.cap.source(capture::Src::Preview),
             live::Pick::Webcam => self.cap.source(capture::Src::Webcam),
         });
-        let cur = place(self.tab);
+        let (cur, hook) = (place(self.tab), self.hook);
         self.last[cur] = self.tab;
         egui::Panel::left("rail")
             .resizable(false)
@@ -1374,6 +2551,8 @@ impl eframe::App for App {
             )
             .show(ui, |ui| {
                 let full = ui.available_height() >= FULL;
+                // the test hook's presses of the places, never looked for without it
+                let pressed = |p: Place| hook && press::hit(&rail(p));
                 ui.spacing_mut().item_spacing.y = 4.0;
                 let mut go = None;
                 ui.vertical_centered(|ui| {
@@ -1398,7 +2577,7 @@ impl eframe::App for App {
                         ui.add_space(10.0);
                     }
                     for (i, p) in PLACES.into_iter().enumerate().take(TOP) {
-                        if spot(ui, p, i == cur, full, 0) {
+                        if spot(ui, p, i == cur, full, 0) || pressed(p) {
                             go = Some(i)
                         }
                     }
@@ -1413,7 +2592,7 @@ impl eframe::App for App {
                         } else {
                             0
                         };
-                        if spot(ui, p, i == cur, full, n) {
+                        if spot(ui, p, i == cur, full, n) || pressed(p) {
                             go = Some(i)
                         }
                     }
@@ -1422,9 +2601,14 @@ impl eframe::App for App {
                     self.tab = self.last[i]
                 }
             });
-        // the screen under the sheet takes no keys (the player's Space and arrows, typed into the sheet)
-        let keys =
-            (self.exp.sheet_open()).then(|| ctx.input_mut(|i| std::mem::take(&mut i.events)));
+        // the screen under the sheet or a question (the quit question, Stop agents' jobs, the Disconnect question)
+        // takes no keys (the player's Space and arrows, the Capture place's shutter, typed into the sheet; Escape is
+        // the question's)
+        let asks = self.quit.is_some() || self.stop.is_some() || self.disc.is_some();
+        let keys = (self.exp.sheet_open() || asks)
+            .then(|| ctx.input_mut(|i| std::mem::take(&mut i.events)));
+        // what the Camera place draws of agents this pass
+        (self.cam.drew_wait, self.cam.drew_del, self.cap.drew) = (None, None, None);
         egui::CentralPanel::default_margins().show(ui, |ui| {
             match self.tab {
                 Tab::Library => match frame.wgpu_render_state() {
@@ -1486,10 +2670,78 @@ impl eframe::App for App {
         if let Some(e) = keys {
             ctx.input_mut(|i| i.events = e);
         }
+        // as drawn (said under the hook): the place shown, Activity's Agents header, the Library's note on a card an
+        // agent opened and the Viewer's label on a file an agent opened, the Camera place's wait text and agent's
+        // delete, the Capture screen's agent's photo and its preview's pictures (none of it read without the hook)
+        if self.hook {
+            self.say("tab", Some(format!("{:?}", self.tab).to_lowercase()));
+        }
+        match self.tab {
+            Tab::Activity if self.hook => {
+                let h = self.act.head.as_ref().map(|h| h.drew.join(" | "));
+                self.say("activity: head", h.filter(|s| !s.is_empty()))
+            }
+            Tab::Library if self.hook => {
+                let n = self.lib.note().map(String::from);
+                self.say("library: note", n);
+                let l = self.lib.label().map(String::from);
+                self.say("library: agent", l)
+            }
+            Tab::Camera if self.hook => {
+                self.say("camera: wait", self.cam.drew_wait.clone());
+                self.say("camera: deleting", self.cam.drew_del.clone());
+                self.say("capture: agent", self.cap.drew.clone());
+                self.say("capture: preview", preview_said(self.cap.pictures()));
+            }
+            _ => {}
+        }
         self.exp.sheet(&ctx);
+        // the test hook's choice in the lost GPU alert, once its file exists
+        if let Some((p, c)) = &self.lostfile {
+            match p.exists() {
+                true => {
+                    if let Some(g) = &mut self.set.lost {
+                        g.auto = Some(*c)
+                    }
+                    self.lostfile = None
+                }
+                false => ctx.request_repaint_after(Duration::from_millis(100)),
+            }
+        }
         if self.set.alert(&ctx) {
             AGAIN.store(true, Relaxed);
+            MAY_CLOSE.store(true, Relaxed);
             ctx.send_viewport_cmd(egui::ViewportCommand::Close)
+        }
+        // what was pressed of agents' parts, their questions (under the quit question)
+        self.agents_acts(&ctx);
+        // the quit question (`App::logic` raised it): its lines said and the hook's next answer given when it first
+        // shows, and when Quit when done's wait first shows
+        if let Some(w) = self.quit.is_some().then(|| self.work())
+            && let Some(q) = &mut self.quit
+        {
+            let waiting = q.when;
+            let hooked = match q.shown {
+                true => None,
+                false => {
+                    q.shown = true;
+                    self.qseen.get_or_insert_with(Instant::now);
+                    if self.hook {
+                        let s = if waiting { "waiting: " } else { "" };
+                        eprintln!("x5desk: quit: {s}{}", w.lines().join("; "))
+                    }
+                    // the wait offers no Quit when done
+                    let a = self.quitq.first().copied();
+                    let a = a.filter(|a| !(waiting && *a == quit::Answer::WhenDone));
+                    if a.is_some() && self.quitq.len() > 1 {
+                        self.quitq.remove(0);
+                    }
+                    a
+                }
+            };
+            if let Some(a) = quit::show(&ctx, &w, waiting).or(hooked) {
+                self.answer(&ctx, a)
+            }
         }
         // what the user last set in the Export sheet (its folder too) once it closed, and in the editor's sound
         // settings, once a slider's drag is over
@@ -1508,7 +2760,9 @@ impl eframe::App for App {
             && (!matches!(self.tab, Tab::Camera | Tab::Activity | Tab::Library)
                 || self.cam.idle()
                 || self.hold)
-            && self.cap.idle()
+            // the live preview asked for with no camera to come: the Camera place idle and no simulated camera (that
+            // looks idle until its worker's first report)
+            && self.cap.idle((self.cam.idle() && !self.sim) || self.hold)
             && self.live.idle()
             && (self.tab != Tab::Editor || self.ed.idle())
             && self.ed.ask.is_none()
@@ -1516,6 +2770,7 @@ impl eframe::App for App {
             && self.lab.idle()
             && self.lib.auto.is_none()
             && self.xsheet.is_none()
+            && !self.exp.fading(&ctx)
             && self.exp.over(self.xover)
             && self.act.agents.idle()
             && self.max.is_none_or(|_| maxed)
@@ -1565,9 +2820,16 @@ impl eframe::App for App {
             && self.auto.is_none()
             && self.ed.ask.is_none()
             && self.exp.over(self.xover);
+        // under `askclose=` the screenshot shows the quit question, faded in; under `shotgate=` it waits for that file
+        let shown = (!self.qshot
+            || (self.qseen).is_some_and(|t| t.elapsed() >= Duration::from_millis(500)))
+            && self.shotgate.as_ref().is_none_or(|p| p.exists());
         match &mut self.shot {
-            Some(s) if s.done.load(Relaxed) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
-            Some(s) if !s.sent && (ready || late) => {
+            Some(s) if s.done.load(Relaxed) => {
+                MAY_CLOSE.store(true, Relaxed);
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close)
+            }
+            Some(s) if !s.sent && ((ready && shown) || late) => {
                 let (p, d) = (s.path.clone(), s.done.clone());
                 ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(
                     egui::ScreenshotCallback::new(move |img| {
@@ -1584,6 +2846,7 @@ impl eframe::App for App {
                 ctx.request_repaint();
             }
             None if self.exit && (ready || late) => {
+                MAY_CLOSE.store(true, Relaxed);
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close)
             }
             _ => {}
@@ -1591,6 +2854,8 @@ impl eframe::App for App {
         if self.shot.is_some() || self.exit {
             ctx.request_repaint_after(Duration::from_millis(20));
         }
+        // a name the hook asked to press that no button of this pass took
+        press::end();
         // last, holding no lock the workers take (they finish what they submit, then wait for the retry), and in the
         // pass egui paints: a discarded pass drops its shapes before the paint
         if !ctx.will_discard()
@@ -1693,6 +2958,10 @@ fn main() -> eframe::Result {
         }
         std::process::exit(code)
     }
+    // what the window inherited (an AppImage runtime's keepalive pipe), before it opens anything: its render worker
+    // keeps that, nothing else of the window's (`mcp::remote::stdio_only`)
+    #[cfg(unix)]
+    mcp::remote::inherit();
     // before AppKit starts: the launch's files come as it does
     #[cfg(target_os = "macos")]
     finder::watch();
@@ -1816,7 +3085,7 @@ fn main() -> eframe::Result {
     }));
     // the threads that own GPU state drop it before main returns (the device itself goes with the process: burn's
     // attachment holds it)
-    watch();
+    watch(Duration::ZERO);
     gpu::settle();
     if ENDED.swap(true, Relaxed) {
         // the watch ends the process
@@ -1838,16 +3107,17 @@ static RUN: OnceLock<(Vec<OsString>, bool)> = OnceLock::new();
 
 /// Bounds the exit, from the first call on: the window's close (`App::on_exit`), else `run_native`'s return. A
 /// thread stuck in the driver (a lost or hung device) would hold the exit's wait (`gpu::settle`), and the joins in the
-/// screens' drops, up for good: [`ENDING`] later the process ends with `_exit` instead, which runs no exit handlers,
-/// so nothing unloads the driver under that thread (the kernel ends it with the rest), after starting again if the
-/// alert asked for it ([`restart`]: `exec` runs none either).
-fn watch() {
+/// screens' drops, up for good: [`ENDING`] (and `more`: the agents' host's bound while the window hosts) later the
+/// process ends with `_exit` instead, which runs no exit handlers, so nothing unloads the driver under that thread
+/// (the kernel ends it with the rest), after starting again if the alert asked for it ([`restart`]: `exec` runs none
+/// either).
+fn watch(more: Duration) {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
         let r = std::thread::Builder::new()
             .name("exit watch".into())
-            .spawn(|| {
-                std::thread::sleep(ENDING);
+            .spawn(move || {
+                std::thread::sleep(ENDING + more);
                 if ENDED.swap(true, Relaxed) {
                     return;
                 }
@@ -1855,7 +3125,7 @@ fn watch() {
                 eprintln!(
                     "x5desk: {} s after the window closed its teardown still runs ({}): ending at once, without \
                      the exit handlers",
-                    ENDING.as_secs(),
+                    (ENDING + more).as_secs(),
                     match l.is_empty() {
                         true => "the window's thread, or burn's queue".into(),
                         false => l.join(", "),
@@ -1896,6 +3166,48 @@ fn restart() {
 mod tests {
     use wgpu::wgc::{error::ContextError, present::ConfigureSurfaceError};
 
+    /// Files dropped on the Edit place go onto its timeline, elsewhere the first opens in the Library; what Finder
+    /// asked to open always opens in the Library (it used to be a drop onto the timeline on the Edit place).
+    #[test]
+    fn route() {
+        use super::{Tab, route};
+        use std::path::PathBuf;
+        let (a, b) = (vec![PathBuf::from("a.insv")], vec![PathBuf::from("b.insp")]);
+        let none: Vec<PathBuf> = vec![];
+        assert_eq!(route(Tab::Editor, &a, &none), (&a[..], None));
+        assert_eq!(route(Tab::Library, &a, &none), (&[][..], a.first()));
+        assert_eq!(route(Tab::Editor, &none, &b), (&[][..], b.first()));
+        assert_eq!(route(Tab::Live, &none, &b), (&[][..], b.first()));
+        assert_eq!(route(Tab::Editor, &a, &b), (&a[..], b.first()));
+    }
+
+    /// Settings' AI agents' line as the window settles it (`App::new`, `App::update`): its hosting's state while it
+    /// hosts; else why not: its host's start failed, or its endpoint did (as `App::new` words it); no line with neither
+    /// (under the hook without an endpoint).
+    #[cfg(unix)]
+    #[test]
+    fn agents_line() {
+        use super::{hosted, hosts_line, settings};
+        use mcp::window::HostSt;
+        let line = |(h, why): (Option<HostSt>, Option<String>)| hosts_line(h, why.as_deref());
+        let st = HostSt::Hosting { clients: 1 };
+        assert_eq!(
+            line(hosted(Some(Ok(st.clone())), None)),
+            Some(settings::hosts(&st))
+        );
+        let start = "x5desk's window's agents' host: Resource temporarily unavailable";
+        assert_eq!(
+            line(hosted(Some(Err(start.into())), None)).map(|h| (h.text, h.bad)),
+            Some((format!("This window hosts no agents: {start}"), true))
+        );
+        let ep = "the agents' endpoint: no home for the endpoint (HOME not set)";
+        assert_eq!(
+            line(hosted::<HostSt>(None, Some(ep.into()))).map(|h| (h.text, h.bad)),
+            Some((format!("This window hosts no agents: {ep}"), true))
+        );
+        assert_eq!(line(hosted::<HostSt>(None, None)), None);
+    }
+
     #[test]
     fn capture_tokens() {
         let t = super::Test::parse(
@@ -1923,6 +3235,23 @@ mod tests {
         );
         assert_eq!(super::Test::parse("stab=off").stab, Some(None));
         assert_eq!(super::Test::parse("play").stab, None);
+        // Syphon and its names' suffix (macOS); where the OBS source is served (macOS: a hook run's own name unless
+        // `obsaddr=`, `live::obs_sock`)
+        let o = super::Test::parse("live,syphon,syname=7").out;
+        assert!(o.sy && !o.obs && o.syname.as_deref() == Some("7"));
+        let o = super::Test::parse("live,obs").out;
+        assert!(o.obs && !o.sy && o.syname.is_none() && o.sock.is_none());
+        let o = super::Test::parse("live,obs,obsaddr=x").out;
+        assert_eq!(o.sock.as_deref(), Some(std::path::Path::new("x")));
+        let cycle = |v| super::Test::parse(v).out.cycle;
+        assert_eq!(
+            cycle("live,lcycle=20/30.5"),
+            Some([20.0, 30.5, f64::INFINITY])
+        );
+        assert_eq!(cycle("live,lcycle=20/30.5/40"), Some([20.0, 30.5, 40.0]));
+        assert_eq!(cycle("live,lcycle=20"), None);
+        assert_eq!(cycle("live,lcycle=20/x"), None);
+        assert_eq!(cycle("live,lcycle=1/2/3/4"), None);
         let ble = |v| super::Test::parse(v).ble;
         assert_eq!(
             (ble("ble=sim"), ble("ble=sta"), ble("ble=x")),
@@ -2018,6 +3347,19 @@ mod tests {
         assert_eq!(reach(None), (true, true));
     }
 
+    /// The hook's line on the Capture screen's live preview (`capture: preview`, the window test's real-X5 run reads
+    /// it): the pictures shown in steps of 150, so it changes (and is said again) every few seconds while the preview
+    /// runs, not each picture; nothing without a preview.
+    #[test]
+    fn preview_line() {
+        use super::preview_said;
+        assert_eq!(preview_said(None), None);
+        let s = |n| preview_said(Some(n)).unwrap();
+        assert_eq!([s(0), s(149)], ["0 pictures shown"; 2]);
+        assert_eq!([s(150), s(299)], ["150 pictures shown"; 2]);
+        assert_eq!(s(4501), "4500 pictures shown");
+    }
+
     /// Where a run looks for mounted cards: outside the hook and with `realcam` the mount table too (the X5 in U-disk
     /// mode, a card in a reader, as without the hook), else the `mount=` directories alone, or nowhere.
     #[test]
@@ -2061,6 +3403,90 @@ mod tests {
             (Some(2.5), Some(super::settings::Choice::Always))
         );
         assert_eq!(super::Test::parse("gpu-lose").lose, Some(3.0));
+        let t = super::Test::parse("lost=again,lostfile=/t/go");
+        assert_eq!(t.lostfile.as_deref(), Some(std::path::Path::new("/t/go")));
+        let t = super::Test::parse("export=flat1080,exportfile=/t/x");
+        assert_eq!(t.exportfile.as_deref(), Some(std::path::Path::new("/t/x")));
+        assert_eq!(t.export, ["flat1080"]);
+    }
+
+    /// `acancel` cancels each agent's job that runs, `acancel=<file>` only while that file exists.
+    #[test]
+    fn acancel_file() {
+        let t = super::Test::parse("acancel");
+        assert_eq!((t.acancel, t.agate), (true, None));
+        let t = super::Test::parse("activity=agents,acancel=/t/go");
+        assert_eq!((t.acancel, t.agate), (true, Some("/t/go".into())));
+        assert_eq!(super::Test::parse("activity").agate, None);
+    }
+
+    /// What the window's agents' host reads of it: the session is the window's while its live preview runs, the
+    /// Camera place shows or an output runs on the preview, each alone, and not for an encoder alone; it encodes its
+    /// RTMP stream before its user's export, and nothing when neither runs.
+    #[cfg(unix)]
+    #[test]
+    fn host_reads() {
+        use std::sync::{Mutex, atomic::AtomicBool};
+        let (tap, shown) = (cam::camera::Taps::default(), AtomicBool::new(false));
+        assert!(!super::uses(&tap, &shown, (false, false)));
+        assert!(
+            !super::uses(&tap, &shown, (true, false)),
+            "an encoder alone"
+        );
+        assert!(
+            super::uses(&tap, &shown, (false, true)),
+            "an output on the preview"
+        );
+        shown.store(true, super::Relaxed);
+        assert!(
+            super::uses(&tap, &shown, (false, false)),
+            "the Camera place"
+        );
+        shown.store(false, super::Relaxed);
+        let (tx, _rx) = std::sync::mpsc::sync_channel(1);
+        tap.lock().unwrap().frames = Some(tx);
+        assert!(
+            super::uses(&tap, &shown, (false, false)),
+            "the live preview"
+        );
+        let run = Mutex::new(None);
+        assert_eq!(super::encoding((false, true), &run), None);
+        *run.lock().unwrap() = Some("a.insv: Flat 1080p H.264".to_string());
+        assert_eq!(
+            super::encoding((false, false), &run).as_deref(),
+            Some("its user's export a.insv: Flat 1080p H.264")
+        );
+        assert_eq!(
+            super::encoding((true, false), &run).as_deref(),
+            Some("its live stream (RTMP)")
+        );
+    }
+
+    /// The agents' render worker's GPU: the window's pick while the window runs on it; none without one, or after it
+    /// failed to open.
+    #[cfg(unix)]
+    #[test]
+    fn worker_gpu() {
+        let p = "Apple M2 Max".to_string();
+        assert_eq!(super::worker_gpu(Some(&p), false), Some(p.clone()));
+        assert_eq!(super::worker_gpu(Some(&p), true), None);
+        assert_eq!(super::worker_gpu(None, false), None);
+        assert_eq!(super::worker_gpu(None, true), None);
+    }
+
+    /// The agents' render worker: `x5desk mcp render-worker`, on the window's pick when it has one.
+    #[cfg(unix)]
+    #[test]
+    fn worker_cmd() {
+        let args = |c: &std::process::Command| {
+            (c.get_args().map(|a| a.to_string_lossy().into_owned())).collect::<Vec<_>>()
+        };
+        let x = std::path::Path::new("/opt/x5desk");
+        let c = super::worker_cmd(x, None);
+        assert_eq!(c.get_program(), x.as_os_str());
+        assert_eq!(args(&c), ["mcp", "render-worker"]);
+        let c = super::worker_cmd(x, Some("Apple M2 Max"));
+        assert_eq!(args(&c), ["mcp", "render-worker", "--gpu=Apple M2 Max"]);
     }
 
     /// The window's policy on a device: an error on a healthy one is a bug, no loss remembered; the device-lost

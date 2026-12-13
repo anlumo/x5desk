@@ -71,6 +71,103 @@ fn clock_row() {
     drop(w);
 }
 
+/// What an agents' host takes from the screen: a tee of the worker's reports (its current Info and last album
+/// first) while the screen's own channel goes on, the download queue read only (an item paused, then running), the
+/// auto-connect flag the worker reads (off, a camera on the bus in app mode stays unconnected; set through `auto()`,
+/// the worker connects it).
+#[test]
+fn host_seams() {
+    let f = card(&NAMES[..3]);
+    let u0 = f.lock().unwrap().uris[0].clone();
+    f.lock()
+        .unwrap()
+        .data
+        .insert(u0.clone(), Arc::new(vec![7; 3_000_000]));
+    let d = dir("seams");
+    let set = Set {
+        dest: d.join("dl"),
+        auto: false,
+        file: None,
+    };
+    let q = Arc::new(Mutex::new(dl::Queue::load(None)));
+    q.lock().unwrap().add(&u0, d.join("dl/a"));
+    q.lock().unwrap().cancel(0);
+    let ff = f.clone();
+    // 4 × 1 MB/s: about 0.75 s for the file
+    let connect: Connect = Box::new(move || {
+        let f2 = ff.clone();
+        let files = move |u: &str| f2.lock().unwrap().data.get(u).cloned();
+        Camera::sim(handler(ff.clone()), files, 1_000_000)
+            .map(|(c, ev, _)| (c, ev))
+            .into()
+    });
+    let ctx = egui::Context::default();
+    let mut c = Cam::with(
+        &ctx,
+        None,
+        set,
+        q.clone(),
+        connect,
+        Cache::at(None),
+        false,
+        false,
+    );
+    let _ = c.cmds().send(Cmd::Plug(Plug::App));
+    let t = Instant::now();
+    while t.elapsed() < Duration::from_millis(500) {
+        c.tick();
+        thread::sleep(Duration::from_millis(5));
+    }
+    let i = &c.info;
+    assert_eq!((i.plug, i.conn, i.tries), (Some(Plug::App), Conn::Off, 0));
+    c.auto().store(true, Relaxed);
+    let _ = c.cmds().send(Cmd::Plug(Plug::App));
+    let t = Instant::now();
+    while c.items().is_empty() {
+        c.tick();
+        assert!(t.elapsed() < Duration::from_secs(10), "no album");
+        thread::sleep(Duration::from_millis(5));
+    }
+    let rx = c.tee();
+    let first: Vec<Up> = (0..2)
+        .map(|_| rx.recv_timeout(Duration::from_secs(5)).unwrap())
+        .collect();
+    assert!(matches!(&first[0], Up::Info(i) if i.conn == Conn::On));
+    assert!(matches!(&first[1], Up::Album(v, _) if *v == c.items()));
+    // both get what comes next
+    c.refresh();
+    let t = Instant::now();
+    while !rx.try_iter().any(|u| matches!(u, Up::Album(..))) {
+        assert!(t.elapsed() < Duration::from_secs(10), "no album on the tee");
+        thread::sleep(Duration::from_millis(5));
+    }
+    let r = c.rev;
+    while c.rev == r {
+        c.tick();
+        assert!(
+            t.elapsed() < Duration::from_secs(10),
+            "no album on the screen"
+        );
+        thread::sleep(Duration::from_millis(5));
+    }
+    let v = c.queue().read(|q| {
+        q.v.iter()
+            .map(|x| (x.dst.clone(), x.st))
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(v, [(d.join("dl/a"), St::Paused)]);
+    // resumed: the worker runs it, the handle shows it running (what an agent's delete is checked against)
+    q.lock().unwrap().resume(0);
+    let t = Instant::now();
+    while c.queue().read(|q| q.v[0].st) != St::Running {
+        c.tick();
+        assert!(t.elapsed() < Duration::from_secs(10), "not running");
+        thread::sleep(Duration::from_millis(2));
+    }
+    drop(c);
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
 /// The `camera=` hook's names: `downloads` starts on Activity showing Downloads (main's tab) with the panel shooting,
 /// `settings` on the camera's details, `wireless` on Bluetooth and Wi-Fi; others are no pane.
 #[test]
@@ -117,6 +214,97 @@ fn wifi_real() {
     }
 }
 
+/// The test hook's `press=connect` (the window test's real-X5 run: a window refused the camera by another process
+/// connects once that let go): the not-connected Camera place's Connect, with the camera on USB in app mode, pressed
+/// as a click would, the window's own connect with the clock; not drawn (the camera in U-disk mode), nothing sent.
+#[test]
+fn connect_press() {
+    let _q = (crate::press::TESTS.lock()).unwrap_or_else(std::sync::PoisonError::into_inner);
+    let q = Arc::new(Mutex::new(dl::Queue::load(None)));
+    let (mut c, _up, cmd) = headless(dir("press"), q);
+    let ctx = egui::Context::default();
+    let frame = |c: &mut Cam| {
+        crate::press::begin(&ctx);
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1280.0, 800.0),
+            )),
+            ..Default::default()
+        };
+        let mut o = ctx.run_ui(raw, |ui| c.empty(ui));
+        o.textures_delta.clear();
+        crate::press::end();
+    };
+    c.info.plug = Some(Plug::App);
+    frame(&mut c);
+    assert!(cmd.try_recv().is_err(), "nothing pressed");
+    crate::press::push(&ctx, ["connect".to_string()]);
+    frame(&mut c);
+    assert!(matches!(cmd.try_recv(), Ok(Cmd::Connect { clock: true })));
+    c.info.plug = Some(Plug::Disk);
+    crate::press::push(&ctx, ["connect".to_string()]);
+    frame(&mut c);
+    assert!(cmd.try_recv().is_err(), "no Connect shown");
+}
+
+/// The header's Webcam Mode pill where its UVC capture doesn't run ([`crate::webcam::UVC`]: V4L2) is shown disabled,
+/// and a click on it leaves the live preview picked (it stopped a running one); on Linux the click picks it. A capture
+/// replayed (the hook's `webcam=<file>`) is picked anywhere.
+#[test]
+fn webcam_pill() {
+    let g = Arc::new(video::Gpu::new().unwrap());
+    let cx = stitch::Ctx::new(&g.device, &g.queue);
+    let q = Arc::new(Mutex::new(dl::Queue::load(None)));
+    let (mut c, _up, _cmd) = headless(std::env::temp_dir().join("x5desk-none"), q);
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    let mut t = 0.0;
+    // a frame of the header: the pill's centre and whether it takes clicks
+    let mut head = |c: &mut Cam, cap: &mut Capture, ev| {
+        t += 1.0 / 60.0;
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1280.0, 800.0),
+            )),
+            time: Some(t),
+            events: ev,
+            ..Default::default()
+        };
+        let mut o = ctx.run_ui(raw, |ui| c.head(ui, cap));
+        o.textures_delta.clear();
+        let u = o.platform_output.accesskit_update.expect("AccessKit is on");
+        let (_, x) = (u.nodes.iter())
+            .find(|(_, x)| x.role() == egui::Role::RadioButton && x.label() == Some("Webcam Mode"))
+            .expect("no Webcam Mode pill");
+        let b = x.bounds().unwrap();
+        let m = egui::pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32);
+        (m, !x.is_disabled())
+    };
+    let file = crate::webcam::Input::File("/nonexistent/x5.mjpg".into());
+    let replay = crate::capture::Hook {
+        webcam: Some(file),
+        ..Default::default()
+    };
+    for (hook, ok) in [(None, crate::webcam::UVC), (Some(replay), true)] {
+        let mut cap = Capture::new(&g, &cx, &ctx, Taps::default(), hook);
+        cap.src = Src::Preview;
+        let (m, can) = head(&mut c, &mut cap, vec![]);
+        assert_eq!(can, ok);
+        let b = |pressed| egui::Event::PointerButton {
+            pos: m,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        for ev in [egui::Event::PointerMoved(m), b(true), b(false)] {
+            head(&mut c, &mut cap, vec![ev]);
+        }
+        assert_eq!(cap.src, if ok { Src::Webcam } else { Src::Preview }, "{ok}");
+    }
+}
+
 /// The album keeps [`TEX`] thumbnail textures: past that, ones not asked for are not kept and come again when they are
 /// shown; the least recently drawn go first, never the ones on screen. A frame as the Library draws the album: the
 /// newest first, the thumbnails it lacks asked for.
@@ -133,7 +321,7 @@ fn texture_cap() {
             ..Default::default()
         })
         .collect();
-    let th = || Some((2, 1, vec![255u8; 8]));
+    let th = || Some((2, 1, vec![255u8; 8].into()));
     for it in &c.items {
         up.send(Up::Thumb(it.key.clone(), th())).unwrap();
     }
@@ -794,6 +982,7 @@ fn ui_sim() {
                     q,
                     connect,
                     Cache::at(Some(d.join("thumbs"))),
+                    false,
                     false,
                 );
                 let _ = c.w.tx.send(Cmd::Connect { clock: true });

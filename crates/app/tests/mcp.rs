@@ -313,6 +313,96 @@ fn stdout_is_protocol() {
     );
 }
 
+/// A start-again variable the process did not set itself (`X5DESK_MCP_AGAIN`: inherited from another process, or
+/// naming stdio, closed descriptors or nothing) starts afresh: said on stderr, nothing of the process's closed, stdout
+/// the protocol's (a `println!` on stderr), the client served as on any start.
+#[cfg(unix)]
+#[test]
+fn again_afresh() {
+    let t = Tmp::new("again");
+    for v in ["$$:0:1", "$$:1:2", "$$:97:98", "x", "1:3:4"] {
+        let x = x5desk(&t, &[]);
+        let mut c = Command::new("/bin/sh");
+        for (k, val) in x.get_envs() {
+            match val {
+                Some(val) => c.env(k, val),
+                None => c.env_remove(k),
+            };
+        }
+        // the shell's pid ($$) is the server's: exec keeps it
+        c.arg("-c")
+            .arg(format!("X5DESK_MCP_AGAIN=\"{v}\" exec \"$0\" mcp --sim"))
+            .arg(env!("CARGO_BIN_EXE_x5desk"))
+            .env("X5DESK_TEST", "mcp-print");
+        let mut k = spawn_cmd(c);
+        let r = k.init();
+        assert_eq!(r["result"]["protocolVersion"], "2025-11-25", "{v}: {r}");
+        let s = k.ok("status", json!({}));
+        assert_eq!(
+            (&s["client"], &s["host"]["kind"]),
+            (&json!("stdio"), &json!("headless")),
+            "{v}: {s}"
+        );
+        assert!(k.close().success(), "{v}: {}", k.stderr());
+        let e = k.stderr();
+        assert!(
+            e.contains("x5desk mcp: X5DESK_MCP_AGAIN=") && e.contains("; starting afresh"),
+            "{v}: {e}"
+        );
+        assert!(!e.contains("started again"), "{v}: {e}");
+        assert!(
+            e.contains("X5DESK_TEST=mcp-print: a line printed on stdout"),
+            "{v}: {e}"
+        );
+        for l in k.all.lock().unwrap().iter() {
+            let j: Value = serde_json::from_str(l).unwrap_or_else(|e| panic!("{v}: {l:?}: {e}"));
+            assert_eq!(j["jsonrpc"], "2.0", "{v}: {l}");
+        }
+    }
+}
+
+/// A process started again that cannot read what the one before handed over (here a hand-over file still linked) ends
+/// at once: said, exit 1, the client's stdout at its end with nothing on it (a front without the client's handshake
+/// would serve it uninitialised).
+#[cfg(unix)]
+#[test]
+fn again_refused() {
+    let t = Tmp::new("refused");
+    let f = t.d.join("handover.json");
+    let h = json!({ "v": 1, "init": null, "inited": null, "lines": [], "rest": [], "skip": false });
+    std::fs::write(&f, h.to_string()).unwrap();
+    let x = x5desk(&t, &[]);
+    let mut c = Command::new("/bin/sh");
+    for (k, val) in x.get_envs() {
+        match val {
+            Some(val) => c.env(k, val),
+            None => c.env_remove(k),
+        };
+    }
+    // the shell's pid ($$) is the server's: exec keeps it; fd 6 a copy of stdout, as the process before hands it over
+    c.arg("-c")
+        .arg("exec 5<\"$1\" 6>&1; X5DESK_MCP_AGAIN=\"$$:5:6\" exec \"$0\" mcp --sim")
+        .arg(env!("CARGO_BIN_EXE_x5desk"))
+        .arg(&f);
+    let mut k = spawn_cmd(c);
+    let s = k.wait();
+    // stdout's end, nothing on it
+    let end = k.out.recv_timeout(Duration::from_secs(10));
+    let said =
+        "X5DESK_MCP_AGAIN: not an unlinked file; the client's session not handed over; ending";
+    let t0 = Instant::now();
+    while !k.stderr().contains(said) && t0.elapsed() < Duration::from_secs(5) {
+        std::thread::sleep(Duration::from_millis(20))
+    }
+    let e = k.stderr();
+    assert_eq!(s.code(), Some(1), "{e}");
+    assert!(e.contains(said), "{e}");
+    assert!(
+        matches!(end, Err(mpsc::RecvTimeoutError::Disconnected)),
+        "{end:?}"
+    );
+}
+
 /// Status's host id once it is not `not`, calls that meet the host's end (-32603) tried again.
 fn host_id(k: &mut Kid, not: &str) -> String {
     let end = Instant::now() + Duration::from_secs(20);
@@ -375,6 +465,170 @@ fn shared_host() {
     assert_eq!(c.ok("camera_status", json!({}))["connection"], "on");
     assert!(b.close().success(), "{}", b.stderr());
     assert!(c.close().success(), "{}", c.stderr());
+}
+
+/// `X5DESK_TEST=mcp-sim-dir=<dir>`: two `x5desk mcp --sim` processes on that dir, each hosting on an endpoint of its
+/// own (as with another XDG_RUNTIME_DIR), share one simulated camera and one kept state: while the first's session
+/// lives the second's connect is refused as a claim another process holds (`usb.lock`), and goes through once the
+/// first released the camera; the first's download is the second's local copy (one agent folder) and a job the next
+/// host on the dir knows. (One fake card too: `sim_album`.)
+#[test]
+fn sim_dir() {
+    let t = Tmp::new("simdir");
+    let d = t.d.join("cam");
+    let test = format!("mcp-sim-dir={}", d.display());
+    let mut a = spawn(&t, &[("X5DESK_TEST", &test)]);
+    a.init();
+    assert_eq!(a.ok("camera_connect", json!({}))["connection"], "on");
+    let la = a.ok("album_list", json!({ "limit": 500 }));
+    let keys = |l: &Value| -> Vec<Value> {
+        (l["items"].as_array().unwrap().iter())
+            .map(|i| i["key"].clone())
+            .collect()
+    };
+    let k = keys(&la)[0].clone();
+    let j = a.ok("album_download", json!({ "keys": [k] }));
+    let r = a.ok("job_wait", json!({ "job": j["job"], "wait_s": 30 }));
+    assert_eq!(r["state"], "done", "{r}");
+    let files: Vec<PathBuf> = (r["files"].as_array().unwrap().iter())
+        .map(|f| PathBuf::from(f["path"].as_str().unwrap()))
+        .collect();
+    assert!(
+        files
+            .iter()
+            .all(|f| f.starts_with(d.join("agent")) && f.is_file()),
+        "{files:?}"
+    );
+    let mut c = x5desk(&t, &["mcp", "--sim"]);
+    let e2 = t.short.as_ref().unwrap_or(&t.d).join("b.sock");
+    c.env("X5DESK_MCP_ENDPOINT", &e2).env("X5DESK_TEST", &test);
+    let mut b = spawn_cmd(c);
+    // its host waits for the kept files the first holds (15 s), then keeps them in memory
+    let p = json!({
+        "protocolVersion": "2025-11-25",
+        "capabilities": {},
+        "clientInfo": { "name": "x5desk-test", "version": "1" },
+    });
+    let id = b.request("initialize", p);
+    b.answer_in(id, 60);
+    b.send(json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }));
+    let (sa, sb) = (a.ok("status", json!({})), b.ok("status", json!({})));
+    assert_ne!(sa["host"]["id"], sb["host"]["id"], "two hosts: {sa} {sb}");
+    let r = b.call("camera_connect", json!({}));
+    let e = r["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(
+        r["result"]["isError"] == true && e.contains("exclusive access"),
+        "in use: {r}"
+    );
+    assert_eq!(a.ok("camera_release", json!({}))["connection"], "off");
+    let end = Instant::now() + Duration::from_secs(10);
+    loop {
+        let r = b.call("camera_connect", json!({}));
+        if r["result"]["isError"] == false {
+            break;
+        }
+        assert!(Instant::now() < end, "{r}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    // one agent folder: the first's download is the second's local copy of that item
+    let lb = b.ok("album_list", json!({ "limit": 500 }));
+    let it = (lb["items"].as_array().unwrap().iter())
+        .find(|i| i["key"] == k)
+        .unwrap_or_else(|| panic!("no {k}: {lb}"));
+    let mut local: Vec<PathBuf> = (it["local"].as_array().into_iter().flatten())
+        .map(|p| PathBuf::from(p.as_str().unwrap()))
+        .collect();
+    let mut want = files.clone();
+    local.sort();
+    want.sort();
+    assert_eq!(local, want, "{it}");
+    assert!(a.close().success(), "{}", a.stderr());
+    // the next host on the dir knows the first's download
+    let mut c = spawn(&t, &[("X5DESK_TEST", &test)]);
+    c.init();
+    let v = c.ok("job_status", json!({ "job": j["job"] }));
+    assert_eq!(v["state"], "done", "{v}");
+    assert!(c.close().success(), "{}", c.stderr());
+    assert!(b.close().success(), "{}", b.stderr());
+    let l = std::fs::read_to_string(d.join("camera.log")).unwrap();
+    let pid = |k: &Kid, w: &str| format!("{} {w}", k.c.id());
+    assert!(l.lines().any(|x| x == pid(&b, "in use")), "{l}");
+    assert!(l.lines().any(|x| x == pid(&b, "connected")), "{l}");
+}
+
+/// One fake card for the `x5desk mcp --sim` processes on one `mcp-sim-dir=<dir>` (`mcp::sim::ALBUM`): a photo taken
+/// and an item deleted through the first are what the second lists once it connects; the second's delete of that
+/// photo and its own photo (the next number) are what a third lists.
+#[test]
+fn sim_album() {
+    let t = Tmp::new("simalbum");
+    let d = t.d.join("cam");
+    let test = format!("mcp-sim-dir={}", d.display());
+    let env = [
+        ("X5DESK_TEST", test.as_str()),
+        ("X5DESK_MCP_TIERS", "read,local,camera,delete"),
+    ];
+    let items = |k: &mut Kid| -> Vec<Value> {
+        let l = k.ok("album_list", json!({ "limit": 500 }));
+        l["items"].as_array().unwrap().clone()
+    };
+    let named = |v: &[Value], n: &str| -> Option<Value> {
+        (v.iter())
+            .find(|i| {
+                i["files"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|f| f.as_str() == Some(n))
+            })
+            .map(|i| i["key"].clone())
+    };
+    let photo = |k: &mut Kid| -> String {
+        let p = k.ok("capture_photo", json!({ "self_timer": false }));
+        let f = p["file"]
+            .as_str()
+            .unwrap()
+            .rsplit('/')
+            .next()
+            .unwrap()
+            .to_string();
+        assert!(f.ends_with(".insp"), "{p}");
+        f
+    };
+    let gone = "IMG_20260116_174103_00_620.jpg";
+    let mut a = spawn(&t, &env);
+    a.init();
+    assert_eq!(a.ok("camera_connect", json!({}))["connection"], "on");
+    let p1 = photo(&mut a);
+    let v = items(&mut a);
+    let k = named(&v, gone).unwrap_or_else(|| panic!("no {gone}: {v:?}"));
+    let r = a.ok("camera_delete", json!({ "keys": [k] }));
+    println!("{r}");
+    assert!(named(&items(&mut a), gone).is_none());
+    assert!(a.close().success(), "{}", a.stderr());
+    // the next process's camera: the first's card
+    let mut b = spawn(&t, &env);
+    b.init();
+    assert_eq!(b.ok("camera_connect", json!({}))["connection"], "on");
+    let v = items(&mut b);
+    let k1 = named(&v, &p1).unwrap_or_else(|| panic!("the first's photo {p1}: {v:?}"));
+    assert!(named(&v, gone).is_none(), "the first's delete: {v:?}");
+    b.ok("camera_delete", json!({ "keys": [k1] }));
+    let p2 = photo(&mut b);
+    assert_ne!(p2, p1, "the next number");
+    assert!(b.close().success(), "{}", b.stderr());
+    let mut c = spawn(&t, &env);
+    c.init();
+    assert_eq!(c.ok("camera_connect", json!({}))["connection"], "on");
+    let v = items(&mut c);
+    assert!(
+        named(&v, &p1).is_none() && named(&v, &p2).is_some(),
+        "{v:?}"
+    );
+    assert!(c.close().success(), "{}", c.stderr());
+    assert!(d.join(mcp::sim::ALBUM).is_file());
 }
 
 /// Signal `sig` ends a host cleanly: exit 0, the socket and the simulated camera's temp dir gone.
@@ -873,6 +1127,40 @@ fn gpu_flag() {
         "{s}: {v}; {on:?}"
     );
     assert!(why.contains("no GPU") && why.contains(&names[0]), "{why}");
+}
+
+/// `gpu-check --skip`: an adapter is skipped by name, vendor, device and driver, so the default one with another name
+/// (Metal reports vendor 0, device 0 and no driver for every adapter: another Mac GPU) is still tried and passes, and
+/// the default itself is passed over untouched (one GPU: none left, step 1, none named).
+#[test]
+fn gpu_skip() {
+    let _g = gpu();
+    let t = Tmp::new("gpuskip");
+    let check = |skip: &Value| {
+        let mut k = spawn_args(&t, &["mcp", "gpu-check", &format!("--skip={skip}")], &[]);
+        let s = k.wait();
+        std::thread::sleep(Duration::from_millis(200));
+        let all = k.all.lock().unwrap().clone();
+        assert!(!all.is_empty(), "stderr:\n{}", k.stderr());
+        let v: Value = serde_json::from_str(all.last().unwrap()).unwrap();
+        (s, v, tried(&all), all)
+    };
+    let mut k = spawn_args(&t, &["mcp", "gpu-check"], &[]);
+    assert!(k.wait().success(), "stderr:\n{}", k.stderr());
+    std::thread::sleep(Duration::from_millis(200));
+    let all = k.all.lock().unwrap().clone();
+    let first: Value = serde_json::from_str(&all[0]).unwrap();
+    let mut a = first["trying"].clone();
+    let name = a["name"].as_str().unwrap().to_string();
+    a["name"] = format!("not {name}").into();
+    let (s, v, on, _) = check(&a);
+    assert!(s.success() && v["ok"] == true, "{s}: {v}");
+    assert_eq!(on.first(), Some(&name), "{on:?}");
+    let (s, v, on, all) = check(&first["trying"]);
+    assert!(!on.contains(&name), "{all:?}");
+    if on.is_empty() {
+        assert!(!s.success() && v["step"] == 1, "{s}: {v}");
+    }
 }
 
 /// A tool call's error text, which it must be.
@@ -2012,4 +2300,287 @@ fn x5_blur() {
     assert!(t0.elapsed() < Duration::from_secs(15), "{:?}", t0.elapsed());
     nothing(&v);
     assert_eq!(record(&kept(&t, &k), &h)["end"]["state"], "cancelled");
+}
+
+// The render worker of a host of x5desk's window: the real `x5desk mcp render-worker` (this binary's engine, this
+// machine's GPU) driven through `mcp::remote::Remote`, as the window's host drives it, the `.part`s reserved here.
+
+/// A Remote over `x5desk mcp render-worker` with `t`'s dirs (its catalog is not read here) and a start whose log lines
+/// `log` keeps, its self-test in the worker's own `gpu-check` child.
+fn worker(
+    t: Arc<Tmp>,
+) -> (
+    mcp::remote::Remote,
+    mcp::render::Start,
+    Arc<Mutex<Vec<String>>>,
+) {
+    let r = mcp::remote::Remote::new(Default::default(), move || {
+        x5desk(&t, &["mcp", "render-worker"])
+    });
+    let log = Arc::new(Mutex::new(vec![]));
+    let l2 = log.clone();
+    let s = mcp::render::Start {
+        cubecl: None,
+        child: Some(env!("CARGO_BIN_EXE_x5desk").into()),
+        log: Arc::new(move |l| l2.lock().unwrap().push(l)),
+        halt: Arc::default(),
+    };
+    (r, s, log)
+}
+
+/// `req` submitted on `lane` into `<dir>/<name>.<ext>`, its `.part` reserved here: the file and the run.
+fn submit(
+    r: &mcp::remote::Remote,
+    req: mcp::render::Req,
+    plan: &mcp::render::Plan,
+    dir: &Path,
+    name: &str,
+    lane: mcp::render::Lane,
+) -> (PathBuf, media::part::Id, Arc<dyn mcp::render::Run>) {
+    use mcp::render::Render;
+    std::fs::create_dir_all(dir).unwrap();
+    let dst = dir.join(format!("{name}.{}", plan.ext));
+    let part = media::part::create(&dst).unwrap();
+    let id = part.id;
+    let run = r.submit(req, plan, &dst, part, lane).unwrap();
+    (dst, id, run)
+}
+
+/// Run `run`'s state once `f` holds (looked at every 100 ms, up to `secs`).
+fn run_until(
+    run: &Arc<dyn mcp::render::Run>,
+    secs: u64,
+    f: impl Fn(&mcp::render::RunSt) -> bool,
+) -> mcp::render::RunSt {
+    let end = Instant::now() + Duration::from_secs(secs);
+    loop {
+        let s = run.state();
+        if f(&s) {
+            return s;
+        }
+        assert!(Instant::now() < end, "{s:?}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// A 360 still at 3840 without RAFT of `f` at `t` s.
+fn still_req(f: &Path, t: f64) -> mcp::render::Req {
+    mcp::render::Req {
+        kind: mcp::render::Kind::Still,
+        files: vec![f.to_path_buf()],
+        want: mcp::render::Want {
+            output: Some(mcp::render::Output::Pano),
+            width: Some(3840),
+            time_s: Some(t),
+            raft: Some(false),
+            ..Default::default()
+        },
+    }
+}
+
+/// `x5desk mcp render-worker` through `Remote` on synth's recording: the check, the GPU's start (its log lines
+/// passed on), a still published into the `.part` reserved here, the size asked; a whole-clip pano57 export killed with
+/// its worker (SIGKILL) mid-way: the run fails with the worker's end, its `.part` settled by identity, and the next
+/// call's new worker renders a still; that export again ended with the host (`Remote::end(host::WORKER)`): the worker
+/// ends by itself at its stdin's end within the bound (time on stdout), the run cancelled, nothing published.
+#[test]
+fn worker_synth() {
+    use mcp::render::{Kind, Lane, Render, Req, RunSt, Want};
+    let _g = gpu();
+    let t = Arc::new(Tmp::new("wsynth"));
+    let src = synth(&t);
+    let (r, s, log) = worker(t.clone());
+    let p = r.check(&still_req(&src, 1.0)).unwrap();
+    assert_eq!(p.size, [3840, 1920]);
+    let i = r.start(&s).unwrap();
+    assert!(!i.adapter.is_empty(), "{i:?}");
+    let (dst, _, run) = submit(
+        &r,
+        still_req(&src, 1.0),
+        &p,
+        &t.d.join("agent"),
+        "s",
+        Lane::Still,
+    );
+    let st = run_until(&run, 120, |s| {
+        !matches!(s, RunSt::Queued | RunSt::Running { .. })
+    });
+    assert!(matches!(st, RunSt::Done { frames: 1, .. }), "{st:?}");
+    assert_eq!(jpeg_size(&std::fs::read(&dst).unwrap()), [3840, 1920]);
+    assert!(!media::part::of(&dst).exists());
+    let l = log.lock().unwrap().join("\n");
+    assert!(
+        l.contains("the GPU is up in") && l.contains("gpu-check: passed"),
+        "{l}"
+    );
+    let done = |s: &RunSt| !matches!(s, RunSt::Queued | RunSt::Running { .. });
+    let long = || Req {
+        kind: Kind::Export,
+        files: vec![src.clone()],
+        want: Want {
+            preset: Some("pano57".into()),
+            raft: Some(false),
+            stabilisation: Some("off".into()),
+            ..Default::default()
+        },
+    };
+    let p = r.check(&long()).unwrap();
+    let out = t.d.join("agent");
+    let (dst, id, run) = submit(&r, long(), &p, &out, "long", Lane::Export);
+    run_until(
+        &run,
+        120,
+        |s| matches!(s, RunSt::Running { done, .. } if *done >= 5),
+    );
+    let pid = r.pid().unwrap();
+    // SAFETY: kill(2) on the worker this Remote started
+    assert_eq!(unsafe { libc::kill(pid as i32, libc::SIGKILL) }, 0);
+    let st = run_until(&run, 5, done);
+    assert_eq!(st, RunSt::Failed(mcp::remote::ended("signal 9, SIGKILL")));
+    assert_eq!(
+        media::part::settle(&media::part::of(&dst), &dst, &id),
+        media::part::Settled::Gone
+    );
+    assert!(!dst.exists() && !media::part::of(&dst).exists());
+    let p = r.check(&still_req(&src, 2.0)).unwrap();
+    assert!(r.pid().is_some_and(|x| x != pid), "a new worker");
+    r.start(&s).unwrap();
+    let (dst, _, run) = submit(&r, still_req(&src, 2.0), &p, &out, "again", Lane::Still);
+    assert!(matches!(run_until(&run, 120, done), RunSt::Done { .. }));
+    assert!(dst.is_file());
+    let p = r.check(&long()).unwrap();
+    let (dst, id, run) = submit(&r, long(), &p, &out, "ended", Lane::Export);
+    run_until(
+        &run,
+        120,
+        |s| matches!(s, RunSt::Running { done, .. } if *done >= 5),
+    );
+    let pid = r.pid().unwrap();
+    let t0 = Instant::now();
+    r.end(mcp::host::WORKER);
+    let took = t0.elapsed();
+    println!("Remote::end with an export running in the real worker: {took:?}");
+    assert!(took < mcp::host::WORKER, "it ended by itself: {took:?}");
+    // SAFETY: kill(2) with signal 0 only checks that the process exists
+    assert_eq!(unsafe { libc::kill(pid as i32, 0) }, -1, "gone, reaped");
+    assert_eq!(run.state(), RunSt::Cancelled);
+    assert_eq!(
+        media::part::settle(&media::part::of(&dst), &dst, &id),
+        media::part::Settled::Gone
+    );
+    assert!(!dst.exists() && !media::part::of(&dst).exists());
+    drop(r);
+}
+
+/// `x5desk mcp render-worker` through `Remote` on `X5_SAMPLES` (its v635.insv, else its first .insv, read in place):
+/// a 360 still at 3840 and a 1 s flat 1280 × 720 H.264 export without RAFT rendered by the worker into the `.part`s
+/// reserved here, the still the size asked and the export the frames planned; then a whole-clip pano57 export killed
+/// with its worker (SIGKILL) mid-way: the run fails with the worker's end, its `.part` settled by identity, and the
+/// next call's new worker renders a still. Timings on stdout (`--nocapture`).
+#[test]
+fn x5_samples_worker() {
+    use mcp::render::{Kind, Lane, Output, Render, Req, RunSt, Want};
+    let Some(d) = std::env::var_os("X5_SAMPLES").map(PathBuf::from) else {
+        println!("X5_SAMPLES unset: skipped");
+        return;
+    };
+    let v635 = d.join("v635.insv");
+    let src = match v635.exists() {
+        true => v635,
+        false => (names(&d).iter())
+            .find(|n| n.ends_with(".insv"))
+            .map(|n| d.join(n))
+            .expect("an .insv in X5_SAMPLES"),
+    };
+    let real = std::fs::canonicalize(&src).unwrap();
+    let _g = gpu();
+    let t = Arc::new(Tmp::new("wx5"));
+    let out = t.d.join("agent");
+    let (r, s, log) = worker(t.clone());
+    let done = |s: &RunSt| !matches!(s, RunSt::Queued | RunSt::Running { .. });
+    let t0 = Instant::now();
+    let p = r.check(&still_req(&real, 2.0)).unwrap();
+    let i = r.start(&s).unwrap();
+    println!(
+        "worker up in {:.2} s on {}",
+        t0.elapsed().as_secs_f64(),
+        i.adapter
+    );
+    let t0 = Instant::now();
+    let (dst, _, run) = submit(&r, still_req(&real, 2.0), &p, &out, "still", Lane::Still);
+    let st = run_until(&run, 120, done);
+    println!("still: {:.2} s", t0.elapsed().as_secs_f64());
+    assert!(matches!(st, RunSt::Done { frames: 1, .. }), "{st:?}");
+    assert_eq!(jpeg_size(&std::fs::read(&dst).unwrap()), [3840, 1920]);
+    let flat = || Req {
+        kind: Kind::Export,
+        files: vec![real.clone()],
+        want: Want {
+            output: Some(Output::Flat),
+            width: Some(1280),
+            height: Some(720),
+            codec: Some("h264".into()),
+            raft: Some(false),
+            stabilisation: Some("off".into()),
+            start_s: Some(2.0),
+            end_s: Some(3.0),
+            ..Default::default()
+        },
+    };
+    let p = r.check(&flat()).unwrap();
+    let t0 = Instant::now();
+    let (dst, _, run) = submit(&r, flat(), &p, &out, "flat", Lane::Export);
+    let st = run_until(&run, 300, done);
+    println!(
+        "export of {} frames: {:.2} s",
+        p.frames,
+        t0.elapsed().as_secs_f64()
+    );
+    assert!(
+        matches!(st, RunSt::Done { frames, .. } if frames == p.frames),
+        "{st:?}"
+    );
+    assert_eq!(samples(&dst), p.frames as usize);
+    let long = || Req {
+        kind: Kind::Export,
+        files: vec![real.clone()],
+        want: Want {
+            preset: Some("pano57".into()),
+            raft: Some(false),
+            stabilisation: Some("off".into()),
+            ..Default::default()
+        },
+    };
+    let p = r.check(&long()).unwrap();
+    let (dst, id, run) = submit(&r, long(), &p, &out, "long", Lane::Export);
+    run_until(
+        &run,
+        300,
+        |s| matches!(s, RunSt::Running { done, .. } if *done >= 5),
+    );
+    let pid = r.pid().unwrap();
+    let t0 = Instant::now();
+    // SAFETY: kill(2) on the test's own grandchild's parent: the worker this Remote started
+    assert_eq!(unsafe { libc::kill(pid as i32, libc::SIGKILL) }, 0);
+    let st = run_until(&run, 5, done);
+    println!(
+        "the run read its worker's end in {:.2} s",
+        t0.elapsed().as_secs_f64()
+    );
+    assert_eq!(st, RunSt::Failed(mcp::remote::ended("signal 9, SIGKILL")));
+    assert_eq!(
+        media::part::settle(&media::part::of(&dst), &dst, &id),
+        media::part::Settled::Gone
+    );
+    assert!(!dst.exists() && !media::part::of(&dst).exists());
+    let t0 = Instant::now();
+    let p = r.check(&still_req(&real, 1.0)).unwrap();
+    assert!(r.pid().is_some_and(|x| x != pid), "a new worker");
+    r.start(&s).unwrap();
+    let (dst, _, run) = submit(&r, still_req(&real, 1.0), &p, &out, "again", Lane::Still);
+    assert!(matches!(run_until(&run, 120, done), RunSt::Done { .. }));
+    assert!(dst.is_file());
+    println!("a new worker's still: {:.2} s", t0.elapsed().as_secs_f64());
+    let l = log.lock().unwrap().join("\n");
+    assert!(l.contains(&mcp::remote::ended("signal 9, SIGKILL")), "{l}");
 }

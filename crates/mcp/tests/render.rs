@@ -843,6 +843,7 @@ async fn host(f: &Arc<Fake>, rec: &Path, tiers: &str, keep: Option<&Path>) -> Ar
             rate: 50_000_000,
             size: 200_000,
             dir: keep.map(Path::to_path_buf),
+            share: false,
         }),
         tiers: Some(Source::Fixed(Tiers::parse(tiers).unwrap())),
         allow: vec![rec.to_path_buf()],
@@ -1460,7 +1461,8 @@ async fn timed() {
 }
 
 /// A stop that comes before the camera begins: the host stops the recording once it does, and it stays untimed, so
-/// renders go on meanwhile (no timed recording rests on this host's timer); one with seconds stays timed, until now.
+/// renders go on meanwhile (no timed recording rests on this host's timer); one with seconds stays timed (its seconds
+/// waiting for the camera to begin), until now.
 #[tokio::test(flavor = "multi_thread")]
 async fn stopped_early() {
     let f = Fake::new();
@@ -1495,21 +1497,38 @@ async fn stopped_early() {
         ok(&c, "job_cancel", json!({ "job": v["job"] })).await["state"],
         "cancelled"
     );
-    // one with seconds stays timed until it stops, which is now
+    // one with seconds stays timed until it stops, which is now; its seconds count from the camera's begin: all to come
     let r = ok(
         &c,
         "capture_record",
         json!({ "action": "start", "seconds": 120 }),
     )
     .await;
-    assert_eq!(r["capturing"], false, "{r}");
+    assert_eq!(
+        (&r["capturing"], r["stops_in_s"].as_f64()),
+        (&json!(false), Some(120.0)),
+        "{r}"
+    );
+    assert!(
+        (r["note"].as_str().unwrap()).contains("(its seconds count from then)"),
+        "{r}"
+    );
     let late = err(&c, "render_still", json!({ "path": p })).await;
+    assert!(
+        late.starts_with("a timed recording of this host's waits for the camera to begin"),
+        "{late}"
+    );
     ok(&c, "capture_record", json!({ "action": "stop" })).await;
     let now = err(&c, "render_still", json!({ "path": p })).await;
-    assert!(
-        now.starts_with("the camera records until ") && now < late,
-        "{now} / {late}"
-    );
+    // its stop due now: until a moment ago
+    let t = std::time::SystemTime::now();
+    let at = |i| {
+        format!(
+            "the camera records until {}",
+            mcp::log::utc(t - Duration::from_secs(i))
+        )
+    };
+    assert!((0..6).any(|i| now.starts_with(&at(i))), "{now} / {}", at(0));
     assert!(until(20.0, || h.with(|s| s.rec.is_none())).await);
     cam.lock().unwrap().capture.as_mut().unwrap().lag = None;
     h.shutdown().await;
@@ -2185,7 +2204,11 @@ async fn crash_cleanup() {
 #[tokio::test(flavor = "multi_thread")]
 async fn crash() {
     let (d, rec) = dirs("crash");
-    let o = std::process::Command::new(std::env::current_exe().unwrap())
+    let mut c = std::process::Command::new(std::env::current_exe().unwrap());
+    // its stdio only (`remote::stdio_only`)
+    #[cfg(unix)]
+    mcp::remote::stdio_only(&mut c);
+    let o = c
         .args(["crash_child", "--exact", "--nocapture", "--test-threads=1"])
         .env("X5_MCP_CRASH", &d)
         .output()
@@ -2301,7 +2324,7 @@ async fn prune_kinds() {
 
 /// The records and the job tools by kind: a download, an export and a still in one host; job_list newest first, by
 /// kind and limit; job_status and job_wait of each kind; a cancel after the end leaves it as it ended; status counts
-/// both kinds; the next host has them as they ended, a still's image too.
+/// both kinds; the next host has them as they ended, a still's image too, and lists two made in one ms as made.
 #[tokio::test(flavor = "multi_thread")]
 async fn kinds() {
     let f = Fake::new();
@@ -2392,6 +2415,12 @@ async fn kinds() {
         (r.len(), e.state.as_str(), e.frames, e.bytes),
         (2, "done", 60, 60_000)
     );
+    // made in one ms (a time kept has only ms), the still ended first: job_list orders the two by their handles
+    let (mut k, _) = Renders::load(state.join("mcp-renders")).unwrap();
+    let at = r.iter().find(|j| j.kind == Kind::Export).unwrap().at;
+    k.v.iter_mut().for_each(|j| j.at = at);
+    k.v.sort_by_key(|j| j.kind != Kind::Still);
+    k.save().unwrap();
     let h = host(&f, &rec, "read,local,camera", Some(&state)).await;
     let c = connect(&h, None).await;
     assert_eq!(list(&c, json!({})).await, all);
