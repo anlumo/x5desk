@@ -2218,7 +2218,7 @@ code uses them.
   lending while a host renders, an agent's photo and clip through the window while its preview runs, a download cut
   by the takeover resumed on the window's lane (the same bytes as an uninterrupted one; each file at the size the camera
   served it, the main file no smaller than a fresh listing after the downloads, a listing under it said: the X5 lists a
-  just-stopped clip without its trailer; the probe clip's listed size said 2, 5 and 10 s after its answer), Cmd-Q and
+  clip without its trailer, also later; the probe clip's listed size said 2, 5 and 10 s after its answer), Cmd-Q and
   the Disconnect question and Stop agents' jobs with an agent's recording, the player tools on its own recording (seeks
   inside the clip however short) and its `.lrv`, and its deletes timed; on the X5 a timed clip of the run's holds its
   seconds within 0.5 s (`x5resume`'s, `x5player`'s). It begins only with the X5 in app mode and idle in plain Video or
