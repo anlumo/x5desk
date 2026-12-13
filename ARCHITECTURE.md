@@ -273,8 +273,9 @@ code uses them.
   `settings::output` checks the kept device's UID and looks a picked device up again on the opening thread when it is
   gone or was missing at its pick (under 1 ms); the editor's preview falls back to the system default as the player
   does. CoreAudio pauses a stream on a picked device that goes away or changes rate under it: the player's error
-  callback then hands its clock to a stand-in on wall time (`Shared::lost`, from a seek to where it stood), so
-  playback and seeks go on in silence (on Linux too).
+  callback then hands its clock to a stand-in on wall time (`Shared::lost`, from a seek to where it stood, which the
+  stand-in waits for the decode thread to take unless the dying callback acknowledged it first), so playback and seeks
+  go on in silence (on Linux too).
 - Faces: `track`'s face pass runs YuNet through Core ML on the Neural Engine and the CPU (`track/src/coreml.rs`,
   `models/yunet_b8.mlpackage`: batch 8, FP16, made from the ONNX by `models/coreml.py`; `models/README`), leaving the
   GPU to the stitcher. The compiled model is kept in `x5desk-coreml` in the temp dir (made 0700; used only if it is
