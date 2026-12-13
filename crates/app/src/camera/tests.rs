@@ -214,6 +214,40 @@ fn wifi_real() {
     }
 }
 
+/// The test hook's `press=connect` (the window test's real-X5 run: a window refused the camera by another process
+/// connects once that let go): the not-connected Camera place's Connect, with the camera on USB in app mode, pressed
+/// as a click would, the window's own connect with the clock; not drawn (the camera in U-disk mode), nothing sent.
+#[test]
+fn connect_press() {
+    let _q = (crate::press::TESTS.lock()).unwrap_or_else(std::sync::PoisonError::into_inner);
+    let q = Arc::new(Mutex::new(dl::Queue::load(None)));
+    let (mut c, _up, cmd) = headless(dir("press"), q);
+    let ctx = egui::Context::default();
+    let frame = |c: &mut Cam| {
+        crate::press::begin(&ctx);
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1280.0, 800.0),
+            )),
+            ..Default::default()
+        };
+        let mut o = ctx.run_ui(raw, |ui| c.empty(ui));
+        o.textures_delta.clear();
+        crate::press::end();
+    };
+    c.info.plug = Some(Plug::App);
+    frame(&mut c);
+    assert!(cmd.try_recv().is_err(), "nothing pressed");
+    crate::press::push(&ctx, ["connect".to_string()]);
+    frame(&mut c);
+    assert!(matches!(cmd.try_recv(), Ok(Cmd::Connect { clock: true })));
+    c.info.plug = Some(Plug::Disk);
+    crate::press::push(&ctx, ["connect".to_string()]);
+    frame(&mut c);
+    assert!(cmd.try_recv().is_err(), "no Connect shown");
+}
+
 /// The header's Webcam Mode pill where its UVC capture doesn't run ([`crate::webcam::UVC`]: V4L2) is shown disabled,
 /// and a click on it leaves the live preview picked (it stopped a running one); on Linux the click picks it. A capture
 /// replayed (the hook's `webcam=<file>`) is picked anywhere.

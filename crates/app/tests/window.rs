@@ -144,15 +144,45 @@
 //! and a render worker), and where no display exists (no GUI session on macOS, no `DISPLAY` on Linux) it says so and
 //! passes. It reads libtest's arguments as one test named `window` would ([`wanted`]); `X5_WINDOW_CASES=<name>,…` runs
 //! those cases only.
+//!
+//! Stage 9's opt-in run on a real X5 over USB is `window/x5.rs` (module `unix::x5`, its own file): with
+//! `X5_CAMERA_WINDOW=<scratch dir>` only its cases run (`X5_WINDOW_CASES` narrows them; arguments, a missing display or
+//! a case list naming anything but its cases, which would leave them out, fail it); without it they run on the
+//! simulated camera only when `X5_WINDOW_CASES` names them (`x5`: all, its dry run; a name `x5…` that is none of them
+//! fails), never in the default run. Its rules (`x5::checks`) are checked first on every run, a display or not.
 
 fn main() {
-    if !wanted(std::env::args().skip(1).collect()) {
-        return;
+    let real = std::env::var_os("X5_CAMERA_WINDOW").is_some();
+    match go(std::env::args().skip(1).collect(), real) {
+        Ok(true) => {}
+        Ok(false) => return,
+        Err(e) => panic!("{e}"),
     }
     #[cfg(not(unix))]
-    println!("window: unix only (the window hosts agents on unix)");
+    {
+        assert!(
+            !real,
+            "X5_CAMERA_WINDOW is set, but the window hosts agents on unix only"
+        );
+        println!("window: unix only (the window hosts agents on unix)");
+    }
     #[cfg(unix)]
     unix::main()
+}
+
+/// Whether to run with libtest's arguments `a` ([`wanted`]); with `X5_CAMERA_WINDOW` set (`real`) arguments that leave
+/// the test out (a filter, `--skip`, `--ignored`; `--list` only lists) are refused: the opt-in run on a real X5 must
+/// not pass having run nothing.
+fn go(a: Vec<String>, real: bool) -> Result<bool, String> {
+    let list = a.iter().any(|x| x == "--list");
+    match wanted(a) {
+        false if real && !list => Err(
+            "X5_CAMERA_WINDOW is set, but libtest's arguments leave out the test `window`: name its cases with \
+             X5_WINDOW_CASES instead"
+                .into(),
+        ),
+        w => Ok(w),
+    }
 }
 
 /// Whether libtest's arguments `a` run a test named `window`: not with a filter it doesn't hold (`--exact`: isn't),
@@ -193,8 +223,13 @@ fn wanted(a: Vec<String>) -> bool {
     run
 }
 
+// its modules in `tests/window/` (the real-X5 run, `x5`)
 #[cfg(unix)]
+#[path = "window"]
 mod unix {
+    /// The real-X5 run (`X5_CAMERA_WINDOW`) and its dry run on the simulated camera, in a file of its own.
+    mod x5;
+
     use serde_json::{Value, json};
     use std::{
         io::{BufRead, BufReader, Read, Write},
@@ -212,13 +247,31 @@ mod unix {
     const INHERITED: i32 = 47;
 
     pub fn main() {
+        // the real-X5 run's own rules (what is the run's to delete, the camera's starting state, its tools, the
+        // summary): no window, no camera
+        x5::checks();
         if let Some(why) = no_display() {
+            // the opt-in run on a real X5 fails here: it must not pass having run nothing
+            assert!(
+                std::env::var_os("X5_CAMERA_WINDOW").is_none(),
+                "X5_CAMERA_WINDOW is set, but no window can open here: {why}"
+            );
             println!("window: skipped: {why}");
             return;
         }
         let t0 = Instant::now();
         // `X5_WINDOW_CASES=<name>,…`: those cases only
         let only = std::env::var("X5_WINDOW_CASES").ok();
+        // `X5_CAMERA_WINDOW=<scratch dir>`: the real-X5 run's cases alone, on the X5 over USB (narrowed by the above)
+        let real = std::env::var_os("X5_CAMERA_WINDOW");
+        // a name the real-X5 run has not (with it set, any but its own; without, an `x5…` typo) fails at once
+        if let Some(e) = x5::unknown(only.as_deref(), real.is_some()) {
+            panic!("{e}")
+        }
+        if let Some(d) = real {
+            x5::run(x5::Cam::Real, Some(PathBuf::from(d)), only.as_deref());
+            return;
+        }
         let want = |n: &str| only.as_deref().is_none_or(|o| o.split(',').any(|x| x == n));
         for (name, f) in [
             ("hosts", hosts as fn()),
@@ -285,6 +338,10 @@ mod unix {
                 t.elapsed().as_secs_f64()
             );
         }
+        // the real-X5 run's dry run on the simulated camera: only when `X5_WINDOW_CASES` names its cases
+        if x5::named(only.as_deref()) {
+            x5::run(x5::Cam::Sim, None, only.as_deref());
+        }
         println!("window: passed in {:.1} s", t0.elapsed().as_secs_f64());
     }
 
@@ -327,12 +384,19 @@ mod unix {
     struct Tmp {
         t: PathBuf,
         d: PathBuf,
+        /// left as it is when it drops (the real-X5 run's scratch dir, to look at afterwards)
+        keep: bool,
     }
 
     impl Tmp {
         fn new(name: &str) -> Tmp {
             let t = std::env::temp_dir().join(format!("x5win-{name}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&t);
+            Tmp::at(t, false)
+        }
+
+        /// The case's dirs under `t`, an empty or new dir; removed when it drops unless `keep`.
+        fn at(t: PathBuf, keep: bool) -> Tmp {
             for s in ["home", "cfg", "cache", "data", "tmp", "run", "d"] {
                 std::fs::create_dir_all(t.join(s)).unwrap();
             }
@@ -340,7 +404,7 @@ mod unix {
                 .unwrap();
             let d = t.join("d");
             std::fs::write(d.join("mcp"), "tiers = read,local,camera\n").unwrap();
-            let x = Tmp { t, d };
+            let x = Tmp { t, d, keep };
             assert!(
                 x.sock("e1").as_os_str().len() < 100,
                 "{}: too long for sun_path",
@@ -372,6 +436,9 @@ mod unix {
                 .env_remove("WAYLAND_DISPLAY")
                 .env_remove("X5_CAMERA")
                 .env_remove("X5_CAMERA_AGENT")
+                .env_remove("X5_CAMERA_WINDOW")
+                .env_remove("X5_CAMERA_WRITE")
+                .env_remove("X5_CAMERA_ILOG")
                 .env_remove("X5_OBS");
             c
         }
@@ -512,7 +579,9 @@ mod unix {
 
     impl Drop for Tmp {
         fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.t);
+            if !self.keep {
+                let _ = std::fs::remove_dir_all(&self.t);
+            }
         }
     }
 
@@ -601,7 +670,12 @@ mod unix {
         modern: bool,
         /// the notifications it was sent, as [`Kid::answer`] passed them
         notes: Vec<Value>,
+        /// what each tool call must pass before it is sent (the real-X5 run's `x5::allowed`): a refusal panics
+        guard: Option<Guard>,
     }
+
+    /// A tool call's check before it is sent: its name and arguments.
+    type Guard = Arc<dyn Fn(&str, &Value) -> Result<(), String> + Send + Sync>;
 
     impl Drop for Kid {
         fn drop(&mut self) {
@@ -645,6 +719,7 @@ mod unix {
                 next: 0,
                 modern: false,
                 notes: vec![],
+                guard: None,
             }
         }
 
@@ -657,6 +732,12 @@ mod unix {
         }
 
         fn request(&mut self, method: &str, mut params: Value) -> u64 {
+            if let (Some(g), "tools/call") = (&self.guard, method) {
+                let n = params["name"].as_str().unwrap_or_default();
+                if let Err(e) = g(n, &params["arguments"]) {
+                    panic!("not sent: {e}")
+                }
+            }
             self.next += 1;
             let id = self.next;
             if self.modern {
@@ -1515,8 +1596,9 @@ mod unix {
     /// Activity over the endpoint while another process hosts, then over the window's own connection once the window
     /// took over, the window not restarted (alive, its host started once): a headless host on the same dir runs an
     /// agent's export, so the window waits; Activity reads it over an endpoint connection of that host's and cancels it
-    /// there (the hook's `acancel`); that host, idle, yields; an agent's export through the window is read and
-    /// cancelled over the window's own connection, no job_list logged after it opened. Activity holds no connection
+    /// there (the hook's `acancel`, while its gate `go` exists: each export's three frames seen first); that host,
+    /// idle, yields; an agent's export through the window is read and cancelled over the window's own connection, no
+    /// job_list logged after it opened. Activity holds no connection
     /// at the switch (no job is unfinished then): a switch under a reading is `activity::tests::own_or_endpoint`'s and
     /// `own_waits`' (and stage 6's switch test's, with a rate-limited download).
     fn act_switch() {
@@ -1528,11 +1610,16 @@ mod unix {
         a.kind("headless", 30.0);
         let j1 = exporting(&mut a, &src);
         let h1 = j1.as_str().unwrap().to_string();
-        let mut w = t.window_with("actsw", &ep, &d, &d, ",activity=agents,acancel");
+        // the hook cancels only while `go` exists: never an export before `exporting()` saw it run
+        let go = t.t.join("go");
+        std::fs::write(&go, b"").unwrap();
+        let more = format!(",activity=agents,acancel={}", go.display());
+        let mut w = t.window_with("actsw", &ep, &d, &d, &more);
         let t0 = Instant::now();
         w.said(&format!("pressing Cancel on the agent's job {h1}"), 60.0);
         let v = a.until(&j1, 30, |v| v["finished"] == true);
         assert_eq!(v["state"], "cancelled", "{v}");
+        std::fs::remove_file(&go).unwrap();
         let over = |l: &str, h: &str| {
             (l.lines()).any(|x| {
                 x.contains(" endpoint ")
@@ -1553,6 +1640,7 @@ mod unix {
         );
         let j2 = exporting(&mut a, &src);
         let h2 = j2.as_str().unwrap().to_string();
+        std::fs::write(&go, b"").unwrap();
         w.said(&format!("pressing Cancel on the agent's job {h2}"), 60.0);
         let v = a.until(&j2, 30, |v| v["finished"] == true);
         assert_eq!(v["state"], "cancelled", "{v}");

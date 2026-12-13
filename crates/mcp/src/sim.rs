@@ -250,6 +250,9 @@ struct Kept {
     groups: BTreeMap<String, String>,
     capture: Option<KeptCapt>,
     cap: i32,
+    /// when the capture began (Unix ms; `Card::cap_at`)
+    #[serde(default)]
+    cap_at: Option<u64>,
     /// the camera's clock: the seconds it was set to, when (Unix ms)
     clk: Option<(u64, u64)>,
 }
@@ -326,6 +329,7 @@ fn kept(c: &Card, s: &Saved) -> Kept {
             n: k.n,
         }),
         cap: c.cap,
+        cap_at: c.cap_at.map(ms),
         clk,
     }
 }
@@ -457,6 +461,7 @@ fn load(dir: &Path, f: &Fake, s: &mut Saved) {
             .collect();
     }
     c.cap = k.cap;
+    c.cap_at = (k.cap_at).map(|m| UNIX_EPOCH + std::time::Duration::from_millis(m));
     c.clk = clk;
     s.files = k.files.iter().cloned().collect();
     s.unread = unread;
@@ -751,6 +756,43 @@ mod tests {
         assert_eq!(c.get(&photo).wait().unwrap(), bytes);
         drop((c, ev));
         drop((a, b, x));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// When the shared card's recording began is kept with it: a recording begun through one `Sim` (one process's) 7 s
+    /// ago (no sleep) answers CAPTURE_STATUS's capture time from then through another's next session, so its host's
+    /// `capturing_for_s` counts from the start; stopped there, the first's next session reads it stopped, time 0.
+    #[test]
+    fn shared_capture_time() {
+        use pb::CaptureState as C;
+        let d = std::env::temp_dir().join(format!("x5desk-mcp-captime-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let o = Opts {
+            dir: Some(d.clone()),
+            share: true,
+            ..Default::default()
+        };
+        let (a, b) = (Sim::new(&o).unwrap(), Sim::new(&o).unwrap());
+        let (c, ev) = session(&mut a.connect());
+        c.start_capture(pb::RecordMode::Normal).wait().unwrap();
+        // begun 7 s ago: written with the session's next request
+        a.fake.lock().unwrap().cap_at = Some(SystemTime::now() - Duration::from_secs(7));
+        let s = c.capture_status().wait().unwrap();
+        assert!(s.elapsed >= 7, "{s:?}");
+        c.close().wait().unwrap();
+        drop((c, ev));
+        let (c, ev) = session(&mut b.connect());
+        let s = c.capture_status().wait().unwrap();
+        assert_eq!(s.state, C::Recording as i32);
+        assert!((7..60).contains(&s.elapsed), "{s:?}");
+        c.stop_capture(pb::RecordMode::Normal).wait().unwrap();
+        c.close().wait().unwrap();
+        drop((c, ev));
+        let (c, ev) = session(&mut a.connect());
+        let s = c.capture_status().wait().unwrap();
+        assert_eq!((s.state, s.elapsed), (C::Idle as i32, 0));
+        drop((c, ev));
+        drop((a, b));
         let _ = std::fs::remove_dir_all(&d);
     }
 }

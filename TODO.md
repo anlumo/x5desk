@@ -1275,11 +1275,13 @@ format the SD card.
 - [ ] **M4 stage 1 left open** (the camera worker's seams for an agents' host). A pass of the app's own delete is one
   DELETE_FILES of up to 200 URIs (the batch size its tests pin), an agent's beside it of 10 (a headless host's 200, as
   before: stage 2); how long the X5 takes for 200 is unmeasured, so a Disconnect may wait for one such request of the
-  app's: time it in the real-X5 run (stage 9), smaller batches if long, and see whether 10 a request makes an agent's
-  long delete slow. Count there too the delete notifications (8279) the X5 sends during a long delete: their relists
-  wait for its end. A favourite flag still runs in one go (100 a request). Letting go of the agents' lane holds the
-  worker up to 2 s. A stopped delete counts its last round's answered files as done without a listing (so nothing holds
-  a Disconnect up): the agents' host checks them against its next album (done in stage 2, as is R8's refused delete).
+  app's: time it in the real-X5 run (stage 9; run by S9's real-X5 run, its case `x5delete`: `X5_CAMERA_WINDOW=<scratch
+  dir> cargo test -p app --test window`, the X5 in Android App mode), smaller batches if long, and see whether 10 a
+  request makes an agent's long delete slow. Count there too the delete notifications (8279) the X5 sends during a
+  long delete: their relists wait for its end. A favourite flag still runs in one go (100 a request). Letting go of the
+  agents' lane holds the worker up to 2 s. A stopped delete counts its last round's answered files as done without a
+  listing (so nothing holds a Disconnect up): the agents' host checks them against its next album (done in stage 2, as
+  is R8's refused delete).
 - [ ] **M4 stage 2 left open** (the host attached to the window, `Host::attach`). Headless `camera_delete` now goes the
   asked way too (one path for both kinds; its answers and `camera_status`'s notes say what they said, the pump noting
   and logging each outcome as it comes); cam sizes an asked delete's requests by its worker (10 URIs beside the window's
@@ -1404,7 +1406,9 @@ format the SD card.
   Linux (type-checked only here), the split's detection on a real X5 (nusb's `Busy` behind `link::Error::in_use`:
   `nusb::Error` has no public constructor, so `link::tests::in_use` covers the simulated camera's `ResourceBusy` only;
   stage 9: two processes, one holding the X5, the second's connect gives `Info::held` on macOS,
-  `kIOReturnExclusiveAccess` 0xe00002c5, and on Linux, `EBUSY`, and a window on a split endpoint refuses to host), the
+  `kIOReturnExclusiveAccess` 0xe00002c5, and on Linux, `EBUSY`, and a window on a split endpoint refuses to host; run
+  by S9's real-X5 run, its case `x5held`, `X5_CAMERA_WINDOW=<scratch dir> X5_WINDOW_CASES=x5held cargo test -p app
+  --test window`), the
   end of the window's claim loop at `CLAIM` under a steady stream of other reports (by reading: the deadline is checked
   before each wait), and no claim sent after `CLAIM` when the loop's wait wakes late (by reading: the send checks the
   bound; `claim_late` would see one, but a late wake cannot be made at will).
@@ -1475,34 +1479,35 @@ format the SD card.
   tier and its tools (mcp's side and R7's warning on the card: stage 8a), `open_file` through the inbox and the
   Viewer's "Opened by an agent" (stage 8b; their leftovers below). Stage 9 by hand: Show log on a desktop (under the
   hook it only says the path; Finder or `xdg-open` never ran in a test), the Disconnect question and Stop agents' jobs
-  with a real X5 recording (stage 9's opt-in run), the header and the questions on Linux (type-checked only here; the
-  window cases run under `DISPLAY`), the Disconnect question withdrawn by an unplug (`… withdrawn: the camera is not
-  connected`: no window case unplugs the simulated camera of a window; `discend` covers the recording's own end). Pause,
-  Stop agents' jobs and the recent calls are the window's own host's: while another process hosts the header shows that
-  host's line, Take over now while it waits, and Show log (the agents' log is that host's too). `stop_own` runs one at a
-  time within each caller's own bound: the window's end gives up on a stop of Stop agents' jobs or the Disconnect
-  question still waiting for the camera past `host::WINDOW_STOPPING` and logs that the recording may still run (that
-  stop goes on on its thread until the process exits; `attached::stop_end`). Retry is offered only while the takeover's
-  task runs (`Hosting::can_retry`): after its panic and after the served host ended with the window's camera worker the
-  failure shows without it, until the window starts again. The wait texts' recording time is the busy host's last
-  answer's (asked every 5 s), so it steps; the window repaints as the hosting's state changes (`Hosting::on_change`),
-  not when a panic of the takeover's task sets its failure (Activity and Settings look each second, the Camera place
-  does not show failures). The Camera place's "An agent is deleting N files" counts the files the delete asked for, not
-  those left (the worker's passes report no progress to the host). The Library's note is the window's host's `card_open`
-  (`Host::opened`) only: a card an agent opened through a headless host before the window took over has none. The
-  Settings card keeps every tier name it does not know at the `tiers` line's end, `all` and typos too (an older x5desk's
-  strict reading, before M4a, enables nothing for such a line, as before). Stop agents' jobs and the Disconnect question
-  leave agents paused until Resume. When the recording ends while the Disconnect question shows, the window disconnects
-  at once, so an agent's own `capture_record stop` answers only once its look for the clip in the album ran out (10 s,
-  `in_album` false). The window's re-check of the state before Take over now and Retry (`App::agents_acts`) has no test
-  of its own (the race it closes is one pass long); mcp's side, `take_now` forcing only while waiting and `force`
-  dropped as the state leaves it, has (`window::tests::wraps`, `force_kept`; the interleaving itself, a press between
-  the driver's look and its store, is closed by both being under the state's lock, not shown by a test). `card_open`
-  counts its card seen on the first report of it after the call (`State::opened`); a report of that card the worker sent
-  before it processed the window's earlier pick, still unread by the host's pump when the call came, would count early
-  (a window of the pump's lag, not the worker's queue: `attached::opened_late` covers the queue). The questions take
-  Escape and clicks, no other keys (the screen under them takes none). Nothing checks the header's layout at the
-  Activity place's narrowest width beyond the screenshot at 1600 × 900.
+  with a real X5 recording (stage 9's opt-in run; run by S9's real-X5 run, its case `x5disc`, `X5_CAMERA_WINDOW=<scratch
+  dir> X5_WINDOW_CASES=x5disc cargo test -p app --test window`), the header and the questions on Linux (type-checked
+  only here; the window cases run under `DISPLAY`), the Disconnect question withdrawn by an unplug (`… withdrawn: the
+  camera is not connected`: no window case unplugs the simulated camera of a window; `discend` covers the recording's
+  own end). Pause, Stop agents' jobs and the recent calls are the window's own host's: while another process hosts the
+  header shows that host's line, Take over now while it waits, and Show log (the agents' log is that host's too).
+  `stop_own` runs one at a time within each caller's own bound: the window's end gives up on a stop of Stop agents' jobs
+  or the Disconnect question still waiting for the camera past `host::WINDOW_STOPPING` and logs that the recording may
+  still run (that stop goes on on its thread until the process exits; `attached::stop_end`). Retry is offered only while
+  the takeover's task runs (`Hosting::can_retry`): after its panic and after the served host ended with the window's
+  camera worker the failure shows without it, until the window starts again. The wait texts' recording time is the busy
+  host's last answer's (asked every 5 s), so it steps; the window repaints as the hosting's state changes
+  (`Hosting::on_change`), not when a panic of the takeover's task sets its failure (Activity and Settings look each
+  second, the Camera place does not show failures). The Camera place's "An agent is deleting N files" counts the files
+  the delete asked for, not those left (the worker's passes report no progress to the host). The Library's note is the
+  window's host's `card_open` (`Host::opened`) only: a card an agent opened through a headless host before the window
+  took over has none. The Settings card keeps every tier name it does not know at the `tiers` line's end, `all` and
+  typos too (an older x5desk's strict reading, before M4a, enables nothing for such a line, as before). Stop agents'
+  jobs and the Disconnect question leave agents paused until Resume. When the recording ends while the Disconnect
+  question shows, the window disconnects at once, so an agent's own `capture_record stop` answers only once its look for
+  the clip in the album ran out (10 s, `in_album` false). The window's re-check of the state before Take over now and
+  Retry (`App::agents_acts`) has no test of its own (the race it closes is one pass long); mcp's side, `take_now`
+  forcing only while waiting and `force` dropped as the state leaves it, has (`window::tests::wraps`, `force_kept`; the
+  interleaving itself, a press between the driver's look and its store, is closed by both being under the state's lock,
+  not shown by a test). `card_open` counts its card seen on the first report of it after the call (`State::opened`); a
+  report of that card the worker sent before it processed the window's earlier pick, still unread by the host's pump
+  when the call came, would count early (a window of the pump's lag, not the worker's queue: `attached::opened_late`
+  covers the queue). The questions take Escape and clicks, no other keys (the screen under them takes none). Nothing
+  checks the header's layout at the Activity place's narrowest width beyond the screenshot at 1600 × 900.
 - [ ] **M4 stage 8a left open** (the player tier and the six tools on mcp's side, against a fake player; the Settings
   card's Player row and R7's warning). What it left to stage 8b (the app's `mcp::player::Player`, the Viewer's label,
   the window cases) is done: "M4 stage 8b left open" below.
@@ -1531,7 +1536,9 @@ format the SD card.
   pass there comes about 250 ms after its ask); the first stitch on a cold kernel cache on a slower GPU (`open_file`
   settles 20 s and then answers with its note, `view_frame` waits 30 s: here 12 to 15 s for synth on this Mac); real X5
   recordings (H.265, the trailer's size, the proxy the player switches to when the full resolution falls behind while an
-  agent plays it, a pair opened by its `.lrv` alone); the four window cases on Linux under `DISPLAY`; an agent's `seek`
+  agent plays it, a pair opened by its `.lrv` alone; run by S9's real-X5 run, its case `x5player`, `X5_CAMERA_WINDOW=
+  <scratch dir> X5_WINDOW_CASES=x5player cargo test -p app --test window`, but for the proxy switch while playing); the
+  four window cases on Linux under `DISPLAY`; an agent's `seek`
   or `set_view` showing at once on a shown, paused Viewer (`Player::wake` asks for one pass: the unit test sees the
   request, no case looks at the screen); Syphon stopped with its card on and an agent's `open_file` then
   (`Live::streams` counts it only while live; unit-tested, and in `live::tests::syphon`). `camera_release` keeps stage
@@ -1560,6 +1567,45 @@ format the SD card.
   `player::Drawn`). synth's lens pictures are one grey each, which the stitch's colour fit evens out into one grey all
   round, so the `player` and `playermin` cases patch its I_PCM samples into stripes for views that differ (`striped` in
   tests/window.rs); a structured synthetic recording in crate export (`export::synth`) would serve other tests too.
+- [ ] **M4 stage 9a left open** (the opt-in real-X5 run of the window hosting agents, app's `tests/window/x5.rs`; its
+  dry run on the simulated camera, `X5_WINDOW_CASES=x5`). Written and dry-run only: never run against the X5 in stage
+  9a. To be run by S9's real-X5 run on macOS, the X5 plugged in, Android App chosen on its USB menu, idle in plain Video
+  or Photo, 360, at least 150 s of video left, no other app connected to it: `X5_CAMERA_WINDOW=<new or empty absolute
+  dir> cargo test -p app --test window` (about 10 minutes, 15 at most; `X5_WINDOW_CASES=x5held,…` narrows it). It
+  answers the items marked "run by S9's real-X5 run" above and the merged design's §8 Real X5 list (the USB hand-over,
+  lending while a host renders, a capture through the window's preview, the clock, a download resumed on the lane,
+  Cmd-Q with an agent recording). Not in it: the Linux run (the code builds there; its refusal text is taken to hold
+  "busy", nusb's EBUSY, unverified; no Cmd-Q, the close button instead), App Nap, a logout, covered windows and other
+  Spaces, the player's proxy switch while an agent plays, the count of delete notifications (8279) during a long delete.
+  The headless hosts' `mcp-dir=` hook is checked by its unit test only (`cli::tests::hook_dirs`): an `x5desk mcp`
+  without `--sim` was kept out of this stage's runs, so the real run is its first use in a process. What the dry run
+  cannot show and the real run's checks take instead: the clock (whole-second `clock_offset_s` before and after agents'
+  connects, and their connect notes without "camera clock set to"; through the window's host also no "connected by
+  x5desk's window" line and no new note of a connect with the clock; the window's own connect has just set the clock to
+  the Mac's, so a set to the same time would not show in the offset: the notes and the session are the evidence), the
+  preview (the hook's `capture: preview` lines; the simulated camera streams none), H.265 and the trailer's size (an
+  H.264 recording reads "not reached"; synth's trailer has no size), a real `.lrv` alone (the dry run opens a link to
+  synth named as one), and the resumed download's evidence on the X5 (no request log there: each file's sidecar never
+  says less of it than at the takeover, its bytes through the window's host never below A's, and the same bytes as a
+  second, uninterrupted download; the dry run cuts the simulated card's own 1 MB recording mid-file and checks the
+  window's GETs, which catch a lane that starts over). A capture a failure leaves pending whose recording still runs
+  with no host's stop line is stopped and claimed only when the camera's capture time puts its start at the run's
+  start call (the dry run's `x5crash` shows it: a window SIGKILLed with the run's recording, the simulated camera's
+  capture time kept on its shared card); on the X5 a recording of unknown start is left running and counted wrong at
+  the end, and while a capture of the run's is unsettled the cases left read "not run" (one capture pending at a
+  time). `x5resume` needs the download to outlast the takeover: its clip is as long as the measured rate asks for 12 s
+  of download (5 to 30 s), doubled once, else "not reached" (the dry run's first try ends first on purpose, so the
+  retry runs there; it runs the rate probe too, its value unused); on the X5 a takeover between the clip's files (no
+  file cut mid-way, so no partial file resumed) counts the same way. A failed case's downloads are forgotten, not
+  resumed (the run's agents' dir only): mcp refuses a delete whose items a kept download still wants, so the end could
+  not delete them otherwise; the end also tries a refused delete again an item at a time, and sets the mode and white
+  balance back before it. The run ends its processes in order, also past a bound (a window by its `close=` file, up to
+  15 s, before any SIGKILL, which may leave the X5 to fall back to its disk mode after about 15 s); it waits for app
+  mode again, saying so, up to 60 s at each case's first connect. The 15 minutes keep about 6 for what may follow
+  each case (its overrun, the clean-up and the end, each with theirs), so if the cases run long the last ones read
+  "not run": run them narrowed (`X5_WINDOW_CASES`). With `X5_CAMERA_WINDOW` set, arguments that leave the test out,
+  no display, or an `X5_WINDOW_CASES` naming anything but its cases (a typo, `x5guards`, a window case) fail the run
+  rather than pass it.
 - [ ] **`server::render::tests::polls` is flaky under load** (found in M4 stage 3's review, the same at its base
   7137e6c): with five mcp test processes at once, more than the test-only `TRIM` (1 s) can pass between the fake GPU
   turning Ready and the first export, so the poller trims once early and the count reads 2. Wait for the first trim

@@ -443,6 +443,12 @@ impl Capture {
         webcam::UVC || matches!(self.web_in, webcam::Input::File(_))
     }
 
+    /// The live preview's pictures shown so far while it runs (the test hook says them: `main::preview_said`).
+    pub fn pictures(&self) -> Option<u64> {
+        let f = self.feed.as_ref().filter(|_| self.src == Src::Preview)?;
+        Some(f.lock().unwrap().stats.shown)
+    }
+
     /// A camera session to capture on (the camera connected in app mode).
     pub fn on(&self) -> bool {
         self.tap.lock().unwrap().cam.is_some()

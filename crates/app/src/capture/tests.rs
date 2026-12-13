@@ -114,6 +114,7 @@ fn replay_path() {
     }
     let f = c.feed.as_ref().unwrap().lock().unwrap();
     let (k, s) = (f.counts(), &f.stats);
+    let shown = s.shown;
     println!("replay: {}", f.report());
     assert!(f.err().is_none(), "{:?}", f.err());
     assert_eq!(f.from, "v3");
@@ -130,6 +131,8 @@ fn replay_path() {
     // the view, and the whole sphere at the same size; into `X5_FIXTURES` for a look if set
     let px = stitch::read_texture(&g.device, &g.queue, &t);
     drop(f);
+    // the hook's `capture: preview` count (`main::preview_said`) is the preview's own
+    assert_eq!(c.pictures(), Some(shown));
     {
         let mut f = c.feed.as_ref().unwrap().lock().unwrap();
         f.eye = Eye::of(Look::Equirect);
@@ -200,6 +203,41 @@ fn idle_no_camera() {
     let mut c = Capture::new(&g, &cx, &egui::Context::default(), Taps::default(), Some(h));
     c.tick();
     assert!(c.feed.is_none() && !c.idle(false) && c.idle(true));
+}
+
+/// The live preview's pictures shown, as the test hook says them (`capture: preview`, `main::preview_said`): its
+/// feed's own count while the screen shows the preview; none without a feed, nor on Webcam Mode (the webcam's pictures
+/// are not the preview's).
+#[test]
+fn preview_pictures() {
+    let g = Arc::new(Gpu::new().unwrap());
+    let cx = Ctx::new(&g.device, &g.queue);
+    let h = Hook {
+        on: true,
+        ..Default::default()
+    };
+    let mut c = Capture::new(&g, &cx, &egui::Context::default(), Taps::default(), Some(h));
+    assert_eq!((c.src, c.pictures()), (Src::Preview, None), "no feed");
+    let (tx, rx) = std::sync::mpsc::channel();
+    let f = Arc::new(Mutex::new(Feed::new(
+        &g,
+        &cx,
+        rx,
+        Arc::default(),
+        "test",
+        || {},
+    )));
+    f.lock().unwrap().stats.shown = 7;
+    c.feed = Some(f.clone());
+    assert_eq!(c.pictures(), Some(7));
+    f.lock().unwrap().stats.shown = 150;
+    assert_eq!(c.pictures(), Some(150));
+    c.src = Src::Webcam;
+    assert_eq!(c.pictures(), None, "Webcam Mode");
+    c.src = Src::Preview;
+    c.feed = None;
+    drop((tx, f));
+    assert_eq!(c.pictures(), None);
 }
 
 /// Webcam Mode's UVC capture where it doesn't run (V4L2: 64-bit Linux) is neither started nor waited for; on Linux it

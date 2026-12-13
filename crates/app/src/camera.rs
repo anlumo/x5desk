@@ -1132,7 +1132,10 @@ impl Cam {
                         }
                         if let Some((a, main)) = act {
                             ui.add_space(4.0);
-                            if btn(ui, None, a, main, false, None, true).clicked() {
+                            // the test hook's `press=connect` presses Connect as a click on it would
+                            if btn(ui, None, a, main, false, None, true).clicked()
+                                || (a == "Connect" && crate::press::hit("connect"))
+                            {
                                 let c = match main {
                                     true => Cmd::Connect { clock: true },
                                     false => Cmd::Disconnect,

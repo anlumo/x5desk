@@ -1,15 +1,19 @@
 //! The test hook's `press=<file>`: buttons of the window's agents' parts pressed by name, as a click on them would
-//! (Activity's Agents header, its Stop confirmation, Settings' AI agents line, the Camera place's Disconnect and its
-//! question, the Library's Back to the camera; the rail's places, `rail-<name>`). A thread queues the names; each UI
-//! pass takes the next one ([`begin`]), a button drawn in that pass takes it if it is its name ([`hit`]: `x5desk:
-//! press: <name>` on stderr), and one no button took is said and dropped at the pass's end ([`end`]: `x5desk: press:
-//! <name>: not shown`). With nothing queued (every run without the hook) [`hit`] is a lock and a compare.
+//! (Activity's Agents header, its Stop confirmation, Settings' AI agents line, the Camera place's Connect, Disconnect
+//! and its question, the Library's Back to the camera; the rail's places, `rail-<name>`). A thread queues the names;
+//! each UI pass takes the next one ([`begin`]), a button drawn in that pass takes it if it is its name ([`hit`]:
+//! `x5desk: press: <name>` on stderr), and one no button took is said and dropped at the pass's end ([`end`]: `x5desk:
+//! press: <name>: not shown`). With nothing queued (every run without the hook) [`hit`] is a lock and a compare.
 
 use eframe::egui;
 use std::{collections::VecDeque, sync::Mutex};
 
 /// The names queued, and the one this pass offers.
 static Q: Mutex<(VecDeque<String>, Option<String>)> = Mutex::new((VecDeque::new(), None));
+
+/// Held by the unit tests that queue names: the queue is the process's, one such test at a time.
+#[cfg(test)]
+pub static TESTS: Mutex<()> = Mutex::new(());
 
 /// Queues `names`, in order, and wakes the window.
 pub fn push(ctx: &egui::Context, names: impl IntoIterator<Item = String>) {
@@ -52,6 +56,9 @@ mod tests {
     /// own: the queue is the process's, and other tests draw the real buttons.)
     #[test]
     fn passes() {
+        let _q = super::TESTS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let ctx = super::egui::Context::default();
         super::push(&ctx, ["t-take", "t-stop", "t-yes"].map(String::from));
         super::begin(&ctx);

@@ -182,24 +182,26 @@
 //! focused again once restored`). Agents' parts: `press=<file>` (each time that file appears, the buttons it names, one
 //! per word, pressed in that order as clicks on them, one a UI pass: Activity's Agents header `take`, `retry`, `pause`,
 //! `resume`, `stop`, `log`, its Stop confirmation's `stop-yes`, `stop-no`, Settings' AI agents line's `take`, `retry`,
-//! the Camera place's `disconnect` and its question's `disc-yes`, `disc-no`, the Library's `back`, the rail's places
-//! `rail-library`, `rail-edit`, `rail-camera`, `rail-stream`, `rail-activity`, `rail-settings`, `rail-help`; `x5desk:
-//! press: <name>` once taken, `… <name>: not shown` when no button of that pass took it; the file then removed: write
-//! it whole, by a rename), `mslow=<code>/<ms>` (the window's simulated camera, `msim=`, answers that request code of
-//! `link::code`, e.g. 3 for a photo, so many ms later), `shotgate=<file>` (with `X5DESK_SHOT` the screenshot waits
-//! until that file exists); what they say on stderr when it changes: Activity's header as drawn while it shows
-//! (`x5desk: activity: head: <its texts and buttons in drawing order, joined by " | ">`, `Head::drew`), the Camera
-//! place's wait text and the Capture screen's agent's photo as drawn while the Camera place shows (`x5desk: camera:
-//! wait: <text>`, `x5desk: capture: agent: <text>`, `… none` once gone), the Library's note on an agent's card as drawn
-//! (`x5desk: library: note: <text>`) and the Viewer's label on a file an agent opened (`x5desk: library: agent: Opened
-//! by an agent`, `… none`), the place shown (`x5desk: tab: library|editor|camera|live|activity|settings|help`), the
-//! questions (`x5desk: activity: stop asked: <text> <lines joined by "; ">`, `… stop answered yes|no`, `… stop: agents
-//! paused` once its yes paused them, `… stopped agents' jobs: <n>; their recording: <what came of it>`; `x5desk:
-//! disconnect: asked: <text>`, `… answered yes|no`, `… agents paused` once its yes paused them, `… the agent's
-//! recording: <what came of it>; disconnecting`, `… withdrawn: <why>` when its camera is no longer connected or the
-//! recording ended, `… pressed again: the agent's recording is being stopped` for a Disconnect while its yes still
-//! stops it), the Camera place's chip on an agent's delete as drawn (`x5desk: camera: deleting: <text>`, `… none` once
-//! gone), and Show log's file, said instead of shown in a file manager (`x5desk: activity: show log: <path>`).
+//! the Camera place's `connect` (not connected, the camera on USB in app mode), `disconnect` and its question's
+//! `disc-yes`, `disc-no`, the Library's `back`, the rail's places `rail-library`, `rail-edit`, `rail-camera`,
+//! `rail-stream`, `rail-activity`, `rail-settings`, `rail-help`; `x5desk: press: <name>` once taken, `… <name>: not
+//! shown` when no button of that pass took it; the file then removed: write it whole, by a rename), `mslow=<code>/<ms>`
+//! (the window's simulated camera, `msim=`, answers that request code of `link::code`, e.g. 3 for a photo, so many ms
+//! later), `shotgate=<file>` (with `X5DESK_SHOT` the screenshot waits until that file exists); what they say on stderr
+//! when it changes: Activity's header as drawn while it shows (`x5desk: activity: head: <its texts and buttons in
+//! drawing order, joined by " | ">`, `Head::drew`), the Camera place's wait text and the Capture screen's agent's photo
+//! as drawn while the Camera place shows (`x5desk: camera: wait: <text>`, `x5desk: capture: agent: <text>`, `… none`
+//! once gone) and its live preview's pictures shown, in steps of 150 (`x5desk: capture: preview: <n> pictures shown`,
+//! `… none` once it stopped), the Library's note on an agent's card as drawn (`x5desk: library: note: <text>`) and the
+//! Viewer's label on a file an agent opened (`x5desk: library: agent: Opened by an agent`, `… none`), the place shown
+//! (`x5desk: tab: library|editor|camera|live|activity|settings|help`), the questions (`x5desk: activity: stop asked:
+//! <text> <lines joined by "; ">`, `… stop answered yes|no`, `… stop: agents paused` once its yes paused them, `…
+//! stopped agents' jobs: <n>; their recording: <what came of it>`; `x5desk: disconnect: asked: <text>`, `… answered
+//! yes|no`, `… agents paused` once its yes paused them, `… the agent's recording: <what came of it>; disconnecting`, `…
+//! withdrawn: <why>` when its camera is no longer connected or the recording ended, `… pressed again: the agent's
+//! recording is being stopped` for a Disconnect while its yes still stops it), the Camera place's chip on an agent's
+//! delete as drawn (`x5desk: camera: deleting: <text>`, `… none` once gone), and Show log's file, said instead of shown
+//! in a file manager (`x5desk: activity: show log: <path>`).
 // wgpu's types nest deeper than 128 when checked for Send / Sync (rust-lang/rust#159228)
 #![recursion_limit = "256"]
 
@@ -667,6 +669,17 @@ fn disks(real: bool, mount: Vec<PathBuf>) -> Option<disk::Watch> {
         (false, false) => Some(disk::Watch::hook(mount)),
         (false, true) => None,
     }
+}
+
+/// The live preview's pictures a step of the hook's `capture: preview` line takes: about 5 s at the camera's 30 fps.
+const PREVIEW_STEP: u64 = 150;
+
+/// What the test hook says of the Capture screen's live preview while the Camera place shows (`x5desk: capture:
+/// preview: <n> pictures shown`, `… none` once it stopped): the pictures it showed (`n`,
+/// [`capture::Capture::pictures`]), in steps of [`PREVIEW_STEP`], so a line comes every few seconds while it runs; none
+/// without a preview.
+fn preview_said(n: Option<u64>) -> Option<String> {
+    n.map(|n| format!("{} pictures shown", n - n % PREVIEW_STEP))
 }
 
 /// What of the window its agents' host takes ([`hosting`]): the camera and capture workers, what its outputs and
@@ -2659,7 +2672,7 @@ impl eframe::App for App {
         }
         // as drawn (said under the hook): the place shown, Activity's Agents header, the Library's note on a card an
         // agent opened and the Viewer's label on a file an agent opened, the Camera place's wait text and agent's
-        // delete, the Capture screen's agent's photo
+        // delete, the Capture screen's agent's photo and its preview's pictures (none of it read without the hook)
         if self.hook {
             self.say("tab", Some(format!("{:?}", self.tab).to_lowercase()));
         }
@@ -2674,10 +2687,11 @@ impl eframe::App for App {
                 let l = self.lib.label().map(String::from);
                 self.say("library: agent", l)
             }
-            Tab::Camera => {
+            Tab::Camera if self.hook => {
                 self.say("camera: wait", self.cam.drew_wait.clone());
                 self.say("camera: deleting", self.cam.drew_del.clone());
                 self.say("capture: agent", self.cap.drew.clone());
+                self.say("capture: preview", preview_said(self.cap.pictures()));
             }
             _ => {}
         }
@@ -3331,6 +3345,19 @@ mod tests {
         );
         assert_eq!(t.unreal(false), [bus, bt]);
         assert_eq!(reach(None), (true, true));
+    }
+
+    /// The hook's line on the Capture screen's live preview (`capture: preview`, the window test's real-X5 run reads
+    /// it): the pictures shown in steps of 150, so it changes (and is said again) every few seconds while the preview
+    /// runs, not each picture; nothing without a preview.
+    #[test]
+    fn preview_line() {
+        use super::preview_said;
+        assert_eq!(preview_said(None), None);
+        let s = |n| preview_said(Some(n)).unwrap();
+        assert_eq!([s(0), s(149)], ["0 pictures shown"; 2]);
+        assert_eq!([s(150), s(299)], ["150 pictures shown"; 2]);
+        assert_eq!(s(4501), "4500 pictures shown");
     }
 
     /// Where a run looks for mounted cards: outside the hook and with `realcam` the mount table too (the X5 in U-disk

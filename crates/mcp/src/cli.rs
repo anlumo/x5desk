@@ -5,9 +5,11 @@
 //!   camera in temp dirs, no endpoint unless `X5DESK_MCP_ENDPOINT` names one, the tiers from `X5DESK_MCP_TIERS` (else
 //!   `read,local,camera`). `X5DESK_TEST` likewise uses no endpoint, and without `--sim` keeps the agent
 //!   folder and log in a temp dir (`Opts::dir`: a real camera, so `X5DESK_MCP_TIERS` gives at most `read,local`; with
-//!   its token `realcam` only, else none: `Opts::nocam`, no USB bus, mount table or connect); its token `mcp-print`
-//!   prints a line through `println!` before serving, which the guard sends to stderr; with `--sim`, its token
-//!   `mcp-sim-dir` keeps the simulated camera's dirs in `$TMPDIR/x5desk-mcp-<pid>` (process tests read the agent
+//!   its token `realcam` only, else none: `Opts::nocam`, no USB bus, mount table or connect), with its token
+//!   `mcp-dir=<dir>` in `<dir>`, which several processes (x5desk's window's `agents=` too) share, its tiers then from
+//!   `<dir>/mcp` as a host reads its tiers file (the window test's real-X5 run, `X5_CAMERA_WINDOW`); its token
+//!   `mcp-print` prints a line through `println!` before serving, which the guard sends to stderr; with `--sim`, its
+//!   token `mcp-sim-dir` keeps the simulated camera's dirs in `$TMPDIR/x5desk-mcp-<pid>` (process tests read the agent
 //!   folder after the end), `mcp-sim-dir=<dir>` in `<dir>`, which several processes (x5desk's window's `msim=` too)
 //!   share: one camera (`sim`'s `usb.lock`), one fake card (`sim::ALBUM`) and one kept state; `mcp-sim-rate=<MB/s>`
 //!   the simulated camera's rate per tunnel connection. Once its host yielded to x5desk's window while its backend
@@ -463,6 +465,24 @@ fn nocam(test: Option<&str>, sim: bool) -> bool {
     test.is_some() && !sim && !token(test, "realcam")
 }
 
+/// A test-hook host without `--sim`: its agent folder, log and kept files in `mine` (this process's), or with the
+/// token `mcp-dir=<dir>` in that dir, which several processes share (x5desk's window's `agents=` too), and then its
+/// tiers from `<dir>/mcp` as a host reads its tiers file (the environment gives a real camera at most `read,local`;
+/// the file, the test's own, as `x5desk mcp enable` writes one, may give more). None for the others.
+fn hook_dir(
+    test: Option<&str>,
+    sim: bool,
+    mine: PathBuf,
+) -> (Option<PathBuf>, Option<config::Source>) {
+    if test.is_none() || sim {
+        return (None, None);
+    }
+    match valued(test, "mcp-dir").map(PathBuf::from) {
+        Some(d) => (Some(d.clone()), Some(config::Source::File(d.join("mcp")))),
+        None => (Some(mine), None),
+    }
+}
+
 /// stdin's reader as [`stop`] finds it: what it cut into lines, the line under way; stopped, it reads no more.
 struct In {
     stop: bool,
@@ -735,7 +755,7 @@ fn serve(sim: bool, narrow: Option<Tiers>, allow: Vec<PathBuf>, backend: Backend
         }
     }
     let mine = std::env::temp_dir().join(format!("x5desk-mcp-{}", std::process::id()));
-    let dir = (test.is_some() && !sim).then(|| mine.clone());
+    let (dir, tiers) = hook_dir(test.as_deref(), sim, mine.clone());
     if let Some(d) = &dir {
         eprintln!(
             "x5desk mcp: X5DESK_TEST: the agent folder and the log in {}",
@@ -792,6 +812,7 @@ fn serve(sim: bool, narrow: Option<Tiers>, allow: Vec<PathBuf>, backend: Backend
         }),
         narrow,
         allow,
+        tiers,
         dir,
         nocam,
         backend,
@@ -1566,6 +1587,29 @@ mod tests {
         assert_eq!(valued(Some("mcp-sim-dir"), "mcp-sim-dir"), None);
         assert_eq!(valued(Some("mcp-sim-dirs=/x"), "mcp-sim-dir"), None);
         assert_eq!(valued(None, "mcp-sim-dir"), None);
+    }
+
+    /// A test-hook host without `--sim` keeps its files in its own dir with its tiers from the environment (a real
+    /// camera's at most `read,local`), or with `mcp-dir=<dir>` in that dir with its tiers from `<dir>/mcp`;
+    /// `--sim` and a host without the hook have none of it (`mcp-sim-dir=` is not `mcp-dir=`).
+    #[test]
+    fn hook_dirs() {
+        let mine = || PathBuf::from("/tmp/x5desk-mcp-1");
+        let (d, t) = hook_dir(Some("realcam"), false, mine());
+        assert_eq!(d, Some(mine()));
+        assert!(t.is_none());
+        let (d, t) = hook_dir(Some("realcam, mcp-dir=/a/b,mcp-print"), false, mine());
+        assert_eq!(d.as_deref(), Some(Path::new("/a/b")));
+        assert!(
+            matches!(&t, Some(config::Source::File(f)) if f == Path::new("/a/b/mcp")),
+            "{t:?}"
+        );
+        let (d, t) = hook_dir(Some("mcp-sim-dir=/a/b"), false, mine());
+        assert_eq!((d, t.is_none()), (Some(mine()), true));
+        for (test, sim) in [(Some("mcp-dir=/a"), true), (None, false), (None, true)] {
+            let (d, t) = hook_dir(test, sim, mine());
+            assert!(d.is_none() && t.is_none(), "{test:?} {sim}");
+        }
     }
 
     #[test]
