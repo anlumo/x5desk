@@ -811,7 +811,8 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
 
 - [ ] **macOS virtual camera.** The macOS build signs and notarizes with a Developer ID; the camera extension isn't
   written (plan §3.2).
-- [ ] **Windows port.** Type-checked only so far. Needs the WinUSB install, Vulkan Video per GPU vendor, the virtual
+- [ ] **Windows port.** Builds and runs (README, Requirements); tried on NVIDIA only, with the DPB in one layered image
+  since that driver lacks separate reference images. Needs the WinUSB install, Vulkan Video on AMD and Intel, the virtual
   camera (its frames cross into the Frame Server's LocalService account) and the MCP server's tests.
 
 ## AI features

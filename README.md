@@ -1,7 +1,7 @@
 # x5desk
 
 An unofficial desktop app for the Insta360 X5 360° camera: a player, an editor, camera control, live output and export.
-It runs on Linux (Wayland or X11, Vulkan) and on macOS (Metal); everything from decoding to the AI models runs on the
+It runs on Linux (Wayland or X11, Vulkan), on macOS (Metal) and, experimentally, on Windows (Vulkan); everything from decoding to the AI models runs on the
 GPU, and no FFmpeg is involved. The interface follows your system's language: British English where that is the custom
 (spelling, number plates, dates and a 24-hour clock), US English otherwise (Settings › General › Language overrides it).
 
@@ -93,7 +93,11 @@ untested in the app. `ARCHITECTURE.md` describes the code, `TODO.md` what is ope
   `x5desk --gpu <number or part of the name>` (e.g. `--gpu radeon`) overrides it for one start, and `x5desk --gpu list`
   lists the GPUs with what they decode and encode; `x5desk mcp` takes `--gpu` too.
 - An Insta360 X5. Other Insta360 cameras have not been tried.
-- macOS 15 or later also works (Metal, VideoToolbox); see "macOS" in `ARCHITECTURE.md`. There is no Windows version.
+- macOS 15 or later also works (Metal, VideoToolbox); see "macOS" in `ARCHITECTURE.md`.
+- Windows 10 or later is experimental. It needs a GPU driver with Vulkan Video (tried on an NVIDIA RTX 3080, driver
+  621.47): playback, export and the camera's album and live preview work. The camera in app mode needs a WinUSB
+  driver bound to it, which the app doesn't install yet; the camera's U-disk mode needs none. Not done: Webcam Mode,
+  PipeWire and OBS output, the virtual camera and waking the camera over Bluetooth. See "Windows port" in `TODO.md`.
 
 ## Install
 
