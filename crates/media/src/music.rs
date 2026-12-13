@@ -1,18 +1,19 @@
 //! Music import: MP3, FLAC, WAV, Ogg Vorbis and AAC (ADTS) through symphonia, M4A / MP4 AAC through our demuxer
 //! and symphonia's AAC decoder (symphonia 0.5 ignores MP4 edit lists, which carry the encoder delay); decoded to
 //! interleaved f32 stereo at 48 kHz (mono plays on both sides, more channels mix down: centres and the other
-//! sides at −3 dB as in ITU-R BS.775, no LFE, so peaks may pass 1.0). Gapless: the MP3 and Vorbis decoders trim the
-//! delay and padding the container gives, the edit list trims M4A (fragmented too). HE-AAC plays its AAC-LC core
-//! (symphonia 0.5 has no SBR): in time, but band-limited to a quarter of the output rate.
+//! sides at −3 dB as in ITU-R BS.775, no LFE, so peaks may pass 1.0: [`crate::foa::bs775`]). Gapless: the MP3 and
+//! Vorbis decoders trim the delay and padding the container gives, the edit list trims M4A (fragmented too). HE-AAC
+//! plays its AAC-LC core (symphonia 0.5 has no SBR): in time, but band-limited to a quarter of the output rate.
 
 use crate::{
     audio::Aac,
+    foa,
     mp4::{Codec, Mp4},
     resample::Resampler,
 };
 use std::{fs::File, io, path::Path};
 use symphonia::core::{
-    audio::{Channels, SampleBuffer},
+    audio::SampleBuffer,
     codecs::{CODEC_TYPE_NULL, Decoder, DecoderOptions},
     errors::Error,
     formats::{FormatOptions, FormatReader, SeekMode, SeekTo},
@@ -244,35 +245,7 @@ impl Music {
                         *b = SampleBuffer::new(d.capacity() as u64, *d.spec());
                     }
                     // stereo weights per channel (in mask order, as the buffer interleaves them)
-                    let (mut w, cs) = ([[0f32; 2]; 32], d.spec().channels);
-                    const H: f32 = std::f32::consts::FRAC_1_SQRT_2;
-                    let l = Channels::REAR_LEFT
-                        | Channels::FRONT_LEFT_CENTRE
-                        | Channels::SIDE_LEFT
-                        | Channels::TOP_FRONT_LEFT
-                        | Channels::TOP_REAR_LEFT
-                        | Channels::REAR_LEFT_CENTRE
-                        | Channels::FRONT_LEFT_WIDE
-                        | Channels::FRONT_LEFT_HIGH;
-                    let r = Channels::REAR_RIGHT
-                        | Channels::FRONT_RIGHT_CENTRE
-                        | Channels::SIDE_RIGHT
-                        | Channels::TOP_FRONT_RIGHT
-                        | Channels::TOP_REAR_RIGHT
-                        | Channels::REAR_RIGHT_CENTRE
-                        | Channels::FRONT_RIGHT_WIDE
-                        | Channels::FRONT_RIGHT_HIGH;
-                    for (w, p) in w.iter_mut().zip(cs.iter()) {
-                        *w = match p {
-                            _ if c == 1 => [1.0, 1.0],
-                            Channels::FRONT_LEFT => [1.0, 0.0],
-                            Channels::FRONT_RIGHT => [0.0, 1.0],
-                            Channels::LFE1 | Channels::LFE2 => [0.0, 0.0],
-                            _ if l.contains(p) => [H, 0.0],
-                            _ if r.contains(p) => [0.0, H],
-                            _ => [H, H],
-                        };
-                    }
+                    let w = foa::bs775(d.spec().channels);
                     b.copy_interleaved_ref(d);
                     // the packet's time places its output (a Vorbis decoder fresh from a seek outputs nothing for
                     // its first packet, so counting decoded frames from the seek point would run early)
@@ -281,14 +254,9 @@ impl Music {
                         .saturating_sub((pkt.ts as f64 * *tick).round() as u64)
                         .min((s.len() / c) as u64) as usize;
                     self.ch = c;
-                    // 0 + x·1 + y·0 = x: mono and stereo pass bit-exact
-                    self.tmp.extend(s[a * c..].chunks_exact(c).flat_map(|f| {
-                        let mut o = [0f32; 2];
-                        for (x, w) in f.iter().zip(&w) {
-                            o = [o[0] + x * w[0], o[1] + x * w[1]];
-                        }
-                        o
-                    }));
+                    // mono and stereo pass bit-exact
+                    self.tmp
+                        .extend(s[a * c..].chunks_exact(c).flat_map(|f| foa::mix(f, &w)));
                     break true;
                 },
                 Src::Mp4 {

@@ -244,17 +244,17 @@ fn top_bands() {
 }
 
 /// One element stream of the workspace encoder: its access units, each one's channel element in bits, its ASC.
-struct Part {
-    aus: Vec<Vec<u8>>,
+pub(crate) struct Part {
+    pub(crate) aus: Vec<Vec<u8>>,
     bits: Vec<usize>,
-    asc: [u8; 2],
+    pub(crate) asc: [u8; 2],
     ch: usize,
 }
 
 const SECS: usize = 2;
 
 /// `f` Hz at 0.3 per channel (one or two), 48 kHz; `clicks`: a decaying noise burst every 0.25 s on top.
-fn part(f: &[f32], br: u32, long_only: bool, clicks: bool) -> Part {
+pub(crate) fn part(f: &[f32], br: u32, long_only: bool, clicks: bool) -> Part {
     let (ch, n) = (f.len(), 48000 * SECS);
     let mut pcm: Vec<f32> = (0..n * ch)
         .map(|i| (TAU * f[i % ch] * (i / ch) as f32 / 48000.0).sin() * 0.3)
@@ -283,7 +283,7 @@ fn part(f: &[f32], br: u32, long_only: bool, clicks: bool) -> Part {
 
 /// The parts: C (300 Hz), pairs P0 (500, 700), P1 (1100, 1300), P2 (1500, 1700), S (900 Hz and clicks: short
 /// windows), LFE (100 Hz, long windows only).
-fn parts() -> Vec<(Part, &'static [f32])> {
+pub(crate) fn parts() -> Vec<(Part, &'static [f32])> {
     const F: [&[f32]; 6] = [
         &[300.0],
         &[500.0, 700.0],
@@ -311,7 +311,7 @@ const L: usize = 5;
 
 /// Configurations 3–7 as joined: each element's part, id and tag in bitstream order; each plane's part and channel in
 /// ffmpeg 8.1's order (3.0, 4.0, 5.0(back), 5.1(back), 7.1: FL FR FC LFE BL BR SL SR).
-const CONFIGS: [(u8, &[(usize, u8, u32)], &[(usize, usize)]); 5] = [
+pub(crate) const CONFIGS: [(u8, &[(usize, u8, u32)], &[(usize, usize)]); 5] = [
     (3, &[(C, SCE, 0), (P0, CPE, 0)], &[(P0, 0), (P0, 1), (C, 0)]),
     (
         4,
@@ -353,7 +353,7 @@ const CONFIGS: [(u8, &[(usize, u8, u32)], &[(usize, usize)]); 5] = [
 /// Access units of the elements `els`: per frame the parts' elements, each with its id and tag set, then END. In odd
 /// frames a DSE (byte-aligned) follows the first element; every other frame ends in a FIL, every fourth one's count
 /// escaped.
-fn join(parts: &[(Part, &[f32])], els: &[(usize, u8, u32)]) -> Vec<Vec<u8>> {
+pub(crate) fn join(parts: &[(Part, &[f32])], els: &[(usize, u8, u32)]) -> Vec<Vec<u8>> {
     (0..parts[0].0.aus.len())
         .map(|k| {
             let mut w = Bw::default();
@@ -382,7 +382,7 @@ fn join(parts: &[(Part, &[f32])], els: &[(usize, u8, u32)]) -> Vec<Vec<u8>> {
         .collect()
 }
 
-fn asc(cc: u8) -> [u8; 2] {
+pub(crate) fn asc(cc: u8) -> [u8; 2] {
     [0x11, 0x80 | cc << 3] // AAC-LC, 48 kHz
 }
 
@@ -699,7 +699,13 @@ fn short_elements(aus: &[Vec<u8>], layout: &[(u8, [u8; 2])], bands: (&[u16], &[u
 /// ffmpeg's 4.0 AAC at `rate` Hz, `secs` long, encoded with `opts`, to `f` (four signals: tones; noise bursts shared by
 /// the pair, for M/S and intensity; faster ones, for TNS; a tone burst train, for short windows; `noise`: steady noise
 /// on each, for PNS); their tones.
-fn quad(f: &std::path::Path, rate: u32, secs: u32, noise: bool, opts: &[&str]) -> [f64; 4] {
+pub(crate) fn quad(
+    f: &std::path::Path,
+    rate: u32,
+    secs: u32,
+    noise: bool,
+    opts: &[&str],
+) -> [f64; 4] {
     // a quarter of each rate: tones of 1/48 … 1/160 cycles per sample, bursts at 1/16
     let q = rate as f64 / 4.0;
     let tones = [q / 12.0, q / 8.0, q / 5.5, q / 40.0];

@@ -20,7 +20,7 @@ use symphonia::{
 };
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 /// Counts a syntax feature the parser met, or keeps the largest of a value, in tests only (which ones a test stream
 /// exercised).

@@ -805,12 +805,32 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
     included. A packet it refuses reaches no element's decoder (it checks what the stock decoder checks, scalefactor
     ranges included, each check with a test of its own, the limits it takes tested too), so no element runs a frame
     ahead of the others.
-  - Still open: `Aac::new`, which every consumer above calls, refuses more than two channels until they take W (S3,
-    S4). Music import refuses them too: M4A / MP4 music through `Aac::new` (`music.rs`'s `mp4`; the symphonia
-    registry it falls back to refuses as well), ADTS music through symphonia's registry. Once `Aac::new` takes more
-    than two channels, `music.rs`'s MP4 path, which keeps the first two planes, must mix them down by the AAC layout
-    (ffmpeg's order, as its symphonia path mixes by symphonia's channels) or go on refusing them. A PCE or a CCE stays
-    unsupported.
+  - Settled (S2, the channel model): `media::foa` says what a track's channels are (`Layout`: mono, stereo,
+    loudspeakers, first-order ambisonics) from the AAC channel configuration and the track's `SA3D` box, which
+    `mp4::Track::sa3d` keeps (strictly parsed, 66 channels at most; a malformed one is ignored, never an error opening
+    the file). Configuration 4 without a box is the X5's 360° audio (`foa::X5`: W is channel 0); first-order AmbiX
+    (ACN, SN3D, the identity map) in configuration 4 is `foa::AMBIX`; any other box gives W alone, from the channel
+    its map gives the first component (channel 0 if the track has no such channel), with a log line. Layouts tell
+    `X5` from `AMBIX` by which static it is, not by value, so a calibration cannot make them equal. The trailer's
+    audio mode (#61, `insv::Meta::audio_mode`) reads 10 in the user's 360° clips and their proxy, 9 in the two-channel
+    one. `Aac::stereo` hears any layout on two channels: one channel on both sides, stereo as decoded (both bit-exact
+    with `decode`), loudspeakers by ITU-R BS.775 (moved out of `music.rs`, bit-exact with music's downmix), 360° audio
+    as W on both sides by its static's `w` (bit-exact, the user's clips included); a layout set by hand that does not
+    fit the channels gives the first two, so it is always two samples a frame. `Aac::of` (a track) and
+    `Aac::from_asc` (an ASC alone) set the layout. No consumer uses them yet.
+  - Still open: `Aac::new`, which every consumer above calls, refuses more than two channels until they take W (S3, S4),
+    as `Aac::of` and `Aac::from_asc` do. Music import refuses them too: M4A / MP4 music through `Aac::new` (`music.rs`'s
+    `mp4`; the symphonia registry it falls back to refuses as well), ADTS music through symphonia's registry. Once
+    `Aac::new` takes more than two channels, `music.rs`'s MP4 path, which keeps the first two planes, must mix them down
+    by the AAC layout (`Aac::stereo`, as its symphonia path mixes by symphonia's channels, S3) or go on refusing them. A
+    PCE or a CCE stays unsupported. The X5's dipoles (`foa::X5`: order, polarity, front and gains, an ACN lean, `known`
+    false) wait for the user's clap recording, and W's level against the two-channel modes (`w`, 1.0) for a paired one.
+    Nothing reads #61 yet: the Library's and MCP `file_info`'s "360° audio", and a log line where it and the channel
+    configuration disagree, are S4's. `foa::Layout::of` logs once per call, so once per `Aac` built on a track whose
+    box it does not take: when S3's consumers call `Aac::of`, log once per file. Before `X5.known` is set (S5): a
+    configuration-4 track whose `SA3D` box is malformed (short, longer than its map, over 66 channels) is taken as the
+    X5's, the box ignored as S2 has it, though the X5 writes none and such a file comes from another tool: decide
+    whether it should be W alone instead, which needs `Track::sa3d` to say that a box was there.
   - Found by S1, pre-existing: symphonia's decoder panics on a malformed packet whose max_sfb is past the scalefactor
     bands, or that has more than 64 sections. The element path refuses such packets before they reach it, but the
     1–2 channel path, unchanged, still hands them over.

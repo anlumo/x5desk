@@ -7,7 +7,8 @@
 
 use crate::{
     aacsplit::{self, Split},
-    mp4::{Codec, Mp4, asc_info},
+    foa::{self, Layout},
+    mp4::{Codec, Mp4, Sa3d, Track, asc_info},
     resample::Resampler,
 };
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
@@ -39,6 +40,11 @@ pub struct Aac {
     pub rate: u32,
     /// Channels: 1–6, or 8 for configuration 7.
     pub ch: u16,
+    /// What the channels are: [`Aac::stereo`] hears them on two by it. [`Layout::of`] fits `ch`; one set by hand need
+    /// not (`stereo` still gives two samples a frame).
+    pub layout: Layout,
+    /// [`Aac::stereo`]'s frame.
+    st: Vec<f32>,
 }
 
 enum Dec {
@@ -49,9 +55,31 @@ enum Dec {
 }
 
 impl Aac {
-    /// [`Aac::any`] of one or two channels: the consumers take no more yet. More are refused from the ASC alone,
-    /// before any decoder is built (the live outputs ask again on every pass).
+    /// [`Aac::from_asc`]: the consumers' call until they take [`Aac::of`] or `from_asc` with [`Aac::stereo`].
     pub fn new(asc: &[u8]) -> io::Result<Aac> {
+        Aac::two(asc, None)
+    }
+
+    /// An AAC track: its ASC and its `SA3D` box ([`Layout::of`]). One or two channels, as [`Aac::new`].
+    pub fn of(t: &Track) -> io::Result<Aac> {
+        let Codec::Aac { asc, .. } = &t.codec else {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "not an AAC track",
+            ));
+        };
+        Aac::two(asc, t.sa3d.as_ref())
+    }
+
+    /// An ASC alone (the live outputs get no track), the layout from its channel configuration. One or two channels,
+    /// as [`Aac::new`].
+    pub fn from_asc(asc: &[u8]) -> io::Result<Aac> {
+        Aac::two(asc, None)
+    }
+
+    /// [`Aac::with`] of one or two channels: the consumers take no more yet. More are refused from the ASC alone,
+    /// before any decoder is built (the live outputs ask again on every pass).
+    fn two(asc: &[u8], sa3d: Option<&Sa3d>) -> io::Result<Aac> {
         let (_, cc) = asc_info(asc)?;
         if cc > 2 {
             return Err(io::Error::other(match aacsplit::channels(cc) {
@@ -59,37 +87,87 @@ impl Aac {
                 None => format!("AAC channel configuration {cc}"),
             }));
         }
-        Aac::any(asc)
+        Aac::with(asc, sa3d)
     }
 
     /// AAC-LC of channel configuration 1 to 7. Configurations 1 and 2 run on symphonia's decoder alone; 3–7 split each
     /// access unit into its channel elements for decoders of one or two channels (`aacsplit`), the planes in ffmpeg's
     /// order (configuration 4, the X5's 360° audio: CPE.L = W, CPE.R, SCE 0, SCE 1). A program config element
-    /// (configuration 0) or a coupling channel element is refused.
+    /// (configuration 0) or a coupling channel element is refused. The layout from the configuration alone.
     pub fn any(asc: &[u8]) -> io::Result<Aac> {
+        Aac::with(asc, None)
+    }
+
+    /// The decoder of `asc`, the layout by its configuration and `sa3d`.
+    fn with(asc: &[u8], sa3d: Option<&Sa3d>) -> io::Result<Aac> {
         let (rate, cc) = asc_info(asc)?;
-        if cc >= 3 {
+        let (dec, ch) = if cc >= 3 {
             let s = Split::new(asc)?;
             let ch = s.ch;
-            return Ok(Aac {
-                dec: Dec::Split(s),
-                rate,
-                ch,
-            });
-        }
-        let mut p = CodecParameters::new();
-        p.for_codec(CODEC_TYPE_AAC).with_extra_data(asc.into());
-        let dec = AacDecoder::try_new(&p, &DecoderOptions::default()).map_err(err)?;
+            (Dec::Split(s), ch)
+        } else {
+            let mut p = CodecParameters::new();
+            p.for_codec(CODEC_TYPE_AAC).with_extra_data(asc.into());
+            let dec = AacDecoder::try_new(&p, &DecoderOptions::default()).map_err(err)?;
+            (Dec::One(Box::new(dec), None), cc)
+        };
         Ok(Aac {
-            dec: Dec::One(Box::new(dec), None),
+            dec,
             rate,
-            ch: cc,
+            ch,
+            layout: Layout::of(cc, sa3d),
+            st: vec![],
         })
     }
 
-    /// Decodes one raw AAC frame to interleaved f32 (1024 frames for AAC-LC). An error concerns this packet only.
+    /// Decodes one raw AAC frame to interleaved f32 (1024 frames for AAC-LC), every plane as decoded. An error concerns
+    /// this packet only.
     pub fn decode(&mut self, pkt: &[u8]) -> io::Result<&[f32]> {
-        let (dec, out) = match &mut self.dec {
+        self.dec.decode(pkt)
+    }
+
+    /// [`Aac::decode`] on two channels, by the layout: one channel on both sides, stereo as decoded, loudspeakers by
+    /// ITU-R BS.775 ([`foa::bs775`]), first-order ambisonics as W on both sides (`w`·channel 0), for good: the decode
+    /// that follows the view is a path of its own. Into a buffer of its own, `decode`'s planes left as they are. Two
+    /// samples a frame whatever `layout` says: one set by hand that does not fit the channels (stereo of other than
+    /// two, loudspeakers of another count) gives the first two (one on both sides).
+    pub fn stereo(&mut self, pkt: &[u8]) -> io::Result<&[f32]> {
+        let ch = self.ch as usize;
+        let x = self.dec.decode(pkt)?;
+        let o = &mut self.st;
+        o.clear();
+        match self.layout {
+            Layout::Stereo if ch == 2 => return Ok(x),
+            Layout::Mono(c) => {
+                // `Layout::of` gives one of the configuration's channels; a layout set by hand stays in the frame
+                let c = (c as usize).min(ch - 1);
+                o.extend(x.chunks_exact(ch).flat_map(|f| [f[c]; 2]))
+            }
+            Layout::Speakers(cs) if cs.count() == ch => {
+                let w = foa::bs775(cs);
+                o.extend(x.chunks_exact(ch).flat_map(|f| foa::mix(f, &w)));
+            }
+            // set by hand: `Layout::of` fits the channels
+            Layout::Stereo | Layout::Speakers(_) => {
+                o.extend(x.chunks_exact(ch).flat_map(|f| [f[0], f[1.min(ch - 1)]]))
+            }
+            Layout::Foa(a) => o.extend(x.chunks_exact(ch).flat_map(|f| [a.w * f[0]; 2])),
+        }
+        Ok(o)
+    }
+
+    /// Forgets the overlap state, before decoding from a new position.
+    pub fn reset(&mut self) {
+        match &mut self.dec {
+            Dec::One(dec, _) => dec.reset(),
+            Dec::Split(s) => s.reset(),
+        }
+    }
+}
+
+impl Dec {
+    fn decode(&mut self, pkt: &[u8]) -> io::Result<&[f32]> {
+        let (dec, out) = match self {
             Dec::One(dec, out) => (dec, out),
             Dec::Split(s) => return s.decode(pkt),
         };
@@ -100,14 +178,6 @@ impl Aac {
         let o = out.get_or_insert_with(|| SampleBuffer::new(d.capacity() as u64, *d.spec()));
         o.copy_interleaved_ref(d);
         Ok(o.samples())
-    }
-
-    /// Forgets the overlap state, before decoding from a new position.
-    pub fn reset(&mut self) {
-        match &mut self.dec {
-            Dec::One(dec, _) => dec.reset(),
-            Dec::Split(s) => s.reset(),
-        }
     }
 }
 
