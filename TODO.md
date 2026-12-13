@@ -1687,29 +1687,36 @@ format the SD card.
   served (trailer 11,648,056 B). The run also showed agents' timed clips short by the camera's start: 3 s held 0.868 s
   of video, 12 s held 8.976 s (mcp counted `seconds` from the start's call; the X5 answered starts after 3 to 5 s).
   Fixed in S9b: the timed clip (mcp's own fix, M4 stage 9b below); `x5resume` checks each file against the size the
-  camera served it at and the main file against a fresh listing after the downloads (a listing under the file is said,
-  a file under the listing fails), says the probe clip's listed size at its answer and 2, 5 and 10 s after, and takes
-  its rate from the bytes served and the video they hold; `x5player`'s seeks fit the clip however short; on the X5 a
-  timed clip of the run's must hold its seconds within 0.5 s (`x5resume`'s and `x5player`'s). A rerun on the X5 is due
-  (all cases, or at least `X5_WINDOW_CASES=x5resume,x5player`).
-- [ ] **M4 stage 9b left open** (fixes from S9's real-X5 run: a timed clip's `seconds` counted from the camera's
-  capture start, `host::Rec::until`; the run's size, length and seek checks). Not run on the X5 yet (the rerun above).
-  On the X5 the clip should hold about its seconds plus half a second to a second: S9's evidence puts the first frame
-  about half a second before the host saw the camera capturing, and the stop's own way (a status read, then the stop)
-  adds to it; if a camera's first frame came well after its capture state says it records, a clip would fall short by
-  the difference (the run's check allows 0.5 s). The camera's capture time (`elapsed`) is taken as whole seconds, as
-  everywhere; a bad one could only move the count to the camera's answer to the start, no earlier. A just-recorded
-  clip's listed size: right after its stop the X5 lists its `.insv` without the Insta360 trailer (exactly); whether a
-  later listing includes it, the rerun's prints say (a fresh listing 2, 5 and 10 s after the answer, and after the
-  download). Meanwhile nothing x5desk does goes by a listed size: downloads take the size the camera serves (the job's
-  totals and progress, link's sidecar), the verified-copy check of `camera_delete` compares with the bytes the camera
-  sent (`job::File::size`), what counts as downloaded goes by name (mcp's `local`, the app's `have`), deletes count
-  files, and no free-space check reads album sizes (an export's estimate reads the source file). What shows it:
-  `album_list`'s `size_bytes` (capture answers name no size) and the Library's tile and Files sizes of a camera item not
-  downloaded, each the trailer short; and the thumbnail caches (cam's `album::Cache`, the Library's search entries,
-  `library::find::thumbed`), keyed by the listed size too, would fetch an item's thumbnail again (about 3.7 MB from an
-  X5 clip's trailer) once a listing gives its full size. If the listing never catches up, say so in `album_list`'s
-  description; if it does after some seconds, list again then (cam's camera worker after a capture ends).
+  camera served it at and the main file against a fresh listing after the downloads (a listing under the file is said, a
+  file under the listing fails), says the probe clip's listed size at its answer and 2, 5 and 10 s after, and takes its
+  rate from the bytes served and the video they hold; `x5player`'s seeks fit the clip however short; on the X5 a timed
+  clip of the run's must hold its seconds within 0.5 s (`x5resume`'s and `x5player`'s). Rerun on 2026-12-13 on 9bc87da's
+  binaries (the user present, the camera's 360° audio on): 12 of 12 passed in 198 s; the end left the camera as it began
+  (7 items made and 7 deleted, VIDEO_NORMAL, white balance 2400, idle, released, all 24 processes ended). Timed clips
+  now hold their seconds: the probe's 3 s held 3.136 s of video, the main clip's 14 s 14.248 s (427 frames). The listing
+  never catches up: the probe's `.insv` was listed at 14,692,247 B at its answer and 2.8, 5.7 and 11.3 s after, and a
+  fresh listing after the main clip's download was still 11,953,543 B (its trailer, exactly) under the 69,390,690 B
+  served. `x5delete`: alone 1271 and 926 ms, 5 items (10 files) in one request 1944 ms, about 887 ms a request and 106
+  ms a file.
+- [x] **M4 stage 9b left open** (fixes from S9's real-X5 run: a timed clip's `seconds` counted from the camera's capture
+  start, `host::Rec::until`; the run's size, length and seek checks). Settled by the rerun above (2026-12-13): the timed
+  clips held their seconds plus 0.136 and 0.248 s, and the X5's listing leaves a video's trailer out for good, so
+  `album_list`'s description says so (M4 stage 9c); the Library's sizes of camera items stay the trailer short, display
+  only, and the thumbnail caches never fetch again for it. On the X5 the clip should hold about its seconds plus half a
+  second to a second: S9's evidence puts the first frame about half a second before the host saw the camera capturing,
+  and the stop's own way (a status read, then the stop) adds to it; if a camera's first frame came well after its
+  capture state says it records, a clip would fall short by the difference (the run's check allows 0.5 s). The camera's
+  capture time (`elapsed`) is taken as whole seconds, as everywhere; a bad one could only move the count to the camera's
+  answer to the start, no earlier. A just-recorded clip's listed size: right after its stop the X5 lists its `.insv`
+  without the Insta360 trailer (exactly); whether a later listing includes it, the rerun's prints say (a fresh listing
+  2, 5 and 10 s after the answer, and after the download). Meanwhile nothing x5desk does goes by a listed size:
+  downloads take the size the camera serves (the job's totals and progress, link's sidecar), the verified-copy check of
+  `camera_delete` compares with the bytes the camera sent (`job::File::size`), what counts as downloaded goes by name
+  (mcp's `local`, the app's `have`), deletes count files, and no free-space check reads album sizes (an export's
+  estimate reads the source file). What shows it: `album_list`'s `size_bytes` (capture answers name no size) and the
+  Library's tile and Files sizes of a camera item not downloaded, each the trailer short; and the thumbnail caches
+  (cam's `album::Cache`, the Library's search entries, `library::find::thumbed`), keyed by the listed size too, would
+  fetch an item's thumbnail again (about 3.7 MB from an X5 clip's trailer) once a listing gives its full size.
 - [ ] **`server::render::tests::polls` is flaky under load** (found in M4 stage 3's review, the same at its base
   7137e6c): with five mcp test processes at once, more than the test-only `TRIM` (1 s) can pass between the fake GPU
   turning Ready and the first export, so the poller trims once early and the count reads 2. Wait for the first trim

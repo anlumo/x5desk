@@ -324,8 +324,9 @@ pub const TOOLS: &[Def] = &[
         tier: Tier::Read,
         desc: "Items of the album (the connected camera's files, or an opened card's), newest first: key, files, \
                kind, size, date, length, dimensions, favourite, an AEB shot's brackets (one item, the first \
-               bracket's size, date and dimensions), and the local copy in the agent folder if there is one. Needs \
-               camera_connect or card_open first.",
+               bracket's size, date and dimensions), and the local copy in the agent folder if there is one. A \
+               connected X5's size is its own listing's, which leaves out a video's Insta360 trailer (about 12 MB), \
+               so the downloaded file is that much larger. Needs camera_connect or card_open first.",
         schema: input::<ListArgs>,
         ann: None,
         gpu: false,
