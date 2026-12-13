@@ -1056,7 +1056,9 @@ mod unix {
         let s = String::from_utf8_lossy(&o.stdout).to_string();
         let l = s.lines().find_map(|l| l.trim_start().strip_prefix("0: "));
         let l = l.unwrap_or_else(|| panic!("no GPU listed: {s}"));
-        l.split(';').next().unwrap().trim().to_string()
+        // the name alone: where the driver reports itself (Vulkan) its name and version follow, Metal reports none
+        let l = l.split(';').next().unwrap();
+        l.split(", driver ").next().unwrap().trim().to_string()
     }
 
     /// An agent's export of `src` (pano57) through `k`, once it made 3 frames: its job.
