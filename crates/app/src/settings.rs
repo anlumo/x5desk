@@ -26,8 +26,6 @@ use eframe::egui::{
 };
 use mcp::config::{self, Tier, Tiers};
 use std::{
-    fs::File,
-    io::Read,
     path::{Path, PathBuf},
     sync::{
         Condvar, Mutex, OnceLock,
@@ -441,8 +439,20 @@ fn when(at: u64) -> String {
 /// A random (version 4) UUID.
 fn uuid() -> String {
     let mut b = [0u8; 16];
-    if let Err(e) = File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut b)) {
+    #[cfg(unix)]
+    if let Err(e) = std::fs::File::open("/dev/urandom")
+        .and_then(|mut f| std::io::Read::read_exact(&mut f, &mut b))
+    {
         eprintln!("x5desk: /dev/urandom: {e}");
+    }
+    // no /dev/urandom: std's hasher keys are random per process and differ per `RandomState`
+    #[cfg(not(unix))]
+    for c in b.chunks_mut(8) {
+        use std::hash::{BuildHasher, Hasher};
+        let h = std::collections::hash_map::RandomState::new()
+            .build_hasher()
+            .finish();
+        c.copy_from_slice(&h.to_le_bytes()[..c.len()]);
     }
     (b[6], b[8]) = (b[6] & 0x0f | 0x40, b[8] & 0x3f | 0x80);
     let h: String = b.iter().map(|x| format!("{x:02x}")).collect();

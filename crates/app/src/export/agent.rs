@@ -26,7 +26,6 @@ use mcp::render::{
 use serde_json::{Value, json};
 use std::{
     io::{BufRead, BufReader, Read},
-    os::unix::process::ExitStatusExt,
     panic::{AssertUnwindSafe, catch_unwind},
     path::{Path, PathBuf},
     process::{Command, Stdio},
@@ -673,7 +672,7 @@ fn child(
             "the GPU check hung (no answer in {} s)",
             CHILD.as_secs()
         ))),
-        Some(s) if s.signal().is_some() => Err(crash(format!("the GPU check crashed ({s})"))),
+        Some(s) if signalled(&s) => Err(crash(format!("the GPU check crashed ({s})"))),
         // a code with no answer after the adapter it named: ended on it (a driver's exit(), an abort made a code), as a
         // crash; its own failure answers first
         Some(s) if !s.success() && mcp::cli::gpu_trying(last).is_some() => Err(crash(format!(
@@ -1874,3 +1873,14 @@ fn settings(
 
 #[cfg(test)]
 mod tests;
+
+/// Whether the child was ended by a signal (never on Windows).
+#[cfg(unix)]
+fn signalled(s: &std::process::ExitStatus) -> bool {
+    std::os::unix::process::ExitStatusExt::signal(s).is_some()
+}
+
+#[cfg(not(unix))]
+fn signalled(_: &std::process::ExitStatus) -> bool {
+    false
+}

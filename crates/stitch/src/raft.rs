@@ -16,6 +16,7 @@ use burn::tensor::{DType, Device, FloatDType, Tensor, TensorData, s, wgpu::WgpuS
 use burn_cubecl::CubeBackend;
 use std::fs::{DirBuilder, File, OpenOptions, TryLockError};
 use std::io::ErrorKind;
+#[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -126,13 +127,17 @@ pub fn cache(base: Option<&Path>, ad: &wgpu::Adapter) {
 /// the file lives). None once anything fails but a lock held elsewhere: a slot used unlocked could be shared.
 fn slot(base: &Path, lock: fn(&File) -> Result<(), TryLockError>) -> Option<(PathBuf, File)> {
     let mut b = DirBuilder::new();
-    b.recursive(true).mode(0o700);
+    b.recursive(true);
+    #[cfg(unix)]
+    b.mode(0o700);
     for n in 0u32.. {
         let d = base.join(n.to_string());
         b.create(&d).ok()?;
         // never through a symlink: made with O_EXCL, or a plain file there already
         let (p, mut o) = (d.join("lock"), OpenOptions::new());
-        o.write(true).mode(0o600);
+        o.write(true);
+        #[cfg(unix)]
+        o.mode(0o600);
         let f = match o.clone().create_new(true).open(&p) {
             Err(e) if e.kind() == ErrorKind::AlreadyExists => {
                 p.symlink_metadata().ok()?.is_file().then(|| o.open(&p))?

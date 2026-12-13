@@ -40,14 +40,17 @@ use media::{
     audio::Aac,
     mp4::{Codec, Mp4},
 };
+#[cfg(windows)]
+use std::os::windows::io::{AsHandle, BorrowedHandle, OwnedHandle};
+#[cfg(unix)]
+use std::os::{
+    fd::AsFd,
+    unix::fs::{OpenOptionsExt, PermissionsExt},
+};
 use std::{
     fmt::Write as _,
     io::Write,
     ops::Range,
-    os::{
-        fd::AsFd,
-        unix::fs::{OpenOptionsExt, PermissionsExt},
-    },
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, Weak,
@@ -314,12 +317,12 @@ impl Set {
         if let Some(d) = f.parent() {
             crate::private(d)?
         }
-        let mut o = std::fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(f)?;
+        let mut o = std::fs::OpenOptions::new();
+        o.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        o.mode(0o600);
+        let mut o = o.open(f)?;
+        #[cfg(unix)]
         o.set_permissions(std::fs::Permissions::from_mode(0o600))?;
         o.write_all(self.text().as_bytes())
     }
@@ -5151,5 +5154,18 @@ mod tests {
             audio(Pick::Player, &none, false, None, None, None),
             "Audio: none until the source runs."
         );
+    }
+}
+
+/// The stub's handles named as the Linux code's fds (the live outputs never start on Windows).
+#[cfg(windows)]
+trait AsFdCompat {
+    fn as_fd(&self) -> BorrowedHandle<'_>;
+}
+
+#[cfg(windows)]
+impl AsFdCompat for OwnedHandle {
+    fn as_fd(&self) -> BorrowedHandle<'_> {
+        self.as_handle()
     }
 }

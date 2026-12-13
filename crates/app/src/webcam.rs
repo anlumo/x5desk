@@ -16,9 +16,10 @@ use crate::{
     player::{Eye, FMT, Tgt},
 };
 use eframe::{egui, egui_wgpu::RenderState};
+use media::mjpeg::{self, Mjpeg};
+#[cfg(all(target_os = "linux", target_pointer_width = "64"))]
 use media::{
     aacenc,
-    mjpeg::{self, Mjpeg},
     uvc::mic::{self, Mic},
 };
 use std::{
@@ -98,10 +99,12 @@ fn slack(s: &Sh) -> u64 {
 }
 
 /// AAC-LC of the microphone, kbit/s (stereo): the live outputs encode it again at their own rate.
+#[cfg(all(target_os = "linux", target_pointer_width = "64"))]
 const MKBPS: u32 = 256;
 
 /// The camera's microphone into `sh` as AAC-LC (its own thread encodes), for as long as the handle lives; None, and a
 /// note in `sh`, when it is missing or fails.
+#[cfg(all(target_os = "linux", target_pointer_width = "64"))]
 fn mic(sh: &Arc<Mutex<Sh>>) -> Option<Mic> {
     let (s2, s3) = (sh.clone(), sh.clone());
     let new = || aacenc::Enc::new(mic::RATE, 2, MKBPS * 1000);
