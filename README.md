@@ -118,9 +118,10 @@ untested in the app. `ARCHITECTURE.md` describes the code, `TODO.md` what is ope
 - An Insta360 X5. Other Insta360 cameras have not been tried.
 - macOS 15 or later on Apple silicon also works (Metal, VideoToolbox); see "macOS" below and in `ARCHITECTURE.md`.
 - Windows 10 or later is experimental. It needs a GPU driver with Vulkan Video (tried on an NVIDIA RTX 3080, driver
-  621.47): playback, export and the camera's album and live preview work. The camera in app mode needs a WinUSB
-  driver bound to it, which the app doesn't install yet; the camera's U-disk mode needs none. Not done: Webcam Mode,
-  PipeWire and OBS output, the virtual camera and waking the camera over Bluetooth. See "Windows port" in `TODO.md`.
+  621.47): playback, export and the camera's album and live preview work. Over Wi-Fi the camera needs no driver; over
+  USB its app mode needs Windows' WinUSB driver bound to it once, which Zadig does (see "Windows" below); its U-disk
+  mode needs none. Not done: Webcam Mode, PipeWire and OBS output, the virtual camera and waking the camera over
+  Bluetooth. See "Windows port" in `TODO.md`.
 
 ## Install
 
@@ -343,6 +344,42 @@ OBS starts only from a GUI login and while no other OBS runs: quit yours first. 
 own OBS files (settings, preferences, saved state, caches) and fails if they changed; once per run it copies them, if
 there are any, to `<X5_OBS>.user-obs-backup-<pid>`. The test's OBS runs in a process group of its own, which a
 terminal's Ctrl-C doesn't reach: the test passes a Ctrl-C (or SIGTERM) on to it, so that OBS quits too.
+
+## Windows
+
+Windows is experimental and has no download yet: build it from source as above (the Linux packages aside), with Rust's
+MSVC toolchain, which needs Visual Studio's Build Tools and the Windows SDK. The camera works over Wi-Fi without a
+driver, or over USB once Windows' WinUSB driver is bound to it.
+
+### The camera over Wi-Fi
+
+In station mode the camera joins your Wi-Fi network and x5desk reaches it there, so Windows needs no driver. On the
+Camera place, open **Bluetooth and Wi-Fi** (it shows by itself while no camera is connected; otherwise it is under
+**Connection**). Under **Wi-Fi: station mode**:
+
+- If the camera is already on your network, type the address your router gave it and press **Connect over Wi-Fi**.
+- Otherwise x5desk can make the camera join: connect and pair it under **Bluetooth** first, as the network's name and
+  password go to the camera over Bluetooth, then enter them and press **Join…**.
+
+Allow the computer on the camera's screen when it asks. Bluetooth has not been tried on Windows yet, and waking the
+camera over Bluetooth isn't there: if pairing doesn't work, let the camera join your network once from x5desk on Linux
+or macOS, then type its address on Windows. Without Bluetooth, the camera's Wi-Fi has to be on already.
+
+### The camera over USB, with Zadig
+
+Over USB, x5desk talks to the camera's app mode through Windows' own WinUSB driver, which Windows doesn't bind to the
+camera by itself. [Zadig](https://zadig.akeo.ie) binds it, once, with administrator rights:
+
+1. Plug the camera in and choose **Android App** on its USB menu.
+2. In Zadig, choose **Options › List All Devices** and pick the camera: USB ID `2E1A` `0002` (if it is listed per
+   interface, Interface 0).
+3. Pick **WinUSB** as the driver and press **Install Driver** (**Replace Driver** if Windows shows another one there).
+
+In app mode the camera waits only about 15 seconds for a program to connect, then goes back to its disk mode: if it
+drops out of Zadig's list, choose **Android App** on the camera again. Zadig makes a driver package for that USB ID,
+signs it with a certificate it creates and trusts on this computer only, and installs it; the driver doing the work is
+Windows' own WinUSB. To undo it, uninstall the camera in Device Manager (while it is in app mode) with the option to
+remove its driver ticked.
 
 ## License
 
