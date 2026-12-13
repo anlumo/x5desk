@@ -252,11 +252,12 @@ fn worker() {
     if let Some(s) = num(&m, "linger") {
         // never waited for: this worker `_exit`s first, which leaves it to init
         #[allow(clippy::zombie_processes)]
-        let _ = (Command::new("/bin/sleep").arg(s.to_string()))
-            .stdin(Stdio::null())
-            .stdout(out.try_clone().unwrap())
-            .spawn()
-            .unwrap();
+        let _ = spawn(
+            stdio_only(Command::new("/bin/sleep").arg(s.to_string()))
+                .stdin(Stdio::null())
+                .stdout(out.try_clone().unwrap()),
+        )
+        .unwrap();
     }
     if on("ok-at-eof") {
         by_hand(out)
@@ -331,6 +332,183 @@ fn sh(s: &str) -> (Arc<Remote>, Arc<AtomicUsize>) {
         c
     });
     (Arc::new(r), n)
+}
+
+/// The worker gets its stdio only: a descriptor of the window's left inheritable when it starts (as macOS leaves std's
+/// sockets and pipes a moment before it marks them close-on-exec) is not its: a socket pair's peer sees its end once
+/// this side closes its own, and a listener closed here refuses connections, whatever the child runs meanwhile.
+#[test]
+fn stdio_alone() {
+    use std::{
+        io::Read,
+        os::{
+            fd::AsRawFd,
+            unix::net::{UnixListener, UnixStream},
+        },
+    };
+    let d = Dir::new("rfd");
+    let (a, b) = UnixStream::pair().unwrap();
+    let l = UnixListener::bind(d.0.join("l")).unwrap();
+    for fd in [a.as_raw_fd(), l.as_raw_fd()] {
+        // SAFETY: F_SETFD on descriptors of this test's own: inheritable, as std's are just after socket(2) on macOS
+        assert_eq!(unsafe { libc::fcntl(fd, libc::F_SETFD, 0) }, 0);
+    }
+    // and an inheritable copy of the pair's end far above the others (under the limit): the cleanup reaches it too
+    let b0 = bound();
+    let at = (b0 - ROOM - 1 + 700).clamp(3, b0 - 1);
+    // SAFETY: F_DUPFD copies our descriptor to the lowest free number from `at`, inheritable; closed below
+    let high = unsafe { libc::fcntl(a.as_raw_fd(), libc::F_DUPFD, at) };
+    assert!(high >= at, "{high}");
+    let (r, n) = sh("exec sleep 30");
+    let Ok(Some(k)) = r.kid(true) else {
+        panic!("no child")
+    };
+    assert_eq!((n.load(SeqCst), k.gone()), (1, false));
+    // before its peer closes (macOS refuses socket options on a socket whose peer is gone: EINVAL)
+    b.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+    {
+        // with no other test's child being started (it would hold copies until its exec: `FORKS`)
+        let _f = no_forks();
+        drop((a, l));
+        // SAFETY: the copy made above, ours alone
+        assert_eq!(unsafe { libc::close(high) }, 0);
+    }
+    let mut x = [0u8; 1];
+    let got = (&b).read(&mut x).map_err(|e| e.kind());
+    assert_eq!(got, Ok(0), "the pair's other end is closed everywhere");
+    let c = UnixStream::connect(d.0.join("l")).map_err(|e| e.kind());
+    assert_eq!(
+        c.err(),
+        Some(std::io::ErrorKind::ConnectionRefused),
+        "nothing listens"
+    );
+    assert!(
+        matches!(k.proc.lock().unwrap().try_wait(), Ok(None)),
+        "it still runs"
+    );
+    drop((k, r));
+}
+
+/// What the process inherited stays its children's ([`inherit`], here [`keeping`]'s list): a descriptor kept while it
+/// is the same file reaches the child, one not kept does not, nor a kept number that names another file now.
+#[test]
+fn inherited_stay() {
+    use std::{
+        fs::File,
+        io::Read,
+        os::fd::{AsRawFd, FromRawFd},
+    };
+    // inheritable, as an inherited descriptor is (pipe(2): no close-on-exec)
+    let pipe = || {
+        let mut p = [0; 2];
+        // SAFETY: pipe(2) writes two descriptors into ours, each owned by a File below
+        assert_eq!(unsafe { libc::pipe(p.as_mut_ptr()) }, 0);
+        // SAFETY: the descriptors just made, ours alone
+        unsafe { (File::from_raw_fd(p[0]), File::from_raw_fd(p[1])) }
+    };
+    let ((mut ra, wa), (mut rb, wb), (mut rc, wc)) = (pipe(), pipe(), pipe());
+    let (a, b, c) = (wa.as_raw_fd(), wb.as_raw_fd(), wc.as_raw_fd());
+    let id = |n| crate::cli::ident(n).unwrap();
+    let mut cmd = Command::new("/bin/sh");
+    cmd.arg("-c")
+        .arg(format!("echo a >&{a}; echo b >&{b}; echo c >&{c}"))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    let st = spawn(keeping(&mut cmd, vec![(a, id(a)), (c, id(a))])).and_then(|mut k| k.wait());
+    assert!(st.is_ok(), "{st:?}");
+    drop((wa, wb, wc));
+    let got = |r: &mut File| {
+        let mut s = String::new();
+        r.read_to_string(&mut s).unwrap();
+        s
+    };
+    assert_eq!(
+        (got(&mut ra), got(&mut rb), got(&mut rc)),
+        ("a\n".to_string(), String::new(), String::new())
+    );
+}
+
+/// [`stdio_only`] keeps what [`inherit`] noted at the start: this test binary run again (`X5_MCP_INHERIT` naming the
+/// descriptor) with a pipe's write end inheritable there, as a process inherits one (an AppImage's keepalive), notes
+/// it and starts a shell through `stdio_only` that writes to it. Run again: [`inherit`] counts once per process.
+#[test]
+fn inherited_noted() {
+    use std::{
+        fs::File,
+        io::Read,
+        os::{
+            fd::{AsRawFd, FromRawFd},
+            unix::process::CommandExt,
+        },
+    };
+    if let Ok(n) = std::env::var("X5_MCP_INHERIT") {
+        inherit();
+        let mut sh = Command::new("/bin/sh");
+        sh.arg("-c").arg(format!("echo x >&{n}"));
+        let st = spawn(stdio_only(&mut sh)).unwrap().wait().unwrap();
+        assert!(st.success(), "{st:?}");
+        return;
+    }
+    let mut p = [0; 2];
+    // SAFETY: pipe(2) writes two descriptors into ours, each owned by a File below and marked close-on-exec at once
+    // (only the copy made in the child is inherited)
+    assert_eq!(unsafe { libc::pipe(p.as_mut_ptr()) }, 0);
+    let (mut r, w) = unsafe { (File::from_raw_fd(p[0]), File::from_raw_fd(p[1])) };
+    for f in [&r, &w] {
+        // SAFETY: F_SETFD on our own descriptor
+        assert_eq!(
+            unsafe { libc::fcntl(f.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) },
+            0
+        );
+    }
+    let (wfd, at) = (w.as_raw_fd(), 47);
+    let mut c = Command::new(std::env::current_exe().unwrap());
+    c.args([
+        "remote::tests::inherited_noted",
+        "--exact",
+        "--test-threads=1",
+        "-q",
+    ])
+    .env("X5_MCP_INHERIT", at.to_string());
+    // SAFETY: dup2(2) alone between the fork and the exec: the write end at `at`, without close-on-exec
+    unsafe {
+        c.pre_exec(move || match libc::dup2(wfd, at) {
+            -1 => Err(std::io::Error::last_os_error()),
+            _ => Ok(()),
+        });
+    }
+    // none of this process's other descriptors: the child's own startup finds `at` alone
+    keeping(&mut c, vec![(at, crate::cli::ident(wfd).unwrap())])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let o = spawn(&mut c).unwrap().wait_with_output().unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stdout));
+    drop(w);
+    let mut s = String::new();
+    r.read_to_string(&mut s).unwrap();
+    assert_eq!(s, "x\n");
+}
+
+/// A child that does not start says so (the cleanup marks descriptors, closing none, so std's pipe for the exec's
+/// error still reports it): `spawn` fails, and a Remote's worker "did not start".
+#[test]
+fn exec_fails() {
+    let e = spawn(stdio_only(&mut Command::new("/nonexistent/x5desk")));
+    assert_eq!(
+        e.map(|_| ()).unwrap_err().kind(),
+        std::io::ErrorKind::NotFound
+    );
+    let r = Remote::new(cat(), || Command::new("/nonexistent/x5desk"));
+    match r.kid(true) {
+        Err(Fail::Said(w)) => assert!(
+            w.starts_with("x5desk's GPU worker for agents did not start: "),
+            "{w}"
+        ),
+        Err(Fail::Ended { why, .. }) => panic!("ended: {why}"),
+        Ok(k) => panic!("started: {:?}", k.map(|k| k.pid)),
+    }
 }
 
 /// A `--sim` host on backend `r` (tiers read, local, camera), the dir's recording readable, its files in the dir's

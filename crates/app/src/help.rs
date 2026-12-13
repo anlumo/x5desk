@@ -712,12 +712,14 @@ fn guide(p: Page) -> Guide {
                 ),
                 (
                     "AI agents",
-                    "What an agent may do through x5desk mcp, tier by tier (read, local, camera, delete, untested), \
-                     as x5desk mcp enable sets it; a server running picks a change up within 2 s. A tier a later \
-                     x5desk wrote that this one does not know is named and left as it is. While this window is open \
-                     agents work through it; the line under the text says who hosts them, with Take over now while an \
-                     agent's x5desk mcp finishes a job first and Retry after this window could not host. Copy gives \
-                     the command that adds x5desk to Claude Code.",
+                    "What an agent may do through x5desk mcp, tier by tier (read, local, camera, delete, untested, \
+                     player), as x5desk mcp enable sets it; a server running picks a change up within 2 s. Player lets \
+                     agents open files in the Viewer, play, seek, turn the view and see its picture, only while this \
+                     window is open; an older x5desk mcp does not know it (the card says so while it is on). A tier a \
+                     later x5desk wrote that this one does not know is named and left as it is. While this window is \
+                     open agents work through it; the line under the text says who hosts them, with Take over now \
+                     while an agent's x5desk mcp finishes a job first and Retry after this window could not host. \
+                     Copy gives the command that adds x5desk to Claude Code.",
                 ),
                 #[cfg(not(target_os = "macos"))]
                 (

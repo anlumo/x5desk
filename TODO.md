@@ -1472,8 +1472,8 @@ format the SD card.
 - [ ] **M4 stage 7b left open** (what the window shows and asks while it hosts agents: Activity's Agents header,
   Stop agents' jobs, the Disconnect question, the Camera, Capture and Library labels, Settings' card on
   `config::Watch::host` with Take over now and Retry; `press=`, `mslow=`, `shotgate=`). Stage 8 (M4b): the player tier
-  and its tools, `open_file` through the inbox, the Viewer's "Opened by an agent", R7's warning on the card that an
-  `x5desk mcp` older than this one turns the player tier into nothing. Stage 9 by hand: Show log on a desktop (under the
+  and its tools (mcp's side and R7's warning on the card: stage 8a, below), `open_file` through the inbox and the
+  Viewer's "Opened by an agent" (stage 8b). Stage 9 by hand: Show log on a desktop (under the
   hook it only says the path; Finder or `xdg-open` never ran in a test), the Disconnect question and Stop agents' jobs
   with a real X5 recording (stage 9's opt-in run), the header and the questions on Linux (type-checked only here; the
   window cases run under `DISPLAY`), the Disconnect question withdrawn by an unplug (`… withdrawn: the camera is not
@@ -1503,6 +1503,38 @@ format the SD card.
   (a window of the pump's lag, not the worker's queue: `attached::opened_late` covers the queue). The questions take
   Escape and clicks, no other keys (the screen under them takes none). Nothing checks the header's layout at the
   Activity place's narrowest width beyond the screenshot at 1600 × 900.
+- [ ] **M4 stage 8a left open** (the player tier and the six tools on mcp's side, against a fake player; the Settings
+  card's Player row and R7's warning). Stage 8b: the app's `mcp::player::Player` over the Library's player
+  (`Attach::player` is `None` in `main::hosting` until then, so the window's host answers the tools "gives agents no
+  player"): `open` through the inbox (`Library::open_agent`: exactly the `Work` mcp checked, as `Player::open` takes
+  it, paired by nothing again; no recents, no tab switch, no raise, marked by an agent; `Open::path` then that `Work`'s
+  path as given; an ask answered `Late` withdrawn, never applied afterwards: the window's taking it and the open's
+  giving up claim one flag by a compare-exchange, as the trait says), `seek` by time (`Player::seek_t`,
+  `clip::frame_at`), `view` (`Player::set_view` from `Aim`: the preset as the Viewer's buttons turn it, then aimed and
+  clamped; what a view following a subject does then is the app's), `settle` (`tick(false)` and `idle()` from the
+  host's thread), `frame` (the live outputs' draw off the screen at the long side asked, the Viewer's shape;
+  `Frame::path`, `playing`, `look` read under the same lock as the draw), `state` (`St::streaming` from a running
+  output on `Pick::Player`, `St::running` from a Deep Track run, auto framing's analysis or a frame grab of the
+  Viewer's, `Open::by_agent`), the Viewer's "Opened by an agent", and the window tests on `synth` (open → seek →
+  `view_frame` decodes and changes; open refused while an output streams; `view_frame` while `min=`). README and Help
+  already describe the tier as stage 8b makes it work.
+  Not in 8a: `view_frame` takes no `blur` (frames are the picture without the user's privacy preview; a blurred still
+  is `render_still`'s); its name has the stem of the file playing (the `.lrv`'s while the proxy plays); `x5desk mcp
+  enable --tiers player` in a terminal does not warn about older `x5desk mcp`s (only the card does); the worker's
+  descriptor cleanup marks descriptors up to the highest open one plus 1024 (`remote::ROOM`): one made at a number
+  above that between its look and the fork (an explicit `dup2` there, a burst of over 1024) would still go with it.
+  The host's bounds on player calls (fix round 1) answer the agent, but a call past its bound stays on its blocking
+  thread until the app returns: a window whose player is stuck for good keeps up to `server::player::CALLS` (4) such
+  threads, after which every player tool answers busy until one returns (fix round 2), so 8b's implementation must
+  still never wait for the window's frame (the GATE after a failed configure).
+  `open_file` hands the app the files it checked, canonical; one replaced by a link out of the root between the check
+  and the open is still opened (the same race as `file_info`'s and `render_still`'s checks). `status` stays in the read
+  tier (fix round 3): a client with `player` alone, which the card allows, has the six tools but no `status`; the
+  instructions say it is in the read tier, and the texts that point to it name `view_frame` beside it.
+  Stage 9 on Linux: `cargo test -p mcp --lib remote::` (the `close_range(CLOSE_RANGE_CLOEXEC)` path of
+  `remote::cloexec_above`, never run so far, and its `fcntl` loop on a kernel without it, before 5.11); the window
+  started from an AppImage with an agent's render, checking that the render worker keeps the runtime's keepalive pipe
+  and gets nothing else (`/proc/<pid>/fd`); the Player row and the six tools there.
 - [ ] **`server::render::tests::polls` is flaky under load** (found in M4 stage 3's review, the same at its base
   7137e6c): with five mcp test processes at once, more than the test-only `TRIM` (1 s) can pass between the fake GPU
   turning Ready and the first export, so the poller trims once early and the count reads 2. Wait for the first trim
@@ -1510,9 +1542,15 @@ format the SD card.
 - [ ] **Two older mcp tests failed once each while committing M4 stage 7b** (five full `cargo test -p mcp` runs on
   macOS; both passed alone and in the other runs): `endpoint::unix::tests::client_only` and `election` together ("a
   stale socket": a closed listener still took connections, as when a child spawned by another test at that moment
-  inherited it; macOS std sets CLOEXEC after `socket()`; stage 8a closes inherited descriptors in the render worker's
-  and the tests' children), and `tests/tools.rs` `held_up` (its download at 0.4 MB/s not done within `job_wait`'s
-  50 s, on a busy Mac).
+  inherited it; macOS std sets CLOEXEC after `socket()`; fixed in stage 8a: their own children, the render worker and
+  the `gpu-check` children of the headless host and the worker get their stdio only and what the process inherited,
+  `remote::stdio_only`, `remote::tests::stdio_alone`, `inherited_stay`, which ends a copy that outlived the exec; a
+  child still holds one from its fork to its exec, so mcp's tests start every child under a shared hold of
+  `remote::FORKS` and close the checked descriptors under it alone, fix round 3: `remote:: endpoint::` failed 9 of 10
+  runs without the hold, none of 15 with it), and, still open, `tests/tools.rs` `held_up` (its download at 0.4 MB/s
+  not done within `job_wait`'s 50 s, on a busy Mac). Also open: the window's other children (ffmpeg probes, `lsof`,
+  `open` or `xdg-open`, `plutil`, `ditto`) still start with whatever is open, so on macOS a socket another thread makes
+  just then (the endpoint's listener, a client's connection) goes with them for their short lives.
 - [ ] **A headless host never cancels the run of a submit under way at a device loss** (found in M4 stage 4b's fix
   round, the same since M3): `Shared::lost` marks the job, so it is settled failed with the loss `GRACE` after, but no
   cancel reaches the run its submit then returns (the runs already on their lanes are cancelled). On a device that is

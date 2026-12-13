@@ -625,7 +625,7 @@ pub const SECS: [&str; 8] = [
 ];
 
 /// The tiers as AI agents lists them: what each lets an agent do.
-const TIERS: [(Tier, &str, &str); 5] = [
+const TIERS: [(Tier, &str, &str); 6] = [
     (
         Tier::Read,
         "Read",
@@ -647,7 +647,16 @@ const TIERS: [(Tier, &str, &str); 5] = [
         "Untested",
         "Modes, settings and shutters x5desk has not run on an X5, and favorites",
     ),
+    (
+        Tier::Player,
+        "Player",
+        "Agents may open files in the Viewer, play, seek, turn the view and see its picture",
+    ),
 ];
+
+/// What AI agents says while the player tier is on: an older x5desk mcp (an agent's own install) does not know it.
+const OLDER: &str = "An x5desk mcp older than this x5desk does not know Player: it leaves it off, and one from \
+                     before agents could work through this window enables no tier at all while Player is on.";
 
 /// AI agents' line on this window's hosting: what it says, its tooltip (the reason in full), whether it says that the
 /// window hosts no agents because something is wrong (the danger colour).
@@ -1820,6 +1829,10 @@ impl Settings {
                         self.mcp.flip(k)
                     }
                 }
+                // an older x5desk mcp reading the line: player off, or (from before M4) every tier
+                if self.mcp.on.has(Tier::Player) {
+                    ui.add(Label::new(RichText::new(t(OLDER)).size(12.0).color(AMBER)).wrap());
+                }
                 if let Some(e) = &self.mcp.err {
                     ui.add(Label::new(RichText::new(e).size(12.0).color(DANGER)).wrap());
                 }
@@ -2221,6 +2234,21 @@ mod tests {
         let mut n = Mcp::new(None);
         n.flip(Tier::Untested);
         assert_eq!((n.on.to_string(), n.err), ("untested".into(), None));
+        // the player tier: written by name at its place in the line, the names it does not know still kept after
+        // it; read back (the strict reading too), and by a host's reading as one it knows
+        std::fs::write(&f, "tiers = read,later\n").unwrap();
+        let mut m = Mcp::new(Some(f.clone()));
+        m.flip(Tier::Player);
+        let s = std::fs::read_to_string(&f).unwrap();
+        assert_eq!(config::get(&s, "tiers"), Some("read,player,later"));
+        assert_eq!(on(&m), ("read,player".into(), "later".into()));
+        config::enable_at(&f, Tiers::parse("player,local").unwrap()).unwrap();
+        assert_eq!(config::load(&f).to_string(), "local,player");
+        m.poll();
+        assert_eq!(on(&m), ("local,player".into(), String::new()));
+        assert_eq!(Mcp::new(Some(f.clone())).on.to_string(), "local,player");
+        m.flip(Tier::Player);
+        assert_eq!(on(&m), ("local".into(), String::new()));
         // an unwritable place: the error, the set as it was
         let mut b = Mcp::new(Some(d.join("settings-file").join("mcp")));
         std::fs::write(d.join("settings-file"), "").unwrap();
@@ -2617,6 +2645,24 @@ mod tests {
         // hovered: its tooltip (an area sized in a pass of its own first)
         let tip = (0..4).any(|_| find(&texts(frame(&mut s, Some(r.center()))), &why).is_some());
         assert!(tip, "no tooltip with mcp's reason");
+        // the Player row; the warning on older x5desk mcps while it is on, in amber
+        let v = texts(frame(&mut s, None));
+        let row =
+            "Agents may open files in the Viewer, play, seek, turn the view and see its picture";
+        assert!(
+            find(&v, "Player").is_some() && find(&v, row).is_some(),
+            "{v:?}"
+        );
+        assert!(find(&v, OLDER).is_none(), "{v:?}");
+        let d = tmp("agentsplayer");
+        let f = d.join("mcp");
+        std::fs::write(&f, "tiers = read,player\n").unwrap();
+        s.mcp = Mcp::new(Some(f));
+        let v = texts(frame(&mut s, None));
+        assert_eq!(find(&v, OLDER).map(|x| x.1), Some(AMBER), "{v:?}");
+        s.mcp.flip(Tier::Player);
+        assert!(find(&texts(frame(&mut s, None)), OLDER).is_none());
+        std::fs::remove_dir_all(&d).unwrap();
         // a tiers file naming a tier this x5desk does not know (a later one's): said under the switches
         let later = "The tiers file also names later, which this x5desk does not know (a later x5desk's): left off \
                      here, kept in the file";

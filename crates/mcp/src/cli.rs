@@ -3,7 +3,7 @@
 //!   the front (`front`) electing a host on the endpoint (`endpoint`). `--tiers` only narrows, and only this
 //!   process's client (`front`); `--allow-dir` adds read roots of the host (each must exist). `--sim`: the simulated
 //!   camera in temp dirs, no endpoint unless `X5DESK_MCP_ENDPOINT` names one, the tiers from `X5DESK_MCP_TIERS` (else
-//!   all but `delete` and `untested`). `X5DESK_TEST` likewise uses no endpoint, and without `--sim` keeps the agent
+//!   `read,local,camera`). `X5DESK_TEST` likewise uses no endpoint, and without `--sim` keeps the agent
 //!   folder and log in a temp dir (`Opts::dir`: a real camera, so `X5DESK_MCP_TIERS` gives at most `read,local`; with
 //!   its token `realcam` only, else none: `Opts::nocam`, no USB bus, mount table or connect); its token `mcp-print`
 //!   prints a line through `println!` before serving, which the guard sends to stderr; with `--sim`, its token
@@ -18,8 +18,8 @@
 //!   mount dir); the new one proxies to the window (its token `mcp-noexec`: an exec that fails, so the process goes on
 //!   as it is), and ends (1) if it cannot read the hand-over. Not when poll(2) cannot wait on stdin (macOS's ttys):
 //!   its reader would not stop; nor once the executable's path names another file (macOS: an update in place).
-//! - `x5desk mcp enable --tiers read,local[,camera][,delete][,untested]` writes `<config>/x5desk/mcp` (the set
-//!   replaced) and prints what is enabled; `x5desk mcp disable` turns every tier off.
+//! - `x5desk mcp enable --tiers read,local[,camera][,delete][,untested][,player]` writes `<config>/x5desk/mcp` (the
+//!   set replaced) and prints what is enabled; `x5desk mcp disable` turns every tier off.
 //! - `x5desk mcp --print-config` prints the Claude Code command and Claude Desktop's `mcpServers` entry for this
 //!   executable, under an AppImage the AppImage (`$APPIMAGE`); refused from a disk image (`/Volumes/`), a translocated
 //!   copy (`/AppTranslocation/`) or an AppImage's mount (`/.mount_`, `/appimage_extracted_`), gone later.
@@ -67,8 +67,9 @@ usage: x5desk mcp [--sim] [--tiers <tiers>] [--allow-dir <dir>]... [--gpu <gpu>]
        x5desk mcp disable                 turn every tier off
        x5desk mcp --print-config          how to add x5desk to Claude Code and Claude Desktop
        x5desk mcp --gpu list              the GPUs, with what they decode and encode
-<tiers>: a comma list of read, local, camera, delete, untested (delete and untested only by their names); when
-         serving, --tiers only narrows. untested: modes and settings x5desk has not run on an X5
+<tiers>: a comma list of read, local, camera, delete, untested, player (the last three only by their names); when
+         serving, --tiers only narrows. untested: modes and settings x5desk has not run on an X5; player: the
+         x5desk window's Viewer (open, seek, play, view, its picture), only while the window is open
 <gpu>:   the GPU stills and exports run on: its index in --gpu list or a part of its name (radeon, 4090); without
          --gpu, the faster one
 ";
@@ -422,6 +423,9 @@ fn gpu_cmd(b: &Backend, skip: &[Adapter]) -> i32 {
 fn worker_cmd(b: Backend) -> i32 {
     #[cfg(unix)]
     reap_own();
+    // what it inherited from the window (an AppImage runtime's keepalive pipe): kept by its gpu-check child
+    #[cfg(unix)]
+    crate::remote::inherit();
     let out = match out::guard() {
         Ok(f) => f,
         Err(e) => {
@@ -710,9 +714,12 @@ fn serve(sim: bool, narrow: Option<Tiers>, allow: Vec<PathBuf>, backend: Backend
             return 1;
         }
     };
-    // what the process inherited, before it opens anything of its own: kept open at a start again
+    // what the process inherited, before it opens anything of its own: kept open at a start again, and by the children
+    // it starts with their stdio only (`remote::stdio_only`: the GPU check's)
     #[cfg(unix)]
     let kept = inherited();
+    #[cfg(unix)]
+    crate::remote::inherit();
     let test = std::env::var("X5DESK_TEST").ok();
     if token(test.as_deref(), "mcp-print") {
         println!("x5desk mcp: X5DESK_TEST=mcp-print: a line printed on stdout");
@@ -1057,7 +1064,7 @@ fn handover_file(h: &Handover) -> std::io::Result<File> {
 
 /// A descriptor and its file's identity (device, inode), as [`inherited`] found it.
 #[cfg(unix)]
-type Fd = (i32, (u64, u64));
+pub(crate) type Fd = (i32, (u64, u64));
 
 /// The descriptors open now.
 #[cfg(unix)]
@@ -1067,9 +1074,9 @@ fn fds() -> Vec<i32> {
         .collect()
 }
 
-/// Descriptor `n`'s file's identity, if it is open.
+/// Descriptor `n`'s file's identity, if it is open (fstat(2) alone: also between a fork and an exec).
 #[cfg(unix)]
-fn ident(n: i32) -> Option<(u64, u64)> {
+pub(crate) fn ident(n: i32) -> Option<(u64, u64)> {
     // SAFETY: a zeroed stat is a valid value; fstat(2) only writes into ours
     unsafe {
         let mut st: libc::stat = std::mem::zeroed();
@@ -1081,7 +1088,7 @@ fn ident(n: i32) -> Option<(u64, u64)> {
 /// opens anything, what the process inherited (std, tokio and this crate open with CLOEXEC), such as an AppImage
 /// runtime's keepalive pipe (its FUSE daemon ends at the read end's close, the mount with it) and mount dir.
 #[cfg(unix)]
-fn inherited() -> Vec<Fd> {
+pub(crate) fn inherited() -> Vec<Fd> {
     // SAFETY: F_GETFD only reads descriptor `n`'s flags
     let plain = |n: i32| unsafe { libc::fcntl(n, libc::F_GETFD) } == 0;
     (fds().into_iter())
@@ -1309,7 +1316,10 @@ mod tests {
         assert_eq!(pollable(null.as_raw_fd()), !cfg!(target_os = "macos"));
         #[cfg(target_os = "macos")]
         {
-            let mut c = std::process::Command::new("/usr/bin/script")
+            let mut c = std::process::Command::new("/usr/bin/script");
+            // its stdio only: no socket another test makes meanwhile goes with it (`remote::stdio_only`)
+            crate::remote::stdio_only(&mut c);
+            let c = c
                 .args(["-q", "/dev/null"])
                 .arg(std::env::current_exe().unwrap())
                 .args([
@@ -1321,9 +1331,8 @@ mod tests {
                 .env("X5_MCP_TTY", "1")
                 .stdin(std::process::Stdio::piped())
                 .stdout(std::process::Stdio::piped())
-                .stderr(std::process::Stdio::piped())
-                .spawn()
-                .unwrap();
+                .stderr(std::process::Stdio::piped());
+            let mut c = crate::remote::spawn(c).unwrap();
             let (keep, pid) = (c.stdin.take(), c.id());
             let (tx, rx) = std::sync::mpsc::channel();
             std::thread::spawn(move || tx.send(c.wait_with_output()));
@@ -1584,6 +1593,19 @@ mod tests {
             Ok(Cmd::Enable(t("read,local")))
         );
         assert_eq!(p("enable --tiers=delete"), Ok(Cmd::Enable(t("delete"))));
+        assert_eq!(
+            p("enable --tiers read,player"),
+            Ok(Cmd::Enable(t("read,player")))
+        );
+        assert_eq!(
+            p("--tiers player"),
+            Ok(Cmd::Serve {
+                sim: false,
+                tiers: Some(t("player")),
+                allow: vec![]
+            })
+        );
+        assert!(USAGE.contains("untested, player"));
         assert_eq!(p("disable"), Ok(Cmd::Disable));
         assert_eq!(p("--print-config"), Ok(Cmd::Print));
         assert_eq!(p("--help"), Ok(Cmd::Help));
@@ -1696,22 +1718,27 @@ mod tests {
             // SAFETY: SIG_IGN is a valid disposition, in a process that runs this test alone
             unsafe { libc::signal(libc::SIGCHLD, libc::SIG_IGN) };
             reap_own();
-            let mut c = std::process::Command::new("/bin/sh")
-                .args(["-c", "exit 3"])
-                .spawn()
-                .unwrap();
+            let mut sh = std::process::Command::new("/bin/sh");
+            let mut c =
+                crate::remote::spawn(crate::remote::stdio_only(&mut sh).args(["-c", "exit 3"]))
+                    .unwrap();
             assert_eq!(c.wait().unwrap().code(), Some(3));
             return;
         }
-        let o = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([
-                "cli::tests::reaps",
-                "--exact",
-                "--nocapture",
-                "--test-threads=1",
-            ])
-            .env("X5_MCP_REAP", "1")
-            .output()
+        let mut c = std::process::Command::new(std::env::current_exe().unwrap());
+        crate::remote::stdio_only(&mut c);
+        c.args([
+            "cli::tests::reaps",
+            "--exact",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env("X5_MCP_REAP", "1")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+        let o = (crate::remote::spawn(&mut c).unwrap())
+            .wait_with_output()
             .unwrap();
         let said = String::from_utf8_lossy(&o.stdout) + String::from_utf8_lossy(&o.stderr);
         assert!(o.status.success() && said.contains("1 passed"), "{said}");

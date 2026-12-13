@@ -878,14 +878,22 @@ mod unix {
             hw.write_all(b"pong\n").await.unwrap();
             r.read_exact(&mut b).await.unwrap();
             assert_eq!(&b, b"pong\n");
-            // a host that died: its socket closed, the file left
-            drop(l.l.take());
+            // a host that died: its socket closed, the file left (closed with no child of another test's being
+            // started, which would hold a copy for that moment: `remote::FORKS`)
+            {
+                let _f = crate::remote::no_forks();
+                drop(l.l.take());
+            }
             std::mem::forget(l);
             assert!(p.exists(), "a stale socket");
             let Role::Host(l) = elect(&p).await.unwrap() else {
                 panic!("stale: host")
             };
-            drop(l);
+            // nor holding the lock (a copy of the election's)
+            {
+                let _f = crate::remote::no_forks();
+                drop(l);
+            }
             assert!(!p.exists(), "removed with its host");
             std::fs::write(&p, b"").unwrap();
             let e = elect(&p).await.err().unwrap();
@@ -910,7 +918,11 @@ mod unix {
             let mut b = [0; 5];
             c.read_exact(&mut b).unwrap();
             assert_eq!(&b, b"pong\n");
-            drop(l.l.take());
+            // closed with no child being started (`remote::FORKS`)
+            {
+                let _f = crate::remote::no_forks();
+                drop(l.l.take());
+            }
             std::mem::forget(l);
             assert!(client(&p).unwrap().is_none(), "a stale socket");
             assert!(p.exists(), "left for the next election");

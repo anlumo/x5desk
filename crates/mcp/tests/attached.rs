@@ -310,6 +310,7 @@ impl Window {
                 uses: Arc::new(move || u.load(Relaxed)),
                 encoding: Arc::new(|| None),
                 shown: self.shown.clone(),
+                player: None,
             },
         )
         .await

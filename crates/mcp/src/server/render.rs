@@ -47,9 +47,10 @@ const NAME: usize = 120;
 /// How long render_still waits by default, s (at most [`WAIT_MAX`]).
 const WAIT: f64 = WAIT_MAX;
 
-/// The preview: its long edge at most, its bytes at most, the qualities tried in turn, the previews kept.
-const PREVIEW: u32 = 1568;
-const PREVIEW_BYTES: usize = 1_000_000;
+/// The preview (a player's frame's too): its long edge at most, its bytes at most, the qualities tried in turn, the
+/// previews kept.
+pub(crate) const PREVIEW: u32 = 1568;
+pub(crate) const PREVIEW_BYTES: usize = 1_000_000;
 const QUALITY: [u8; 3] = [85, 70, 55];
 const PREVIEWS: usize = 8;
 
@@ -1389,7 +1390,12 @@ pub(crate) fn preview(dst: &Path, id: &Id) -> Result<Preview, String> {
     let mut px = vec![];
     let (w, h) = (media::mjpeg::Mjpeg::default().rgba(&b, &mut px))
         .map_err(|e| format!("{}: {e}", paths::shown(dst)))?;
-    let (w, h) = (w as u32, h as u32);
+    fitted(px, w as u32, h as u32)
+}
+
+/// `px` (RGBA, `w` × `h`) shrunk to a long edge of at most [`PREVIEW`] and encoded at the first of [`QUALITY`] under
+/// [`PREVIEW_BYTES`] (else at the last): a done still's preview, the window's player's frame (`view_frame`).
+pub(crate) fn fitted(px: Vec<u8>, w: u32, h: u32) -> Result<Preview, String> {
     let (nw, nh) = media::scale::fit(w, h, PREVIEW);
     let small = match (nw, nh) == (w, h) {
         true => px,
@@ -1410,7 +1416,7 @@ pub(crate) fn preview(dst: &Path, id: &Id) -> Result<Preview, String> {
             break;
         }
     }
-    last.ok_or_else(gone)
+    last.ok_or_else(|| "no JPEG quality to try".into())
 }
 
 /// Keeps a done still's preview, the newest [`PREVIEWS`].
@@ -4816,6 +4822,7 @@ pub(crate) mod tests {
                 uses: Arc::new(|| false),
                 encoding: Arc::new(|| None),
                 shown: Arc::default(),
+                player: None,
             },
         )
         .await

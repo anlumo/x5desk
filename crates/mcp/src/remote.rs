@@ -27,6 +27,11 @@
 //! no longer keeps the host from timed recordings (`Shared::wedged` is not set); until it is settled it counts as a
 //! render like any other.
 //!
+//! The child gets its stdio only ([`stdio_only`]): no other descriptor of the window's (its endpoint's listener, a
+//! socket pair of its own) stays its past its exec, also one made on another thread just then; what the window
+//! inherited at its start ([`inherit`]: an AppImage runtime's keepalive pipe) it keeps, as it always did. From its
+//! fork to its exec it holds a copy of each, as any child being started does ([`FORKS`]).
+//!
 //! Its stderr (driver prints), its start's log lines and what this side says of it (its start, its end) go to the
 //! host's log ([`Render::log`], given at the host's start; else the newest start's sink), scrubbed, up to [`STDERR`] of
 //! stderr a child. Lines to the child go through a thread of its own, so no caller waits on its pipe (a child that
@@ -47,7 +52,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Child, ChildStdin, Command, ExitStatus, Stdio},
     sync::{
-        Arc, Condvar, Mutex, Weak,
+        Arc, Condvar, Mutex, OnceLock, Weak,
         atomic::{AtomicBool, AtomicU64, Ordering::Relaxed},
         mpsc,
     },
@@ -73,6 +78,128 @@ const REAP: Duration = Duration::from_secs(2);
 
 /// What a call that needs a child gets after [`Remote::end`] (until [`Remote::reopen`]).
 pub const ENDED: &str = "x5desk's GPU worker for agents ended with its host";
+
+/// What this process inherited, as [`inherit`] noted it at its start.
+static INHERITED: OnceLock<Vec<crate::cli::Fd>> = OnceLock::new();
+
+/// Notes the descriptors this process inherited, before it opens anything of its own (`cli`'s: open without
+/// close-on-exec above stdio, each with its file): [`stdio_only`]'s children keep those while each is still the same
+/// file, such as an AppImage runtime's keepalive pipe and mount dir (its FUSE daemon unmounts at the pipe's last
+/// close: a child running from the mount, a render worker that outlives a crashed window, keeps it), as `x5desk mcp`'s
+/// start again does. x5desk's window calls it first in its main, `x5desk mcp` at its serve's start (after the hand-over
+/// of a start again, whose descriptors are its own) and the render worker at its own (for its gpu-check child); the
+/// first call counts.
+pub fn inherit() {
+    let _ = INHERITED.set(crate::cli::inherited());
+}
+
+/// `c`'s child gets its stdio only: every other descriptor of this process is closed at its exec, marked
+/// close-on-exec between its fork and its exec (Linux `close_range(CLOSE_RANGE_CLOEXEC)`, else `fcntl` on each up to
+/// [`bound`]: async-signal-safe, no allocation, no lock), but for what the process inherited ([`inherit`]). macOS
+/// makes std's sockets, socket pairs and pipes close-on-exec only after it made them (`FIOCLEX`), so a child spawned
+/// on another thread at that moment kept such one for its life: x5desk's window's endpoint listener, which then stayed
+/// connectable after the window closed it, or one end of a pair, whose peer then never saw its end. Linux makes them
+/// so at once (`SOCK_CLOEXEC`, `O_CLOEXEC`); the same cleanup runs there. With it std forks for the spawn (no
+/// `posix_spawn`). What it ends is a copy past the exec: until then the child holds a copy of every descriptor, as
+/// any spawn's does (`posix_spawn`'s too, in the kernel), for that moment only ([`FORKS`]).
+pub fn stdio_only(c: &mut Command) -> &mut Command {
+    keeping(c, INHERITED.get().cloned().unwrap_or_default())
+}
+
+/// In this crate's tests every child starts under a shared hold of this ([`spawn`]), and a test that checks that a
+/// descriptor it closed is closed everywhere (a socket nobody listens on, the election's lock free) closes it under
+/// the hold alone ([`no_forks`]): a child being started holds a copy of every descriptor of the process, close-on-exec
+/// or not, from its fork until its exec, which no cleanup shortens; another test's spawn at that moment kept a closed
+/// listener connectable and the lock held for that long.
+#[cfg(test)]
+pub(crate) static FORKS: std::sync::RwLock<()> = std::sync::RwLock::new(());
+
+/// `c`'s child started: std's spawn, which returns once it ran its exec (in this crate's tests under [`FORKS`]).
+pub(crate) fn spawn(c: &mut Command) -> std::io::Result<Child> {
+    #[cfg(test)]
+    let _f = FORKS
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    c.spawn()
+}
+
+/// No child of this process starting while it lives, none between its fork and its exec ([`FORKS`]).
+#[cfg(test)]
+pub(crate) fn no_forks() -> std::sync::RwLockWriteGuard<'static, ()> {
+    FORKS
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// [`stdio_only`], the descriptors of `keep` left open at the exec while each is still the same file.
+fn keeping(c: &mut Command, keep: Vec<crate::cli::Fd>) -> &mut Command {
+    use std::os::unix::process::CommandExt;
+    let max = bound();
+    // SAFETY: the closure runs in the child between its fork and its exec and calls only close_range(2), fstat(2) and
+    // fcntl(2), all async-signal-safe; it allocates nothing (`keep` was made before the fork) and takes no lock
+    unsafe {
+        c.pre_exec(move || {
+            cloexec_above(2, max);
+            for &(n, id) in &keep {
+                if crate::cli::ident(n) == Some(id) {
+                    libc::fcntl(n, libc::F_SETFD, 0);
+                }
+            }
+            Ok(())
+        })
+    }
+}
+
+/// Descriptor numbers past the highest open that other threads may take while a child starts (the lowest free
+/// number is handed out first).
+const ROOM: i32 = 1024;
+
+/// One past the highest descriptor a child may get: the highest open now (`/dev/fd`) and [`ROOM`], within the soft
+/// `RLIMIT_NOFILE` (a terminal's may be 2^20: a loop to it takes about 0.1 s); that limit (at most 2^20) when
+/// `/dev/fd` can't be listed.
+fn bound() -> i32 {
+    // SAFETY: a zeroed rlimit is a valid value; getrlimit(2) writes only into ours
+    let mut r: libc::rlimit = unsafe { std::mem::zeroed() };
+    let lim: libc::rlim_t = match unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut r) } {
+        0 => r.rlim_cur,
+        _ => 1 << 16,
+    };
+    let lim = lim.min(1 << 20) as i32;
+    let top = (std::fs::read_dir("/dev/fd").ok()).map(|d| {
+        d.flatten()
+            .filter_map(|e| e.file_name().to_str()?.parse::<i32>().ok())
+            .max()
+            .unwrap_or(2)
+    });
+    match top {
+        // one open above a lowered limit too
+        Some(t) => (t + 1 + ROOM).min(lim).max(t + 1),
+        None => lim,
+    }
+}
+
+/// Marks every descriptor above `lo` and under `max` close-on-exec (in a child between its fork and its exec).
+fn cloexec_above(lo: i32, max: i32) {
+    #[cfg(target_os = "linux")]
+    {
+        // SAFETY: close_range(2) on this process's own descriptor table, with a flag that only marks them
+        let r = unsafe {
+            libc::syscall(
+                libc::SYS_close_range,
+                (lo + 1) as libc::c_uint,
+                libc::c_uint::MAX,
+                libc::CLOSE_RANGE_CLOEXEC,
+            )
+        };
+        if r == 0 {
+            return;
+        }
+    }
+    for n in lo + 1..max {
+        // SAFETY: F_SETFD on a descriptor number changes only whether an exec closes it (EBADF for one not open)
+        unsafe { libc::fcntl(n, libc::F_SETFD, libc::FD_CLOEXEC) };
+    }
+}
 
 /// What a run of a child that ended reads, and a call waiting for it: why.
 pub fn ended(why: &str) -> String {
@@ -376,7 +503,7 @@ impl Remote {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .current_dir(std::env::temp_dir());
-        let mut p = match c.spawn() {
+        let mut p = match self::spawn(stdio_only(&mut c)) {
             Ok(p) => p,
             Err(e) => {
                 let why = format!("x5desk's GPU worker for agents did not start: {e}");

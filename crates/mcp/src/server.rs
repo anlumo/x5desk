@@ -1,8 +1,9 @@
 //! The MCP side of a host: one [`Conn`] per client, an rmcp `ServerHandler` over the shared host. The tools are a
 //! table ([`TOOLS`]: name, tier, description, input schema, annotations); the capture tools and the camera's file
-//! writes are in [`capture`], the GPU tools and the render jobs in [`render`]. `tools/list` lists those of the enabled
-//! tiers (a connection's own `--tiers` narrowing them: the hosting process's `stdio`); `tools/call` checks the tier
-//! again (a client's list can be stale), runs the tool and logs the call. A tool's
+//! writes are in [`capture`], the GPU tools and the render jobs in [`render`], the player tools (x5desk's window's
+//! Viewer, refused by any other host) in [`player`]. `tools/list` lists those of the enabled tiers (a connection's own
+//! `--tiers` narrowing them: the hosting process's `stdio`); `tools/call` checks the tier again (a client's list can be
+//! stale), runs the tool and logs the call. A tool's
 //! failure is a tool result with `isError` (the model reads it), an unknown tool a protocol error. Results are JSON
 //! built field by field from the worker's state: the access point's password and the Wi-Fi client id are never in
 //! them, and the id goes only to a local address. Thumbnails are JPEG.
@@ -48,6 +49,7 @@ use std::{
 };
 
 mod capture;
+pub(crate) mod player;
 pub(crate) mod render;
 mod takeover;
 
@@ -149,8 +151,12 @@ pub(crate) fn left_out(name: &str, tier: Tier, narrow: Tiers) -> String {
 /// What the server says before any tool is enabled.
 const OFF: &str = "x5desk (Insta360 X5 camera control) has no tools enabled. The user enables them once, in a \
                    terminal: `x5desk mcp enable --tiers read,local` (add `camera` to let agents connect to the \
-                   camera and capture; `delete` and `untested` only by name). Enabled tiers show up here without a \
-                   restart.";
+                   camera and capture; `delete`, `untested` and `player` only by name: `player` drives x5desk's \
+                   window's Viewer). Enabled tiers show up here without a restart.";
+
+/// What the instructions add with the player tier.
+const PLAYER: &str = " With the player tier, x5desk's window's Viewer (the window open): open_file, then seek, \
+                      set_view, view_frame (its picture), play, pause; status, in the read tier, says what it shows.";
 
 /// What the instructions add with a GPU backend.
 const RENDERS: &str = " Stills and exports of X5 recordings: catalog, then render_still or export, then job_wait; \
@@ -182,6 +188,9 @@ pub struct Def {
     ann: Option<(bool, bool)>,
     /// needs the GPU backend: listed only with one ([`crate::render::Backend`])
     pub gpu: bool,
+    /// drives x5desk's window's player: listed with its tier on every host, run only by the window's
+    /// ([`crate::host::Attach::player`]; elsewhere refused, [`player::NO_WINDOW`])
+    pub gui: bool,
 }
 
 fn input<T: JsonSchema + 'static>() -> Arc<JsonObject> {
@@ -293,10 +302,12 @@ pub const TOOLS: &[Def] = &[
         name: "status",
         tier: Tier::Read,
         desc: "Start here: the x5desk host, the enabled tiers, a camera summary, the jobs, the agent folder (where \
-               downloads go) and the read roots (what file_info may read).",
+               downloads go) and the read roots (what file_info and open_file may read); with the player tier, what \
+               x5desk's Viewer shows.",
         schema: schema_for_empty_input,
         ann: None,
         gpu: false,
+        gui: false,
     },
     Def {
         name: "camera_status",
@@ -306,6 +317,7 @@ pub const TOOLS: &[Def] = &[
         schema: schema_for_empty_input,
         ann: None,
         gpu: false,
+        gui: false,
     },
     Def {
         name: "album_list",
@@ -317,6 +329,7 @@ pub const TOOLS: &[Def] = &[
         schema: input::<ListArgs>,
         ann: None,
         gpu: false,
+        gui: false,
     },
     Def {
         name: "album_thumbnail",
@@ -325,6 +338,7 @@ pub const TOOLS: &[Def] = &[
         schema: input::<KeyArgs>,
         ann: None,
         gpu: false,
+        gui: false,
     },
     Def {
         name: "capture_status",
@@ -336,6 +350,7 @@ pub const TOOLS: &[Def] = &[
         schema: schema_for_empty_input,
         ann: None,
         gpu: false,
+        gui: false,
     },
     Def {
         name: "card_list",
@@ -344,6 +359,7 @@ pub const TOOLS: &[Def] = &[
         schema: schema_for_empty_input,
         ann: None,
         gpu: false,
+        gui: false,
     },
     Def {
         name: "card_open",
@@ -352,6 +368,7 @@ pub const TOOLS: &[Def] = &[
         schema: input::<PathArgs>,
         ann: None,
         gpu: false,
+        gui: false,
     },
     Def {
         name: "card_close",
@@ -360,6 +377,7 @@ pub const TOOLS: &[Def] = &[
         schema: schema_for_empty_input,
         ann: None,
         gpu: false,
+        gui: false,
     },
     Def {
         name: "file_info",
@@ -369,6 +387,7 @@ pub const TOOLS: &[Def] = &[
         schema: input::<PathArgs>,
         ann: None,
         gpu: false,
+        gui: false,
     },
     Def {
         name: "job_status",
@@ -379,6 +398,7 @@ pub const TOOLS: &[Def] = &[
         schema: input::<JobArgs>,
         ann: None,
         gpu: false,
+        gui: false,
     },
     Def {
         name: "job_list",
@@ -389,6 +409,7 @@ pub const TOOLS: &[Def] = &[
         schema: input::<JobListArgs>,
         ann: None,
         gpu: false,
+        gui: false,
     },
     Def {
         name: "job_wait",
@@ -398,6 +419,7 @@ pub const TOOLS: &[Def] = &[
         schema: input::<WaitArgs>,
         ann: None,
         gpu: false,
+        gui: false,
     },
     Def {
         name: "catalog",
@@ -408,6 +430,7 @@ pub const TOOLS: &[Def] = &[
         schema: schema_for_empty_input,
         ann: None,
         gpu: true,
+        gui: false,
     },
     Def {
         name: "album_download",
@@ -420,6 +443,7 @@ pub const TOOLS: &[Def] = &[
         schema: input::<DownloadArgs>,
         ann: Some((false, false)),
         gpu: false,
+        gui: false,
     },
     Def {
         name: "job_cancel",
@@ -431,6 +455,7 @@ pub const TOOLS: &[Def] = &[
         schema: input::<JobArgs>,
         ann: Some((false, true)),
         gpu: false,
+        gui: false,
     },
     Def {
         name: "render_still",
@@ -446,6 +471,7 @@ pub const TOOLS: &[Def] = &[
         schema: input::<render::StillArgs>,
         ann: Some((false, false)),
         gpu: true,
+        gui: false,
     },
     Def {
         name: "export",
@@ -463,6 +489,7 @@ pub const TOOLS: &[Def] = &[
         schema: input::<render::ExportArgs>,
         ann: Some((false, false)),
         gpu: true,
+        gui: false,
     },
     Def {
         name: "camera_connect",
@@ -474,6 +501,7 @@ pub const TOOLS: &[Def] = &[
         schema: input::<ConnectArgs>,
         ann: Some((false, true)),
         gpu: false,
+        gui: false,
     },
     Def {
         name: "camera_release",
@@ -483,6 +511,7 @@ pub const TOOLS: &[Def] = &[
         schema: schema_for_empty_input,
         ann: Some((false, true)),
         gpu: false,
+        gui: false,
     },
     Def {
         name: "capture_mode",
@@ -493,6 +522,7 @@ pub const TOOLS: &[Def] = &[
         schema: input::<ModeArgs>,
         ann: Some((false, true)),
         gpu: false,
+        gui: false,
     },
     Def {
         name: "capture_set",
@@ -503,6 +533,7 @@ pub const TOOLS: &[Def] = &[
         schema: input::<SetArgs>,
         ann: Some((false, true)),
         gpu: false,
+        gui: false,
     },
     Def {
         name: "capture_photo",
@@ -514,6 +545,7 @@ pub const TOOLS: &[Def] = &[
         schema: input::<PhotoArgs>,
         ann: Some((false, false)),
         gpu: false,
+        gui: false,
     },
     Def {
         name: "capture_record",
@@ -526,6 +558,7 @@ pub const TOOLS: &[Def] = &[
         schema: input::<RecordArgs>,
         ann: Some((false, false)),
         gpu: false,
+        gui: false,
     },
     Def {
         name: "capture_mark",
@@ -534,6 +567,7 @@ pub const TOOLS: &[Def] = &[
         schema: schema_for_empty_input,
         ann: Some((false, false)),
         gpu: false,
+        gui: false,
     },
     Def {
         name: "camera_favourite",
@@ -543,6 +577,7 @@ pub const TOOLS: &[Def] = &[
         schema: input::<FavArgs>,
         ann: Some((false, true)),
         gpu: false,
+        gui: false,
     },
     Def {
         name: "camera_delete",
@@ -554,6 +589,76 @@ pub const TOOLS: &[Def] = &[
         schema: input::<DeleteArgs>,
         ann: Some((true, false)),
         gpu: false,
+        gui: false,
+    },
+    Def {
+        name: "open_file",
+        tier: Tier::Player,
+        desc: "Opens an X5 recording (a path under the read roots: its .insv, or the .lrv proxy alone) in x5desk's \
+               Viewer in place of what it shows, without switching the window's tab, raising it or adding to the \
+               user's recent files. Answers once its first frame shows (paused): length, frames, rate, size, the \
+               view. Needs x5desk's window open (a headless x5desk mcp refuses it). Refused while a live output of \
+               the window streams the Viewer, and while the Viewer runs a Deep Track, auto framing or a frame grab \
+               on the file it shows.",
+        schema: input::<player::OpenArgs>,
+        ann: Some((false, true)),
+        gpu: false,
+        gui: true,
+    },
+    Def {
+        name: "seek",
+        tier: Tier::Player,
+        desc: "Shows the Viewer's frame at time_s (seconds from the recording's first frame; past its end: the last \
+               frame); playing goes on from there. view_frame waits for it to show. Refused while a live output \
+               streams the Viewer.",
+        schema: input::<player::SeekArgs>,
+        ann: Some((false, true)),
+        gpu: false,
+        gui: true,
+    },
+    Def {
+        name: "play",
+        tier: Tier::Player,
+        desc: "Plays the Viewer's recording from the frame shown (from the start once at its end), with its sound \
+               on the user's speakers. Refused while x5desk's window is hidden (only the sound would play) and while \
+               a live output streams the Viewer.",
+        schema: schema_for_empty_input,
+        ann: Some((false, true)),
+        gpu: false,
+        gui: true,
+    },
+    Def {
+        name: "pause",
+        tier: Tier::Player,
+        desc: "Pauses the Viewer at the frame shown. Refused while a live output streams the Viewer.",
+        schema: schema_for_empty_input,
+        ann: Some((false, true)),
+        gpu: false,
+        gui: true,
+    },
+    Def {
+        name: "set_view",
+        tier: Tier::Player,
+        desc: "Turns the Viewer's view: a lens preset (tiny_planet, wide, linear, narrow) or the whole sphere \
+               (equirect), dewarp, and where it looks (yaw_deg, pitch_deg) with its field of view (fov_deg, held \
+               within the preset's range); what is not given stays. Not saved: the user's settings stay. Refused \
+               while a live output streams the Viewer.",
+        schema: input::<player::ViewArgs>,
+        ann: Some((false, true)),
+        gpu: false,
+        gui: true,
+    },
+    Def {
+        name: "view_frame",
+        tier: Tier::Player,
+        desc: "The Viewer's frame as it shows it now (its view and stabilisation; paused, the RAFT stitch), as a \
+               JPEG of at most 1568 px on its long side, saved in the agent folder or a subfolder (never over a \
+               file) and answered with the file and the image. Waits up to 30 s for the frame to settle (the first \
+               stitch compiles GPU kernels); works while the window is hidden and while a live output streams.",
+        schema: input::<player::FrameArgs>,
+        ann: Some((false, false)),
+        gpu: false,
+        gui: true,
     },
 ];
 
@@ -1061,8 +1166,13 @@ impl Conn {
         })
     }
 
-    fn status(&self, ctx: &RequestContext<RoleServer>) -> Result<CallToolResult, String> {
+    async fn status(&self, ctx: &RequestContext<RoleServer>) -> Result<CallToolResult, String> {
         let sh = self.sh();
+        // the window's Viewer, asked first with no lock held, for a client with the player tier only (its file)
+        let player = match self.tiers().has(Tier::Player) {
+            true => Some(self.player_status().await),
+            false => None,
+        };
         let roots: Vec<String> = sh.read_roots().iter().map(|r| paths::shown(r)).collect();
         let (run, wait, fin) = {
             let (j, q) = (sh.jobs.lock().unwrap(), sh.q.lock().unwrap());
@@ -1119,7 +1229,7 @@ impl Conn {
             )
             .into();
         }
-        ok(json!({
+        let mut v = json!({
             "host": host,
             "protocol": ctx.protocol_version().map(|v| v.as_str().to_string()),
             "client": self.client,
@@ -1130,7 +1240,11 @@ impl Conn {
             "read_roots": roots,
             "gpu": g,
             "next": next,
-        }))
+        });
+        if let Some(p) = player {
+            v["player"] = p
+        }
+        ok(v)
     }
 
     async fn album_list(&self, a: ListArgs) -> Result<CallToolResult, String> {
@@ -1672,7 +1786,7 @@ impl Conn {
         ctx: &RequestContext<RoleServer>,
     ) -> Result<CallToolResult, String> {
         match name {
-            "status" => self.status(ctx),
+            "status" => self.status(ctx).await,
             "camera_status" => ok(self.camera_of()),
             "album_list" => self.album_list(args(a)?).await,
             "album_thumbnail" => self.album_thumbnail(args(a)?).await,
@@ -1698,6 +1812,12 @@ impl Conn {
             "catalog" => self.catalog(),
             "render_still" => self.render_still(a, ctx).await,
             "export" => self.export(a).await,
+            "open_file" => self.open_file(args(a)?, ctx).await,
+            "seek" => self.seek(args(a)?).await,
+            "play" => self.play().await,
+            "pause" => self.pause().await,
+            "set_view" => self.set_view(args(a)?).await,
+            "view_frame" => self.view_frame(args(a)?, ctx).await,
             _ => Err(format!("{name}: not implemented")),
         }
     }
@@ -1717,12 +1837,13 @@ impl ServerHandler for Conn {
                  connect the camera (camera_connect) or open a card (card_open), list the album (album_list), and \
                  download into the agent folder (album_download, then job_wait). With the camera tier: \
                  capture_status, then capture_mode, capture_set, capture_photo, capture_record. The camera's clock \
-                 is never set.{}",
+                 is never set.{}{}",
                 if self.sh().render.is_some() {
                     RENDERS
                 } else {
                     ""
-                }
+                },
+                if t.has(Tier::Player) { PLAYER } else { "" }
             ),
         };
         ServerConfig::new(
@@ -1789,6 +1910,7 @@ impl ServerHandler for Conn {
                 _ if gone => Err(format!("{name}: {}", self.sh().gone())),
                 _ if off.is_some() => Err(format!("{name}: {}", off.unwrap_or_default())),
                 _ if d.gpu && !gpu => Err(format!("{name}: {NO_GPU}")),
+                _ if d.gui && self.sh().player().is_none() => Err(format!("{name}: {}", self.no_player())),
                 _ if free => self.run(&name, a, &ctx).await,
                 (true, _) => match self.held(d, &a) {
                     Some(e) => Err(e),

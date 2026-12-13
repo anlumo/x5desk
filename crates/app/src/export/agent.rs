@@ -644,14 +644,18 @@ fn encode(g: &Gpu, say: &dyn Fn(String)) -> Vec<r::Cap> {
 /// The self-test in a child, `<exe> mcp gpu-check` (on `--gpu`'s adapter, `skip` passed over): its stdin a pipe (it
 /// ends at its EOF, so a host that is killed takes it along), its stdout's last line read back (the adapter it named
 /// before that in the failure), its stderr (16 KiB of it) and its pass into `log`; killed after [`CHILD`] or once
-/// `halt` is set.
+/// `halt` is set. It gets its stdio only and what the host inherited (`mcp::remote::stdio_only`): no client's socket
+/// or the endpoint's listener, which on macOS another thread may be making just then.
 fn child(
     exe: &Path,
     skip: &[r::Adapter],
     halt: &AtomicBool,
     log: &Arc<dyn Fn(String) + Send + Sync>,
 ) -> Result<GpuInfo, Fail> {
-    let mut c = Command::new(exe)
+    let mut c = Command::new(exe);
+    #[cfg(unix)]
+    mcp::remote::stdio_only(&mut c);
+    let mut c = c
         .args(["mcp", "gpu-check"])
         .args(video::PICK.get().map(|w| format!("--gpu={w}")))
         .args(skip.iter().map(|a| format!("--skip={}", json!(a))))

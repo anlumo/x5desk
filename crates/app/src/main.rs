@@ -708,6 +708,8 @@ fn hosting(
         uses: Arc::new(u),
         encoding: Arc::new(e),
         shown: w.visible,
+        // the Viewer's player for the player tools: M4 stage 8b
+        player: None,
     };
     let exe = mcp::cli::exe();
     let x = exe.clone().unwrap_or_else(|| "x5desk".into());
@@ -2881,6 +2883,10 @@ fn main() -> eframe::Result {
         }
         std::process::exit(code)
     }
+    // what the window inherited (an AppImage runtime's keepalive pipe), before it opens anything: its render worker
+    // keeps that, nothing else of the window's (`mcp::remote::stdio_only`)
+    #[cfg(unix)]
+    mcp::remote::inherit();
     // before AppKit starts: the launch's files come as it does
     #[cfg(target_os = "macos")]
     finder::watch();

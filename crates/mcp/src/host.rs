@@ -38,7 +38,8 @@
 //! it (`Opts::backend`: `remote::Remote`, a helper child of the window's, never its GPU), which the host's end ends
 //! ([`Render::end`], within [`WORKER`], 2 s more when a killed child is not reaped). While the window encodes (a live
 //! output, the user's export: [`Attach::encoding`]) an export waits before its lane ([`LiveSt::Waiting`]:
-//! `window_encoding`, never stuck), stills don't.
+//! `window_encoding`, never stuck), stills don't. The player tools drive the window's Viewer through the player it
+//! hands in ([`Attach::player`], `server::player`); a headless host lists them and refuses them.
 //!
 //! A headless host yields the endpoint to x5desk's window when the window asks (`x5desk/yield`, the server's
 //! `takeover`): at once when idle or asked with `force` ([`Shared::yielding`]: every call refused, then its serving
@@ -285,7 +286,7 @@ pub struct Opts {
     /// `--allow-dir`s: more read roots; each must exist
     pub allow: Vec<PathBuf>,
     /// where the tiers come from; none: `<config>/x5desk/mcp`, under `--sim` or `dir` `X5DESK_MCP_TIERS` (a comma
-    /// list), else all but `delete`
+    /// list), else `read,local,camera` ([`Tiers::SIM`]); a `dir`'s at most `read,local` ([`Tiers::FILES`])
     pub tiers: Option<Source>,
     /// [`IDLE`]
     pub idle: Duration,
@@ -349,8 +350,11 @@ pub struct Attach {
     /// what the window encodes now (a live output, the user's export; none: nothing): agents' exports wait before
     /// their lanes meanwhile ([`LiveSt::Waiting`]), stills don't; read on the host's threads like `uses`
     pub encoding: Arc<dyn Fn() -> Option<String> + Send + Sync>,
-    /// whether the window is shown (not minimised, not hidden as it knows it), set at each of its passes: `status`
+    /// whether the window is shown (not minimised, not hidden as it knows it), set at each of its passes: `status`,
+    /// and `play` refused while it is not (the player would only play sound)
     pub shown: Arc<AtomicBool>,
+    /// its Viewer's player, which the player tools drive ([`crate::player`]); none: they are refused here too
+    pub player: Option<Arc<dyn crate::player::Player>>,
 }
 
 /// The window's side of an attached host ([`Attach`]).
@@ -360,6 +364,7 @@ pub(crate) struct Win {
     pub uses: Arc<dyn Fn() -> bool + Send + Sync>,
     pub encoding: Arc<dyn Fn() -> Option<String> + Send + Sync>,
     pub shown: Arc<AtomicBool>,
+    pub player: Option<crate::server::player::Seat>,
 }
 
 /// The camera session an agent's `camera_connect` opened, by the camera's serial: its reconnects after a lost link
@@ -675,6 +680,11 @@ impl Shared {
     /// What x5desk's window encodes now ([`Attach::encoding`]); none headless.
     pub fn encoding(&self) -> Option<String> {
         self.win.as_ref().and_then(|w| (w.encoding)())
+    }
+
+    /// x5desk's window's player ([`Attach::player`]), its calls under way counted; none headless.
+    pub(crate) fn player(&self) -> Option<crate::server::player::Seat> {
+        self.win.as_ref().and_then(|w| w.player.clone())
     }
 
     /// What every call gets once the host yields ([`Shared::yielding`]): headless, it moves into the window; attached,
@@ -2664,6 +2674,7 @@ impl Host {
                 uses: a.uses,
                 encoding: a.encoding,
                 shown: a.shown,
+                player: a.player.map(crate::server::player::Seat::new),
             }),
             tx: a.cam,
             ctx: a.cap,

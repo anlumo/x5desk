@@ -2186,7 +2186,11 @@ async fn crash_cleanup() {
 #[tokio::test(flavor = "multi_thread")]
 async fn crash() {
     let (d, rec) = dirs("crash");
-    let o = std::process::Command::new(std::env::current_exe().unwrap())
+    let mut c = std::process::Command::new(std::env::current_exe().unwrap());
+    // its stdio only (`remote::stdio_only`)
+    #[cfg(unix)]
+    mcp::remote::stdio_only(&mut c);
+    let o = c
         .args(["crash_child", "--exact", "--nocapture", "--test-threads=1"])
         .env("X5_MCP_CRASH", &d)
         .output()

@@ -328,6 +328,7 @@ impl Win {
             uses: Arc::new(|| false),
             encoding: Arc::new(|| None),
             shown: Arc::default(),
+            player: None,
         }
     }
 
@@ -843,7 +844,11 @@ async fn stale() {
     let t = take(&d.sock(), ask("a", false, false)).await;
     assert!(matches!(t, Take::Bound(..)), "{t:?}");
     assert!(d.sock().exists());
-    drop(t);
+    // no child between fork and exec holding the lock's copy, so the drop gets the lock and removes the socket
+    {
+        let _f = crate::remote::no_forks();
+        drop(t);
+    }
     assert!(!d.sock().exists(), "removed with its listener");
 }
 
