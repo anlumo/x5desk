@@ -212,9 +212,10 @@ impl Me {
             if let Some(why) = why
                 && s.as_ref() != Some(&why)
             {
-                eprintln!("x5desk: agents: {why}");
+                // the log first: once the line is printed, the agents' log has it too
                 self.log
                     .line(&format!("x5desk's window does not host: {why}"));
+                eprintln!("x5desk: agents: {why}");
                 *s = Some(why)
             }
         }

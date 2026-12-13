@@ -396,7 +396,9 @@ impl Unfinished {
     }
 }
 
-/// A recording this host started ([`Rec`]): how long since its start was asked, and how long until its timed stop.
+/// A recording this host started ([`Rec`]): how long since its start was asked, and how long until its timed stop
+/// ([`Rec::ends_in`]: one the camera has not begun yet, all its seconds, at most until `LATE` and its seconds after
+/// the start's answer).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Recording {
     pub since: Duration,
@@ -477,7 +479,11 @@ pub struct Rec {
     /// the mode it was started in (the stop's way)
     pub mode: String,
     pub at: Instant,
-    /// the host stops it then (`capture_record`'s `seconds`)
+    /// `capture_record`'s `seconds`: how long the camera records it
+    pub secs: Option<f64>,
+    /// the host stops it then: `secs` after the camera's capture began as its capture state first shows it (the capture
+    /// worker's `since`, never before the start's answer, `sent_at`, else `at`), or when a stop came before that
+    /// ([`Rec::due`]); none before, so a camera slow to begin never cuts the clip short
     pub until: Option<Instant>,
     /// a stop came before the camera showed it capturing: the host stops it as soon as it does (as at `until`; no
     /// timed recording for that, so renders go on)
@@ -486,6 +492,32 @@ pub struct Rec {
     pub stop: Option<u64>,
     /// when its start's outcome came (it went out, or may have)
     pub sent_at: Option<Instant>,
+}
+
+impl Rec {
+    /// How long until the host stops it: a timed one the camera captures (or whose stop is due), until `until`; one it
+    /// has not begun yet, all its `secs` (they count from then); untimed, none.
+    pub fn left(&self) -> Option<Duration> {
+        match (self.until, self.secs) {
+            (Some(u), _) => Some(u.saturating_duration_since(Instant::now())),
+            (None, x) => x.map(Duration::from_secs_f64),
+        }
+    }
+
+    /// [`Rec::left`] for x5desk's window ([`Host::recording`]: Quit when done, its questions), bounded: a timed one the
+    /// camera has not shown capturing counts its seconds from [`LATE`] after its start's answer (else its ask) at the
+    /// latest, so it runs out also when the camera went meanwhile and no report says either way (agents' `stops_in_s`
+    /// stays [`Rec::left`]).
+    pub fn ends_in(&self) -> Option<Duration> {
+        let left = self.left()?;
+        Some(match (self.until, self.secs) {
+            (None, Some(x)) => {
+                let last = self.sent_at.unwrap_or(self.at) + LATE + Duration::from_secs_f64(x);
+                left.min(last.saturating_duration_since(Instant::now()))
+            }
+            _ => left,
+        })
+    }
 }
 
 /// How long after its start went out a recording the camera has not shown capturing yet is still waited for (a stop
@@ -1359,7 +1391,9 @@ impl Shared {
                         {
                             let r = s.rec.as_mut().unwrap();
                             (r.stop, r.due) = (None, true);
-                            r.until = r.until.map(|u| u.min(Instant::now()))
+                            // a timed one's stop due now, begun or not
+                            let now = Instant::now();
+                            r.until = r.secs.map(|_| r.until.map_or(now, |u| u.min(now)))
                         }
                         Out::No(t) if t.contains("nothing to stop") => {
                             s.ended = Some((r.n, Err("it had ended".into())));
@@ -1414,7 +1448,17 @@ impl Shared {
             });
         if let Some(r) = s.rec.as_mut().filter(|_| st.on && st.mode.is_some()) {
             if run {
-                r.seen = true
+                r.seen = true;
+                // a timed one's `seconds` of the camera's capture, from its start as the camera's capture state first
+                // shows it (when the report came less the camera's capture time), never from before the camera
+                // answered the start (one not answered yet: asked)
+                if let (None, Some(x)) = (r.until, r.secs) {
+                    let t0 = st
+                        .since
+                        .unwrap_or_else(Instant::now)
+                        .max(r.sent_at.unwrap_or(r.at));
+                    r.until = Some(t0 + Duration::from_secs_f64(x))
+                }
             }
             // a stop of this host's on its way: its outcome says how it ended
             let late = r.sent_at.is_some_and(|t| t.elapsed() > LATE);
@@ -1548,10 +1592,10 @@ fn cap_pump(sh: Arc<Shared>, w: CapFeed) {
     }
 }
 
-/// The stops of recordings this host started with `seconds` (`capture_record`), or stopped before they began
-/// ([`Rec::due`]): once one is due and its start went out, its stop, again every 5 s while it fails (the link lost
-/// meanwhile, or the camera not capturing yet: once it is), until the host ends. x5desk's window's wait lapsing too
-/// ([`Shared::lapse`]).
+/// The stops of recordings this host started with `seconds` (`capture_record`; due `seconds` after the camera began
+/// capturing, [`Rec::until`]), or stopped before they began ([`Rec::due`]): once one is due and its start went out, its
+/// stop, again every 5 s while it fails (the link lost meanwhile, or the camera not capturing yet: once it is), until
+/// the host ends. x5desk's window's wait lapsing too ([`Shared::lapse`]).
 async fn timer(h: std::sync::Weak<Host>) {
     let mut t = tokio::time::interval(Duration::from_millis(250));
     let mut next = None;
@@ -2965,7 +3009,7 @@ impl Host {
         let s = self.sh.st.lock().unwrap();
         s.rec.as_ref().map(|r| Recording {
             since: r.at.elapsed(),
-            until: r.until.map(|u| u.saturating_duration_since(Instant::now())),
+            until: r.ends_in(),
         })
     }
 
@@ -3445,6 +3489,7 @@ mod tests {
             seen: true,
             mode: "VIDEO_NORMAL".into(),
             at: Instant::now(),
+            secs: None,
             until: None,
             due: false,
             stop: None,
@@ -3472,6 +3517,69 @@ mod tests {
         set(&rec);
         h.sh.apply_cap(7, st(C::Recording, None));
         assert!(h.with(|s| s.rec.is_some() && s.csid == 7 && !capturing(s)));
+    }
+
+    /// A timed recording the camera has not shown capturing: x5desk's window's view of it (Quit when done's wait) runs
+    /// out at most `LATE` and its seconds after its start's answer (else its ask), also with no camera to say more,
+    /// while agents' `stops_in_s` (`Rec::left`) keeps all its seconds; one begun counts to its stop; untimed, none.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn recording_bound() {
+        let h = Host::new(Opts {
+            sim: Some(crate::sim::Opts {
+                rate: 50_000_000,
+                size: 1000,
+                dir: None,
+                share: false,
+            }),
+            tiers: Some(Source::Fixed(Tiers::parse("read").unwrap())),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+        // the host's threads gone: only this test touches the state
+        h.shutdown().await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let ago = |s: u64| Instant::now().checked_sub(Duration::from_secs(s)).unwrap();
+        let rec = |sent_at: Option<Instant>, until: Option<Instant>| Rec {
+            serial: None,
+            n: 1,
+            sent: sent_at.is_some(),
+            seen: until.is_some(),
+            mode: "VIDEO_NORMAL".into(),
+            at: ago(80),
+            secs: Some(60.0),
+            until,
+            due: false,
+            stop: None,
+            sent_at,
+        };
+        let shown = |r: Rec| {
+            h.sh.st.lock().unwrap().rec = Some(r);
+            h.recording()
+                .unwrap()
+                .until
+                .map(|d| d.as_secs_f64().round())
+        };
+        assert_eq!(
+            shown(rec(Some(Instant::now()), None)),
+            Some(60.0),
+            "answered now"
+        );
+        // answered 30 s ago, the camera gone since: LATE + 60 - 30
+        let r = rec(Some(ago(30)), None);
+        assert_eq!(
+            r.left(),
+            Some(Duration::from_secs(60)),
+            "agents' stops_in_s"
+        );
+        assert_eq!(shown(r), Some(40.0));
+        assert_eq!(shown(rec(Some(ago(71)), None)), Some(0.0), "run out");
+        assert_eq!(shown(rec(None, None)), Some(0.0), "no answer: from its ask");
+        let soon = Instant::now() + Duration::from_secs(20);
+        assert_eq!(shown(rec(Some(ago(71)), Some(soon))), Some(20.0), "begun");
+        let mut r = rec(Some(ago(71)), None);
+        r.secs = None;
+        assert_eq!(shown(r), None, "untimed");
     }
 
     /// A delete running keeps the camera from the idle release (its Disconnect would stop the delete after the pass

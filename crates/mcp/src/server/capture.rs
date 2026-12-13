@@ -8,11 +8,11 @@
 //! from the notes (which the window's own commands write too; the host notes and logs the outcome as it comes, in
 //! the words of the worker's note, `host::said`), and a delete keeps every other write of this host's off the camera
 //! until it came. An attached host's delete keeps off what the window downloads, and counts what it finished. A
-//! recording this host started is stopped when the host ends, and by the host after `seconds` (the host's timer,
-//! `host::timer`).
+//! recording this host started is stopped when the host ends, and by the host once the camera recorded it `seconds`
+//! (the host's timer, `host::timer`, counting from the camera's capture start as its capture state shows it).
 
 use super::*;
-use crate::host::{Asked, LEASED, LENT, Rec, SHUTTING, capturing, said};
+use crate::host::{Asked, LATE, LEASED, LENT, Rec, SHUTTING, capturing, said};
 use cam::{
     camera::Acted,
     capture::{Cmd as Cap, Out, Seen, St},
@@ -80,7 +80,8 @@ pub(super) enum RecAction {
 pub(super) struct RecordArgs {
     /// start, stop, or wait (until the camera stops capturing, wait_s at most)
     action: RecAction,
-    /// start: the host stops it after this many seconds (1 to 600); up to 45 the call waits for the clip
+    /// start: the host stops it once the camera recorded this many seconds (1 to 600), counted from when the camera
+    /// says it records; up to 45 the call waits for the clip
     seconds: Option<f64>,
     /// wait: seconds to wait at most (default 60, at most 300)
     wait_s: Option<f64>,
@@ -128,12 +129,17 @@ enum Need {
     Vals,
 }
 
-/// How long a timed recording's call waits for its clip.
+/// The longest timed recording whose call waits for its clip (for its seconds, the camera's begin up to `host::LATE`
+/// after the start's answer, and its stop's answer, [`SHUTTER`]).
 const TIMED: f64 = 45.0;
 
 /// A refusal while a recording this host started, or its start, is on the camera.
 const REC: &str = "a recording this host started (or its start) is on the camera: capture_record stop stops it, \
                    capture_record wait waits for its end";
+
+/// A timed start's note while the camera has not shown it capturing: no stop of the host's goes out before it does.
+const UNSEEN: &str = "the start went out, but the camera has not said it records yet (its seconds count from then): \
+                      capture_status shows it";
 
 /// The longest self-timer counted down.
 const TIMER: u32 = 30;
@@ -450,8 +456,8 @@ impl Conn {
             "capturing_for_s": st.since.filter(|_| cap).map(|t| t.elapsed().as_secs()),
             "started_by_this_host": s.rec.is_some(),
             "stops_in_s": (s.rec.as_ref())
-                .and_then(|r| r.due.then(Instant::now).or(r.until))
-                .map(|t| t.saturating_duration_since(Instant::now()).as_secs()),
+                .and_then(|r| r.due.then_some(Duration::ZERO).or(r.left()))
+                .map(|t| t.as_secs()),
             "battery_percent": b.map(|b| cc::level(b).0),
             "charging": b.map(|b| cc::level(b).1),
             "storage_free_bytes": i.storage.as_ref().map(|s| s.free),
@@ -906,6 +912,7 @@ impl Conn {
             if let Some(w) = super::held_off(sh) {
                 return Err(w.into());
             }
+            // a timed one's stop counts from when the camera shows it capturing (`Rec::until`, host::apply_cap)
             s.rec = Some(Rec {
                 serial: s.info.id.as_ref().map(|i| i.serial.clone()),
                 n,
@@ -913,7 +920,8 @@ impl Conn {
                 seen: false,
                 mode: m.clone(),
                 at,
-                until: seconds.map(|x| at + Duration::from_secs_f64(x)),
+                secs: seconds,
+                until: None,
                 due: false,
                 stop: None,
                 sent_at: None,
@@ -938,20 +946,38 @@ impl Conn {
             .is_some();
         // with `seconds` the host's timer stops it (host::timer), also when this call is gone
         drop(a);
+        // a timed one's seconds count from when the camera shows it capturing: all of them until then
+        let tenth = |d: Duration| (d.as_secs_f64() * 10.0).round() / 10.0;
+        let left = (sh.st.lock().unwrap().rec.as_ref())
+            .filter(|r| r.n == n)
+            .and_then(Rec::left)
+            .map(tenth);
         let mut v = json!({
             "capturing": seen,
             "mode": m,
-            "stops_in_s": seconds,
-            "note": match seen {
-                true => "recording; it stops when this host ends unless stopped before",
-                false => "the start went out, but the camera has not said it records yet: capture_status shows it",
+            "stops_in_s": left.or(seconds),
+            "note": match (seen, seconds.is_some()) {
+                (true, false) => "recording; it stops when this host ends unless stopped before",
+                (true, true) => "recording; the host stops it once the camera recorded its seconds (stops_in_s), or \
+                                 when this host ends",
+                (false, true) => UNSEEN,
+                (false, false) => "the start went out, but the camera has not said it records yet: capture_status \
+                                   shows it",
             },
         });
-        // a short one: its clip waited for
+        // a short one: its clip waited for (its seconds from the camera's begin, which may come up to LATE after the
+        // start's answer, then the stop's answer)
         if let Some(x) = seconds.filter(|x| *x <= TIMED) {
-            let say = |_: &State, e: f64| format!("recording: {e:.0} of {x:.0} s");
+            let say = |s: &State, _: f64| match s.rec.as_ref().filter(|r| r.n == n) {
+                Some(Rec { until: Some(u), .. }) => {
+                    let e = x - u.saturating_duration_since(Instant::now()).as_secs_f64();
+                    format!("recording: {:.0} of {x:.0} s", e.max(0.0))
+                }
+                Some(_) => "waiting for the camera to begin recording".into(),
+                None => "stopping".into(),
+            };
             let r = self
-                .watch(ctx, x + SHUTTER, say, |s| {
+                .watch(ctx, x + SHUTTER + LATE.as_secs_f64(), say, |s| {
                     s.ended.clone().filter(|e| e.0 == n).map(|e| e.1)
                 })
                 .await?;
@@ -966,10 +992,24 @@ impl Conn {
                     let c = capturing(&sh.st.lock().unwrap());
                     ok(json!({ "capturing": c, "ended": w, "next": "album_list lists the clip" }))
                 }
+                // the wait ran out: as the host holds it now
                 None => {
-                    v["capturing"] = capturing(&sh.st.lock().unwrap()).into();
-                    v["note"] = "its stop has not come yet (the host tries again): capture_record wait waits for \
-                                 it"
+                    let s = sh.st.lock().unwrap();
+                    let r = s.rec.as_ref().filter(|r| r.n == n);
+                    v["capturing"] = capturing(&s).into();
+                    if let Some(d) = r.and_then(Rec::left) {
+                        v["stops_in_s"] = tenth(d).into()
+                    }
+                    // never shown capturing (its link lost since the start's answer): no stop due, none tried until it
+                    // shows; else its stop's tries go on
+                    v["note"] = match r {
+                        Some(Rec {
+                            until: None,
+                            due: false,
+                            ..
+                        }) => UNSEEN,
+                        _ => "its stop has not come yet (the host tries again): capture_record wait waits for it",
+                    }
                     .into();
                     ok(v)
                 }

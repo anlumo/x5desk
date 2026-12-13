@@ -774,6 +774,42 @@ async fn recording() {
     h.shutdown().await;
 }
 
+/// A timed recording the camera has not begun yet (it begins 8 s after the start, past the start's 5 s wait): busy,
+/// its busy answer's `until_s` all its seconds (they count from the camera's begin); stopped meanwhile, it stops once
+/// the camera begins, and the host yields.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn timed_unbegun() {
+    let d = Dir::new("tub");
+    let h = headless(&d, None).await;
+    let c = client(&h).await;
+    call(&c, "camera_connect", json!({})).await.unwrap();
+    call(&c, "capture_mode", json!({ "mode": "VIDEO_NORMAL" }))
+        .await
+        .unwrap();
+    let cam = &h.sim().unwrap().fake;
+    cam.lock().unwrap().capture.as_mut().unwrap().lag = Some(Duration::from_secs(8));
+    let r = call(
+        &c,
+        "capture_record",
+        json!({ "action": "start", "seconds": 120 }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(r["capturing"], false, "{r}");
+    let Take::Busy(b) = take(&d.sock(), ask("a", false, false)).await else {
+        panic!("busy")
+    };
+    assert_eq!(b.recording.map(|r| r.1), Some(Some(120.0)), "{b:?}");
+    cam.lock().unwrap().capture.as_mut().unwrap().lag = None;
+    call(&c, "capture_record", json!({ "action": "stop" }))
+        .await
+        .unwrap();
+    assert!(until(20.0, || h.with(|s| s.rec.is_none())).await);
+    let t = take(&d.sock(), ask("a", false, false)).await;
+    assert!(matches!(t, Take::Bound(..)), "{t:?}");
+    h.shutdown().await;
+}
+
 /// A host attached to x5desk's window refuses a yield: "x5desk's window already hosts".
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn window_refuses() {

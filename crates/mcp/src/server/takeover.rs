@@ -172,7 +172,7 @@ impl Conn {
         let rec = s.rec.as_ref().map(|r| {
             json!({
                 "since_s": r.at.elapsed().as_secs_f64(),
-                "until_s": r.until.map(|u| u.saturating_duration_since(now).as_secs_f64()),
+                "until_s": r.left().map(|d| d.as_secs_f64()),
             })
         });
         let (deleting, timed) = (s.deleting.is_some(), sh.timed.load(Relaxed));

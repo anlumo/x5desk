@@ -910,12 +910,19 @@ fn name(s: &str, kind: RKind) -> Result<String, String> {
 /// Why a timed recording of this host keeps renders off now, if one does (step 3): its stop is this host's timer,
 /// which a crash mid-render would lose.
 fn timed(sh: &Shared, s: &State) -> Option<String> {
-    if let Some(u) = s.rec.as_ref().and_then(|r| r.until) {
-        let t = SystemTime::now() + u.saturating_duration_since(Instant::now());
-        return Some(format!(
-            "the camera records until {} (capture_record, seconds): render after it ends",
-            utc(t)
-        ));
+    if let Some(r) = s.rec.as_ref().filter(|r| r.secs.is_some()) {
+        return Some(match r.until {
+            Some(u) => {
+                let t = SystemTime::now() + u.saturating_duration_since(Instant::now());
+                format!(
+                    "the camera records until {} (capture_record, seconds): render after it ends",
+                    utc(t)
+                )
+            }
+            None => "a timed recording of this host's waits for the camera to begin (capture_record, seconds): \
+                     render after it ends"
+                .into(),
+        });
     }
     (sh.timed.load(Relaxed)).then(|| {
         "a timed capture_record start is under way: render after its recording ends".into()
@@ -3589,25 +3596,34 @@ pub(crate) mod tests {
         assert_eq!(e(call(&c, "export", nope.clone()).await), MEMORY);
         let rf = h.sim().unwrap().dir.join("mcp-renders");
         h.sh.jobs.lock().unwrap().r = Renders::load(rf).unwrap().0;
-        let rec = |until| Rec {
+        let rec = |secs, until| Rec {
             serial: None,
             n: 1,
             sent: true,
             seen: true,
             mode: "VIDEO_NORMAL".into(),
             at: Instant::now(),
+            secs,
             until,
             due: false,
             stop: None,
             sent_at: None,
         };
-        h.sh.st.lock().unwrap().rec = Some(rec(Some(Instant::now() + Duration::from_secs(60))));
+        let soon = Some(Instant::now() + Duration::from_secs(60));
+        h.sh.st.lock().unwrap().rec = Some(rec(Some(60.0), soon));
         let r = e(call(&c, "render_still", nope.clone()).await);
         assert!(
             r.starts_with("the camera records until ") && r.ends_with("render after it ends"),
             "{r}"
         );
-        h.sh.st.lock().unwrap().rec = Some(rec(None));
+        // its seconds not begun yet: the camera has not shown it capturing
+        h.sh.st.lock().unwrap().rec = Some(rec(Some(60.0), None));
+        let r = e(call(&c, "export", nope.clone()).await);
+        assert!(
+            r.starts_with("a timed recording of this host's waits for the camera to begin"),
+            "{r}"
+        );
+        h.sh.st.lock().unwrap().rec = Some(rec(None, None));
         h.sh.timed.store(true, Relaxed);
         let r = e(call(&c, "export", nope.clone()).await);
         assert!(

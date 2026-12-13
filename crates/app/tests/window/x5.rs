@@ -48,20 +48,24 @@
 //!   through the window's host, listed by their names; the preview still showing pictures after (the hook's `capture:
 //!   preview` lines).
 //! - `x5resume`: a clip of the run's long enough that its download takes some seconds (the rate measured first with a
-//!   clip of its own; at most 30 s of recording) downloaded by A; the window takes over mid-download, which goes on on
-//!   its agents' lane (each file's sidecar never says less of it than at the takeover, nor its bytes through the
-//!   window's host less than A had: not started over) and ends with the camera's listed size, the same bytes as a
-//!   second, uninterrupted download. Finished before the takeover, it tries once more with a longer clip, then says it
-//!   was not reached.
+//!   clip of its own: the bytes the camera served and the video they hold; at most 30 s of recording; that clip's
+//!   listed size said at its answer and, from fresh listings, 2, 5 and 10 s after) downloaded by A; the window takes
+//!   over mid-download, which goes on on its agents' lane (each file's sidecar never says less of it than at the
+//!   takeover, nor its bytes through the window's host less than A had: not started over) and ends with each file at
+//!   the size the camera served it, the same bytes as a second, uninterrupted download, and the main file no smaller
+//!   than a fresh listing after the downloads says (a listing still under it, as the X5's right after a stop, said; its
+//!   trailer's length said too); on the X5 the clip holds its seconds ([`holds`]; these two fail it at its end, after
+//!   the rest). Finished before the takeover, it tries once more with a longer clip, then says it was not reached.
 //! - `x5quit`: an agent records through the window; Cmd-Q through the app menu (`askquit=`; elsewhere the close button,
 //!   `askclose=`) asks, naming the recording; Quit now; the host's end stops it; a later headless host lists the clip.
 //! - `x5disc`: the Disconnect question with an agent's recording (`press=`): yes stops it and disconnects, agents
 //!   paused; Activity's Stop agents' jobs with another: it stops it; each clip listed afterwards.
 //! - `x5player`: the player tools on the run's own recording in the agent folder (x5resume's download, else a clip
-//!   recorded and downloaded): `open_file` (its kind, length, frames, rate, its size the trailer's, 2:1; its codec by
-//!   `file_info`, H.264 not reached), `seek`, `view_frame` at two times (decoded, within 1568, two frames), `set_view`
-//!   (another picture), then its `.lrv` alone (a link in a folder of its own: beside its `.insv` the Viewer plays the
-//!   main file), the proxy.
+//!   recorded and downloaded): on the X5 it holds its seconds ([`holds`], failing the case at its end, after the rest;
+//!   the dry run checks `file_info`'s length against synth's); `open_file` (its kind, length, frames, rate, its size
+//!   the trailer's, 2:1; its codec by `file_info`, H.264 not reached), `seek`, `view_frame` at two times inside the
+//!   clip however short ([`seeks`]; decoded, within 1568, two frames), `set_view` (another picture), then its `.lrv`
+//!   alone (a link in a folder of its own: beside its `.insv` the Viewer plays the main file), the proxy.
 //! - `x5delete`: the run's items deleted, timed: one or two alone, then the rest in one request (ms a request, a file;
 //!   what that says of the app's 200-URI requests and an agent's 10).
 //!
@@ -359,8 +363,10 @@ struct Ledger {
     settled: Vec<(String, Act)>,
     /// the keys the run deleted
     gone: Vec<String>,
-    /// a recording of the run's downloaded whole into the agent folder: its files (x5resume's, for x5player)
+    /// a recording of the run's downloaded whole into the agent folder: its files (x5resume's, for x5player), and the
+    /// seconds it was recorded for
     files: Vec<PathBuf>,
+    files_s: u64,
 }
 
 impl Ledger {
@@ -1079,6 +1085,114 @@ fn same(a: &Path, b: &Path) -> bool {
             return false;
         }
     }
+}
+
+/// How far a timed clip's real length may fall short of its seconds ([`short`]): its last frame's own length and the
+/// camera's whole frames (33 ms at 30 fps) are well within it, and so is a first frame up to about half a second after
+/// the camera says it records (on S9's run the X5's came about half a second before: 0.868 s of video for a stop sent
+/// right after the host saw it capturing). The timer counting from the start's call, which S9's run showed, missed by
+/// 2 s and more.
+const SLACK: f64 = 0.5;
+
+/// What is wrong with a timed clip of `secs` seconds whose video holds `len`: none when it holds them ([`SLACK`]).
+fn short(len: f64, secs: f64) -> Option<String> {
+    (len < secs - SLACK).then(|| {
+        format!(
+            "a {secs} s clip holds {len:.3} s of video, {:.3} s short (x5desk's timer cut it short)",
+            secs - len
+        )
+    })
+}
+
+/// The length of the video track `file_info`'s answer `fi` lists, s.
+fn vlen(fi: &Value) -> Option<f64> {
+    (fi["mp4"]["tracks"].as_array().into_iter().flatten())
+        .find(|t| t["handler"] == "vide")
+        .and_then(|t| t["duration_s"].as_f64())
+}
+
+/// A timed clip of the run's (`secs`), its main file read by `file_info` (`fi`): its video's length said, and on the X5
+/// what is wrong when it does not hold its seconds ([`short`]), said now and failing the case at its end, after the
+/// rest of its evidence. The dry run's clips are no recordings: their length said only (x5player's synth stand-in's).
+fn holds(r: &Rig, fi: &Value, secs: f64) -> Option<String> {
+    let len = vlen(fi);
+    match len {
+        Some(l) => println!("  {}: {l:.3} s of video for its {secs} s", fi["path"]),
+        None => println!("  {}: no video track's length", fi["path"]),
+    }
+    let e = match (r.real(), len) {
+        (false, _) => None,
+        (true, None) => Some(format!("no video track's length: {fi}")),
+        (true, Some(l)) => short(l, secs),
+    };
+    if let Some(e) = &e {
+        println!("  {e}: the case fails at its end")
+    }
+    e
+}
+
+/// The main file's `n` B against a fresh listing's `l` B after its download (`tl`: its trailer's length): the same or
+/// a listing under the file said (the X5 lists a clip without its trailer right after its stop: S9's run); a file
+/// smaller than the camera lists it is wrong.
+fn listed_vs(l: u64, n: u64, tl: Option<u64>) -> Result<String, String> {
+    let say = "a fresh listing after the download";
+    match l.cmp(&n) {
+        std::cmp::Ordering::Equal => Ok(format!("{say}: {l} B, the file's size")),
+        std::cmp::Ordering::Less => Ok(format!(
+            "{say}: {l} B, {} B under the file (its trailer {tl:?} B)",
+            n - l
+        )),
+        std::cmp::Ordering::Greater => {
+            Err(format!("{n} B, {} B smaller than {say} ({l} B)", l - n))
+        }
+    }
+}
+
+/// Two seek times inside a clip of `frames` frames at `fps`, within [0, its last frame's time] and apart by half of
+/// that however short it is: a quarter and three quarters of the way, or 0.5 s and up to 5.5 s, half a second before
+/// its last frame, in a longer one.
+fn seeks(frames: u64, fps: f64) -> (f64, f64) {
+    let last = frames.saturating_sub(1) as f64 / fps;
+    let t1 = (last / 4.0).min(0.5);
+    let t2 = (last * 3.0 / 4.0).max(last - 0.5).min(5.5);
+    (t1, t2)
+}
+
+/// The length of file `p`'s Insta360 trailer (the camera's metadata, gyro, thumbnails at its end: its last 40 bytes are
+/// the trailer's length, version 3 and the magic), none without one.
+fn trailer_len(p: &Path) -> Option<u64> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut f = std::fs::File::open(p).ok()?;
+    let n = f.metadata().ok()?.len();
+    let mut b = [0u8; 40];
+    f.seek(SeekFrom::Start(n.checked_sub(78)? + 38)).ok()?;
+    f.read_exact(&mut b).ok()?;
+    let le = |o: usize| u32::from_le_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]]) as u64;
+    let ok = &b[8..] == b"8db42d694ccc418790edff439fe026bf" && le(4) == 3;
+    Some(le(0)).filter(|t| ok && (78..=n).contains(t))
+}
+
+/// The listed size of item `key` (a clip of the run's, `first` B as listed at its capture's answer, `at`) from fresh
+/// listings about `after` seconds after that answer, said only: a host lists the album only at a connect or when the
+/// camera tells of a change, so each is a release and a connect of `k`'s headless host (S9's run: right after the
+/// stop the X5 listed its clips without their trailers, which came with the download).
+fn listed_over(r: &Rig, k: &mut Kid, key: &str, first: u64, at: Instant, after: &[f64]) {
+    let mut v = vec![format!("{first} B at its answer")];
+    for &s in after {
+        std::thread::sleep(Duration::from_secs_f64(s).saturating_sub(at.elapsed()));
+        let rel = k.call("camera_release", json!({}));
+        if rel["result"]["isError"] != false {
+            v.push(format!("its release refused: {rel}"));
+            break;
+        }
+        r.connect(k);
+        let t = at.elapsed().as_secs_f64();
+        v.push(match r.album(k).into_iter().find(|i| i.key == key) {
+            Some(i) => format!("{} B {t:.1} s after", i.size),
+            None => format!("not listed {t:.1} s after"),
+        });
+    }
+    println!("  its listed size: {}", v.join("; "));
 }
 
 /// A done download's files (`job_wait`'s answer): their paths, each checked whole at the size its answer names.
@@ -2791,23 +2905,39 @@ fn resume_once(r: &Rig, secs: &mut u64, attempt: u32) -> Result<(), String> {
     r.ready(&mut a);
     r.connect(&mut a);
     if *secs == 0 {
-        // the rate over USB: a short clip of the run's own, its download timed
+        // the rate over USB: a short clip of the run's own, its download timed; first its listed size over time (on
+        // the X5 2, 5 and 10 s after its answer; the dry run once)
         let p = r.clip(&mut a, 3, "x5resume's probe clip");
+        let after: &[f64] = if r.real() { &[2.0, 5.0, 10.0] } else { &[0.0] };
+        listed_over(r, &mut a, &p.key, p.size, Instant::now(), after);
         let t = Instant::now();
         let j = a.ok("album_download", json!({ "keys": [p.key] }))["job"].clone();
         let v = a.ok_in("job_wait", json!({ "job": j, "wait_s": 50 }), 60);
+        let took = t.elapsed().as_secs_f64();
         assert_eq!(v["state"], "done", "{v}");
-        let rate = p.size as f64 / t.elapsed().as_secs_f64();
-        let made = p.size as f64 / 3.0;
+        // by the bytes the camera served (it lists a clip short of them right after it: S9's run) and the video they
+        // hold (a clip of the run's holds its seconds: S9b); the simulated clip holds none (read all the same), its 3 s
+        // taken
+        let got = files(&v);
+        let served: u64 = (got.iter())
+            .map(|f| std::fs::metadata(f).unwrap().len())
+            .sum();
+        let main = (got.iter()).find(|f| f.extension().is_some_and(|e| e == "insv"));
+        let len = main
+            .map(|m| a.ok("file_info", json!({ "path": m })))
+            .and_then(|fi| vlen(&fi))
+            .unwrap_or(3.0);
+        let rate = served as f64 / took;
+        let made = served as f64 / len;
         *secs = ((TAKES * rate / made).ceil() as u64).clamp(5, 30);
         println!(
-            "  the probe: {} B in {:.1} s, {:.1} MB/s; the camera writes {:.1} MB a second: a {secs} s clip",
+            "  the probe: {served} B served (its main file listed at {} B) in {took:.1} s, {:.1} MB/s; {len:.3} s of \
+             video, {:.1} MB a second of it: a {secs} s clip",
             p.size,
-            t.elapsed().as_secs_f64(),
             rate / 1e6,
             made / 1e6
         );
-        for f in files(&v) {
+        for f in got {
             let _ = std::fs::remove_file(f);
         }
         assert!(
@@ -2982,13 +3112,20 @@ fn resume_once(r: &Rig, secs: &mut u64, attempt: u32) -> Result<(), String> {
             println!("  the window's GETs of {n} from {g:?}");
         }
     }
-    // each file at the size the camera served it ([`files`]); the main one at the album's size (its first file's)
+    // each file at the size the camera served it ([`files`]); the main one against a fresh listing after the
+    // downloads (below); a timed clip of the run's holds its seconds (the X5's: [`holds`])
     let main = (got.iter())
         .find(|p| p.file_name().is_some_and(|n| it.names()[0] == n))
-        .unwrap_or_else(|| panic!("no {} in {got:?}", it.names()[0]));
-    let n = std::fs::metadata(main).unwrap().len();
-    println!("  {}: {n} B, the album lists {} B", main.display(), it.size);
-    assert!(it.size == 0 || n == it.size, "the album's size");
+        .unwrap_or_else(|| panic!("no {} in {got:?}", it.names()[0]))
+        .clone();
+    let n = std::fs::metadata(&main).unwrap().len();
+    let tl = trailer_len(&main);
+    println!(
+        "  {}: {n} B as the camera served it, listed at {} B at its capture's answer; its trailer {tl:?} B",
+        main.display(),
+        it.size
+    );
+    let held = holds(r, &a.ok("file_info", json!({ "path": main })), *secs as f64);
     // the same bytes as a second, uninterrupted download
     let first: Vec<PathBuf> = (got.iter())
         .map(|p| {
@@ -3012,11 +3149,28 @@ fn resume_once(r: &Rig, secs: &mut u64, attempt: u32) -> Result<(), String> {
     }
     step(t0, "a second, uninterrupted download: the same bytes");
     if r.real() {
-        lock(&r.book).files = got;
+        let mut b = lock(&r.book);
+        (b.files, b.files_s) = (got, *secs);
     }
     assert!(w.close().success(), "{}", w.out());
     a.kind("headless", 20.0);
+    // the main file against a fresh listing after the downloads (a connect lists the album): a file smaller than the
+    // camera lists it fails; a listing still under the file (the X5 lists a clip without its trailer right after its
+    // stop: S9's run) is said ([`listed_vs`])
+    r.connect(&mut a);
+    let l = (r.album(&mut a).into_iter())
+        .find(|i| i.key == it.key)
+        .unwrap_or_else(|| panic!("{} not listed after its download", it.key))
+        .size;
+    let listed = listed_vs(l, n, tl).map_err(|e| format!("{}: {e}", main.display()));
+    match &listed {
+        Ok(s) => println!("  {s}"),
+        Err(e) => println!("  {e}"),
+    }
     assert!(a.close().success(), "{}", a.stderr());
+    // what failed, once the case's evidence is all taken: the clip short of its seconds, the file of the listing
+    let wrong: Vec<String> = held.into_iter().chain(listed.err()).collect();
+    assert!(wrong.is_empty(), "{}", wrong.join("; "));
     Ok(())
 }
 
@@ -3171,13 +3325,16 @@ fn x5_player(r: &Rig) {
     let mut a = r.mcp(&e, "");
     a.kind("window", 30.0);
     r.on(&mut a, &w);
-    let mut got = lock(&r.book).files.clone();
+    let (mut got, mut secs) = {
+        let b = lock(&r.book);
+        (b.files.clone(), b.files_s)
+    };
     if got.is_empty() || !got.iter().all(|p| p.exists()) {
         let c = r.clip(&mut a, 3, "x5player's clip");
         let j = a.ok("album_download", json!({ "keys": [c.key] }))["job"].clone();
         let v = a.ok_in("job_wait", json!({ "job": j, "wait_s": 50 }), 60);
         assert_eq!(v["state"], "done", "{v}");
-        got = files(&v);
+        (got, secs) = (files(&v), 3);
         step(t0, &format!("a 3 s clip of the run's downloaded: {got:?}"));
     }
     let ext = |x: &str| {
@@ -3217,6 +3374,8 @@ fn x5_player(r: &Rig) {
             r.unreached("an H.264 recording (the camera's settings): H.265 not tried");
         }
     }
+    // a timed clip of the run's holds its seconds (on the X5; failing the case at its end)
+    let held = holds(r, &fi, secs as f64);
     let o = a.ok_in("open_file", json!({ "path": main }), 90);
     println!("  open_file: {o}");
     assert_eq!(
@@ -3233,6 +3392,14 @@ fn x5_player(r: &Rig) {
         n > 0 && fps > 0.0 && (n as f64 / fps - len).abs() < 0.2,
         "{o}"
     );
+    if !r.real() {
+        // [`holds`] reads `file_info`'s answer as the X5's check needs it: synth's video length, open_file's
+        let v = vlen(&fi);
+        assert!(
+            v.is_some_and(|v| (v - len).abs() < 0.2),
+            "{v:?} against {len}: {fi}"
+        );
+    }
     // the size as the trailer gives it (`file_info`'s `dimension`: a lens square, the sphere twice as wide; a stored
     // size as it is); an X5's is an equirect's, 2:1
     let (ww, hh) = (o["width"].as_u64().unwrap(), o["height"].as_u64().unwrap());
@@ -3262,8 +3429,9 @@ fn x5_player(r: &Rig) {
         assert!((v["time_s"].as_f64().unwrap() - s).abs() < 0.1, "{v}");
         frame(a)
     };
-    let t2 = (len - 0.5).clamp(1.0, 5.5);
-    let (v1, p1, n1) = at(&mut a, 0.5);
+    // two times inside the clip however short (S9's 3 s clip held 0.868 s: 1 s was past its end)
+    let (t1, t2) = seeks(n, fps);
+    let (v1, p1, n1) = at(&mut a, t1);
     let (v2, p2, n2) = at(&mut a, t2);
     for x in [n1, n2] {
         assert!(x[0] <= 1568 && x[1] <= 1568, "{x:?}");
@@ -3273,7 +3441,7 @@ fn x5_player(r: &Rig) {
     step(
         t0,
         &format!(
-            "view_frame at 0.5 s and {t2} s: {n1:?}, {:.1} apart",
+            "view_frame at {t1:.3} s and {t2:.3} s: {n1:?}, {:.1} apart",
             apart(&p1, &p2)
         ),
     );
@@ -3321,6 +3489,10 @@ fn x5_player(r: &Rig) {
     drop(alone);
     a.kind("headless", 20.0);
     assert!(a.close().success(), "{}", a.stderr());
+    // a clip short of its seconds, once the case's evidence is all taken
+    if let Some(e) = held {
+        panic!("{e}")
+    }
 }
 
 /// x5delete: the run's items deleted, timed (TODO stage 1: the app's 200-URI requests, an agent's 10).
@@ -3415,12 +3587,13 @@ pub fn checks() {
     budget_check();
     scratch_check();
     said_check();
+    length_check();
     assert!(wanted(None, "x5held") && wanted(Some("hosts,x5"), "x5held"));
     assert!(!wanted(Some("hosts,x5held"), "x5lend") && named(Some("x5lend")));
     assert!(!named(None) && !named(Some("hosts,quit")));
     println!(
         "window: the real-X5 run's rules checked (own items, its captures left pending and their claims, start, guard, \
-         summary, budget, its end's steps, its dir, its opt-in, its readings)"
+         summary, budget, its end's steps, its dir, its opt-in, its readings, its clips' lengths and seeks)"
     );
 }
 
@@ -4226,5 +4399,75 @@ fn said_check() {
     let mut gone = m;
     gone.len = 99;
     assert_eq!(since(&d, Mark { ino: 1, ..gone }), "d\n");
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
+/// A timed clip holds its seconds within [`SLACK`] (S9's run: 0.868 s for 3, 8.976 s for 12, both short); a fresh
+/// listing under the downloaded file is said, one over it fails ([`listed_vs`]); the seeks fit a clip however short
+/// (two times within its last frame's, frames apart; S9's 1 s was past a 0.868 s clip's end); a trailer's length read
+/// from a file's end, none without one.
+fn length_check() {
+    assert!(short(0.868, 3.0).is_some() && short(8.976, 12.0).is_some());
+    assert!(short(2.4, 3.0).is_some());
+    assert_eq!(
+        (short(2.6, 3.0), short(3.9, 3.0), short(12.0, 12.0)),
+        (None, None, None)
+    );
+    // a fresh listing against the downloaded file: S9's VID_…_718 listed without its trailer is said, the same size
+    // said, a file short of the listing fails
+    let s = listed_vs(54_362_894, 65_982_815, Some(11_619_921));
+    assert!(
+        s.as_ref()
+            .is_ok_and(|s| s.contains("11619921 B under the file")),
+        "{s:?}"
+    );
+    let s = listed_vs(65_982_815, 65_982_815, None);
+    assert!(
+        s.as_ref().is_ok_and(|s| s.contains("the file's size")),
+        "{s:?}"
+    );
+    let s = listed_vs(65_982_815, 54_362_894, None);
+    assert!(
+        s.as_ref().is_err_and(|e| e.contains("11619921 B smaller")),
+        "{s:?}"
+    );
+    let (t1, t2) = seeks(26, 29.97);
+    assert!(t2 <= 25.0 / 29.97 && t1 < t2 && t2 < 1.0, "{t1} {t2}");
+    assert_eq!(seeks(300, 30.0), (0.5, 5.5));
+    for n in 3..2000 {
+        for fps in [24.0, 29.97, 50.0] {
+            let ((t1, t2), last) = (seeks(n, fps), (n - 1) as f64 / fps);
+            assert!(
+                0.0 <= t1 && t2 <= last && t2 <= 5.5,
+                "{n} at {fps}: {t1} {t2}"
+            );
+            assert!(
+                (t2 - t1) * fps > 0.999,
+                "{n} at {fps}: {t1} {t2} not frames apart"
+            );
+        }
+    }
+    let d = std::env::temp_dir().join(format!("x5win-trailer-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    let file = |len: u32, version: u32, magic: &[u8]| {
+        let p = d.join(format!("{len}-{version}-{}", magic.len()));
+        let mut b = vec![7u8; 200];
+        b.extend(len.to_le_bytes());
+        b.extend(version.to_le_bytes());
+        b.extend(magic);
+        std::fs::write(&p, b).unwrap();
+        p
+    };
+    let m = b"8db42d694ccc418790edff439fe026bf";
+    assert_eq!(trailer_len(&file(120, 3, m)), Some(120));
+    assert_eq!(trailer_len(&file(120, 2, m)), None, "another version");
+    assert_eq!(
+        trailer_len(&file(120, 3, b"8db42d694ccc418790edff439fe026bX")),
+        None
+    );
+    assert_eq!(trailer_len(&file(999, 3, m)), None, "longer than the file");
+    std::fs::write(d.join("small"), b"8db42d694ccc418790edff439fe026bf").unwrap();
+    assert_eq!(trailer_len(&d.join("small")), None);
     std::fs::remove_dir_all(&d).unwrap();
 }

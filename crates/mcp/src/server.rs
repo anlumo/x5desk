@@ -551,10 +551,11 @@ pub const TOOLS: &[Def] = &[
         name: "capture_record",
         tier: Tier::Camera,
         desc: "Starts or stops a recording or timelapse of the current video mode, or waits for the camera to stop \
-               capturing. start with seconds (1-600): the host stops it then, and up to 45 s the call waits and \
-               answers the clip; refused while this host renders (render_still, export). stop answers the clip's \
-               album key. A recording this host started stops when the host ends (status names the host); a crash \
-               of this host leaves an untimed one running: capture_record stop ends it.",
+               capturing. start with seconds (1-600): the host stops it once the camera has recorded that long \
+               (counted from when the camera says it records, so the clip holds at least that much), and up to 45 s \
+               the call waits and answers the clip; refused while this host renders (render_still, export). stop \
+               answers the clip's album key. A recording this host started stops when the host ends (status names \
+               the host); a crash of this host leaves an untimed one running: capture_record stop ends it.",
         schema: input::<RecordArgs>,
         ann: Some((false, false)),
         gpu: false,

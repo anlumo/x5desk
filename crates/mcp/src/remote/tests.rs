@@ -2207,9 +2207,10 @@ async fn stuck_timed() {
     )
     .await
     .unwrap();
-    assert_eq!(
-        (&v["capturing"], &v["stops_in_s"]),
-        (&json!(true), &json!(120.0)),
+    // its seconds count from when the camera began, a moment ago
+    let left = v["stops_in_s"].as_f64().unwrap_or(0.0);
+    assert!(
+        v["capturing"] == true && (119.0..=120.0).contains(&left),
         "{v}"
     );
     let e = call(&c, "render_still", json!({ "path": rec(&d) }))

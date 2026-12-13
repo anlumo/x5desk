@@ -771,6 +771,28 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
 
 ## Player
 
+- [ ] **Four-channel AAC** (found by S9's real-X5 run, 2026-12-13, outside M4). The X5's recordings in that run have
+  4-channel AAC (LC, 48 kHz, layout 4.0: the camera's "360° audio" setting, which the user records with since then); the
+  user's own older sample `VID_20251128_134229_00_001.insv` has 2-channel AAC. symphonia-codec-aac 0.5.5 refuses more
+  than 2 channels ("aac: aac too complex", its `src/aac/mod.rs:456`), already at `media::audio::Aac::new`, so:
+  - the player (the Viewer, also for agents) plays such a file silently: "unsupported feature: aac: aac too complex:
+    silent clock" (`app/src/player.rs`, `audio::Player::open_on` failing; `audio::Conv` would refuse 4 channels too,
+    taking one or two only);
+  - the editor's preview sound mixes no such clip (its mixer reports the error and plays silence on, the clip's
+    `Voice::new` in `editor/sound.rs`), and the timeline draws no waveform for it (`sound::peaks` fails);
+  - exports that copy the source's AAC (the Viewer's and agents' exports, a plain cut of the editor's at 1×) copy the
+    4-channel track as it is, so other players hear it; exports that mix (an editor timeline with speed, volume, music,
+    or the wind filter or denoise on, which a Viewer or agent export with `wind` or `denoise` asks for too) fail when
+    they reach such a clip ("clip k: AAC: unsupported feature: aac: aac too complex", `export::Voice::new`), so the
+    wind filter and RNNoise never run on it;
+  - the live outputs (RTMP, OBS) get no sound from such a file played in the Viewer: `live::Outs::audio` decodes
+    nothing (RTMP's track stays silent, OBS gets none); the camera's preview carries no audio either way;
+  - the Auto edit fails outright on such a clip, not silently: its run scores loudness (`ai.rs`,
+    `track::high::Scores::audio`), whose decoder refuses the track, so the whole run ends with "<file>: unsupported
+    feature: aac: aac too complex".
+  Under way on its own branch (`audio-360`, 2026-12-13): the four channels are first-order ambisonics with the omni
+  channel (W) first (elements SCE CPE SCE, all decodable by the stock decoder one element at a time); every consumer
+  gets W on both sides first, the view-following decode and spatial 360° exports later.
 - [ ] **Wayland frame pacing with the display on.** Open since the plan; I found no measurement on a lit native
   Wayland display (the tests run under XWayland, as Wayland sends no frame callbacks while the display is off).
 
@@ -1277,8 +1299,15 @@ format the SD card.
   before: stage 2); how long the X5 takes for 200 is unmeasured, so a Disconnect may wait for one such request of the
   app's: time it in the real-X5 run (stage 9; run by S9's real-X5 run, its case `x5delete`: `X5_CAMERA_WINDOW=<scratch
   dir> cargo test -p app --test window`, the X5 in Android App mode), smaller batches if long, and see whether 10 a
-  request makes an agent's long delete slow. Count there too the delete notifications (8279) the X5 sends during a
-  long delete: their relists wait for its end. A favourite flag still runs in one go (100 a request). Letting go of the
+  request makes an agent's long delete slow. Run on 2026-12-13 (S9's run, `x5delete`, the X5 on firmware v1.13.21
+  over USB): one item (2 files) alone took 1884 ms and 1132 ms, 6 items (12 files) in one request 1764 ms, each call
+  with the album listed after it; about 1457 ms a request plus 26 ms a file, so the app's request of 200 files takes
+  about 6.6 s and an agent's of 10 about 1.7 s (a straight line through three calls, not a 200-file request timed).
+  For the batch question: 200 a request is not long (a Disconnect waits up to about 7 s for one of the app's), so no
+  smaller batches; 10 a request costs an agent's delete beside the window's queue about 0.17 s a file against about
+  0.03 s in one request (100 files: about 17 s against 4 s), the price of keeping the window's queue moving; left as
+  it is. Count there too the delete notifications (8279) the X5 sends during a long delete: their relists wait for its
+  end (not counted by that run). A favourite flag still runs in one go (100 a request). Letting go of the
   agents' lane holds the worker up to 2 s. A stopped delete counts its last round's answered files as done without a
   listing (so nothing holds a Disconnect up): the agents' host checks them against its next album (done in stage 2, as
   is R8's refused delete).
@@ -1408,7 +1437,9 @@ format the SD card.
   stage 9: two processes, one holding the X5, the second's connect gives `Info::held` on macOS,
   `kIOReturnExclusiveAccess` 0xe00002c5, and on Linux, `EBUSY`, and a window on a split endpoint refuses to host; run
   by S9's real-X5 run, its case `x5held`, `X5_CAMERA_WINDOW=<scratch dir> X5_WINDOW_CASES=x5held cargo test -p app
-  --test window`), the
+  --test window`; macOS done on 2026-12-13: the real X5's text "could not open interface for exclusive access (error
+  0xe00002c5)", the window hosted nobody, and after the release its Connect connected and it hosted in 0.6 s; Linux's
+  EBUSY not run), the
   end of the window's claim loop at `CLAIM` under a steady stream of other reports (by reading: the deadline is checked
   before each wait), and no claim sent after `CLAIM` when the loop's wait wakes late (by reading: the send checks the
   bound; `claim_late` would see one, but a late wake cannot be made at will).
@@ -1480,7 +1511,8 @@ format the SD card.
   Viewer's "Opened by an agent" (stage 8b; their leftovers below). Stage 9 by hand: Show log on a desktop (under the
   hook it only says the path; Finder or `xdg-open` never ran in a test), the Disconnect question and Stop agents' jobs
   with a real X5 recording (stage 9's opt-in run; run by S9's real-X5 run, its case `x5disc`, `X5_CAMERA_WINDOW=<scratch
-  dir> X5_WINDOW_CASES=x5disc cargo test -p app --test window`), the header and the questions on Linux (type-checked
+  dir> X5_WINDOW_CASES=x5disc cargo test -p app --test window`; passed on 2026-12-13 with real recordings, and so did
+  `x5quit`, Cmd-Q's question with an agent's recording, Quit now), the header and the questions on Linux (type-checked
   only here; the window cases run under `DISPLAY`), the Disconnect question withdrawn by an unplug (`… withdrawn: the
   camera is not connected`: no window case unplugs the simulated camera of a window; `discend` covers the recording's
   own end). Pause, Stop agents' jobs and the recent calls are the window's own host's: while another process hosts the
@@ -1537,7 +1569,13 @@ format the SD card.
   settles 20 s and then answers with its note, `view_frame` waits 30 s: here 12 to 15 s for synth on this Mac); real X5
   recordings (H.265, the trailer's size, the proxy the player switches to when the full resolution falls behind while an
   agent plays it, a pair opened by its `.lrv` alone; run by S9's real-X5 run, its case `x5player`, `X5_CAMERA_WINDOW=
-  <scratch dir> X5_WINDOW_CASES=x5player cargo test -p app --test window`, but for the proxy switch while playing); the
+  <scratch dir> X5_WINDOW_CASES=x5player cargo test -p app --test window`, but for the proxy switch while playing; run
+  on 2026-12-13 on its own 3 s clip: hvc1, 3840 × 1920, 2:1 from the trailer's [1920,1920]; `open_file` took 12.2 s,
+  slow: the run's dirs were new, so most likely the first RAFT stitch on a cold kernel cache as above, while the
+  Library fetched 38 thumbnails over the same USB link, 141.8 MB in 7.15 s (the logs do not say which weighed more);
+  its sound silent, the clip's 4-channel AAC (Player, "Four-channel AAC"); then its second seek, 1 s, fell past the
+  clip's end, which held 0.868 s (S9b: the seeks fit the clip, and the timed clip holds its seconds), so the `.lrv`
+  alone was not reached: a rerun is due); the
   four window cases on Linux under `DISPLAY`; an agent's `seek`
   or `set_view` showing at once on a shown, paused Viewer (`Player::wake` asks for one pass: the unit test sees the
   request, no case looks at the screen); Syphon stopped with its card on and an agent's `open_file` then
@@ -1606,6 +1644,42 @@ format the SD card.
   "not run": run them narrowed (`X5_WINDOW_CASES`). With `X5_CAMERA_WINDOW` set, arguments that leave the test out,
   no display, or an `X5_WINDOW_CASES` naming anything but its cases (a typo, `x5guards`, a window case) fail the run
   rather than pass it.
+  Run on 2026-12-13 (S9's run: the X5 on firmware v1.13.21 over USB on this Mac, f1fe365's binaries, the user
+  present): 10 of 12 passed in 212 s, `x5resume` and `x5player` failed; the end left the camera as it began (8 items
+  made and 8 deleted, VIDEO_NORMAL, white balance 2400, idle, released, all 26 processes ended). `x5handover`: each step
+  within 2.6 s. `x5held`: the stage 5 item above. `x5clock`: the X5 reports no `clock_offset_s` (null), so the evidence
+  is the connects' notes: no agent's connect set the clock. `x5lend`: lent at 4 of 360 frames, the window connected
+  0.7 s later, A yielded once its export was done. `x5capture`: the photo's call took 16.6 s after the switch to
+  PHOTO_SINGLE (1.95 s), the 3 s clip was taken, the preview still showed pictures. `x5quit` and `x5disc`: passed on
+  real recordings. `x5player`: the stage 8b item above. `x5resume`: the window's lane finished both files (A had 4096 B
+  at the takeover), then it failed on the album's size: right after the stop the X5 listed the clip at 54,362,894 B
+  and served 65,982,815 B, exactly its Insta360 trailer (11,619,921 B) more; likewise 7,935,270 B listed, 19,583,326 B
+  served (trailer 11,648,056 B). The run also showed agents' timed clips short by the camera's start: 3 s held 0.868 s
+  of video, 12 s held 8.976 s (mcp counted `seconds` from the start's call; the X5 answered starts after 3 to 5 s).
+  Fixed in S9b: the timed clip (mcp's own fix, M4 stage 9b below); `x5resume` checks each file against the size the
+  camera served it at and the main file against a fresh listing after the downloads (a listing under the file is said,
+  a file under the listing fails), says the probe clip's listed size at its answer and 2, 5 and 10 s after, and takes
+  its rate from the bytes served and the video they hold; `x5player`'s seeks fit the clip however short; on the X5 a
+  timed clip of the run's must hold its seconds within 0.5 s (`x5resume`'s and `x5player`'s). A rerun on the X5 is due
+  (all cases, or at least `X5_WINDOW_CASES=x5resume,x5player`).
+- [ ] **M4 stage 9b left open** (fixes from S9's real-X5 run: a timed clip's `seconds` counted from the camera's
+  capture start, `host::Rec::until`; the run's size, length and seek checks). Not run on the X5 yet (the rerun above).
+  On the X5 the clip should hold about its seconds plus half a second to a second: S9's evidence puts the first frame
+  about half a second before the host saw the camera capturing, and the stop's own way (a status read, then the stop)
+  adds to it; if a camera's first frame came well after its capture state says it records, a clip would fall short by
+  the difference (the run's check allows 0.5 s). The camera's capture time (`elapsed`) is taken as whole seconds, as
+  everywhere; a bad one could only move the count to the camera's answer to the start, no earlier. A just-recorded
+  clip's listed size: right after its stop the X5 lists its `.insv` without the Insta360 trailer (exactly); whether a
+  later listing includes it, the rerun's prints say (a fresh listing 2, 5 and 10 s after the answer, and after the
+  download). Meanwhile nothing x5desk does goes by a listed size: downloads take the size the camera serves (the job's
+  totals and progress, link's sidecar), the verified-copy check of `camera_delete` compares with the bytes the camera
+  sent (`job::File::size`), what counts as downloaded goes by name (mcp's `local`, the app's `have`), deletes count
+  files, and no free-space check reads album sizes (an export's estimate reads the source file). What shows it:
+  `album_list`'s `size_bytes` (capture answers name no size) and the Library's tile and Files sizes of a camera item not
+  downloaded, each the trailer short; and the thumbnail caches (cam's `album::Cache`, the Library's search entries,
+  `library::find::thumbed`), keyed by the listed size too, would fetch an item's thumbnail again (about 3.7 MB from an
+  X5 clip's trailer) once a listing gives its full size. If the listing never catches up, say so in `album_list`'s
+  description; if it does after some seconds, list again then (cam's camera worker after a capture ends).
 - [ ] **`server::render::tests::polls` is flaky under load** (found in M4 stage 3's review, the same at its base
   7137e6c): with five mcp test processes at once, more than the test-only `TRIM` (1 s) can pass between the fake GPU
   turning Ready and the first export, so the poller trims once early and the count reads 2. Wait for the first trim

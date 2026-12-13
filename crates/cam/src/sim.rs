@@ -56,6 +56,8 @@ pub struct Card {
     /// when a capture START_RECORDING or START_LAPSE began did (wall time: a shared card keeps it across processes);
     /// CAPTURE_STATUS answers its capture time from it, as the camera does (none, as when `cap` is set alone: 0)
     pub cap_at: Option<SystemTime>,
+    /// each stopped capture's time from its start (`cap_at`) to its stop: what its clip holds
+    pub clips: Vec<Duration>,
     /// the access point's SSID and password READ_SETTINGS reports; none: `X5 SIM001.OSC`, `88888888`
     pub ap: Option<(String, String)>,
     /// the battery level READ_SETTINGS reports (%); none: 80
@@ -544,6 +546,9 @@ fn capt(f: &Fake, c: &mut Card, code: u16, b: &[u8]) -> (u16, Vec<u8>) {
             );
             let named = !k.nameless;
             k.n += 1;
+            if let Some(d) = c.cap_at.and_then(|t| t.elapsed().ok()) {
+                c.clips.push(d)
+            }
             (c.cap, c.cap_at) = (C::Idle as i32, None);
             for u in [&v, &l] {
                 c.uris.push(u.clone());
@@ -684,8 +689,8 @@ mod tests {
     }
 
     /// CAPTURE_STATUS answers the capture time as the camera does, from when START_RECORDING began it (here 7 s ago,
-    /// no sleep): at least that long while it records, 0 once stopped; 0 with the state set alone (as tests do), and a
-    /// lagged start counts from when it began.
+    /// no sleep): at least that long while it records, 0 once stopped (its clip's time kept, `Card::clips`); 0 with the
+    /// state set alone (as tests do), and a lagged start counts from when it began.
     #[test]
     fn capture_time() {
         let f = card(&[]);
@@ -702,6 +707,11 @@ mod tests {
         assert_eq!(h(link::code::STOP_RECORDING, &[]).0, 200);
         assert_eq!(status(&mut h), (C::Idle as i32, 0));
         assert_eq!(f.lock().unwrap().cap_at, None);
+        let held = f.lock().unwrap().clips.clone();
+        assert!(
+            held.len() == 1 && (7..60).contains(&held[0].as_secs()),
+            "{held:?}"
+        );
         f.lock().unwrap().cap = C::Recording as i32;
         assert_eq!(
             status(&mut h),
