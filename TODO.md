@@ -396,7 +396,11 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
   `privacy_parity` compares plate detections only; the M4 figures (1.6 times the span, 160 MB freed by the trim)
   predate our detector.
 - [ ] **Tests that fail on main.** Flaky: the app's `live::follow::tests::pick` (real time: "the view 7.9° off the
-  subject") failed in two full suites under load (2026-12-04, 2026-12-06) and passes alone (3 of 3). The fake GPU
+  subject") failed in two full suites under load (2026-12-04, 2026-12-06) and passes alone (3 of 3). Seen once each
+  on 2026-12-13 and passing on the next run: `export::agent::tests::kid_crash` in the full suite (the SIGABRT child's
+  adapter line not read before its exit; 5 of 5 alone, then in the next full suite), the window test's `quitcl` (the
+  agent's export done at 85.7 fps before the check that it still runs). `live::tests::header` fails within 12.5 min of
+  boot: its `t0` is `mono() - 754 s`, which underflows before then (CLOCK_MONOTONIC counts from boot). The fake GPU
   check's "Text file busy" (`kid_every`, a script still open for writing in a process another test thread forked) is
   fixed in the test helper (it runs the script until it no longer fails so; 100 of 100). Fixed: the app's MCP test
   `x5_samples` asked for 10–40 s, written against a
@@ -889,13 +893,17 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
     notarise), then notarytool and stapler on the image: two submissions, untried. No notarised copy has been launched
     yet (from Finder, quarantined, online or offline): only spctl and syspolicy_check judged it.
   - A plugin shipped apart from the app: notarised as a zip (`obs-plugin.sh --notarize <profile>`, not written).
-  - The user's Linux run before the merge (the spec's runs A-C in one: live `--test obs --test obs_stall` and `--lib`,
-    obs `--lib` and `guard`, `cargo test -p cam`, the app's `live::tests`, the help test, the e2e with `X5_OBS_APP`,
-    `X5_APP` and `X5_SAMPLES` on fresh dirs). Changed for Linux in stage 6 and untried there: the plugin's shutdown
-    audio gate (`free_type_data`) is registered on Linux too, and the e2e finds the built `.so` with `built::dylib()`
-    (cargo's newer build-dir layout). Until then only the cross-check ran. The Linux agent's instructions:
-    `target/syphon-wt/target/om/linux-handoff.md` in the main checkout, untracked (`/target` is ignored), so the user
-    copies it over.
+  - Done 2026-12-13: the Linux run before the merge, on the merge with the Windows port (PR #2), Radeon 8060S, COSMIC,
+    without the handoff file (it stayed on the Mac). live `--lib --test obs --test obs_stall`, obs `--lib` and the e2e
+    4 of 4 (`obs`, `guard`, `alpha`, `app` with `X5_OBS_APP`, `X5_APP` and `X5_SAMPLES` on fresh dirs; `built::dylib()`
+    finds the `.so` in cargo's build-dir layout), cam 79, the app's unit tests 302 (`live::tests` and the help test
+    among them), its `--test mcp` 31, `--test window` all 53 cases (49 on the macOS work before the merge; `hidden`,
+    `hiddenwd`, `playermin` and `quitcl` on the merge, after failing with the display unplugged; `first_gpu` passed
+    `<name>, driver <driver>` to
+    `--gpu`, which no adapter matches on Linux: fixed, 534ee52). The e2e runs one test at a time on Linux
+    (`--test-threads=1`): `obs` makes `X5_OBS` fresh while `alpha` sets up `X5_OBS/alpha` (as before this work). Five
+    clippy warnings on this work's lines: `library.rs` 1166 and `window/x5.rs` 3661 (a clone to make a slice),
+    `library.rs` 1180 and `live.rs` 5705 (very complex types), `camera/tests.rs` 1012 (`is_multiple_of`).
   - Metal's release is a heuristic: two OBS ticks after the replacement, as nothing tells when OBS's Metal GPU is done.
     OpenGL forced to tick + 2 at 30 sharpened 4K items (OBS still 58 fps) handed back 389 of 454 replaced frames
     (86 %) while OBS's GPU still read them; so heavy scenes belong on OpenGL (README says so). An idea: raise `LAG`
