@@ -6387,6 +6387,7 @@ mod tests {
     }
 
     /// A frame of the Stream place, 1600 × 2000, with the events `ev`: its AccessKit tree (AccessKit on in `ctx`).
+    #[cfg_attr(not(unix), allow(dead_code))]
     fn screen(
         ctx: &egui::Context,
         rs: &RenderState,
@@ -6411,6 +6412,7 @@ mod tests {
     }
 
     /// A frame's texts: its nodes' values and labels.
+    #[cfg_attr(not(unix), allow(dead_code))]
     fn texts(u: &egui::accesskit::TreeUpdate) -> Vec<String> {
         (u.nodes.iter())
             .flat_map(|(_, x)| [x.value(), x.label()])
