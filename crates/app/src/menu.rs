@@ -1,15 +1,22 @@
 //! The menus' command table, built on every OS: each command (`Cmd`) with its id, its US English title, what runs it
 //! and its keys per OS (`BAR`), when it is enabled (`enabled`, over the published `State`) and what kind it is
 //! (`kind`). Keys have one owner each: on Linux and Windows the keymap (`keymap`, at the start of each UI pass) takes
-//! the table's Ctrl keys, matching their modifiers exactly, the digits by their position first; on macOS winit's menu
-//! takes Cmd-Q, Cmd-H and Option-Cmd-H, and the keymap the rest with Cmd. A focused text field keeps its own keys
-//! (`Key.field`: Undo, Redo, Ctrl+W off macOS), Cut, Copy, Paste and Select All are egui's (`Key.egui`), and the plain
-//! keys (Space, S, K, Delete, the arrows) are the screens', which act only with no widget focused and no popup open.
-//! Every command runs in `App::ui`, before the screens draw (`run.rs`): the keymap's at once, the asks of other threads
-//! through the inbox (`inbox::Ask::Menu`), Mark Highlight in `logic`, as it needs no window. Keys injected for egui
-//! (`INJECT`: Undo, Redo and Select All for a text field, the test hook's `keys=`) reach it in the next pass, through
-//! `App::raw_input_hook`; the keymap never takes those for a text field (`fresh`).
+//! the table's Ctrl keys, matching their modifiers exactly, the digits by their position first; on macOS the menu bar
+//! built from the table (`mac.rs`) takes the Cmd keys, the keymap none (before the bar is up, or under the hook's
+//! `menubar=off`, winit's menu takes Cmd-Q, Cmd-H and Option-Cmd-H, and the keymap the rest with Cmd). Where the
+//! keymap runs, a focused text field keeps its own keys (`Key.field`: Undo, Redo, Ctrl+W off macOS) and Cut, Copy,
+//! Paste and Select All are egui's (`Key.egui`); macOS's bar takes those keys while its Edit items are enabled and
+//! hands them to egui (a field's Undo, Redo and Select All injected, Cut, Copy and Paste as egui's `Request…`
+//! commands), egui-winit getting the key itself only while the item is off. The plain keys (Space, S, K, Delete, the
+//! arrows) are the screens', which act only with no widget focused and no popup open (the macOS bar only shows them,
+//! while their menu is open). Every command runs in `App::ui`, before the screens draw (`run.rs`): the keymap's at
+//! once, the asks of other threads and of the bar's items through the inbox (`inbox::Ask::Menu`), Mark Highlight in
+//! `logic`, as it needs no window. Keys injected for egui (`INJECT`: Undo, Redo and Select All for a text field, the
+//! test hook's `keys=`) reach it in the next pass, through `App::raw_input_hook`; the keymap never takes those for a
+//! text field (`fresh`).
 
+#[cfg(target_os = "macos")]
+pub mod mac;
 pub mod run;
 #[cfg(test)]
 mod tests;
@@ -1116,7 +1123,8 @@ pub fn state() -> State {
     State::unpack(STATE.load(Relaxed))
 }
 
-/// macOS: a menu bar of the table's is up, which takes the keys (none yet: the keymap takes them on every OS).
+/// macOS: the menu bar of the table's is up with the egui window found ([`mac::install`]), which takes the keys: the
+/// keymap takes none then.
 static NATIVE: AtomicBool = AtomicBool::new(false);
 
 pub fn native() -> bool {
@@ -1172,9 +1180,9 @@ pub fn checked(i: &Item, s: &State) -> bool {
     matches!(i.run, Do::App(Cmd::Place(p)) if p as usize == crate::place(s.tab))
 }
 
-/// The table's keys the keymap takes on `os`, with their command, most modifiers first: those of our commands that
-/// are no plain key and not egui's; on macOS not Quit's, which winit's menu takes (with Cmd-H and Option-Cmd-H). Built
-/// once per OS.
+/// The table's keys the keymap takes on `os`, with their command, most modifiers first: those of our commands that are
+/// no plain key and not egui's; on macOS (without the bar: before it is up, `menubar=off`) not Quit's, which winit's
+/// menu takes (with Cmd-H and Option-Cmd-H). Built once per OS.
 fn owned(os: Os) -> &'static [(Key, Cmd)] {
     static OWNED: [OnceLock<Vec<(Key, Cmd)>>; 3] = [const { OnceLock::new() }; 3];
     OWNED[os as usize].get_or_init(|| build(os))
@@ -1208,7 +1216,8 @@ pub struct Keymap {
 
 /// The keymap: the table's keys in `ctx`'s events on `os`, matched as AppKit matches key equivalents (exact
 /// modifiers), each taken from the events whether its command is enabled in `s` or not (a disabled one runs nothing,
-/// as a disabled menu item swallows its key): the digit keys (the places, Actual Size) by their position first (not a
+/// and nothing else acts on it; macOS's bar, with which the keymap is off, leaves a disabled item's key to the view
+/// instead, `mac.rs`): the digit keys (the places, Actual Size) by their position first (not a
 /// keypad's with Num Lock off, whose logical key is an arrow or the like), then every key by its logical key
 /// ([`Key::matches`]). A field key is left to a focused text field (`s.text`), egui's own keys, plain keys and the
 /// keys injected for egui (`inj`, [`fresh`]) always. F10 alone (no modifier) is taken too. With a menu bar of ours up
@@ -1276,45 +1285,153 @@ pub fn keymap(ctx: &egui::Context, s: &State, native: bool, os: Os, mut inj: Vec
     k
 }
 
-/// One row of Help's keys cards: a place (Undo and Redo: Edit) or none (the Keys page's Menu commands card), the keys
-/// as written on that OS (aliases after ", "), the item's title (source text).
+/// One row of Help's keys cards: its item's id, a place (Undo and Redo: Edit) or none (the Keys page's Menu commands
+/// card), the keys as written on that OS (aliases after ", "), the item's title (source text).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Row {
+    pub id: &'static str,
     pub tag: Option<&'static str>,
     pub keys: String,
     pub title: &'static str,
 }
 
+/// macOS's row of x5desk Help: on a US layout the system's own Show Help menu takes Shift-Cmd-/ (Cmd-?) and opens
+/// the Help menu's search, AppKit then blanking the item's key; other layouts' Cmd-? runs x5desk Help (seen by hand).
+pub const HELP_MAC: &str = "x5desk Help; on a US layout the Help menu's search";
+
 /// Help's rows of the table on `os`: each item whose key there has Cmd, Ctrl, Control or Alt, or is a function key
-/// (Shift alone does not count), with its second keys; not macOS's own items (Hide, Minimize: the bar's).
+/// (Shift alone does not count), with its second keys; on macOS AppKit's own items of the bar too (Hide, Minimize),
+/// and x5desk Help's row says what Cmd-? does there ([`HELP_MAC`]).
 pub fn help_rows(os: Os) -> Vec<Row> {
     items()
-        .filter(|i| !i.mac_only && i.run != Do::Sep)
+        .filter(|i| (!i.mac_only || os == Os::Mac) && i.run != Do::Sep)
         .filter_map(|i| {
             let k = i.keys.on(os).filter(|k| !k.bare())?;
             let also = i.also.iter().filter_map(|a| a.on(os)).filter(|k| !k.bare());
             let keys: Vec<String> = std::iter::once(k).chain(also).map(|k| k.text(os)).collect();
             let tag = matches!(i.cmd(), Some(Cmd::Undo | Cmd::Redo)).then_some("Edit");
+            let title = match i.cmd() {
+                Some(Cmd::Help) if os == Os::Mac => HELP_MAC,
+                _ => title(i, &State::default()),
+            };
             Some(Row {
+                id: i.id,
                 tag,
                 keys: keys.join(", "),
-                title: title(i, &State::default()),
+                title,
             })
         })
         .collect()
 }
 
-/// The test hook's `menudump=`: a line per menu and per item, as the table wants it in state `s` on `os`: its title
-/// (through l10n), its action (`run:` for ours, AppKit's selector, `terminate:` for Quit), its key equivalent and mask
-/// (none for a plain key, which the menu only shows), enabled, its checkmark, hidden (a second key).
-pub fn dump(s: &State, os: Os) -> Vec<String> {
+/// An AppKit key equivalent as Help writes keys on macOS ([`Key::text`]): characters `c` with mask `mask` (`SHIFT`,
+/// `CONTROL`, `OPTION`, `COMMAND`), e.g. a French layout's Cmd-1 as AppKit shows it, `("&", COMMAND)`: "Cmd+&".
+#[cfg(any(target_os = "macos", test))]
+pub fn appkit_text(c: &str, mask: u64) -> String {
+    let mut s = String::new();
+    for (bit, m) in [
+        (CONTROL, "Control+"),
+        (OPTION, "Option+"),
+        (COMMAND, "Cmd+"),
+        (SHIFT, "Shift+"),
+    ] {
+        if mask & bit != 0 {
+            s += m
+        }
+    }
+    s += match c {
+        "+" => "Plus",
+        "-" => "Minus",
+        " " => "Space",
+        "\u{8}" => "⌫",
+        "\u{F702}" => "←",
+        "\u{F703}" => "→",
+        c => return s + &c.to_uppercase(),
+    };
+    s
+}
+
+/// The key the table wants and the one AppKit holds (characters and mask, [`Key::appkit`]).
+#[cfg(any(target_os = "macos", test))]
+pub type Held<'a> = ((&'a str, u64), (&'a str, u64));
+
+/// Help's keys `keys` of an item (its first key, then its second keys, ", " between) as the bar holds them, `held`
+/// giving each key's pair in that order (none: as written): a key AppKit's where the layout's localisation changed its
+/// characters alone (a French layout's Cmd-& for Cmd-1, an Austrian one's hidden Cmd-* for Zoom In's Cmd-=), else the
+/// table's: where nothing changed, AppKit blanked the key (x5desk Help's on a US layout) or the mask differs
+/// (localisation keeps the modifiers: such a key is AppKit's own, as the full-screen item's Globe-F); none where every
+/// key is the table's.
+#[cfg(any(target_os = "macos", test))]
+pub fn relabel_keys(held: &[Option<Held>], keys: &str) -> Option<String> {
+    let moved = |(want, got): &Held| {
+        let same = got.0.to_lowercase() == want.0.to_lowercase();
+        (!got.0.is_empty() && got.1 == want.1 && !same).then(|| appkit_text(got.0, got.1))
+    };
+    let parts: Vec<(&str, Option<String>)> = (keys.split(", ").enumerate())
+        .map(|(n, k)| (k, held.get(n).copied().flatten().as_ref().and_then(moved)))
+        .collect();
+    (parts.iter().any(|p| p.1.is_some())).then(|| {
+        (parts.iter())
+            .map(|(k, m)| m.as_deref().unwrap_or(k))
+            .collect::<Vec<_>>()
+            .join(", ")
+    })
+}
+
+/// A line of the test hook's `menudump=` ([`wants`]), as the table wants it: a menu (`k` None) or one of item `id`'s
+/// keys (`k`: 0 its own, n its `also[n - 1]`, a hidden item), its title through l10n, its action (`run:` for ours,
+/// AppKit's selector, `terminate:` for Quit), its key equivalent and mask (`key` None: none; empty: a plain key, which
+/// the menus only show), enabled (None: an item with no command of ours), its checkmark.
+pub struct Want {
+    pub id: &'static str,
+    pub k: Option<usize>,
+    pub title: String,
+    pub act: String,
+    pub key: Option<String>,
+    pub mask: u64,
+    pub on: Option<bool>,
+    pub check: bool,
+}
+
+impl Want {
+    /// The line after `want `: `"<title>" menu`, or `"<title>" <action> "<key>" <mask> <on|off|appkit> <✓|->
+    /// <shown|hidden>`, `"-"` for a plain key, `-` for none.
+    pub fn text(&self) -> String {
+        let Some(k) = self.k else {
+            return format!("{:?} menu", self.title);
+        };
+        let c = match self.key.as_deref() {
+            None => "-".to_string(),
+            Some("") => format!("{:?}", "-"),
+            Some(c) => format!("{c:?}"),
+        };
+        format!(
+            "{:?} {} {c} {:#x} {} {} {}",
+            self.title,
+            self.act,
+            self.mask,
+            self.on.map_or("appkit", |o| ["off", "on"][o as usize]),
+            if self.check { "✓" } else { "-" },
+            ["shown", "hidden"][(k > 0) as usize]
+        )
+    }
+}
+
+/// The table's side of the test hook's `menudump=`, as the table wants the menus in state `s` on `os`: a line per menu
+/// and per item and second key ([`Want`]); off macOS without macOS's own items.
+pub fn wants(s: &State, os: Os) -> Vec<Want> {
     let mut v = vec![];
     for m in &BAR {
-        v.push(format!(
-            "menu: {} | want {:?} menu",
-            m.id,
-            crate::l10n::t(m.title)
-        ));
+        v.push(Want {
+            id: m.id,
+            k: None,
+            title: crate::l10n::t(m.title).to_string(),
+            act: "menu".into(),
+            key: None,
+            mask: 0,
+            on: None,
+            check: false,
+        });
         for i in m
             .items
             .iter()
@@ -1327,37 +1444,44 @@ pub fn dump(s: &State, os: Os) -> Vec<String> {
                 Do::Services => "services".into(),
                 Do::Sep => continue,
             };
-            let on = match i.cmd() {
-                Some(c) => ["off", "on"][enabled(c, s) as usize],
-                None => "appkit",
-            };
-            let check = if checked(i, s) { "✓" } else { "-" };
-            let keys =
-                std::iter::once((&i.keys, "shown")).chain(i.also.iter().map(|k| (k, "hidden")));
-            let mut any = false;
-            for (k, how) in keys {
-                let Some(k) = k.on(os) else { continue };
-                any = true;
-                let (c, mask) = match k.bare() {
-                    true => ("-".to_string(), 0),
-                    false => k.appkit(),
-                };
-                let t = crate::l10n::t(title(i, s));
-                v.push(format!(
-                    "menu: {} | want {t:?} {act} {c:?} {mask:#x} {on} {check} {how}",
-                    i.id
-                ));
+            let keys = std::iter::once(&i.keys).chain(i.also);
+            let mut keys: Vec<(usize, Option<Key>)> = (keys.enumerate())
+                .filter_map(|(k, x)| Some((k, Some(x.on(os)?))))
+                .collect();
+            if keys.is_empty() {
+                keys.push((0, None))
             }
-            if !any {
-                let t = crate::l10n::t(title(i, s));
-                v.push(format!(
-                    "menu: {} | want {t:?} {act} - 0x0 {on} {check} shown",
-                    i.id
-                ));
+            for (k, x) in keys {
+                let (key, mask) = match x {
+                    None => (None, 0),
+                    Some(x) if x.bare() => (Some(String::new()), 0),
+                    Some(x) => {
+                        let (c, mask) = x.appkit();
+                        (Some(c), mask)
+                    }
+                };
+                v.push(Want {
+                    id: i.id,
+                    k: Some(k),
+                    title: crate::l10n::t(title(i, s)).to_string(),
+                    act: act.clone(),
+                    key,
+                    mask,
+                    on: i.cmd().map(|c| enabled(c, s)),
+                    check: checked(i, s),
+                });
             }
         }
     }
     v
+}
+
+/// The test hook's `menudump=` without a bar of ours (off macOS, or under `menubar=off`): the table's side alone
+/// ([`wants`]), a line each, `menu: <id> | want <…>`.
+pub fn dump(s: &State, os: Os) -> Vec<String> {
+    (wants(s, os).into_iter())
+        .map(|w| format!("menu: {} | want {}", w.id, w.text()))
+        .collect()
 }
 
 /// Keys for egui (the next pass gets them, through `App::raw_input_hook`): Undo, Redo and Select All's for a text
@@ -1443,11 +1567,28 @@ pub fn fresh() -> Vec<Event> {
     std::mem::take(&mut inj().fresh)
 }
 
+/// UI passes begun ([`seen`]): the macOS bar's `keys=` waits for one after each key it sends (`mac::keys`).
+static PASSES: AtomicU64 = AtomicU64::new(0);
+
 /// A UI pass begins: what was delivered is seen; whether more specs wait (the pass then asks for another).
 pub fn seen() -> bool {
+    PASSES.fetch_add(1, Relaxed);
     let mut q = inj();
     q.wait = false;
     !q.specs.is_empty() || !q.events.is_empty()
+}
+
+/// The UI passes begun so far.
+#[cfg(target_os = "macos")]
+pub fn passes() -> u64 {
+    PASSES.load(Relaxed)
+}
+
+/// Whether the test hook's `keys=` specs wait to be delivered, or one delivered waits for a UI pass to see it.
+#[cfg(target_os = "macos")]
+pub fn pending() -> bool {
+    let q = inj();
+    q.wait || !q.specs.is_empty()
 }
 
 /// The test hook's key spec as egui-winit sends it on `os`: modifiers `cmd` (egui's COMMAND: Cmd on macOS, Ctrl

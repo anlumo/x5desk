@@ -24,9 +24,10 @@ pub enum Ask {
     /// are made, so no ask touches the project between a `ui` pass and the next `logic` (`finder::ASKS` takes the
     /// project as the end of the last `ui` pass saw it)
     Edit,
-    /// a menu command (`menu.rs`): the test hook's `menu=`; `fronted`, the window was shown for it already (none
-    /// pushed so yet). `logic` runs Mark Highlight at once, drops a command on the window's content while it is hidden,
-    /// brings a minimised window back for one that shows something, and queues the rest for the next `ui` pass
+    /// a menu command (`menu.rs`): macOS's bar (an item's `run:`, the Edit responder's actions, `menu/mac.rs`) and the
+    /// test hook's `menu=` without it; `fronted`, the bar's `run:` showed the window for it already (`finder::front`).
+    /// `logic` runs Mark Highlight at once, drops a command on the window's content while it is hidden, brings a
+    /// minimised window back for one that shows something, and queues the rest for the next `ui` pass
     Menu {
         cmd: crate::menu::Cmd,
         fronted: bool,

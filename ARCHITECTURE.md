@@ -306,7 +306,9 @@ code uses them.
   winit reports it), so the state stays current there too (read in the UI frame, it froze at "visible" once eframe
   stopped drawing, leaving the live thread's ticks of the player on immediate repaints).
 - Keys: egui's `command` is Cmd here (egui-winit), so Help and the editor's tooltips name Cmd for the shortcuts, Ctrl
-  elsewhere (`help.rs` `cmd!`); Ctrl-click is a plain click. The key Mac keyboards label delete is Backspace to winit
+  elsewhere (`help.rs` `cmd!`); Ctrl-click is a plain click. The menus' Cmd keys are the menu bar's (below), which
+  AppKit matches before egui sees them; Help writes macOS's keys "Control+", "Option+", "Cmd+", "Shift+" (Apple's
+  Control-Command-F), never "Ctrl+" (`menu::Key::text`). The key Mac keyboards label delete is Backspace to winit
   (fn+delete is Delete): the editor's clip delete takes both. wgpu's Metal adapter reports no driver: Settings' Driver
   row and About's Graphics line show the backend then (`settings::driver`).
 - Elsewhere in the app: Webcam Mode (V4L2 UVC), the PipeWire camera and the BLE wake advertisement (BlueZ) are Linux
@@ -631,17 +633,19 @@ code uses them.
   window.
 - Quit (M4 stage 7a, `finder.rs`): a plain Quit asks first, as the close button does (the unsaved project's question,
   then the quit question, below).
-  winit's app menu sends Quit (Cmd-Q) to `terminate:`, whose end nothing can stop; `finder::reroute` (from the app
-  creator, once winit's menu is up) gives that item a target and action of ours, which ask the window to close through
-  its inbox. kAEQuitApplication (the Dock's Quit, a script's `quit`, the session's end) gets a handler of ours beside
-  `odoc`'s: one whose kAEQuitReason (parameter or attribute, a type or an enumerated code) is kAELogOut,
-  kAEReallyLogOut, kAEShowRestartDialog, kAEShowShutdownDialog, kAERestart, kAEShutDown or kAEQuitAll (`finder::ends`)
-  goes on to `terminate:` at once with no question and no inbox: AppKit's applicationWillTerminate reaches eframe's
-  `on_exit` (bounded, the agents' hand-back included), then AppKit exits; any other (none: a plain Quit) becomes the
-  window's close. Before it asks for that close, while work a close would end is unfinished, the handler makes the
-  window able to draw, on the main thread (`finder::close`, stage S9d): a hidden app unhidden (the Dock's Quit reaches
-  an app hidden with Cmd-H without unhiding it, and `Focus` leaves a hidden app's ordered-out window as it is),
-  minimised windows restored (`deminiaturize:`), the app activated (`activateIgnoringOtherApps`). Stage 9's check by
+  The menu bar's Quit (Cmd-Q; the table's bar, below, or winit's one-menu bar under the hook's `menubar=off`) is built
+  as `terminate:`, whose end nothing can stop; `finder::reroute` (from the app creator, once the bar is up) gives that
+  item a target and action of ours, which ask the window to close through its inbox. kAEQuitApplication (the Dock's
+  Quit, a script's `quit`, the session's end) gets a handler of ours beside `odoc`'s: one whose kAEQuitReason (parameter
+  or attribute, a type or an enumerated code) is kAELogOut, kAEReallyLogOut, kAEShowRestartDialog,
+  kAEShowShutdownDialog, kAERestart, kAEShutDown or kAEQuitAll (`finder::ends`) goes on to `terminate:` at once with no
+  question and no inbox: AppKit's applicationWillTerminate reaches eframe's `on_exit` (bounded, the agents' hand-back
+  included), then AppKit exits; any other (none: a plain Quit) becomes the window's close. Before it asks for that
+  close, while work a close would end is unfinished, the handler makes the window able to draw, on the main thread
+  (`finder::close`, stage S9d, through `finder::front`, which the menus' commands that show something call alone, with
+  no gate, menus' stage 3): a hidden app unhidden (the Dock's Quit reaches an app hidden with Cmd-H without unhiding it,
+  and `Focus` leaves a hidden app's ordered-out window as it is), minimised windows restored (`deminiaturize:`), the app
+  activated (`activateIgnoringOtherApps`). Stage 9's check by
   hand found the Dock's Quit doing nothing on a minimised x5desk while an agent's export ran, until the user restored
   the window, when the question showed at once (Cmd-Q on a minimised window with x5desk in front too, `quitmin` without
   the fix): the window's pass took the close and held it up, but egui on macOS hears of a minimise only through its own
@@ -680,6 +684,53 @@ code uses them.
   x5desk quits without asking"), handed the endpoint back in 0.2 s and the window's process ended within about a second;
   the user then cancelled the logout, so its end and the time applicationWillTerminate is given were not seen. The
   Dock's Quit on a hidden x5desk asked by itself.
+- Menu bar (the menus' stage 3, `menu/mac.rs`): the table (`menu::BAR`, below) becomes the whole bar, x5desk, File,
+  Edit, View, Playback, Clip, Camera, Window and Help, built in the app creator in place of winit's one-menu bar
+  (`menu::mac::install`, `setMainMenu` once: a second would add AppKit's Edit extras again), then Quit rerouted as
+  before. Window is `NSApp.windowsMenu` and Help `NSApp.helpMenu` (AppKit adds the search field); Services takes over
+  the menu AppKit was given first (winit's: `setServicesMenu:` changes nothing after it, and AppKit fills only that
+  one). The bar is leaked, as finder.rs leaks its handler: AppKit keeps no hold on an item's target, a menu's delegate
+  or a view's next responder, and a thread-local's value would be dropped at `exit`, inside `terminate:`. Our items
+  target one `X5deskMenu` object (`run:`, the item's place among the table's as its tag), which asks for the command
+  through the window's inbox (`inbox::Ask::Menu`), so it runs in a `ui` pass as the keymap's do; a command that shows
+  something (`menu::Kind::Shows`) first makes the window able to draw (`finder::front`: unhidden, restored, the app
+  activated; `fronted`, so `logic` focuses it once shown). Its `validateMenuItem:` reads the state the last UI pass
+  published (`menu::state`) through `menu::enabled`, and a command on the window's content only while the egui
+  window is key (a minimised window, a native panel in front or the app inactive leave it not), sets the titles that
+  follow the state (Play or Pause, the shutter's words) and the place's checkmark, and keeps the shutter's state as
+  titled for `run:` (`SHUTTER`), so its press is for what the user saw. AppKit disables our items in an app-modal
+  session (rfd's panels: neither class implements `worksWhenModal`), so Cmd-1 under File › Open Project… strands no
+  pick. Undo, Redo, Cut, Copy, Paste and Select All are nil-target (`undo:` …): a native panel keeps its own, and our
+  `X5deskEdit` responder takes them for egui, between winit's view and the window (the view's `nextResponder` ours, ours
+  the window; `logic` re-asserts it each pass): NSWindow answers `undo:` from its own undo manager, so a responder after
+  the window never gets Undo (spike (a), with a real key window). Its validation puts the items' titles back too: a
+  native panel's window, while key, titles Undo and Redo from its own undo manager ("Undo Typing"). The second keys are
+  hidden items that AppKit still matches (`allowsKeyEquivalentWhenHidden`: Redo's Cmd-Y, Zoom In's Cmd-=, which also
+  keeps AppKit's second key-equivalent pass from giving Cmd-= to Cmd-+). The plain keys (Space, S, K, ⌫, the arrows)
+  only show: set on the items of the menu that opens in `menuWillOpen:` and cleared in `menuDidClose:`, the mask always
+  set too (an item with no key would take Cmd's), so AppKit never matches them and they stay the screens' (an arrow,
+  which goes to the menus first, reaches a text field as before); not in `menuNeedsUpdate:`, which AppKit's
+  key-equivalent search calls too. Apple's header asks for no item changed in those callbacks; by hand on macOS 27 the
+  keys showed at once, the arrows still moved between menus, Space and Return picked the highlighted item, letters
+  type-selected, and a closed menu matched none. A disabled item does not take its key on macOS 27 (real presses, as
+  in-process CGEvent-made events; hand-made `NSEvent.keyEvent` ones behave otherwise): winit's view, so egui, gets it,
+  where no table command runs (the keymap is off with the bar, `menu::native`; should the bar find no egui window, no
+  AppKit handle, the keymap stays on and runs the keys the bar's disabled items leave) and a widget's own reaction is
+  the field's (Cmd-Z in a focused field its own undo); Cmd-X, C and V become egui's Cut, Copy and Paste events there,
+  which only a focused field or a label's selection takes. Key equivalents are AppKit's, localised by the keyboard
+  layout (a French layout shows Cmd-& for Cmd-1 and Cmd-À for Cmd-0 and takes the digit row unshifted): Help's cards
+  write each key of a row as the bar holds it where the localisation changed its characters alone (`menu::mac::relabel`,
+  `menu::relabel_keys`; the hidden second keys too, an Austrian layout making Zoom In's Cmd-= Cmd-*; not the full-screen
+  item, which AppKit shows as Globe-F). Cmd-? (Shift-Cmd-/) is x5desk Help's, but on a US layout the system's own Show
+  Help menu takes it and opens the Help menu's search, and AppKit then blanks the item's key; Help's row says so
+  (`menu::HELP_MAC`). Before AppKit starts (`menu::mac::prepare`) the Edit menu's extras are switched off in the
+  registration domain only (never stored, x5desk's alone): Emoji & Symbols and Start Dictation… (their text comes
+  through winit's `insertText:`, which takes text only while composing: an Emoji pick never reached egui's focused
+  field, by hand), AutoFill (`NSAutoFillSystemInsertMenuEnabled`, undocumented, as found in AppKit) and Writing Tools
+  (`NSMenuDoesNotAutomaticallyInsertWritingToolsItems`; not available on the Mac it was built on); automatic window
+  tabbing is off (no tab items). A language switched in Settings retitles the bar at the end of the next UI pass
+  (`menu::mac::retitle`: `setTitle:` only, from inside the pass; the full-screen item's Enter or Exit stays AppKit's);
+  AppKit's own items follow the bundle's language. A video plays on while a menu is open (by hand: frames kept coming).
 - Tests: `video`'s `tests/mac.rs` round-trips synthetic pictures through encode and decode (H.264, H.265, Main 10,
   RTMP's low-latency settings) with key requests, checked with `ffprobe`; `cbr` checks the rate within 10 % at 100 ms
   and 1 s and no filler, `renew` an invalidated session (`Encoder::invalidate`, a hidden hook), `hardware` every
@@ -1161,29 +1212,62 @@ code uses them.
     app's Cmd-H state and whether another app is in front as they change (`x5desk: window: AppKit says all
     covered|visible`, `x5desk: window: the app hidden|shown`, `x5desk: window: the app inactive|active`); every other
     close of the hook's (`close=`, the screenshot's, the run's end with its queue) skips the question;
-  - menus (the menus' stage 2, `menu.rs`): `menu=<file>` (each time the file appears, the menu items whose ids it names,
-    a word each, in order, asked for as the menus ask, through the window's inbox, `inbox::Ask::Menu` with `fronted`
-    false, all of one file together (`inbox::push_all`), so one `logic` pass takes them and the next UI pass runs them
-    in order: Mark Highlight runs in that `logic` pass, also while the window is minimised, the shutter's for the state
-    the last UI pass published; `x5desk: menu: ran <id>` once a command runs, `… <id>: disabled`, `… <id>: window
-    hidden` for one on the window's content while it is hidden, `… <id>: no such item`, `… <id>: AppKit's own` for
-    macOS's own items (Hide, Minimize)), `menudump=<file>` (each time the file appears, the table as it wants the menus
-    in the state the last UI pass published, its side alone while no menu bar of ours is up: a line per menu, `x5desk:
-    menu: <menu id> | want "<title>" menu`, and one per item and second key, `x5desk: menu: <id> | want "<title>"
-    <action> "<key>" <mask> <on|off|appkit> <✓|-> <shown|hidden>`, titles (through l10n) and key characters quoted, the
-    action `run:` for ours, AppKit's selector, `terminate:` for Quit, the key and mask as AppKit's key equivalent, `"-"`
-    for a plain key the menus only show, `-` for none, `appkit` for an item with no command of ours; off macOS without
-    macOS's own items), `keys=<file>` (each time the file appears, its lines, one key spec a line, not trimmed, empty
-    lines skipped, so `text:` types the rest of its line with its spaces: `cmd+shift+z`, `space`, `left`, `f10`, `text:a
-    b`; `cmd` is egui's COMMAND, Cmd on macOS and Ctrl elsewhere, `ctrl` Control on macOS and Ctrl elsewhere, `alt`,
-    `shift`; each a press and its release as egui-winit sends them, `text:` a character's key and its text, given to
-    egui through `menu::INJECT` and `App::raw_input_hook`, the keymap's layer, one spec a UI pass, `x5desk: keys:
-    <spec>` once delivered, `… <spec>: no such key`), `menubar=off` (no menu bar of the table's: the keymap takes its
-    keys; none is built yet on any OS); a hook run also says the keymap's F10 with no modal state (`x5desk: menu: f10`),
-    the menus' shutter press dropped (`x5desk: menu: camera.shutter: changed` when this pass's shutter does something
-    else, `… not drawn` when none showed), the editor's undo and redo depths as they change (`x5desk: editor: history
-    <undo>/<redo>`, the steps not synced yet counted) and the Library's search words once used (`x5desk: library:
-    search: <words>`);
+  - menus (the menus' stages 2 and 3, `menu.rs`, `menu/mac.rs`): `menu=<file>` (each time the file appears, the menu
+    items whose ids it names, a word each, in order, asked for as the menus ask, through the window's inbox,
+    `inbox::Ask::Menu` with `fronted` false, all of one file together (`inbox::push_all`), so one `logic` pass takes
+    them and the next UI pass runs them in order: Mark Highlight runs in that `logic` pass, also while the window is
+    minimised, the shutter's for the state the last UI pass published; `x5desk: menu: ran <id>` once a command runs, `…
+    <id>: disabled`, `… <id>: window hidden` for one on the window's content while it is hidden, `… <id>: no such item`,
+    `… <id>: AppKit's own` for macOS's own items (Hide, Minimize); `… <id>: refocus [fronted] [min]` as the inbox takes
+    one that shows something and the window is to be focused once shown, for `run:`'s restore (`fronted`) or as it is
+    minimised now (`min`), on every OS; with macOS's bar up, through the bar instead, from the main thread's run loop:
+    the app activated as a click would (2 s for the window to be key, none while it is minimised; `x5desk: menu: key
+    yes|no (app active)|no (app inactive)` as the items are then validated), each item's menu validated and its state
+    said, `… <id>: enabled|disabled`, then performed as a click performs it, `performActionForItemAtIndex:`, its `run:`
+    action with `finder::front` and `fronted` or AppKit's, none when disabled; `… <id>: window shown first` when `front`
+    restored or unhid something), `menudump=<file>` (each time the file appears, the table as it wants the menus in the
+    state the last UI pass published, its side alone while no menu bar of ours is up: a line per menu, `x5desk: menu:
+    <menu id> | want "<title>" menu`, and one per item and second key, `x5desk: menu: <id> | want "<title>" <action>
+    "<key>" <mask> <on|off|appkit> <✓|-> <shown|hidden>`, titles (through l10n) and key characters quoted, the action
+    `run:` for ours, AppKit's selector, `terminate:` for Quit, the key and mask as AppKit's key equivalent, `"-"` for a
+    plain key the menus only show, `-` for none, `appkit` for an item with no command of ours; off macOS without macOS's
+    own items; with macOS's bar up, activated as `menu=` is, the file's steps taken first, one a line (`open <menu id>`
+    and `close <menu id>`: its delegate told the menu opens or closed, as AppKit tells it; `title <identifier> <title>`:
+    the item retitled as a native panel's window retitles Undo; `validate <identifier>`: the item validated by ours, the
+    target's or the Edit responder's, said `on`, `off` or `not ours`; `unchain`: winit's view's next responder the
+    window again, as winit may leave it, then a UI pass asked for, whose `logic` puts the Edit responder back,
+    `menu::mac::rechain`; each said, `x5desk: menu: dump: <step>: done` or what it found), each menu validated, each
+    line gaining ` | got "<title>" <action> "<key>" <mask> <on|off|appkit-on|appkit-off> <✓|-> <shown|hidden|hidden
+    when-hidden>` as AppKit holds the item (AppKit's own items as AppKit validated them, not counted; `when-hidden`: a
+    hidden item whose key AppKit still matches, as each second key's must be), ` MISMATCH` where they differ (the keys'
+    case exact; the window key counted, as the dump finds it on the main thread (its `x5desk: menu: key …` line): an
+    item on the window's content is off without it; Quit's `quit:` at finder's handler and our items' target checked),
+    AppKit's own rewrites said and not counted (the full-screen item's key and title, x5desk Help's key blanked), a
+    plain key wanted shown while its menu is open, then `x5desk: menu: dump: <n> mismatches`, `… dump: edit extras:
+    <titles>|none`, `… view extras: …`, `… window extras: …` (AppKit's additions to Edit, View and Window, Window's list
+    of windows left out), `… dump: window tabbing on|off`, `… dump: responder ours|not ours` (the Edit responder between
+    winit's view and the window) and `… dump: services ours|not ours, windows …, help …`, the whole dump in one write),
+    `keys=<file>` (each time the file appears, its lines, one key spec a line, not trimmed, empty lines skipped,
+    so `text:` types the rest of its line with its spaces: `cmd+shift+z`, `space`, `left`, `f10`, `text:a b`; `cmd` is
+    egui's COMMAND, Cmd on macOS and Ctrl elsewhere, `ctrl` Control on macOS and Ctrl elsewhere, `alt`, `shift`; each a
+    press and its release as egui-winit sends them, `text:` a character's key and its text, given to egui through
+    `menu::INJECT` and `App::raw_input_hook`, the keymap's layer, one spec a UI pass, `x5desk: keys: <spec>` once
+    delivered, `… <spec>: no such key`; with macOS's bar up a key spec is a real press instead, one after another: the
+    app activated as `menu=` is (`x5desk: keys: key yes|no (…)` as the key is sent), a CGEvent made in the process
+    (never posted) with the key's US ANSI position and the modifiers, wrapped by NSEvent, so AppKit takes its characters
+    from the layout as from a real press, down and up through `NSApp.sendEvent:` (the bar's key-equivalent search with
+    its validation, then winit's view), said once sent, two UI passes waited for; `text:` still egui's events, typing
+    being no menu's),
+    `menubar=off` (no menu bar of the table's, on macOS winit's one-menu bar kept: the keymap takes its keys, `menu=`
+    asks through the inbox and `keys=` gives egui's events, as off macOS), `setlang=<file>` (each time the file appears,
+    the text's locale switched to the tag it holds, e.g. `en-GB`, as Settings' Language does: on macOS the end of the
+    next UI pass retitles the bar); a hook run also says macOS's keyboard layout once the bar is up (`x5desk: menu:
+    layout <input source id>`, read once), the keymap's F10 with no modal state (`x5desk: menu: f10`), the menus'
+    shutter press dropped (`x5desk: menu: camera.shutter: changed` when this pass's shutter does something else, `… not
+    drawn` when none showed), the editor's undo and redo depths as they change (`x5desk: editor: history <undo>/<redo>`,
+    the steps not synced yet counted), the Library's search words once used (`x5desk: library: search: <words>`), and as
+    they change the interface's size (`x5desk: window: zoom <factor>`), full screen (`x5desk: window: full screen
+    on|off`) and Help's page (`x5desk: help: page <name>`, `help=`'s names);
   - live: `live` (the Stream place), `end` (its columns scrolled to their ends), `rtmp=<url>`, `res=`, `fps=`, `kbps=`,
     `obs` (the OBS source; macOS: served as `io.github.anlumo.x5desk.test.hook.<pid>` unless `obsaddr=`), `syphon`
     (macOS: the Syphon servers), `obsaddr=<socket path|service name>` (where the OBS source is served: a plugin under
@@ -1892,21 +1976,21 @@ code uses them.
   pass's word, which counts the user's exports), the question, `status` shown again, which fails without the handler's
   `deminiaturize:`, the app active again; then on the app hidden by `hide=`: `unhidden true`, the pass saying the app
   shown, which fails with neither the handler's unhide nor its activation, as activating a hidden app unhides it too;
-  Quit now cancels the export), `unsaved` (the menus'
-  stage 1, below: the unsaved project's question and live outputs as work). A locked screen or a
-  sleeping display keeps the app from becoming active, so `quitmin`'s two checks of that and `quithand`'s one then say
-  "not reached" (`window: <case>: NOT REACHED …`, and the run's last line `window: done in … s; NOT REACHED: …` instead
-  of `window: passed …`; the run still passes) while their rounds go on; all else there is a plain check, as AppKit
-  minimises and restores and the window draws on a locked screen too; app's `quit::tests::work`, `held`, `live` (a
-  live output is work, listed, never waited for), `asks` (`would_ask` and `pass_would_ask`), `buttons` (the
-  question's buttons, Escape and a click outside it answer as they say, by AccessKit's nodes; no Quit when done in the
-  wait, nor with only live outputs; drawn again within a second), `pressed` (the hook's presses of them by name),
-  `offer` (Quit when done's offer settled as it first shows: kept once the user's export ended, not gained by a
-  live-only question when an agent's render begins), `answers`, `inbox::tests::asks`,
-  `finder::tests::quit_reasons`, `finder::tests::poisoned_read` (the handler's read of agents' work through a poisoned
-  lock caught, counted as unfinished), `l10n::tests::gb` (the source's "anymore", en-GB's "any more"); mcp's
-  `tests/attached.rs` `unfinished_downloads`, `quitting`, `tools` (`window.shown`), `remote::tests::encoder`
-  (`Unfinished::held`).
+  Quit now cancels the export), `unsaved` (the menus' stage 1, below: the unsaved project's question and live outputs as
+  work). A locked screen or a sleeping display keeps the app from becoming active, so `quitmin`'s two checks of that and
+  `quithand`'s one then say "not reached" (`window: <case>: NOT REACHED …`, and the run's last line `window: done in …
+  s; NOT REACHED: …` instead of `window: passed …`; the run still passes) while their rounds go on; `quithand`'s also
+  where macOS's cooperative activation refuses the app's own quit event (`aequit=`) on an unlocked screen (`reached_or`;
+  the Dock's real Quit activated x5desk, by hand on 2026-12-14); all else there is a plain check, as AppKit minimises
+  and restores and the window draws on a locked screen too; app's `quit::tests::work`, `held`, `live` (a live output is
+  work, listed, never waited for), `asks` (`would_ask` and `pass_would_ask`), `buttons` (the question's buttons, Escape
+  and a click outside it answer as they say, by AccessKit's nodes; no Quit when done in the wait, nor with only live
+  outputs; drawn again within a second), `pressed` (the hook's presses of them by name), `offer` (Quit when done's offer
+  settled as it first shows: kept once the user's export ended, not gained by a live-only question when an agent's
+  render begins), `answers`, `inbox::tests::asks`, `finder::tests::quit_reasons`, `finder::tests::poisoned_read` (the
+  handler's read of agents' work through a poisoned lock caught, counted as unfinished), `l10n::tests::gb` (the source's
+  "anymore", en-GB's "any more"); mcp's `tests/attached.rs` `unfinished_downloads`, `quitting`, `tools`
+  (`window.shown`), `remote::tests::encoder` (`Unfinished::held`).
 - The unsaved project's question (the menus' stage 1, `unsaved.rs`; the user's decision "ask everywhere"): Save, Don't
   Save or Cancel, the window's own question in the quit question's look (`quit::frame`, `quit::BACKDROP`), drawn by
   `App::ui` after the CentralPanel over whatever place shows, before the editor's New and Open… (its Project popup's
@@ -1978,41 +2062,47 @@ code uses them.
   minimised), the session's end not told apart (`rlgo` asked like the Dock's Quit), and Open…'s pick not held, or held
   by the wrong measure (no note of the project as the dialog found it, or changes saved since counted), or its held file
   not loaded or not dropped.
-- Menus and shortcuts (the menus' stage 2, `menu.rs`, `menu/run.rs`; the user's request: every shortcut works on Linux
-  and Windows with Ctrl in place of Cmd, from one command table, none firing twice). `menu::BAR` is that table, built on
-  every OS: x5desk, File, Edit, View, Playback, Clip, Camera, Window and Help, each item an id (`file.save`, the hooks'
-  and tests' name), a US English title (a l10n source: "Minimise" is en-GB's one entry), what runs it (`Do`: a `Cmd`
-  of ours, AppKit's nil-target selector with or without one, macOS's Quit, which stays `finder.rs`'s), its key on each
-  OS (`Keys`, `Key`: `cmd` is egui's COMMAND, Cmd on macOS and Ctrl elsewhere, `ctrl` macOS's Control) and its second
-  keys (`also`: Redo's Cmd/Ctrl+Y, Zoom In's Cmd/Ctrl+=, Refresh's F5 off macOS); off macOS Full Screen is F11 and
-  x5desk Help F1. `menu::enabled` decides over `menu::State`, which each `ui` pass publishes at its end
-  (`App::menu_state`, `menu::publish`: an `AtomicU64` for the hooks' threads; `App.menu` keeps it for the next pass's
-  keymap): the place; a modal state (the Export sheet, the quit question, the unsaved project's, Stop agents' jobs,
-  Disconnect, the camera's and Bluetooth's questions as the last pass drew them, `Cam::asking` over `Cam::drew_ask`,
-  so one asked and not drawn, on another place or behind another face, holds no key, the lost GPU alert while it asks,
-  `Settings::alerting`, not `lost`, which stays for Graphics after the choice); a text field focused and text to copy
-  (a label's selection too); full screen; what the Viewer shows and whether it exports; the editor's clips, selection,
-  undo and redo (`Editor::depths`: with the steps not in its history yet, so an edit of the last pass is undoable at
-  once) and changes not saved (`App.modified`, from the same end of the pass); the camera; the shutter as drawn in the
-  last pass (`Capture::drew_shutter`) and recording in a mode that marks (`Capture::marking`). Under a modal state only
-  Quit, zoom, full screen and text editing stay on. `menu::kind` sorts the commands: Shows (they show something, so a
-  minimised window comes back first), Content, Device (Mark Highlight, which needs no window) and Always (Quit).
+- Menus and shortcuts (the menus' stages 2 and 3, `menu.rs`, `menu/run.rs`, macOS's bar `menu/mac.rs` above; the user's
+  request: every shortcut works on Linux and Windows with Ctrl in place of Cmd, from one command table, none firing
+  twice). `menu::BAR` is that table, built on every OS: x5desk, File, Edit, View, Playback, Clip, Camera, Window and
+  Help, each item an id (`file.save`, the hooks' and tests' name), a US English title (a l10n source: "Minimise" is
+  en-GB's one entry), what runs it (`Do`: a `Cmd` of ours, AppKit's nil-target selector with or without one, macOS's
+  Quit, which stays `finder.rs`'s), its key on each OS (`Keys`, `Key`: `cmd` is egui's COMMAND, Cmd on macOS and Ctrl
+  elsewhere, `ctrl` macOS's Control) and its second keys (`also`: Redo's Cmd/Ctrl+Y, Zoom In's Cmd/Ctrl+=, Refresh's F5
+  off macOS); off macOS Full Screen is F11 and x5desk Help F1. `menu::enabled` decides over `menu::State`, which each
+  `ui` pass publishes at its end (`App::menu_state`, `menu::publish`: an `AtomicU64` for the hooks' threads; `App.menu`
+  keeps it for the next pass's keymap): the place; a modal state (the Export sheet, the quit question, the unsaved
+  project's, Stop agents' jobs, Disconnect, the camera's and Bluetooth's questions as the last pass drew them,
+  `Cam::asking` over `Cam::drew_ask`, so one asked and not drawn, on another place or behind another face, holds no key,
+  the lost GPU alert while it asks, `Settings::alerting`, not `lost`, which stays for Graphics after the choice); a text
+  field focused and text to copy (a label's selection too); full screen; what the Viewer shows and whether it exports;
+  the editor's clips, selection, undo and redo (`Editor::depths`: with the steps not in its history yet, so an edit of
+  the last pass is undoable at once) and changes not saved (`App.modified`, from the same end of the pass); the camera;
+  the shutter as drawn in the last pass (`Capture::drew_shutter`) and recording in a mode that marks
+  (`Capture::marking`). Under a modal state only Quit, zoom, full screen and text editing stay on. `menu::kind` sorts
+  the commands: Shows (they show something, so a minimised window comes back first), Content, Device (Mark Highlight,
+  which needs no window) and Always (Quit).
   - Each key has one owner. The keymap (`menu::keymap`, a pure function of a pass's input, the state, `menu::native` and
     the OS's keys) runs at the start of each `ui` pass, before anything reads the events, on every OS while no menu bar
-    of ours is up (on macOS, then, besides winit's menu, which keeps Cmd-Q, Cmd-H and Option-Cmd-H: the keymap leaves
-    those, Quit going on through `finder::reroute`). It matches the table's keys as AppKit matches key equivalents
-    (`Key::matches`: Cmd or Ctrl, and on macOS Control, as the key's; Alt exact, so AltGr's Ctrl+Alt runs nothing; Shift
-    exact but for an extra Shift on Plus, Equals, Minus, Comma and Questionmark, which some layouts type with it), in
-    one order: the place digits and Actual Size by the key's position first (`By::Physical`: French AZERTY's Ctrl+4,
-    Czech QWERTZ's Ctrl+1; not a key whose logical key is an arrow, Home, End, PageUp, PageDown, Insert, Delete or
-    Clear, as the keypad's digits are with Num Lock off, so Ctrl+keypad-4 stays a text field's word back), then every
-    key by its logical key (`By::Logical`: Swiss Ctrl+Shift+1 and German Ctrl+Shift+0 zoom in, French Ctrl+"-" zooms
-    out). A key it matches is taken whether its command is enabled or not, as a disabled menu item swallows its key
-    (Ctrl+Shift+Z with nothing to redo is no Undo). A focused text field keeps its own keys (`Key.field`: Undo's and
-    Redo's, and off macOS Ctrl+W, which deletes the word before the cursor there; Cmd-W closes the window on macOS as
-    everywhere on the Mac); Cut, Copy, Paste and Select All are egui's everywhere (`Key.egui`: egui-winit makes events
-    of Cmd/Ctrl+X, C and V, TextEdit selects all on Cmd/Ctrl+A; taken, Select All's injected key would come back to the
-    keymap). F10 alone (no modifier) is taken, for the logo's menu (Linux and Windows), opening nothing yet; under a
+    of ours is up: on Linux and Windows always; on macOS the bar takes the Cmd keys and the keymap takes none, and only
+    before the bar is up or under the hook's `menubar=off` does it run there, besides winit's menu, which keeps Cmd-Q,
+    Cmd-H and Option-Cmd-H (the keymap leaves those, Quit going on through `finder::reroute`). It matches the table's
+    keys as AppKit matches key equivalents (`Key::matches`: Cmd or Ctrl, and on macOS Control, as the key's; Alt exact,
+    so AltGr's Ctrl+Alt runs nothing; Shift exact but for an extra Shift on Plus, Equals, Minus, Comma and Questionmark,
+    which some layouts type with it), in one order: the place digits and Actual Size by the key's position first
+    (`By::Physical`: French AZERTY's Ctrl+4, Czech QWERTZ's Ctrl+1; not a key whose logical key is an arrow, Home, End,
+    PageUp, PageDown, Insert, Delete or Clear, as the keypad's digits are with Num Lock off, so Ctrl+keypad-4 stays a
+    text field's word back), then every key by its logical key (`By::Logical`: Swiss Ctrl+Shift+1 and German
+    Ctrl+Shift+0 zoom in, French Ctrl+"-" zooms out). A key it matches is taken whether its command is enabled or not: a
+    disabled one runs nothing, and nothing else acts on it (Ctrl+Shift+Z with nothing to redo is no Undo). macOS's bar,
+    with which the keymap is off, differs there: a disabled item leaves its key to the view (the Menu bar bullet). Where
+    the keymap runs, a focused text field keeps its own keys (`Key.field`: Undo's and Redo's, and off macOS Ctrl+W,
+    which deletes the word before the cursor there; Cmd-W closes the window on macOS as everywhere on the Mac) and Cut,
+    Copy, Paste and Select All are egui's (`Key.egui`: egui-winit makes events of Cmd/Ctrl+X, C and V, TextEdit selects
+    all on Cmd/Ctrl+A; taken, Select All's injected key would come back to the keymap). With macOS's bar up the Edit
+    menu's items take those keys while enabled and hand them to egui (a field's Undo, Redo and Select All injected, Cut,
+    Copy and Paste as egui's `Request…` commands); egui-winit gets the key itself only while the item is off (the Menu
+    bar bullet). F10 alone (no modifier) is taken, for the logo's menu (Linux and Windows), opening nothing yet; under a
     modal state it is only taken. egui's own keyboard zoom and its Cmd/Ctrl+Q are off (`Options::zoom_with_keyboard`,
     `quit_shortcuts`): the table has those keys. The editor's own Cmd-Z and Cmd-Y code is gone: Undo and Redo are the
     table's. The plain keys (Space, S, K, Delete or ⌫, ← and →, Shift with them) stay the screens', which the menus only
@@ -2021,11 +2111,12 @@ code uses them.
     combo box's arrows and Space are its own), and never with Cmd held (Ctrl off macOS; `menu::bare`: macOS's Control
     alone leaves them the screens', as before the table, whose only key with Control has Cmd too). The keymap takes no
     plain key, so each key reaches one owner.
-  - Commands run in a `ui` pass. The keymap's go onto `App.due`; another thread asks through the inbox
-    (`inbox::Ask::Menu { cmd, fronted }`: the hook's `menu=`, with `fronted` false), which `logic` takes
-    (`App::menu_ask`): Mark Highlight runs there at once, against the state published last, also while the window is
-    minimised; a Content command is dropped while the window is hidden; a Shows command brings a minimised window back
-    (`Minimized(false)`, focused once it shows) and waits; the rest waits on `due`. `ui` runs `due` right after the
+  - Commands run in a `ui` pass. The keymap's go onto `App.due`; macOS's bar and other threads ask through the inbox
+    (`inbox::Ask::Menu { cmd, fronted }`: the bar's `run:` action, `fronted` when `finder::front` restored or unhid
+    something first; its Edit responder's, the hook's `menu=` without the bar, with `fronted` false), which `logic`
+    takes (`App::menu_ask`): Mark Highlight runs there at once, against the state published last, also while the window
+    is minimised; a Content command is dropped while the window is hidden; a Shows command brings a minimised window
+    back (`Minimized(false)`, focused once it shows) and waits; the rest waits on `due`. `ui` runs `due` right after the
     editor's tick (`App::run_due`, `App::run`), each command checked against the state as it is then (the place, the
     editor and the camera this pass's; the shutter, `modified` and the text focus the last pass's), before Auto Edit,
     Add to Timeline and both Exports are taken and before the screens draw: what a command sets for a screen is taken in
@@ -2060,17 +2151,48 @@ code uses them.
     `editor::tests::depths` (the menus' undo and redo depths, steps not synced yet included), `help::tests::menu_card`
     (the rows as a multiset of titles and keys), `help::tests::modifier` (no Ctrl+ in macOS's rows, no Cmd+ in Linux's
     and Windows'), `editor::tests::save_as` (the menus' Save Project As…, Open Project… and Add Recording… refused while
-    another of the editor's dialogs is up), `settings::tests::alerting`, `inbox::tests::asks`; `app/tests/window.rs`
-    `menukeys` (through `keys=` on the keymap: Cmd/Ctrl+Shift+Z with nothing to redo runs nothing and leaves the
-    history, Cmd/Ctrl+Z and Cmd/Ctrl+Y undo and redo the editor's step, Cmd/Ctrl+1 and +2 run their places once each,
-    the Export sheet holds Cmd/Ctrl+1 until Escape closes it, the Edit place and Undo asked in one file both run, each
-    checked against the state as it runs, in the Library's search field Cmd/Ctrl+Z undoes the typing, on Linux Ctrl+W
-    deletes a word), `menushutter` (the simulated camera: the shutter through `menu=` takes one photo on the Camera
-    place, is dropped when the place changes in its pass and takes none later, and is disabled elsewhere; Mark Highlight
-    runs within 2 s on the window minimised, which stays minimised; Undo then is dropped, `window hidden`; the Library
-    brings the window back, focuses it and runs once), `discmenu` (the menus' Disconnect on the Library asks while an
-    agent records, the Camera place never having read that recording), `unsaved`'s key steps (S and F10 under the
-    question do nothing, S splits once it is cancelled, Cmd/Ctrl+W asks as a close does, off macOS Ctrl+Q too,
+    another of the editor's dialogs is up), `settings::tests::alerting`, `inbox::tests::asks`,
+    `menu::tests::appkit_text` (AppKit's keys as Help writes macOS's: the table's as `Key::text` does, a French layout's
+    Cmd-&), `menu::tests::relabel` (Help's keys as the bar holds them, key by key: a localised first key, the second
+    kept; a localised hidden second key, Austrian's and Swedish's for Zoom In's Cmd-=, the first kept; the table's where
+    AppKit blanked the key or gave it a mask of its own, the full-screen item's Globe-F), `menu::mac::tests::cg_keys`
+    (the hook's specs as a US ANSI keyboard sends them); `app/tests/window.rs` on macOS's bar (stage 3; the hooks
+    activate the app, so these take the focus, and a step that needs the window key is not reached when the screen shows
+    nothing or the app was not activated, another app staying in front, and fails when the app is active without the
+    window key; the keys are a US layout's, so with another keyboard layout, said by the window, the cases are not
+    reached either): `menubar` (the dump: no mismatch, the keys' case exact, Quit last and rerouted, the only
+    `terminate:` or `quit:`, the hidden second keys, matched while hidden, the plain keys' items keyless, shown with
+    their masks while their menu is open and keyless again once it closed, the full-screen item AppKit's, Services,
+    Windows and Help ours, no Edit extras, no tab items in View or Window, the Edit responder in its slot and, taken out
+    by the dump's `unchain`, back there after the next pass, no defaults file written), `menuplaces` (Cmd-1 to Cmd-5 and
+    Cmd-, by real presses and their items, x5desk Help's, About's and Keyboard Shortcuts' pages, each once; the sizes'
+    keys with the hidden Cmd-=, each once; a US Shift-Cmd-0 matching no item and running nothing, then Cmd-0 Actual
+    Size's, once (German's "=" as egui gets it is `menu::tests::keymap`'s); full screen AppKit's, `X5_MENU_FULLSCREEN=1`
+    toggles it), `menutext` (a disabled Undo's Cmd-Z on the Library runs nothing and leaves the editor's step, its
+    action never performed; in the search field Cmd-Z is the field's undo; Undo's and Redo's titles ours again after a
+    native panel's window retitled them; ← moves its cursor; Cmd-A is the bar's Select All; `X5_MENU_CLIPBOARD=1` cuts
+    and pastes; the commands run counted once all settled, none late of a key that runs none), `menuedit` (Clip and
+    Playback opened and closed first; S splits, Cmd-Z, Shift-Cmd-Z, Cmd-Z and the hidden Cmd-Y undo and redo,
+    Shift-Cmd-Z with nothing to redo runs nothing, Redo's action never performed, Split Clip's item, Cmd-S writes the
+    project, ⌫ deletes; the commands run counted once all settled, six, none late of → or the disabled Redo's key),
+    `menumin` (minimised as by its yellow button, a content item off, Settings' item shows the window first and focuses
+    it for that, `refocus fronted`, Cmd-M minimises again), `menumodal` (under the quit question the places, file and
+    content items off, Quit and AppKit's Hide on, with the window key Minimize and full screen on, Cmd-1 runs nothing
+    and performs no item, on again after Cancel), `menugb` (Minimise in a British start and after `setlang=`),
+    `menushutterbar` (`menushutter` through the bar's items: the shutter elsewhere disabled on the bar's side, never
+    performed; Undo's item disabled while minimised; the Library's shows the window first and focuses it for that),
+    `unsavedbar` (`unsaved`'s New Project's, Open Project…'s and Close Window's items, Cmd-N and Cmd-W ask first about
+    the unsaved project, Cancel keeping it) and `reroute`'s Quit performed through the bar; `menukeys` (through `keys=`
+    on the keymap, `menubar=off`: Cmd/Ctrl+Shift+Z with nothing to redo runs nothing and leaves the history, Cmd/Ctrl+Z
+    and Cmd/Ctrl+Y undo and redo the editor's step, Cmd/Ctrl+1 and +2 run their places once each, the Export sheet holds
+    Cmd/Ctrl+1 until Escape closes it, the Edit place and Undo asked in one file both run, each checked against the
+    state as it runs, in the Library's search field Cmd/Ctrl+Z undoes the typing, on Linux Ctrl+W deletes a word),
+    `menushutter` (the simulated camera: the shutter through `menu=` takes one photo on the Camera place, is dropped
+    when the place changes in its pass and takes none later, and is disabled elsewhere; Mark Highlight runs within 2 s
+    on the window minimised, which stays minimised; Undo then is dropped, `window hidden`; the Library brings the window
+    back, focuses it and runs once), `discmenu` (the menus' Disconnect on the Library asks while an agent records, the
+    Camera place never having read that recording; on macOS through the bar's item), `unsaved`'s key steps (S and F10
+    under the question do nothing, S splits once it is cancelled, Cmd/Ctrl+W asks as a close does, off macOS Ctrl+Q too,
     Cmd/Ctrl+N and the menus' Open Project… ask first and Cancel keeps the project; under the quit question F10 and
     Cmd/Ctrl+1 do nothing) and the place keys held under the Disconnect question and a camera's question (`disc`), Stop
     agents' jobs (`headstop`) and the lost GPU alert (`lost`), and run once each is answered (`menudump=` says when).

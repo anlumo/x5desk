@@ -1800,6 +1800,50 @@ format the SD card.
   Webcam Mode (Linux, the popup's) as items; Loop Playback, Go to Beginning and Go to End, new keys no screen has; Undo
   and Redo named by their step, which the editor's history does not name; Add x5desk to an Agent…, an app-menu item
   after Settings… once Settings can scroll to AI agents once.
+- [ ] **Menus, stage 3** (branch `macos-menu`, the menus' design `target/menu/design.md` §6 stage 3: macOS's full menu
+  bar). Settled: the table is the whole bar (`menu/mac.rs`: x5desk, File, Edit, View, Playback, Clip, Camera, Window,
+  Help; Services; Quit rerouted as before), built once in the app creator; the Edit responder between winit's view and
+  the window; the plain keys shown only while their menu is open; Window and Help registered (Help's search field);
+  window tabbing off; the Edit extras off in the registration domain; the bar retitled when the language changes; Help's
+  Menu commands card with Hide, Hide Others and Minimize and with the bar's keys as AppKit shows them; `finder::front`
+  split from S9d's `close` (the gate in `close` only); the hooks `menu=`, `menudump=` and `keys=` through the bar, and
+  `setlang=`; window cases `menubar`, `menuplaces`, `menutext`, `menuedit`, `menumin`, `menumodal`, `menugb`,
+  `menushutterbar` and `unsavedbar` (cases 11 and 12 through the bar) and `reroute`'s Quit through it. The spike (design
+  §5.3, 2026-12-14; automated on a locked screen, then by hand with the user and unlocked reruns): real key presses
+  behave as CGEvents made in the process, not as hand-built `NSEvent.keyEvent` ones, so a disabled item does not take
+  its key (winit's view, so egui, gets it; no table command runs of it with the bar up, the keymap being off), ('z',
+  Shift-Cmd) matches a real Shift-Cmd-Z, and hidden items fire (Cmd-Y, Cmd-=); window cases build their keys that way
+  (`menu::mac::cg_key`, for a US ANSI layout: with another keyboard layout, which the window says, the bar's cases are
+  not reached). Cmd-? runs x5desk Help on German, Austrian, French and Swedish layouts; on US the system's Show Help
+  menu takes it (the Help menu's search opens) and AppKit then blanks the item's key, sometimes before any Cmd-? (Help's
+  row says so, the dump does not count it). French AZERTY: AppKit relabels Actual Size Cmd-À and Cmd-1 to Cmd-5 Cmd-& É
+  " ' ( and takes them on the digit row unshifted (Help's card reads the installed keys where only their characters
+  changed: the full-screen item, which AppKit shows as Globe-F, keeps the table's Control+Cmd+F); AppKit also localises
+  the hidden second keys (Zoom In's Cmd-= becomes Cmd-* on Austrian, Cmd-` on Swedish Pro), which Help's card lists so
+  too; German and Swedish Shift-Cmd-0 (their "=") matches no item and reaches egui, which runs nothing (both have an
+  unshifted + for Cmd-+). Display-only plain keys held by hand (shown at once, arrows still move between menus, Space
+  and Return pick the highlighted item, letters type-select, a closed menu matches none), though Apple's NSMenu.h asks
+  for no item changed in `menuWillOpen:` and `menuDidClose:`: check them again on each new macOS. The three registered
+  defaults leave no Edit extras (AutoFill's key is undocumented); an Emoji palette pick never reached egui's focused
+  field; Writing Tools is unavailable on this Mac (its default is registered all the same). The Undo responder needs the
+  content view's slot (the window's loses `undo:` to NSWindow). A video plays on while a menu is open. The Dock's real
+  Quit (unsaved project, window minimised, another app in front) restored the window, activated x5desk and asked; the
+  window case `quithand`'s own quit event (`aequit=`, the app's own) is refused activation by macOS's cooperative
+  activation on an unlocked screen, so that one check is "not reached" there (`reached_or`, never a failure: the
+  activation is by hand): the same fix goes to branch `mcp-window` later. Found while building: `setServicesMenu:`
+  changes nothing after the first menu given (winit's), so the bar's Services takes that menu over. Left by hand: every
+  menu reads right in en-US and en-GB, Edit, View and Window holding what the design decides (no AutoFill, Emoji &
+  Symbols, Dictation or Writing Tools, no Show Tab Bar or Merge All Windows); Cmd-Q, the Dock's Quit and Cmd-H behave as
+  before, with S9d; the Dock's Quit, and a menu item that shows something (Settings…, a place) chosen on the minimised
+  window, activate x5desk after `finder::front`'s split from `close` (no window case can: the bar's cases activate the
+  app at each hook, and `quithand`'s quit event is the app's own); Cmd-1 with File › Open Project… or Add Recording… up
+  does nothing (`worksWhenModal`); real Cmd-Z, Shift-Cmd-Z and Cmd-Y in a text field and on the Edit place; the plain
+  keys shown on the built bar (Edit's ⌫, Playback's, Clip's, Camera's); the French relabels on the built bar and on
+  Help's Keys page; Austrian's Cmd-* (Shift-Cmd-+) and Swedish Pro's Cmd-` as Zoom In, as Help's card lists them (no
+  real press of either tried); a real Cmd-? on the user's layout against Help's row; Cmd-+ and Cmd-= on the user's
+  layout; Control-Cmd-F (the window case's `X5_MENU_FULLSCREEN=1`, which moves the window to a Space of its own) and the
+  clipboard steps (`X5_MENU_CLIPBOARD=1`, the general pasteboard); Ctrl-F2 and VoiceOver through the bar; Writing Tools
+  where it is available.
 - [ ] **`server::render::tests::polls` is flaky under load** (found in M4 stage 3's review, the same at its base
   7137e6c): with five mcp test processes at once, more than the test-only `TRIM` (1 s) can pass between the fake GPU
   turning Ready and the first export, so the poller trims once early and the count reads 2. Wait for the first trim

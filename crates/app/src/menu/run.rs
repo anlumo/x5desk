@@ -53,11 +53,11 @@ impl crate::App {
         }
     }
 
-    /// An ask of another thread's for command `cmd` (the test hook's `menu=`), in `logic`; `fronted`: the window was
-    /// shown for it already, `min`: it is minimised. Mark Highlight runs at once (it needs no window), against the
-    /// state the last UI pass published; a command on the window's content while the window is hidden is dropped
-    /// (said under the hook); one that shows something brings a minimised window back and focuses it once shown; the
-    /// rest waits for the next UI pass.
+    /// An ask for command `cmd` through the inbox (macOS's bar, the test hook's `menu=`), in `logic`; `fronted`: the
+    /// window was shown for it already, `min`: it is minimised. Mark Highlight runs at once (it needs no window),
+    /// against the state the last UI pass published; a command on the window's content while the window is hidden is
+    /// dropped (said under the hook); one that shows something brings a minimised window back and focuses it once
+    /// shown (said under the hook, `… <id>: refocus [fronted] [min]`); the rest waits for the next UI pass.
     pub(crate) fn menu_ask(&mut self, ctx: &egui::Context, cmd: Cmd, fronted: bool, min: bool) {
         match kind(cmd) {
             Kind::Device => self.run(ctx, cmd, self.menu),
@@ -72,6 +72,12 @@ impl crate::App {
                 }
                 if k == Kind::Shows && (min || fronted) {
                     self.refocus = true;
+                    // which of the two asked for it (macOS's `run:` may have restored the window before this pass)
+                    if self.hook {
+                        let f = if fronted { " fronted" } else { "" };
+                        let m = if min { " min" } else { "" };
+                        eprintln!("x5desk: menu: {}: refocus{f}{m}", id(cmd))
+                    }
                 }
                 self.due.push(Due { cmd });
                 ctx.request_repaint()

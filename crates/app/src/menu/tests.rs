@@ -471,8 +471,99 @@ fn appkit_keys() {
             let (c, m) = k.appkit();
             assert_eq!(c.chars().count(), 1, "{}", i.id);
             assert_eq!(m & !(SHIFT | CONTROL | OPTION | COMMAND), 0, "{}", i.id);
+            // a real Shift-Cmd-Z matches ('z', Shift | Cmd), not ('Z', …) (by hand, macOS 27)
+            assert_eq!(
+                c,
+                c.to_lowercase(),
+                "{}: lower case, Shift in the mask",
+                i.id
+            );
         }
     }
+}
+
+/// AppKit's key equivalents as Help writes macOS's keys, a layout's own too (AppKit shows a French layout's Cmd-1 as
+/// Cmd-&, its Cmd-0 as Cmd-À): the table's macOS keys as AppKit holds them read as `Key::text` writes them.
+#[test]
+fn appkit_text() {
+    use super::appkit_text as a;
+    assert_eq!(a("&", COMMAND), "Cmd+&");
+    assert_eq!(a("é", COMMAND), "Cmd+É");
+    assert_eq!(a("à", COMMAND), "Cmd+À");
+    assert_eq!(a("+", COMMAND), "Cmd+Plus");
+    assert_eq!(a("-", COMMAND), "Cmd+Minus");
+    assert_eq!(a("f", CONTROL | COMMAND), "Control+Cmd+F");
+    assert_eq!(a("h", OPTION | COMMAND), "Option+Cmd+H");
+    assert_eq!(a("z", SHIFT | COMMAND), "Cmd+Shift+Z");
+    assert_eq!(a("\u{F702}", SHIFT), "Shift+←");
+    for i in items() {
+        for k in std::iter::once(&i.keys)
+            .chain(i.also)
+            .filter_map(|k| k.on(Os::Mac))
+            .filter(|k| !k.bare())
+        {
+            let (c, m) = k.appkit();
+            assert_eq!(a(&c, m), k.text(Os::Mac), "{}", i.id);
+        }
+    }
+}
+
+/// Help's keys as macOS's bar holds them (`relabel_keys`, the table's key and the one AppKit holds, key by key): a
+/// layout's localised first key (French, as the spike saw), the second keys kept; a localised hidden second key
+/// (Austrian's Cmd-* and Swedish's Cmd-` for Zoom In's Cmd-=, as the spike saw), the first kept; the table's where
+/// AppKit kept the key (in another case), blanked it (x5desk Help on a US layout) or gave it a mask of its own (the
+/// full-screen item's Globe-F, as the bar holds it: no letter "F" alone).
+#[test]
+fn relabel() {
+    use super::relabel_keys as r;
+    const FN: u64 = 1 << 23;
+    let one = |want, got| [Some((want, got))];
+    assert_eq!(
+        r(&one(("1", COMMAND), ("&", COMMAND)), "Cmd+1").as_deref(),
+        Some("Cmd+&")
+    );
+    assert_eq!(
+        r(&one(("0", COMMAND), ("à", COMMAND)), "Cmd+0").as_deref(),
+        Some("Cmd+À")
+    );
+    // Zoom In: its first key relabelled (no layout known to do so), its hidden Cmd+= kept; its hidden Cmd+=
+    // relabelled (Austrian, Swedish), its first kept; neither
+    let zoom = "Cmd+Plus, Cmd+=";
+    let (plus, eq) = (("+", COMMAND), ("=", COMMAND));
+    assert_eq!(
+        r(&[Some((plus, ("*", COMMAND))), Some((eq, eq))], zoom).as_deref(),
+        Some("Cmd+*, Cmd+=")
+    );
+    assert_eq!(
+        r(&[Some((plus, plus)), Some((eq, ("*", COMMAND)))], zoom).as_deref(),
+        Some("Cmd+Plus, Cmd+*")
+    );
+    assert_eq!(
+        r(&[Some((plus, plus)), Some((eq, ("`", COMMAND)))], zoom).as_deref(),
+        Some("Cmd+Plus, Cmd+`")
+    );
+    // a second key not held (no bar's item for it) stays as written
+    assert_eq!(
+        r(&[Some((plus, ("*", COMMAND)))], zoom).as_deref(),
+        Some("Cmd+*, Cmd+=")
+    );
+    assert_eq!(r(&[Some((plus, plus)), Some((eq, eq))], zoom), None);
+    assert_eq!(r(&[None, None], zoom), None);
+    let full = find("view.full")
+        .unwrap()
+        .keys
+        .on(Os::Mac)
+        .unwrap()
+        .appkit();
+    assert_eq!(r(&one((&full.0, full.1), ("f", FN)), "Control+Cmd+F"), None);
+    assert_eq!(r(&one(("?", COMMAND), ("", COMMAND)), "Cmd+?"), None);
+    let z = ("z", SHIFT | COMMAND);
+    assert_eq!(r(&one(z, ("Z", SHIFT | COMMAND)), "Cmd+Shift+Z"), None);
+    // the modifiers are the table's: another mask is no localisation
+    assert_eq!(
+        r(&one(("1", COMMAND), ("&", SHIFT | COMMAND)), "Cmd+1"),
+        None
+    );
 }
 
 /// Help's notation for both: macOS's Control, Option and Cmd, the others' Ctrl and Alt; second keys after ", ".
@@ -1200,17 +1291,33 @@ fn keymap() {
     assert_eq!(took(l, &modal, us(K::Num1, c)), []);
     assert_eq!(took(l, &modal, us(K::S, c)), []);
     assert_eq!(took(l, &modal, us(K::Plus, c)), [Cmd::ZoomIn]);
-    // a menu bar of ours: nothing taken, nothing found
-    let ctx = egui::Context::default();
-    let e = vec![us(K::S, c), us(K::F10, Modifiers::NONE)];
-    let (k, rest) = pass(
-        &ctx,
-        e.clone(),
-        0.0,
-        |x| super::keymap(x, &ed, true, l, vec![]),
-        |_| {},
-    );
-    assert_eq!((k, rest), (Keymap::default(), e));
+    // a menu bar of ours (macOS's): nothing taken, nothing found, on either OS's keys. A disabled item's key reaches
+    // egui on macOS 27 (real presses), Undo's with no step, Redo's second key with nothing to redo, Shift-Cmd-0
+    // (German "="): they stay egui's, no table command runs of them
+    for os in [l, Os::Mac] {
+        let c = cmd(os);
+        let ctx = egui::Context::default();
+        let e = vec![
+            us(K::S, c),
+            us(K::Z, c),
+            us(K::Y, c),
+            press(K::Equals, Some(K::Num0), c | sh),
+            us(K::F10, Modifiers::NONE),
+        ];
+        let none = State {
+            undo: false,
+            redo: false,
+            ..ed
+        };
+        let (k, rest) = pass(
+            &ctx,
+            e.clone(),
+            0.0,
+            |x| super::keymap(x, &none, true, os, vec![]),
+            |_| {},
+        );
+        assert_eq!((k, rest), (Keymap::default(), e), "{os:?}");
+    }
     // several keys in a pass, in order
     let (k, _) = keyed(l, &ed, vec![us(K::Num1, c), us(K::Z, c)]);
     assert_eq!(k.cmds, [Cmd::Place(0), Cmd::Undo]);

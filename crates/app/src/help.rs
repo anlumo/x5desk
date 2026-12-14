@@ -116,6 +116,11 @@ impl Page {
     fn title(self) -> &'static str {
         PAGES[self as usize].1
     }
+
+    /// Its hook name (`help=`, the hook's `help: page <name>`).
+    pub fn name(self) -> &'static str {
+        PAGES[self as usize].3
+    }
 }
 
 /// The test hook's `help=<page>[:<row>]`: the page by its hook name (today's or one of [`OLD`]) or title, else Keys;
@@ -1466,17 +1471,22 @@ fn keys(ui: &mut Ui) {
 const MENU: &str = "Menu commands";
 
 /// A keys card's rows, key and what (source texts): `place`'s own ([`KEYS`]), then the menus' commands' with it
-/// (`menu::help_rows`, built once: Undo and Redo on Edit's); with none the menus' commands' of no place (Keys page's
-/// last card).
+/// (`menu::help_rows`, built once: Undo and Redo on Edit's; on macOS their first key as the bar shows it,
+/// `menu::mac::relabel`); with none the menus' commands' of no place (Keys page's last card).
 fn rows(place: Option<&str>) -> Vec<(String, &'static str)> {
     static MENU: std::sync::LazyLock<Vec<crate::menu::Row>> =
         std::sync::LazyLock::new(|| crate::menu::help_rows(crate::menu::OS));
     let own = (KEYS.iter())
         .filter(|k| Some(k.0) == place)
         .map(|k| (t(k.1).to_string(), k.2));
+    // macOS: the keys as the bar shows them, AppKit's localisation for the keyboard layout included
+    #[cfg(target_os = "macos")]
+    let shown = |r: &crate::menu::Row| crate::menu::mac::relabel(r.id, &r.keys);
+    #[cfg(not(target_os = "macos"))]
+    let shown = |_: &crate::menu::Row| None;
     let menu = (MENU.iter())
         .filter(|r| r.tag == place)
-        .map(|r| (r.keys.clone(), r.title));
+        .map(|r| (shown(r).unwrap_or_else(|| r.keys.clone()), r.title));
     own.chain(menu).collect()
 }
 
@@ -1741,17 +1751,23 @@ mod tests {
 
     /// The menus' commands on Help's cards (`menu::help_rows`), for each OS: exactly the table's items whose key there
     /// has Cmd, Ctrl, Control or Alt, or is a function key, with its second keys (Shift alone, as Shift+←, is none of
-    /// them); no key of theirs on a card twice, nor on a card beside a row of its own (`KEYS`); Undo and Redo on the
-    /// Edit card, the rest on the Keys page's Menu commands card.
+    /// them), on macOS AppKit's own items of the bar too (Hide, Hide Others, Minimize) and x5desk Help's row saying
+    /// what Cmd-? does there; no key of theirs on a card twice, nor on a card beside a row of its own (`KEYS`); Undo
+    /// and Redo on the Edit card, the rest on the Keys page's Menu commands card.
     #[test]
     fn menu_card() {
-        use crate::menu::{Os, help_rows, items};
+        use crate::menu::{Cmd, HELP_MAC, Os, help_rows, items};
         for os in [Os::Mac, Os::Linux, Os::Windows] {
             let rows = help_rows(os);
-            // the rows as a multiset: each such item's title once, with its key first
+            let mac = os == Os::Mac;
+            // the rows as a multiset: each such item's title once (macOS's Help row its own), with its key first
+            let title = |i: &crate::menu::Item| match i.cmd() {
+                Some(Cmd::Help) if mac => HELP_MAC,
+                _ => i.title,
+            };
             let mut want: Vec<(&str, String)> = items()
-                .filter(|i| !i.mac_only)
-                .filter_map(|i| Some((i.title, i.keys.on(os).filter(|k| !k.bare())?.text(os))))
+                .filter(|i| !i.mac_only || mac)
+                .filter_map(|i| Some((title(i), i.keys.on(os).filter(|k| !k.bare())?.text(os))))
                 .collect();
             let mut got: Vec<(&str, String)> = (rows.iter())
                 .map(|r| (r.title, r.keys.split(", ").next().unwrap().to_string()))
@@ -1759,7 +1775,6 @@ mod tests {
             want.sort();
             got.sort();
             assert_eq!(got, want, "{os:?}: {rows:#?}");
-            let mac = os == Os::Mac;
             let row = |t: &str| {
                 rows.iter()
                     .find(|r| r.title == t)
@@ -1784,7 +1799,7 @@ mod tests {
                 ("F11", "F1")
             };
             assert_eq!(row("Enter Full Screen").keys, full);
-            assert_eq!(row("x5desk Help").keys, help);
+            assert_eq!(row(if mac { HELP_MAC } else { "x5desk Help" }).keys, help);
             let refresh = if mac { "Cmd+R" } else { "Ctrl+R, F5" };
             assert_eq!(row("Refresh").keys, refresh);
             assert_eq!(
@@ -1799,16 +1814,25 @@ mod tests {
                 rows.iter()
                     .all(|r| r.tag.is_none() || r.tag == Some("Edit"))
             );
-            // no AppKit rows (Hide, Minimize) yet; no plain key (Delete, Space, ←, Shift+←)
-            for t in [
-                "Hide x5desk",
-                "Minimize",
-                "Delete",
-                "Play",
-                "Back One Second",
-                "Take Photo",
-            ] {
+            // AppKit's rows on macOS alone (the bar's Hide, Hide Others, Minimize); no plain key (Delete, Space, ←,
+            // Shift+←)
+            let appkit = [
+                ("Hide x5desk", "Cmd+H"),
+                ("Hide Others", "Option+Cmd+H"),
+                ("Minimize", "Cmd+M"),
+            ];
+            for (t, k) in appkit {
+                match mac {
+                    true => assert_eq!((row(t).keys.as_str(), row(t).tag), (k, None)),
+                    false => assert!(rows.iter().all(|r| r.title != t), "{os:?}: {t}"),
+                }
+            }
+            for t in ["Delete", "Play", "Back One Second", "Take Photo"] {
                 assert!(rows.iter().all(|r| r.title != t), "{t}");
+            }
+            // each row names its item
+            for r in &rows {
+                assert!(crate::menu::find(r.id).is_some(), "{r:?}");
             }
         }
         // per card on this OS: the menus' keys once, and none of a row of the card's own
