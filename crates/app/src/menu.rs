@@ -1,0 +1,1500 @@
+//! The menus' command table, built on every OS: each command (`Cmd`) with its id, its US English title, what runs it
+//! and its keys per OS (`BAR`), when it is enabled (`enabled`, over the published `State`) and what kind it is
+//! (`kind`). Keys have one owner each: on Linux and Windows the keymap (`keymap`, at the start of each UI pass) takes
+//! the table's Ctrl keys, matching their modifiers exactly, the digits by their position first; on macOS winit's menu
+//! takes Cmd-Q, Cmd-H and Option-Cmd-H, and the keymap the rest with Cmd. A focused text field keeps its own keys
+//! (`Key.field`: Undo, Redo, Ctrl+W off macOS), Cut, Copy, Paste and Select All are egui's (`Key.egui`), and the plain
+//! keys (Space, S, K, Delete, the arrows) are the screens', which act only with no widget focused and no popup open.
+//! Every command runs in `App::ui`, before the screens draw (`run.rs`): the keymap's at once, the asks of other threads
+//! through the inbox (`inbox::Ask::Menu`), Mark Highlight in `logic`, as it needs no window. Keys injected for egui
+//! (`INJECT`: Undo, Redo and Select All for a text field, the test hook's `keys=`) reach it in the next pass, through
+//! `App::raw_input_hook`; the keymap never takes those for a text field (`fresh`).
+
+pub mod run;
+#[cfg(test)]
+mod tests;
+
+use crate::Tab;
+use crate::camera::Conn;
+use eframe::egui::{self, Event, Key as K, Modifiers};
+use std::{
+    collections::VecDeque,
+    ffi::CStr,
+    sync::{
+        Mutex, OnceLock,
+        atomic::{AtomicBool, AtomicU64, Ordering::Relaxed},
+    },
+};
+
+/// A command of the menus.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cmd {
+    About,
+    Settings,
+    Quit,
+    NewProject,
+    Open,
+    OpenProject,
+    AddRecording,
+    Close,
+    Save,
+    SaveAs,
+    Export,
+    Grab,
+    Undo,
+    Redo,
+    Cut,
+    Copy,
+    Paste,
+    Delete,
+    SelectAll,
+    /// a place of the rail, 0 (Library) to 4 (Activity)
+    Place(u8),
+    Browser,
+    Refresh,
+    ZoomIn,
+    ZoomOut,
+    ActualSize,
+    FullScreen,
+    PlayPause,
+    /// a frame back (-1) or on (1)
+    Frame(i8),
+    /// a second back (-1) or on (1)
+    Second(i8),
+    Split,
+    Key,
+    Freeze,
+    Duplicate,
+    Earlier,
+    Later,
+    AddToTimeline,
+    AutoEdit,
+    Connect,
+    Disconnect,
+    /// the shutter, with the state its item showed ([`Shutter::code`]): it presses only while the shutter still is so
+    /// (the table holds 0, which whoever sends it fills in)
+    Shutter(u8),
+    Highlight,
+    Help,
+    Keys,
+}
+
+/// The command's item id (the test hook's `menu=` names, the hook's lines).
+pub fn id(c: Cmd) -> &'static str {
+    match c {
+        Cmd::About => "app.about",
+        Cmd::Settings => "app.settings",
+        Cmd::Quit => "app.quit",
+        Cmd::NewProject => "file.new",
+        Cmd::Open => "file.open",
+        Cmd::OpenProject => "file.openproject",
+        Cmd::AddRecording => "file.addrec",
+        Cmd::Close => "file.close",
+        Cmd::Save => "file.save",
+        Cmd::SaveAs => "file.saveas",
+        Cmd::Export => "file.export",
+        Cmd::Grab => "file.grab",
+        Cmd::Undo => "edit.undo",
+        Cmd::Redo => "edit.redo",
+        Cmd::Cut => "edit.cut",
+        Cmd::Copy => "edit.copy",
+        Cmd::Paste => "edit.paste",
+        Cmd::Delete => "edit.delete",
+        Cmd::SelectAll => "edit.selectall",
+        Cmd::Place(0) => "view.library",
+        Cmd::Place(1) => "view.edit",
+        Cmd::Place(2) => "view.camera",
+        Cmd::Place(3) => "view.stream",
+        Cmd::Place(_) => "view.activity",
+        Cmd::Browser => "view.browser",
+        Cmd::Refresh => "view.refresh",
+        Cmd::ZoomIn => "view.zoomin",
+        Cmd::ZoomOut => "view.zoomout",
+        Cmd::ActualSize => "view.actual",
+        Cmd::FullScreen => "view.full",
+        Cmd::PlayPause => "play.play",
+        Cmd::Frame(d) if d < 0 => "play.prev",
+        Cmd::Frame(_) => "play.next",
+        Cmd::Second(d) if d < 0 => "play.back",
+        Cmd::Second(_) => "play.fwd",
+        Cmd::Split => "clip.split",
+        Cmd::Key => "clip.key",
+        Cmd::Freeze => "clip.freeze",
+        Cmd::Duplicate => "clip.dup",
+        Cmd::Earlier => "clip.earlier",
+        Cmd::Later => "clip.later",
+        Cmd::AddToTimeline => "clip.add",
+        Cmd::AutoEdit => "clip.auto",
+        Cmd::Connect => "camera.connect",
+        Cmd::Disconnect => "camera.disconnect",
+        Cmd::Shutter(_) => "camera.shutter",
+        Cmd::Highlight => "camera.highlight",
+        Cmd::Help => "help.help",
+        Cmd::Keys => "help.keys",
+    }
+}
+
+/// A queued command (`App.due`), run by the next `ui` pass.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Due {
+    pub cmd: Cmd,
+}
+
+/// The OS whose keys apply.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Os {
+    Mac,
+    Linux,
+    Windows,
+}
+
+/// This build's.
+pub const OS: Os = if cfg!(target_os = "macos") {
+    Os::Mac
+} else if cfg!(windows) {
+    Os::Windows
+} else {
+    Os::Linux
+};
+
+/// A key: `cmd` is egui's COMMAND (Cmd on macOS, Ctrl elsewhere); `ctrl` macOS's Control. `field`: a focused text
+/// field keeps it (the keymap leaves it then). `egui`: egui's own (Cut, Copy, Paste, Select All), shown and never
+/// matched by the keymap.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Key {
+    pub cmd: bool,
+    pub shift: bool,
+    pub alt: bool,
+    pub ctrl: bool,
+    pub key: K,
+    pub field: bool,
+    pub egui: bool,
+}
+
+/// How [`Key::matches`] reads an event: its key's position (`physical_key`) or its logical key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum By {
+    Physical,
+    Logical,
+}
+
+/// NSEventModifierFlags' bits (AppKit's key equivalent masks).
+pub const SHIFT: u64 = 1 << 17;
+pub const CONTROL: u64 = 1 << 18;
+pub const OPTION: u64 = 1 << 19;
+pub const COMMAND: u64 = 1 << 20;
+
+/// The function keys.
+fn fkey(k: K) -> Option<u8> {
+    let f = [
+        K::F1,
+        K::F2,
+        K::F3,
+        K::F4,
+        K::F5,
+        K::F6,
+        K::F7,
+        K::F8,
+        K::F9,
+        K::F10,
+        K::F11,
+        K::F12,
+    ];
+    f.iter().position(|x| *x == k).map(|i| i as u8 + 1)
+}
+
+impl Key {
+    /// `k` alone: a plain key, or a function key.
+    pub const fn plain(k: K) -> Key {
+        Key {
+            cmd: false,
+            shift: false,
+            alt: false,
+            ctrl: false,
+            key: k,
+            field: false,
+            egui: false,
+        }
+    }
+
+    /// Cmd (Ctrl off macOS) with `k`.
+    pub const fn cmd(k: K) -> Key {
+        Key {
+            cmd: true,
+            ..Key::plain(k)
+        }
+    }
+
+    pub const fn shift(self) -> Key {
+        Key {
+            shift: true,
+            ..self
+        }
+    }
+
+    pub const fn alt(self) -> Key {
+        Key { alt: true, ..self }
+    }
+
+    /// macOS's Control too.
+    pub const fn ctrl(self) -> Key {
+        Key { ctrl: true, ..self }
+    }
+
+    /// A focused text field keeps it.
+    pub const fn field(self) -> Key {
+        Key {
+            field: true,
+            ..self
+        }
+    }
+
+    /// egui's own: never matched by the keymap.
+    pub const fn egui(self) -> Key {
+        Key { egui: true, ..self }
+    }
+
+    /// No Cmd, Ctrl, Control or Alt, and no function key: the screens' (shown in the menus, never matched).
+    pub fn bare(&self) -> bool {
+        !self.cmd && !self.ctrl && !self.alt && fkey(self.key).is_none()
+    }
+
+    /// Whether `e` presses this key as AppKit matches a key equivalent, on `os`, by one key of the event (`by`): Cmd
+    /// (Ctrl off macOS) and on macOS Control as the key's, Alt exactly, Shift exactly but for the keys some layouts
+    /// type with Shift (Plus, Equals, Minus, Comma, Questionmark; by the logical key only). Never an `egui` key. The
+    /// order across keys (the digits by position first) is [`keymap`]'s.
+    pub fn matches(&self, e: &Event, os: Os, by: By) -> bool {
+        let Event::Key {
+            key,
+            physical_key,
+            pressed: true,
+            modifiers: m,
+            ..
+        } = e
+        else {
+            return false;
+        };
+        if self.egui {
+            return false;
+        }
+        let hit = match by {
+            By::Physical => *physical_key == Some(self.key),
+            By::Logical => *key == self.key,
+        };
+        let cmd = match os {
+            Os::Mac => m.command == self.cmd && m.ctrl == self.ctrl,
+            _ => (m.command || m.ctrl) == (self.cmd || self.ctrl),
+        };
+        let loose = by == By::Logical
+            && matches!(
+                self.key,
+                K::Plus | K::Equals | K::Minus | K::Comma | K::Questionmark
+            );
+        let shift = m.shift == self.shift || (loose && m.shift && !self.shift);
+        hit && cmd && m.alt == self.alt && shift
+    }
+
+    /// The key as Help and the menus write it on `os`: macOS "Control+", "Option+", "Cmd+", "Shift+", elsewhere
+    /// "Ctrl+", "Alt+", "Shift+"; "Plus", "Minus", "Space", "Delete" (⌫ on macOS), arrows, letters as capitals.
+    pub fn text(&self, os: Os) -> String {
+        let mac = os == Os::Mac;
+        let mut s = String::new();
+        if mac && self.ctrl {
+            s += "Control+";
+        }
+        if !mac && (self.cmd || self.ctrl) {
+            s += "Ctrl+";
+        }
+        if self.alt {
+            s += if mac { "Option+" } else { "Alt+" };
+        }
+        if mac && self.cmd {
+            s += "Cmd+";
+        }
+        if self.shift {
+            s += "Shift+";
+        }
+        s += match self.key {
+            K::Plus => "Plus",
+            K::Minus => "Minus",
+            K::Equals => "=",
+            K::Comma => ",",
+            K::Questionmark => "?",
+            K::Space => "Space",
+            K::Delete => "Delete",
+            K::Backspace if mac => "⌫",
+            K::ArrowLeft => "←",
+            K::ArrowRight => "→",
+            k => k.name(),
+        };
+        s
+    }
+
+    /// The key as an AppKit key equivalent: its characters and modifier mask (`SHIFT`, `CONTROL`, `OPTION`,
+    /// `COMMAND`), e.g. Control-Cmd-F `("f", CONTROL | COMMAND)`, ← `("\u{F702}", 0)`.
+    pub fn appkit(&self) -> (String, u64) {
+        let c = match self.key {
+            K::Plus => "+".into(),
+            K::Minus => "-".into(),
+            K::Equals => "=".into(),
+            K::Comma => ",".into(),
+            K::Questionmark => "?".into(),
+            K::Space => " ".into(),
+            K::Backspace => "\u{8}".into(),
+            K::Delete => "\u{F728}".into(),
+            K::ArrowLeft => "\u{F702}".into(),
+            K::ArrowRight => "\u{F703}".into(),
+            k => match fkey(k) {
+                // NSF1FunctionKey and on
+                Some(n) => char::from_u32(0xF703 + n as u32).unwrap().to_string(),
+                None => k.name().to_lowercase(),
+            },
+        };
+        let mask = [
+            (self.shift, SHIFT),
+            (self.ctrl, CONTROL),
+            (self.alt, OPTION),
+            (self.cmd, COMMAND),
+        ];
+        (c, mask.iter().filter(|m| m.0).map(|m| m.1).sum())
+    }
+}
+
+/// An item's keys: none, the same on every OS, or macOS's and the others'.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Keys {
+    None,
+    All(Key),
+    Os {
+        mac: Option<Key>,
+        other: Option<Key>,
+    },
+}
+
+impl Keys {
+    /// The key on `os`.
+    pub fn on(&self, os: Os) -> Option<Key> {
+        match *self {
+            Keys::None => None,
+            Keys::All(k) => Some(k),
+            Keys::Os { mac, other } => match os {
+                Os::Mac => mac,
+                _ => other,
+            },
+        }
+    }
+}
+
+/// What an item does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Do {
+    /// ours: `run`
+    App(Cmd),
+    /// macOS: a nil-target action, AppKit's (or our responder's); elsewhere the command, or nothing (macOS only)
+    Nil(&'static CStr, Option<Cmd>),
+    /// macOS: `terminate:`, rerouted to the window's close (`finder.rs`); elsewhere the window's close
+    Quit,
+    /// macOS: the Services submenu
+    Services,
+    Sep,
+}
+
+/// A menu item. `also`: its second keys, per OS (Redo's Cmd+Y, Zoom In's Cmd+=, Refresh's F5 off macOS).
+#[derive(Clone, Copy, Debug)]
+pub struct Item {
+    pub id: &'static str,
+    pub title: &'static str,
+    pub run: Do,
+    pub keys: Keys,
+    pub also: &'static [Keys],
+    pub mac_only: bool,
+}
+
+impl Item {
+    /// The command it runs, if one of ours.
+    pub fn cmd(&self) -> Option<Cmd> {
+        match self.run {
+            Do::App(c) | Do::Nil(_, Some(c)) => Some(c),
+            Do::Quit => Some(Cmd::Quit),
+            _ => None,
+        }
+    }
+}
+
+/// A menu of the bar.
+#[derive(Clone, Copy, Debug)]
+pub struct Menu {
+    pub id: &'static str,
+    pub title: &'static str,
+    pub items: &'static [Item],
+}
+
+const fn item(id: &'static str, title: &'static str, c: Cmd, keys: Keys) -> Item {
+    Item {
+        id,
+        title,
+        run: Do::App(c),
+        keys,
+        also: &[],
+        mac_only: false,
+    }
+}
+
+const fn nil(id: &'static str, title: &'static str, s: &'static CStr, c: Cmd, keys: Keys) -> Item {
+    Item {
+        run: Do::Nil(s, Some(c)),
+        ..item(id, title, c, keys)
+    }
+}
+
+/// macOS's own item: a nil-target action, no command of ours.
+const fn appkit(id: &'static str, title: &'static str, s: &'static CStr, keys: Keys) -> Item {
+    Item {
+        id,
+        title,
+        run: Do::Nil(s, None),
+        keys,
+        also: &[],
+        mac_only: true,
+    }
+}
+
+const SEP: Item = Item {
+    id: "-",
+    title: "",
+    run: Do::Sep,
+    keys: Keys::None,
+    also: &[],
+    mac_only: false,
+};
+
+const fn all(k: Key) -> Keys {
+    Keys::All(k)
+}
+
+/// macOS's key, none elsewhere.
+const fn mac(k: Key) -> Keys {
+    Keys::Os {
+        mac: Some(k),
+        other: None,
+    }
+}
+
+const fn os(m: Key, o: Key) -> Keys {
+    Keys::Os {
+        mac: Some(m),
+        other: Some(o),
+    }
+}
+
+/// The bar, in order: x5desk, File, Edit, View, Playback, Clip, Camera, Window, Help.
+pub static BAR: [Menu; 9] = [
+    Menu {
+        id: "app",
+        title: "x5desk",
+        items: &[
+            item("app.about", "About x5desk", Cmd::About, Keys::None),
+            SEP,
+            item(
+                "app.settings",
+                "Settings…",
+                Cmd::Settings,
+                all(Key::cmd(K::Comma)),
+            ),
+            SEP,
+            Item {
+                id: "app.services",
+                title: "Services",
+                run: Do::Services,
+                keys: Keys::None,
+                also: &[],
+                mac_only: true,
+            },
+            SEP,
+            appkit("app.hide", "Hide x5desk", c"hide:", mac(Key::cmd(K::H))),
+            appkit(
+                "app.hideothers",
+                "Hide Others",
+                c"hideOtherApplications:",
+                mac(Key::cmd(K::H).alt()),
+            ),
+            appkit(
+                "app.showall",
+                "Show All",
+                c"unhideAllApplications:",
+                Keys::None,
+            ),
+            SEP,
+            Item {
+                id: "app.quit",
+                title: "Quit x5desk",
+                run: Do::Quit,
+                keys: all(Key::cmd(K::Q)),
+                also: &[],
+                mac_only: false,
+            },
+        ],
+    },
+    Menu {
+        id: "file",
+        title: "File",
+        items: &[
+            item(
+                "file.new",
+                "New Project",
+                Cmd::NewProject,
+                all(Key::cmd(K::N)),
+            ),
+            item("file.open", "Open…", Cmd::Open, all(Key::cmd(K::O))),
+            item(
+                "file.openproject",
+                "Open Project…",
+                Cmd::OpenProject,
+                Keys::None,
+            ),
+            item(
+                "file.addrec",
+                "Add Recording…",
+                Cmd::AddRecording,
+                Keys::None,
+            ),
+            SEP,
+            // Ctrl+W deletes a word in a focused text field off macOS
+            item(
+                "file.close",
+                "Close Window",
+                Cmd::Close,
+                os(Key::cmd(K::W), Key::cmd(K::W).field()),
+            ),
+            item("file.save", "Save Project", Cmd::Save, all(Key::cmd(K::S))),
+            item(
+                "file.saveas",
+                "Save Project As…",
+                Cmd::SaveAs,
+                all(Key::cmd(K::S).shift()),
+            ),
+            SEP,
+            item("file.export", "Export…", Cmd::Export, all(Key::cmd(K::E))),
+            item("file.grab", "Grab Still", Cmd::Grab, Keys::None),
+        ],
+    },
+    Menu {
+        id: "edit",
+        title: "Edit",
+        items: &[
+            nil(
+                "edit.undo",
+                "Undo",
+                c"undo:",
+                Cmd::Undo,
+                all(Key::cmd(K::Z).field()),
+            ),
+            Item {
+                also: &[all(Key::cmd(K::Y).field())],
+                ..nil(
+                    "edit.redo",
+                    "Redo",
+                    c"redo:",
+                    Cmd::Redo,
+                    all(Key::cmd(K::Z).shift().field()),
+                )
+            },
+            SEP,
+            nil(
+                "edit.cut",
+                "Cut",
+                c"cut:",
+                Cmd::Cut,
+                all(Key::cmd(K::X).egui()),
+            ),
+            nil(
+                "edit.copy",
+                "Copy",
+                c"copy:",
+                Cmd::Copy,
+                all(Key::cmd(K::C).egui()),
+            ),
+            nil(
+                "edit.paste",
+                "Paste",
+                c"paste:",
+                Cmd::Paste,
+                all(Key::cmd(K::V).egui()),
+            ),
+            item(
+                "edit.delete",
+                "Delete",
+                Cmd::Delete,
+                os(Key::plain(K::Backspace), Key::plain(K::Delete)),
+            ),
+            nil(
+                "edit.selectall",
+                "Select All",
+                c"selectAll:",
+                Cmd::SelectAll,
+                all(Key::cmd(K::A).egui()),
+            ),
+        ],
+    },
+    Menu {
+        id: "view",
+        title: "View",
+        items: &[
+            item(
+                "view.library",
+                "Library",
+                Cmd::Place(0),
+                all(Key::cmd(K::Num1)),
+            ),
+            item("view.edit", "Edit", Cmd::Place(1), all(Key::cmd(K::Num2))),
+            item(
+                "view.camera",
+                "Camera",
+                Cmd::Place(2),
+                all(Key::cmd(K::Num3)),
+            ),
+            item(
+                "view.stream",
+                "Stream",
+                Cmd::Place(3),
+                all(Key::cmd(K::Num4)),
+            ),
+            item(
+                "view.activity",
+                "Activity",
+                Cmd::Place(4),
+                all(Key::cmd(K::Num5)),
+            ),
+            item("view.browser", "Back to Browser", Cmd::Browser, Keys::None),
+            Item {
+                also: &[Keys::Os {
+                    mac: None,
+                    other: Some(Key::plain(K::F5)),
+                }],
+                ..item("view.refresh", "Refresh", Cmd::Refresh, all(Key::cmd(K::R)))
+            },
+            SEP,
+            Item {
+                also: &[all(Key::cmd(K::Equals))],
+                ..item(
+                    "view.zoomin",
+                    "Zoom In",
+                    Cmd::ZoomIn,
+                    all(Key::cmd(K::Plus)),
+                )
+            },
+            item(
+                "view.zoomout",
+                "Zoom Out",
+                Cmd::ZoomOut,
+                all(Key::cmd(K::Minus)),
+            ),
+            item(
+                "view.actual",
+                "Actual Size",
+                Cmd::ActualSize,
+                all(Key::cmd(K::Num0)),
+            ),
+            SEP,
+            nil(
+                "view.full",
+                "Enter Full Screen",
+                c"toggleFullScreen:",
+                Cmd::FullScreen,
+                os(Key::cmd(K::F).ctrl(), Key::plain(K::F11)),
+            ),
+        ],
+    },
+    Menu {
+        id: "play",
+        title: "Playback",
+        items: &[
+            item(
+                "play.play",
+                "Play",
+                Cmd::PlayPause,
+                all(Key::plain(K::Space)),
+            ),
+            SEP,
+            item(
+                "play.prev",
+                "Previous Frame",
+                Cmd::Frame(-1),
+                all(Key::plain(K::ArrowLeft)),
+            ),
+            item(
+                "play.next",
+                "Next Frame",
+                Cmd::Frame(1),
+                all(Key::plain(K::ArrowRight)),
+            ),
+            item(
+                "play.back",
+                "Back One Second",
+                Cmd::Second(-1),
+                all(Key::plain(K::ArrowLeft).shift()),
+            ),
+            item(
+                "play.fwd",
+                "Forward One Second",
+                Cmd::Second(1),
+                all(Key::plain(K::ArrowRight).shift()),
+            ),
+        ],
+    },
+    Menu {
+        id: "clip",
+        title: "Clip",
+        items: &[
+            item(
+                "clip.split",
+                "Split Clip",
+                Cmd::Split,
+                all(Key::plain(K::S)),
+            ),
+            item(
+                "clip.key",
+                "Add Reframing Key",
+                Cmd::Key,
+                all(Key::plain(K::K)),
+            ),
+            item("clip.freeze", "Add Freeze Frame", Cmd::Freeze, Keys::None),
+            SEP,
+            item("clip.dup", "Duplicate Clip", Cmd::Duplicate, Keys::None),
+            item(
+                "clip.earlier",
+                "Move Clip Earlier",
+                Cmd::Earlier,
+                Keys::None,
+            ),
+            item("clip.later", "Move Clip Later", Cmd::Later, Keys::None),
+            SEP,
+            item(
+                "clip.add",
+                "Add to Timeline",
+                Cmd::AddToTimeline,
+                Keys::None,
+            ),
+            item("clip.auto", "Auto Edit", Cmd::AutoEdit, Keys::None),
+        ],
+    },
+    Menu {
+        id: "camera",
+        title: "Camera",
+        items: &[
+            item("camera.connect", "Connect", Cmd::Connect, Keys::None),
+            item(
+                "camera.disconnect",
+                "Disconnect",
+                Cmd::Disconnect,
+                Keys::None,
+            ),
+            SEP,
+            item(
+                "camera.shutter",
+                "Take Photo",
+                Cmd::Shutter(0),
+                all(Key::plain(K::Space)),
+            ),
+            item(
+                "camera.highlight",
+                "Mark Highlight",
+                Cmd::Highlight,
+                Keys::None,
+            ),
+        ],
+    },
+    Menu {
+        id: "window",
+        title: "Window",
+        items: &[
+            appkit(
+                "window.min",
+                "Minimize",
+                c"performMiniaturize:",
+                mac(Key::cmd(K::M)),
+            ),
+            appkit("window.zoom", "Zoom", c"performZoom:", Keys::None),
+            SEP,
+            appkit(
+                "window.front",
+                "Bring All to Front",
+                c"arrangeInFront:",
+                Keys::None,
+            ),
+        ],
+    },
+    Menu {
+        id: "help",
+        title: "Help",
+        items: &[
+            item(
+                "help.help",
+                "x5desk Help",
+                Cmd::Help,
+                os(Key::cmd(K::Questionmark), Key::plain(K::F1)),
+            ),
+            item("help.keys", "Keyboard Shortcuts", Cmd::Keys, Keys::None),
+        ],
+    },
+];
+
+/// Every item of the bar, separators included, in order.
+pub fn items() -> impl Iterator<Item = &'static Item> {
+    BAR.iter().flat_map(|m| m.items)
+}
+
+/// The item of id `id`.
+pub fn find(id: &str) -> Option<&'static Item> {
+    items().find(|i| i.id == id && i.run != Do::Sep)
+}
+
+/// What a command is to a window that is minimised or hidden.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// it shows something: the window is brought back first
+    Shows,
+    /// it acts on the window's content: dropped while the window is hidden
+    Content,
+    /// it needs no window: run in `logic`
+    Device,
+    /// Quit
+    Always,
+}
+
+pub fn kind(c: Cmd) -> Kind {
+    match c {
+        Cmd::About
+        | Cmd::Settings
+        | Cmd::Help
+        | Cmd::Keys
+        | Cmd::Place(_)
+        | Cmd::NewProject
+        | Cmd::Open
+        | Cmd::OpenProject
+        | Cmd::AddRecording
+        | Cmd::Save
+        | Cmd::SaveAs
+        | Cmd::Connect
+        | Cmd::Disconnect => Kind::Shows,
+        Cmd::Highlight => Kind::Device,
+        Cmd::Quit => Kind::Always,
+        _ => Kind::Content,
+    }
+}
+
+/// What the shutter says it does: its item's title, a press's `want` ([`Cmd::Shutter`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shutter {
+    Photo,
+    Start(Run),
+    Stop(Run),
+    /// the self-timer runs
+    Cancel,
+}
+
+/// What a recording mode's shutter starts or stops.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Run {
+    Rec,
+    Lapse,
+    Interval,
+    Star,
+}
+
+const RUNS: [Run; 4] = [Run::Rec, Run::Lapse, Run::Interval, Run::Star];
+
+impl Shutter {
+    /// As one byte, never 0 (a command's placeholder).
+    pub fn code(self) -> u8 {
+        match self {
+            Shutter::Photo => 1,
+            Shutter::Cancel => 2,
+            Shutter::Start(r) => 4 + r as u8,
+            Shutter::Stop(r) => 8 + r as u8,
+        }
+    }
+
+    pub fn of(c: u8) -> Option<Shutter> {
+        match c {
+            1 => Some(Shutter::Photo),
+            2 => Some(Shutter::Cancel),
+            4..=7 => Some(Shutter::Start(RUNS[c as usize - 4])),
+            8..=11 => Some(Shutter::Stop(RUNS[c as usize - 8])),
+            _ => None,
+        }
+    }
+
+    fn title(self) -> &'static str {
+        match self {
+            Shutter::Photo => "Take Photo",
+            Shutter::Cancel => "Cancel Self-Timer",
+            Shutter::Start(Run::Rec) => "Start Recording",
+            Shutter::Start(Run::Lapse) => "Start Timelapse",
+            Shutter::Start(Run::Interval) => "Start Interval",
+            Shutter::Start(Run::Star) => "Start Starlapse",
+            Shutter::Stop(Run::Rec) => "Stop Recording",
+            Shutter::Stop(Run::Lapse) => "Stop Timelapse",
+            Shutter::Stop(Run::Interval) => "Stop Interval",
+            Shutter::Stop(Run::Star) => "Stop Starlapse",
+        }
+    }
+}
+
+/// What the Library's Viewer shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum View {
+    /// the browser
+    #[default]
+    None,
+    Player,
+    Movie,
+    Photo,
+}
+
+/// What the enabled rules, the titles and the checkmarks read: published by each UI pass at its end ([`publish`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct State {
+    pub tab: Tab,
+    /// the Export sheet or a question shows (the quit question, the unsaved project's, Stop agents' jobs, Disconnect,
+    /// the camera's and Bluetooth's as drawn, the lost GPU alert while it asks)
+    pub modal: bool,
+    /// a text field has the focus; text to copy is selected (in it, or in a label)
+    pub text: bool,
+    pub copy: bool,
+    pub full: bool,
+    /// the Viewer: what it shows, whether it exports, whether its player has its main file; playing (Viewer or Edit)
+    pub view: View,
+    pub export: bool,
+    pub main: bool,
+    pub playing: bool,
+    /// the editor: clips on the timeline, one selected (the first, the last), undo and redo, changes not saved
+    pub clips: bool,
+    pub sel: bool,
+    pub first: bool,
+    pub last: bool,
+    pub undo: bool,
+    pub redo: bool,
+    pub modified: bool,
+    /// the camera: its connection, on USB in app mode, a card's album shows
+    pub conn: Conn,
+    pub plug: bool,
+    pub card: bool,
+    /// the shutter as drawn in the last pass, usable; recording in a mode that marks highlights
+    pub shutter: Option<Shutter>,
+    pub rec: bool,
+}
+
+impl Default for State {
+    fn default() -> State {
+        State {
+            tab: Tab::Library,
+            modal: false,
+            text: false,
+            copy: false,
+            full: false,
+            view: View::None,
+            export: false,
+            main: false,
+            playing: false,
+            clips: false,
+            sel: false,
+            first: false,
+            last: false,
+            undo: false,
+            redo: false,
+            modified: false,
+            conn: Conn::Off,
+            plug: false,
+            card: false,
+            shutter: None,
+            rec: false,
+        }
+    }
+}
+
+/// Whether the screens' plain keys wait: a widget has the focus (a text field, a button reached by Tab) or a popup is
+/// open (a menu, a combo box), whose keys they are then.
+pub fn busy(ctx: &egui::Context) -> bool {
+    ctx.memory(|m| m.focused().is_some()) || egui::Popup::is_any_open(ctx)
+}
+
+/// Whether plain key `k` was pressed in input `i` (repeats too) with no Cmd held (Ctrl off macOS; macOS's Control
+/// alone leaves it plain, as before the table, whose keys with Control have Cmd too): with Shift or not.
+pub fn bare(i: &egui::InputState, k: K) -> Option<bool> {
+    i.events.iter().find_map(|e| match e {
+        Event::Key {
+            key,
+            pressed: true,
+            modifiers: m,
+            ..
+        } if *key == k && !m.command => Some(m.shift),
+        _ => None,
+    })
+}
+
+/// The rail's screens in [`Tab`]'s order.
+const TABS: [Tab; 7] = [
+    Tab::Library,
+    Tab::Editor,
+    Tab::Camera,
+    Tab::Live,
+    Tab::Activity,
+    Tab::Settings,
+    Tab::Help,
+];
+const VIEWS: [View; 4] = [View::None, View::Player, View::Movie, View::Photo];
+const CONNS: [Conn; 3] = [Conn::Off, Conn::Connecting, Conn::On];
+
+impl State {
+    pub fn pack(&self) -> u64 {
+        let f = [
+            self.modal,
+            self.text,
+            self.copy,
+            self.full,
+            self.export,
+            self.main,
+            self.playing,
+            self.clips,
+            self.sel,
+            self.first,
+            self.last,
+            self.undo,
+            self.redo,
+            self.modified,
+            self.plug,
+            self.card,
+            self.rec,
+        ];
+        let tab = TABS.iter().position(|t| *t == self.tab).unwrap_or(0) as u64;
+        let view = VIEWS.iter().position(|v| *v == self.view).unwrap_or(0) as u64;
+        let conn = CONNS.iter().position(|c| *c == self.conn).unwrap_or(0) as u64;
+        let shutter = self.shutter.map_or(0, Shutter::code) as u64;
+        let flags = (f.iter().enumerate()).fold(0, |a, (i, b)| a | (*b as u64) << i);
+        flags | tab << 17 | view << 20 | conn << 22 | shutter << 24
+    }
+
+    pub fn unpack(b: u64) -> State {
+        let f = |i: u32| b >> i & 1 == 1;
+        State {
+            modal: f(0),
+            text: f(1),
+            copy: f(2),
+            full: f(3),
+            export: f(4),
+            main: f(5),
+            playing: f(6),
+            clips: f(7),
+            sel: f(8),
+            first: f(9),
+            last: f(10),
+            undo: f(11),
+            redo: f(12),
+            modified: f(13),
+            plug: f(14),
+            card: f(15),
+            rec: f(16),
+            tab: TABS[(b >> 17 & 7) as usize % TABS.len()],
+            view: VIEWS[(b >> 20 & 3) as usize],
+            conn: CONNS[(b >> 22 & 3) as usize % CONNS.len()],
+            shutter: Shutter::of((b >> 24 & 15) as u8),
+        }
+    }
+}
+
+/// The state as the last UI pass published it.
+static STATE: AtomicU64 = AtomicU64::new(0);
+
+/// A UI pass's state, for validation and the test hooks' threads.
+pub fn publish(s: State) {
+    STATE.store(s.pack(), Relaxed)
+}
+
+/// The state the last UI pass published.
+pub fn state() -> State {
+    State::unpack(STATE.load(Relaxed))
+}
+
+/// macOS: a menu bar of the table's is up, which takes the keys (none yet: the keymap takes them on every OS).
+static NATIVE: AtomicBool = AtomicBool::new(false);
+
+pub fn native() -> bool {
+    NATIVE.load(Relaxed)
+}
+
+/// Whether command `c` may run in state `s`. A modal state leaves Quit, zoom, full screen and text editing.
+pub fn enabled(c: Cmd, s: &State) -> bool {
+    let m = !s.modal;
+    let (lib, ed) = (s.tab == Tab::Library, s.tab == Tab::Editor);
+    let played = (lib && matches!(s.view, View::Player | View::Movie)) || (ed && s.clips);
+    match c {
+        Cmd::Quit | Cmd::ZoomIn | Cmd::ZoomOut | Cmd::ActualSize | Cmd::FullScreen => true,
+        Cmd::Cut | Cmd::Paste | Cmd::SelectAll => s.text,
+        Cmd::Copy => s.copy,
+        Cmd::Undo => s.text || (m && ed && s.undo),
+        Cmd::Redo => s.text || (m && ed && s.redo),
+        _ if s.modal => false,
+        Cmd::Save => s.modified,
+        Cmd::SaveAs => s.clips || s.modified,
+        Cmd::Export => (lib && s.export) || (ed && s.clips),
+        Cmd::Grab => lib && s.view == View::Player && s.export,
+        Cmd::Delete => ed && s.sel && !s.text,
+        Cmd::Browser => lib && s.view != View::None,
+        Cmd::Refresh => lib && (s.conn != Conn::Off || s.card),
+        Cmd::PlayPause | Cmd::Frame(_) => played,
+        Cmd::Second(_) => (lib && s.view == View::Player) || (ed && s.clips),
+        Cmd::Split | Cmd::Key | Cmd::Freeze => ed && s.clips,
+        Cmd::Duplicate => ed && s.sel,
+        Cmd::Earlier => ed && s.sel && !s.first,
+        Cmd::Later => ed && s.sel && !s.last,
+        Cmd::AddToTimeline | Cmd::AutoEdit => lib && s.view == View::Player && s.main,
+        Cmd::Connect => s.conn == Conn::Off && s.plug,
+        Cmd::Disconnect => s.conn != Conn::Off,
+        Cmd::Shutter(_) => s.tab == Tab::Camera && s.shutter.is_some(),
+        Cmd::Highlight => s.rec,
+        _ => true,
+    }
+}
+
+/// An item's title (source text) in state `s`: Play or Pause, the shutter's words, Enter or Exit Full Screen.
+pub fn title(i: &Item, s: &State) -> &'static str {
+    match i.run {
+        Do::App(Cmd::PlayPause) if s.playing => "Pause",
+        Do::App(Cmd::Shutter(_)) => s.shutter.map_or(i.title, Shutter::title),
+        Do::Nil(_, Some(Cmd::FullScreen)) if s.full => "Exit Full Screen",
+        _ => i.title,
+    }
+}
+
+/// Whether the item carries a checkmark: the current place.
+pub fn checked(i: &Item, s: &State) -> bool {
+    matches!(i.run, Do::App(Cmd::Place(p)) if p as usize == crate::place(s.tab))
+}
+
+/// The table's keys the keymap takes on `os`, with their command, most modifiers first: those of our commands that
+/// are no plain key and not egui's; on macOS not Quit's, which winit's menu takes (with Cmd-H and Option-Cmd-H). Built
+/// once per OS.
+fn owned(os: Os) -> &'static [(Key, Cmd)] {
+    static OWNED: [OnceLock<Vec<(Key, Cmd)>>; 3] = [const { OnceLock::new() }; 3];
+    OWNED[os as usize].get_or_init(|| build(os))
+}
+
+fn build(os: Os) -> Vec<(Key, Cmd)> {
+    let mut v: Vec<(Key, Cmd)> = items()
+        .filter_map(|i| match i.run {
+            Do::Quit if os == Os::Mac => None,
+            _ => Some((i, i.cmd()?)),
+        })
+        .flat_map(|(i, c)| {
+            let keys = std::iter::once(&i.keys).chain(i.also);
+            keys.filter_map(move |k| k.on(os).map(|k| (k, c)))
+        })
+        .filter(|(k, _)| !k.bare() && !k.egui)
+        .collect();
+    v.sort_by_key(|(k, _)| {
+        std::cmp::Reverse(k.cmd as u8 + k.shift as u8 + k.alt as u8 + k.ctrl as u8)
+    });
+    v
+}
+
+/// What the keymap found in a pass's events: the commands to run (enabled ones), and F10 alone (no modifier) with no
+/// modal state (the logo's menu).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Keymap {
+    pub cmds: Vec<Cmd>,
+    pub f10: bool,
+}
+
+/// The keymap: the table's keys in `ctx`'s events on `os`, matched as AppKit matches key equivalents (exact
+/// modifiers), each taken from the events whether its command is enabled in `s` or not (a disabled one runs nothing,
+/// as a disabled menu item swallows its key): the digit keys (the places, Actual Size) by their position first (not a
+/// keypad's with Num Lock off, whose logical key is an arrow or the like), then every key by its logical key
+/// ([`Key::matches`]). A field key is left to a focused text field (`s.text`), egui's own keys, plain keys and the
+/// keys injected for egui (`inj`, [`fresh`]) always. F10 alone (no modifier) is taken too. With a menu bar of ours up
+/// (`native`) it takes nothing.
+pub fn keymap(ctx: &egui::Context, s: &State, native: bool, os: Os, mut inj: Vec<Event>) -> Keymap {
+    let mut k = Keymap::default();
+    if native {
+        return k;
+    }
+    let keys = owned(os);
+    let digit = |c: &Cmd| matches!(c, Cmd::Place(_) | Cmd::ActualSize);
+    ctx.input_mut(|i| {
+        i.events.retain(|e| {
+            // a key a menu handed to a text field, whether that still has the focus or not
+            if let Some(j) = inj.iter().position(|x| x == e) {
+                inj.swap_remove(j);
+                return true;
+            }
+            let Event::Key {
+                key,
+                pressed: true,
+                modifiers,
+                ..
+            } = e
+            else {
+                return true;
+            };
+            if *key == K::F10 && modifiers.is_none() {
+                k.f10 |= !s.modal;
+                return false;
+            }
+            // the digits by position only while the key is no other: Num Lock off, the keypad's 0 to 5 keep their
+            // position (egui-winit's `Num0`–`Num5`) but are Insert, End, ↓, PageDown, ← and Windows' Clear (Linux's
+            // Begin, no egui key, comes as the digit itself)
+            let pos = !matches!(
+                key,
+                K::ArrowLeft
+                    | K::ArrowRight
+                    | K::ArrowUp
+                    | K::ArrowDown
+                    | K::Home
+                    | K::End
+                    | K::PageUp
+                    | K::PageDown
+                    | K::Insert
+                    | K::Delete
+                    | K::Clear
+            );
+            let by = |b: By| {
+                keys.iter()
+                    .find(|(x, c)| (b == By::Logical || digit(c)) && x.matches(e, os, b))
+            };
+            match (pos.then(|| by(By::Physical)).flatten()).or_else(|| by(By::Logical)) {
+                Some((x, _)) if x.field && s.text => true,
+                Some((_, c)) => {
+                    if enabled(*c, s) {
+                        k.cmds.push(*c)
+                    }
+                    false
+                }
+                None => true,
+            }
+        })
+    });
+    k
+}
+
+/// One row of Help's keys cards: a place (Undo and Redo: Edit) or none (the Keys page's Menu commands card), the keys
+/// as written on that OS (aliases after ", "), the item's title (source text).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Row {
+    pub tag: Option<&'static str>,
+    pub keys: String,
+    pub title: &'static str,
+}
+
+/// Help's rows of the table on `os`: each item whose key there has Cmd, Ctrl, Control or Alt, or is a function key
+/// (Shift alone does not count), with its second keys; not macOS's own items (Hide, Minimize: the bar's).
+pub fn help_rows(os: Os) -> Vec<Row> {
+    items()
+        .filter(|i| !i.mac_only && i.run != Do::Sep)
+        .filter_map(|i| {
+            let k = i.keys.on(os).filter(|k| !k.bare())?;
+            let also = i.also.iter().filter_map(|a| a.on(os)).filter(|k| !k.bare());
+            let keys: Vec<String> = std::iter::once(k).chain(also).map(|k| k.text(os)).collect();
+            let tag = matches!(i.cmd(), Some(Cmd::Undo | Cmd::Redo)).then_some("Edit");
+            Some(Row {
+                tag,
+                keys: keys.join(", "),
+                title: title(i, &State::default()),
+            })
+        })
+        .collect()
+}
+
+/// The test hook's `menudump=`: a line per menu and per item, as the table wants it in state `s` on `os`: its title
+/// (through l10n), its action (`run:` for ours, AppKit's selector, `terminate:` for Quit), its key equivalent and mask
+/// (none for a plain key, which the menu only shows), enabled, its checkmark, hidden (a second key).
+pub fn dump(s: &State, os: Os) -> Vec<String> {
+    let mut v = vec![];
+    for m in &BAR {
+        v.push(format!(
+            "menu: {} | want {:?} menu",
+            m.id,
+            crate::l10n::t(m.title)
+        ));
+        for i in m
+            .items
+            .iter()
+            .filter(|i| i.run != Do::Sep && (os == Os::Mac || !i.mac_only))
+        {
+            let act = match i.run {
+                Do::App(_) => "run:".to_string(),
+                Do::Nil(sel, _) => sel.to_string_lossy().into_owned(),
+                Do::Quit => "terminate:".into(),
+                Do::Services => "services".into(),
+                Do::Sep => continue,
+            };
+            let on = match i.cmd() {
+                Some(c) => ["off", "on"][enabled(c, s) as usize],
+                None => "appkit",
+            };
+            let check = if checked(i, s) { "✓" } else { "-" };
+            let keys =
+                std::iter::once((&i.keys, "shown")).chain(i.also.iter().map(|k| (k, "hidden")));
+            let mut any = false;
+            for (k, how) in keys {
+                let Some(k) = k.on(os) else { continue };
+                any = true;
+                let (c, mask) = match k.bare() {
+                    true => ("-".to_string(), 0),
+                    false => k.appkit(),
+                };
+                let t = crate::l10n::t(title(i, s));
+                v.push(format!(
+                    "menu: {} | want {t:?} {act} {c:?} {mask:#x} {on} {check} {how}",
+                    i.id
+                ));
+            }
+            if !any {
+                let t = crate::l10n::t(title(i, s));
+                v.push(format!(
+                    "menu: {} | want {t:?} {act} - 0x0 {on} {check} shown",
+                    i.id
+                ));
+            }
+        }
+    }
+    v
+}
+
+/// Keys for egui (the next pass gets them, through `App::raw_input_hook`): Undo, Redo and Select All's for a text
+/// field (`run`), and the test hook's `keys=` specs, one a UI pass (`x5desk: keys: <spec>` once delivered).
+struct Inject {
+    events: Vec<Event>,
+    specs: VecDeque<String>,
+    /// a spec delivered that no UI pass has seen yet
+    wait: bool,
+    /// `events` given to egui that no UI pass's keymap has seen yet ([`fresh`]): they are the widgets' alone
+    fresh: Vec<Event>,
+}
+
+static INJECT: Mutex<Inject> = Mutex::new(Inject {
+    events: Vec::new(),
+    specs: VecDeque::new(),
+    wait: false,
+    fresh: Vec::new(),
+});
+
+fn inj() -> std::sync::MutexGuard<'static, Inject> {
+    INJECT
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// `k` with Cmd (Ctrl off macOS) and maybe Shift pressed and released, as a menu or a key hands it to a text field.
+pub fn pair(k: K, shift: bool, os: Os) -> [Event; 2] {
+    let m = Modifiers {
+        shift,
+        mac_cmd: os == Os::Mac,
+        ctrl: os != Os::Mac,
+        ..Modifiers::COMMAND
+    };
+    [true, false].map(|pressed| Event::Key {
+        key: k,
+        physical_key: Some(k),
+        pressed,
+        repeat: false,
+        modifiers: m,
+    })
+}
+
+/// Hands `events` to egui in the next pass.
+pub fn inject(ctx: &egui::Context, events: impl IntoIterator<Item = Event>) {
+    inj().events.extend(events);
+    ctx.request_repaint()
+}
+
+/// The test hook's `keys=`: `specs` queued, delivered one a UI pass.
+pub fn keys(ctx: &egui::Context, specs: impl IntoIterator<Item = String>) {
+    inj().specs.extend(specs);
+    ctx.request_repaint()
+}
+
+/// Before each pass (`App::raw_input_hook`, logic-only passes too, whose input eframe keeps for the next UI pass): what
+/// was injected goes into `raw`'s events (and to [`fresh`]), and the next `keys=` spec once a UI pass saw the last one
+/// (said on stderr; one that reads as no key is said and dropped).
+pub fn drain(raw: &mut egui::RawInput) {
+    let mut g = inj();
+    let q = &mut *g;
+    q.fresh.extend(q.events.iter().cloned());
+    raw.events.append(&mut q.events);
+    if q.wait {
+        return;
+    }
+    while let Some(s) = q.specs.pop_front() {
+        match spec(&s, OS) {
+            Some(e) => {
+                eprintln!("x5desk: keys: {s}");
+                raw.events.extend(e);
+                q.wait = true;
+                return;
+            }
+            None => eprintln!("x5desk: keys: {s}: no such key"),
+        }
+    }
+}
+
+/// The keys injected for egui's widgets that reached the input since the last call: a UI pass's, for its keymap, which
+/// leaves them (a menu's Undo for a text field is never the editor's, the field's focus lost meanwhile or not).
+pub fn fresh() -> Vec<Event> {
+    std::mem::take(&mut inj().fresh)
+}
+
+/// A UI pass begins: what was delivered is seen; whether more specs wait (the pass then asks for another).
+pub fn seen() -> bool {
+    let mut q = inj();
+    q.wait = false;
+    !q.specs.is_empty() || !q.events.is_empty()
+}
+
+/// The test hook's key spec as egui-winit sends it on `os`: modifiers `cmd` (egui's COMMAND: Cmd on macOS, Ctrl
+/// elsewhere), `ctrl` (Control; off macOS the same key as `cmd`), `alt`, `shift`, joined with `+` before a key name
+/// (`space`, `enter`, `escape`, `backspace`, `delete`, `left`, `right`, `up`, `down`, `tab`, `f1`…, `plus`, `minus`,
+/// `equals`, `comma`, a letter or a digit), pressed and released; `text:<s>` types `s`, a character at a time (its
+/// key, when it has one, and its text).
+pub fn spec(s: &str, os: Os) -> Option<Vec<Event>> {
+    let ev = |key: K, pressed, modifiers| Event::Key {
+        key,
+        physical_key: Some(key),
+        pressed,
+        repeat: false,
+        modifiers,
+    };
+    if let Some(t) = s.strip_prefix("text:") {
+        let mut v = vec![];
+        for c in t.chars() {
+            let k = name(&c.to_string());
+            let m = Modifiers {
+                shift: c.is_uppercase(),
+                ..Modifiers::NONE
+            };
+            v.extend(k.map(|k| ev(k, true, m)));
+            v.push(Event::Text(c.to_string()));
+            v.extend(k.map(|k| ev(k, false, m)));
+        }
+        return Some(v);
+    }
+    let mut parts: Vec<&str> = s.split('+').collect();
+    let key = name(parts.pop()?)?;
+    let mut m = Modifiers::NONE;
+    for p in parts {
+        match p {
+            "cmd" if os == Os::Mac => (m.mac_cmd, m.command) = (true, true),
+            "cmd" | "ctrl" if os != Os::Mac => (m.ctrl, m.command) = (true, true),
+            "ctrl" => m.ctrl = true,
+            "alt" => m.alt = true,
+            "shift" => m.shift = true,
+            _ => return None,
+        }
+    }
+    Some(vec![ev(key, true, m), ev(key, false, m)])
+}
+
+/// A key by its spec name (`left`, `f10`, `a`, `1`, `space`).
+fn name(s: &str) -> Option<K> {
+    let mut c = s.chars();
+    K::from_name(&c.next()?.to_uppercase().chain(c).collect::<String>())
+}

@@ -414,6 +414,12 @@ impl Gone {
             auto: None,
         }
     }
+
+    /// Its alert shows: the start avoided the lost GPU and nothing was chosen yet (`lost` stays for Graphics after the
+    /// choice, which only sets `chose`).
+    pub fn alerting(&self) -> bool {
+        self.chose.is_none() && matches!(self.ask, gpu::Ask::Other { .. })
+    }
 }
 
 /// The alert's choice `c` with x5desk on the adapter named `run`: Always makes it the GPU to use (`p` saved); Always
@@ -1676,6 +1682,11 @@ impl Settings {
         );
     }
 
+    /// The lost GPU alert asks ([`Gone::alerting`]): a modal state for the menus.
+    pub fn alerting(&self) -> bool {
+        self.lost.as_ref().is_some_and(Gone::alerting)
+    }
+
     /// The alert at a start after a lost GPU ([`gpu::Ask::Other`]): what happened (the GPU, when) and the choices
     /// ([`chosen`]; Escape or a click beside it keeps this one for now). True: start again (Try the lost one again).
     pub fn alert(&mut self, ctx: &egui::Context) -> bool {
@@ -1897,6 +1908,31 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The lost GPU alert asks (the menus' modal state, `Settings::alerting`) only while the start avoided the lost GPU
+    /// and nothing was chosen yet: not after a choice (`lost` stays for Graphics), not when the start took another
+    /// GPU or the lost one as the only one.
+    #[test]
+    fn alerting() {
+        let l = || gpu::Lost {
+            name: "GPU".into(),
+            vendor: 0,
+            device: 0,
+            driver: String::new(),
+            at: 0,
+            why: String::new(),
+        };
+        let g = |ask| Gone::new(l(), ask, PathBuf::new());
+        assert!(g(gpu::Ask::Other { here: true }).alerting());
+        assert!(g(gpu::Ask::Other { here: false }).alerting());
+        for c in [Choice::Keep, Choice::Always, Choice::Again] {
+            let mut x = g(gpu::Ask::Other { here: true });
+            x.chose = Some(c);
+            assert!(!x.alerting(), "{c:?}");
+        }
+        assert!(!g(gpu::Ask::No).alerting());
+        assert!(!g(gpu::Ask::Only).alerting());
+    }
 
     /// Saved and read back; a new file gets an id of its own, kept across loads; unknown lines are skipped. The
     /// language: none (System) until picked, a tag of `l10n::LOCALES` after, an unknown one System again; under a

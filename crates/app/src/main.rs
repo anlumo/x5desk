@@ -134,7 +134,25 @@
 //! `again` says what it would start instead of starting it), `lostfile=<file>` (`lost=`'s choice made only once that
 //! file exists, the alert shown until then).
 //! Window: `zoom=<factor>` (the interface's size, as Ctrl+Minus and Ctrl+Plus set it: a window lower than the rail's
-//! full height, e.g. on a host without a monitor, shows the rail's names at 0.75). Library: `lib=folder|exports|recent|
+//! full height, e.g. on a host without a monitor, shows the rail's names at 0.75). Menus (`menu.rs`): `menu=<file>`
+//! (each time that file appears, the menu items whose ids it names, one per word, in order, asked for together through
+//! the window's inbox as the menus ask, so one `logic` pass takes them all and the next UI pass runs them in order:
+//! Mark Highlight runs in that `logic` pass, also while the window is hidden; the shutter's for the state the last UI
+//! pass published; `x5desk: menu: ran <id>`, `… <id>: disabled`, `… <id>: window hidden` for one on the window's
+//! content while it is hidden, `… <id>: no such item`, `… <id>: AppKit's own`; the file then removed: write it whole,
+//! by a rename), `menudump=<file>` (each time that file appears, the table as it wants the menus in the state the last
+//! UI pass published: a line per menu, `x5desk: menu: <menu id> | want "<title>" menu`, and one per item and second
+//! key, `x5desk: menu: <id> | want "<title>" <action> "<key>" <mask> <on|off|appkit> <✓|-> <shown|hidden>`, titles and
+//! key characters quoted, `"-"` for a plain key the menus only show, `-` for none; off macOS without macOS's own items;
+//! the file then removed), `keys=<file>` (each time that file appears, its lines, one key spec a line, not trimmed,
+//! empty ones skipped (`menu::spec`: `cmd+shift+z`, `space`, `left`, `f10`, `text:a b` typing the rest of its line;
+//! `cmd` is Cmd on macOS and Ctrl elsewhere, `ctrl` Control on macOS and Ctrl elsewhere), pressed and released as egui
+//! events, one spec a UI pass, `x5desk: keys: <spec>` once delivered; the file then removed), `menubar=off` (no menu
+//! bar of the table's: the keymap takes its keys); under the hook also the keymap's F10 (`x5desk: menu: f10`, with no
+//! modal state), the menus' shutter press dropped (`x5desk: menu: camera.shutter: changed` when the shutter does
+//! something else now, `… not drawn` when no shutter showed), the editor's undo and redo depths as they change
+//! (`x5desk: editor: history <undo>/<redo>`) and the Library's search words (`x5desk: library: search: <words>`).
+//! Library: `lib=folder|exports|recent|
 //! album|new|card` (the browser's source at start; `album` and `new` follow no USB bus: with `replay=` the simulated
 //! camera's), `pick=<text>` (select the first tile with a file whose name holds this, once it shows; among the picture
 //! search's matches once the search has settled), `find=<words>` (the picture search's words, over this computer's
@@ -178,8 +196,10 @@
 //! hear of; with `away` in the file another app then in front, the app hidden and unhidden without being activated;
 //! with `restore` instead the minimised windows restored and the app activated as a click on the Dock tile does; a
 //! second later `x5desk: minfile: windows miniaturized: <n>; the app active|inactive`, said from the main thread's run
-//! loop; the file then removed: write it whole, by a rename), `norestore` (macOS: the pass that holds up a close for
-//! the question restores, unhides, activates and focuses nothing, so only a plain Quit's handler shows the window),
+//! loop; elsewhere egui's own `Minimized`, as `min=` minimises, whatever the file holds, `x5desk: minfile=<file>: the
+//! window iconified through egui`; the file then removed: write it whole, by a rename), `norestore` (macOS: the pass
+//! that holds up a close for the question restores, unhides, activates and focuses nothing, so only a plain Quit's
+//! handler shows the window),
 //! `quitq=<answer>[+<answer>…]` (`when-done`, `now`, `cancel`: the quit question answered so each time it shows, the
 //! next answer at each showing, Quit when done's wait a showing of its own that `when-done` leaves unanswered, as it
 //! does a question with only live outputs, the last answer again once they are spent); macOS's plain Quit (the
@@ -203,8 +223,10 @@
 //! `rail-library`, `rail-edit`, `rail-camera`, `rail-stream`, `rail-activity`, `rail-settings`, `rail-help`, the quit
 //! question's `quit-when-done`, `quit-now`, `quit-cancel`, the Edit place's Project popup `project` (it opens), its
 //! New `project-new` and its Open… `project-open`, the unsaved project's question's `unsaved-save`, `unsaved-dont`,
-//! `unsaved-cancel`; `x5desk: press: <name>` once taken, `… <name>: not shown` when no button of that pass took it; the
-//! file then removed: write it whole, by a rename), `mslow=<code>/<ms>` (the window's simulated camera, `msim=`,
+//! `unsaved-cancel`, the Library's search field `search` (it gets the focus), the Camera place's Sync time…
+//! `sync-time`; `x5desk: press: <name>` once taken, `… <name>: not shown` when no button of that pass took it; the file
+//! then removed: write it whole, by a rename),
+//! `mslow=<code>/<ms>` (the window's simulated camera, `msim=`,
 //! answers that request code of `link::code`, e.g. 3 for a photo, so many ms later), `shotgate=<file>` (with
 //! `X5DESK_SHOT` the screenshot waits until that file exists); what they say on stderr when it changes: Activity's
 //! header as drawn while it shows (`x5desk: activity: head: <its texts and buttons in drawing order, joined by " | ">`,
@@ -246,6 +268,7 @@ mod inbox;
 mod lab;
 mod library;
 mod live;
+mod menu;
 mod movie;
 mod photo;
 mod player;
@@ -397,8 +420,7 @@ pub struct Test {
     #[cfg(target_os = "macos")]
     pub aeopen: Option<PathBuf>,
     /// macOS: the window minimised each time this file appears, with `away` in it another app then in front, with
-    /// `restore` restored as from the Dock instead (`minfile=`)
-    #[cfg(target_os = "macos")]
+    /// `restore` restored as from the Dock instead (`minfile=`); elsewhere minimised through egui, as `min=` does
     pub minfile: Option<PathBuf>,
     /// macOS: the pass that holds up a close shows nothing (`norestore`): only a plain Quit's handler does
     #[cfg(target_os = "macos")]
@@ -418,6 +440,12 @@ pub struct Test {
     pub lostfile: Option<PathBuf>,
     /// each time this file appears, the file it names opened as the user opens one (`uopen=`)
     pub uopen: Option<PathBuf>,
+    /// the menus' items it names run (`menu=`), the table dumped (`menudump=`), its key specs pressed (`keys=`), each
+    /// time the file appears; no menu bar of the table's (`menubar=off`)
+    pub menu: Option<PathBuf>,
+    pub menudump: Option<PathBuf>,
+    pub keys: Option<PathBuf>,
+    pub nobar: bool,
 }
 
 /// `x0/y0/x1/y1`.
@@ -624,7 +652,6 @@ impl Test {
                 "aequit" => t.aequit = Some(v.into()),
                 #[cfg(target_os = "macos")]
                 "aeopen" => t.aeopen = Some(v.into()),
-                #[cfg(target_os = "macos")]
                 "minfile" => t.minfile = Some(v.into()),
                 #[cfg(target_os = "macos")]
                 "norestore" => t.norestore = true,
@@ -639,6 +666,10 @@ impl Test {
                 "shotgate" => t.shotgate = Some(v.into()),
                 "lostfile" => t.lostfile = Some(v.into()),
                 "uopen" => t.uopen = Some(v.into()),
+                "menu" => t.menu = Some(v.into()),
+                "menudump" => t.menudump = Some(v.into()),
+                "keys" => t.keys = Some(v.into()),
+                "menubar" => t.nobar = v == "off",
                 // main's, before the MCP dispatch
                 "zoom" => t.zoom = v.parse().ok(),
                 "gpu-open-fail" => {}
@@ -1168,6 +1199,77 @@ fn chip(ui: &mut egui::Ui, i: &camera::Info, b: Option<&link::pb::Battery>) {
     });
 }
 
+/// The test hook's menus (`menu=`, `menudump=`, `keys=` in `t`): a thread each, looking for its file every 100 ms;
+/// each time it appears, read and removed: the items it names asked for through the inbox as the menus ask, all at once
+/// (the shutter's for the state published last), the table dumped (in one write), the key specs queued, one a line.
+fn menu_hooks(ctx: &egui::Context, t: &Test) {
+    let on_file = |k: &'static str, p: Option<PathBuf>, f: Box<dyn Fn(String) + Send>| {
+        if let Some(p) = p {
+            std::thread::spawn(move || {
+                loop {
+                    if let Ok(s) = std::fs::read_to_string(&p) {
+                        _ = std::fs::remove_file(&p);
+                        let l: Vec<&str> = s.lines().filter(|l| !l.is_empty()).collect();
+                        eprintln!("x5desk: {k}={}: {}", p.display(), l.join(" | "));
+                        f(s)
+                    }
+                    std::thread::sleep(Duration::from_millis(100))
+                }
+            });
+        }
+    };
+    on_file(
+        "menu",
+        t.menu.clone(),
+        Box::new(|s| {
+            let mut asks = vec![];
+            for id in s.split_whitespace() {
+                let cmd = match menu::find(id).map(menu::Item::cmd) {
+                    None => {
+                        eprintln!("x5desk: menu: {id}: no such item");
+                        continue;
+                    }
+                    Some(None) => {
+                        eprintln!("x5desk: menu: {id}: AppKit's own");
+                        continue;
+                    }
+                    Some(Some(menu::Cmd::Shutter(_))) => {
+                        let s = menu::state().shutter;
+                        menu::Cmd::Shutter(s.map_or(0, menu::Shutter::code))
+                    }
+                    Some(Some(c)) => c,
+                };
+                asks.push(inbox::Ask::Menu {
+                    cmd,
+                    fronted: false,
+                })
+            }
+            // together: one `logic` pass takes them, one `ui` pass runs them
+            inbox::push_all(asks)
+        }),
+    );
+    on_file(
+        "menudump",
+        t.menudump.clone(),
+        Box::new(|_| {
+            let d = menu::dump(&menu::state(), menu::OS);
+            eprintln!("x5desk: {}", d.join("\nx5desk: "))
+        }),
+    );
+    let c = ctx.clone();
+    on_file(
+        "keys",
+        t.keys.clone(),
+        Box::new(move |s| {
+            let v = s.split('\n').filter(|l| !l.is_empty()).map(String::from);
+            menu::keys(&c, v)
+        }),
+    );
+    if t.nobar {
+        eprintln!("x5desk: menubar=off: no menu bar of the table's; the keymap takes its keys")
+    }
+}
+
 struct Shot {
     path: PathBuf,
     after: Duration,
@@ -1234,6 +1336,10 @@ struct App {
     modified: bool,
     /// the test hook's changes of the project asked for (`pedit=`), made by the next `ui` pass, as every edit is
     pedits: u32,
+    /// the menus' state as the last `ui` pass published it (`menu::State`), which the keymap reads; the commands
+    /// queued for the next `ui` pass (the keymap's, the inbox's asks)
+    menu: menu::State,
+    due: Vec<menu::Due>,
     quitq: Vec<quit::Answer>,
     /// under the hook's `askclose=` the screenshot shows the quit question: when that first showed
     qshot: bool,
@@ -1339,6 +1445,11 @@ impl App {
         lost: Option<settings::Gone>,
     ) -> App {
         theme::apply(&cc.egui_ctx);
+        // the menus' table owns the zoom and quit keys (`menu.rs`)
+        cc.egui_ctx.options_mut(|o| {
+            o.zoom_with_keyboard = false;
+            o.quit_shortcuts.clear()
+        });
         if let Some(z) = test.as_ref().and_then(|t| t.zoom) {
             cc.egui_ctx.set_zoom_factor(z)
         }
@@ -1526,7 +1637,7 @@ impl App {
             }
         }
         let mut cap = capture::Capture::new(&g, &cx, &cc.egui_ctx, cam.tap.clone(), ch.clone());
-        cap.real = real;
+        (cap.real, cap.log) = (real, test.is_some());
         let mut live = live::Live::new(&g, &cx, &cc.egui_ctx, test.as_ref().map(|t| t.out.clone()));
         // what the Library shows, as agents' player tools read it
         let slot = library::agent::Slot::default();
@@ -1779,6 +1890,25 @@ impl App {
                 });
             }
         }
+        // elsewhere `minfile=`: each time the file appears, the window minimised through egui (as `min=`); the file
+        // then removed
+        #[cfg(not(target_os = "macos"))]
+        if let Some(p) = test.as_ref().and_then(|t| t.minfile.clone()) {
+            let c = cc.egui_ctx.clone();
+            std::thread::spawn(move || {
+                loop {
+                    if std::fs::read_to_string(&p).is_ok() {
+                        _ = std::fs::remove_file(&p);
+                        eprintln!(
+                            "x5desk: minfile={}: the window iconified through egui",
+                            p.display()
+                        );
+                        c.send_viewport_cmd(egui::ViewportCommand::Minimized(true))
+                    }
+                    std::thread::sleep(Duration::from_millis(100))
+                }
+            });
+        }
         // `takenow=`: the hosting's "Take over now" once the file is there and the window waits (up to 30 s more), as
         // the Agents header's button does only then
         #[cfg(unix)]
@@ -1831,6 +1961,11 @@ impl App {
                     std::thread::sleep(Duration::from_millis(100))
                 }
             });
+        }
+        // `menu=`, `menudump=`, `keys=`: each time the file appears, the items it names asked for (as the menus ask),
+        // the table dumped, its key specs queued (one a line); the file then removed
+        if let Some(t) = &test {
+            menu_hooks(&cc.egui_ctx, t);
         }
         let quitq = test.as_ref().map_or(vec![], |t| t.quitq.clone());
         let qshot = test.as_ref().is_some_and(|t| t.askclose.is_some());
@@ -1899,6 +2034,8 @@ impl App {
             unsaved: None,
             modified: false,
             pedits: 0,
+            menu: menu::State::default(),
+            due: vec![],
             quitq,
             qshot,
             qseen: None,
@@ -2052,6 +2189,20 @@ impl App {
             eprintln!("x5desk: {key}: {s}");
             self.said.insert(key, s);
         }
+    }
+
+    /// Under the hook: the editor's undo and redo depths and the Library's search words, when they changed (none
+    /// said before the search was first used).
+    fn say_menus(&mut self) {
+        let (u, r) = self.ed.depths();
+        let h = format!("{u}/{r}");
+        if self.said.get("editor: history") != Some(&h) {
+            eprintln!("x5desk: editor: history {h}");
+            self.said.insert("editor: history", h);
+        }
+        let q = self.lib.query().to_string();
+        let q = Some(q).filter(|q| !q.is_empty() || self.said.contains_key("library: search"));
+        self.say("library: search", q)
     }
 
     /// What the shown place says of agents, set before it draws (unix: this window's hosting, or why it has none):
@@ -2305,6 +2456,12 @@ impl App {
 }
 
 impl eframe::App for App {
+    /// Before each pass, logic-only ones too: the keys injected for egui (`menu::INJECT`: the menus' Undo, Redo and
+    /// Select All for a text field, the test hook's `keys=`) join its events.
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
+        menu::drain(raw)
+    }
+
     /// The window closed (its close button, Alt-F4, a plain Quit on macOS, once the quit question let it; a logout,
     /// restart or shutdown, through AppKit's `terminate:`, `finder.rs`; the lost GPU alert's restart, the test hooks):
     /// the exit is bounded from here ([`watch`]: longer by the agents' host's bound while the window hosts), then the
@@ -2486,6 +2643,7 @@ impl eframe::App for App {
                     self.pedits += 1;
                     ctx.request_repaint()
                 }
+                inbox::Ask::Menu { cmd, fronted } => self.menu_ask(ctx, cmd, fronted, min),
             }
         }
         // the work and the project's changes read fresh, at a close alone
@@ -2553,8 +2711,19 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.passes += 1;
-        // the hook's next button to press by name (`press=`)
+        // the hook's next button to press by name (`press=`), its next key spec (`keys=`)
         press::begin(&ctx);
+        if menu::seen() {
+            ctx.request_repaint()
+        }
+        // the menus' keys, before anything reads the events (`menu::keymap`; those injected for egui left to it); their
+        // commands run after the ticks
+        let k = menu::keymap(&ctx, &self.menu, menu::native(), menu::OS, menu::fresh());
+        self.due
+            .extend(k.cmds.into_iter().map(|cmd| menu::Due { cmd }));
+        if k.f10 && self.hook {
+            eprintln!("x5desk: menu: f10")
+        }
         if let Some(w) = &mut self.snap {
             w.tick(&ctx, &self.cam)
         }
@@ -2661,6 +2830,9 @@ impl eframe::App for App {
             let t = unsaved::saved(&mut self.ed, q, ok);
             self.unsaved_then(&ctx, t)
         }
+        // the menus' commands: the camera's and the editor's state this pass's, before the screens take what they ask
+        // for (Auto Edit, Add to Timeline, Export) and draw (the shutter's press)
+        self.run_due(&ctx);
         // the Effects tab: the selected clip's recording, a finished tracking and auto framing run of it (the
         // editor's, else the Viewer's)
         let spec = self.ed.spec();
@@ -2860,6 +3032,8 @@ impl eframe::App for App {
         self.ed.asking = self.unsaved.is_some();
         // what the Camera place draws of agents this pass
         (self.cam.drew_wait, self.cam.drew_del, self.cap.drew) = (None, None, None);
+        // what the menus read of the screens as drawn this pass: the shutter, a camera's or Bluetooth's question
+        (self.cap.drew_shutter, self.cam.drew_ask) = (None, false);
         egui::CentralPanel::default_margins().show(ui, |ui| {
             match self.tab {
                 Tab::Library => match frame.wgpu_render_state() {
@@ -2920,6 +3094,10 @@ impl eframe::App for App {
         });
         if let Some(e) = keys {
             ctx.input_mut(|i| i.events = e);
+        }
+        // the menus' shutter press no shutter took (it was not drawn): it lives for its pass alone
+        if self.cap.drop_press().is_some() && self.hook {
+            eprintln!("x5desk: menu: camera.shutter: not drawn")
         }
         // the editor's New or Open… with changes not saved: the unsaved project's question first
         if let Some(r) = self.ed.replace.take() {
@@ -3012,8 +3190,14 @@ impl eframe::App for App {
                 self.answer(&ctx, a)
             }
         }
-        // whether the project has changes not saved, once a pass after every edit of it (`logic` reads it)
+        // whether the project has changes not saved, once a pass after every edit of it (`logic` reads it), and the
+        // menus' state with it (the keymap reads it)
         self.modified = self.ed.modified();
+        self.menu = self.menu_state(&ctx);
+        menu::publish(self.menu);
+        if self.hook {
+            self.say_menus();
+        }
         // what the user last set in the Export sheet (its folder too) once it closed, and in the editor's sound
         // settings, once a slider's drag is over
         let p = &mut self.set.p;
@@ -3689,6 +3873,14 @@ mod tests {
             (p.as_deref(), t.pedit),
             (Some(std::path::Path::new("/t/e")), None)
         );
+        // the menus' hooks
+        let m = super::Test::parse("menu=/t/m,menudump=/t/d,keys=/t/k,menubar=off");
+        let p = |s| Some(std::path::PathBuf::from(s));
+        assert_eq!(
+            (m.menu, m.menudump, m.keys, m.nobar),
+            (p("/t/m"), p("/t/d"), p("/t/k"), true)
+        );
+        assert!(!super::Test::parse("menubar=on").nobar && !t.nobar);
     }
 
     /// `acancel` cancels each agent's job that runs, `acancel=<file>` only while that file exists.

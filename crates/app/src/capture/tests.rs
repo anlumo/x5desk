@@ -2111,3 +2111,97 @@ fn follow_cost() {
         })
         .unwrap();
 }
+
+/// The menus' shutter press (`menu::Cmd::Shutter`): it presses only when the shutter is usable and still does what the
+/// item showed, so a Stop Recording seen before the recording ended by itself starts no new one; the shutter's face
+/// follows its words (a photo, a mode's start or stop, the self-timer's cancel, none in a live mode); the shutter drawn
+/// takes the press it asked for by that rule (`Capture::menu_hit`), once; a press no shutter took (not drawn) comes
+/// back from `drop_press` once, and the next pass has none.
+#[test]
+fn menu_press() {
+    use crate::menu::{Run, Shutter};
+    use pb::{LapseMode as L, RecordMode as R, take_photo::Kind as P};
+    let (photo, start, stop) = (
+        Shutter::Photo.code(),
+        Shutter::Start(Run::Rec).code(),
+        Shutter::Stop(Run::Rec).code(),
+    );
+    assert!(super::menu_press(photo, photo, true));
+    assert!(!super::menu_press(photo, photo, false), "not usable");
+    assert!(
+        !super::menu_press(photo, start, true),
+        "Photo against Start"
+    );
+    assert!(
+        !super::menu_press(stop, start, true),
+        "the recording ended by itself"
+    );
+    assert!(super::menu_press(stop, stop, true));
+    let cancel = Shutter::Cancel.code();
+    assert!(super::menu_press(cancel, cancel, true));
+    assert!(
+        !super::menu_press(cancel, photo, true),
+        "the self-timer ran out"
+    );
+    assert!(!super::menu_press(0, 0, true), "the placeholder");
+    let f = |s, run, timer| super::face(s, run, timer);
+    assert_eq!(
+        f(Shot::Photo(P::Single), false, false),
+        Some(Shutter::Photo)
+    );
+    assert_eq!(
+        f(Shot::Photo(P::Single), false, true),
+        Some(Shutter::Cancel)
+    );
+    assert_eq!(
+        f(Shot::Rec(R::Normal), false, false),
+        Some(Shutter::Start(Run::Rec))
+    );
+    assert_eq!(
+        f(Shot::Rec(R::Normal), true, false),
+        Some(Shutter::Stop(Run::Rec))
+    );
+    assert_eq!(
+        f(Shot::Lapse(L::Video), true, false),
+        Some(Shutter::Stop(Run::Lapse))
+    );
+    assert_eq!(
+        f(Shot::Lapse(L::Interval), false, false),
+        Some(Shutter::Start(Run::Interval))
+    );
+    assert_eq!(
+        f(Shot::Lapse(L::Starlapse), false, false),
+        Some(Shutter::Start(Run::Star))
+    );
+    assert_eq!(f(Shot::None, false, false), None);
+    for c in 0..16 {
+        if let Some(s) = Shutter::of(c) {
+            assert_eq!(s.code(), c);
+        }
+    }
+    assert_eq!((Shutter::of(0), Shutter::of(3)), (None, None));
+    let g = Arc::new(Gpu::new().unwrap());
+    let cx = Ctx::new(&g.device, &g.queue);
+    let mut c = Capture::new(&g, &cx, &egui::Context::default(), Taps::default(), None);
+    assert_eq!(c.drop_press(), None);
+    c.menu_shutter(stop);
+    assert_eq!(
+        c.drop_press(),
+        Some(stop),
+        "not drawn: dropped at the pass's end"
+    );
+    assert_eq!(c.drop_press(), None, "the next pass has none");
+    // the shutter drawn: Stop Recording seen, the recording ended by itself since
+    c.menu_shutter(stop);
+    assert!(
+        !c.menu_hit(start, true),
+        "the shutter drawn: ended by itself"
+    );
+    assert_eq!(c.drop_press(), None, "taken, though not pressed");
+    c.menu_shutter(photo);
+    assert!(!c.menu_hit(photo, false), "the shutter drawn: not usable");
+    c.menu_shutter(photo);
+    assert!(c.menu_hit(photo, true), "the shutter drawn: pressed");
+    assert!(!c.menu_hit(photo, true), "pressed once");
+    assert!(!c.marking(), "no session");
+}

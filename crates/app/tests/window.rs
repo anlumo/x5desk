@@ -37,8 +37,9 @@
 //!   an agent's export is held back until it ended.
 //! - `tiers`: the tiers are `<agents>/mcp`'s: none lists no tools, `read` its tools alone; closed with no client, its
 //!   socket is gone.
-//! - `lost`: the lost GPU alert's restart (`on_exit`) and egui's panic on a lost device (the window's drop) each end
-//!   the hosting, an agent's export settled as the window's close; a window started again takes over.
+//! - `lost`: the lost GPU alert holds the menus' keys (`keys=`) until Escape keeps this GPU for now; its restart
+//!   (`on_exit`) and egui's panic on a lost device (the window's drop) each end the hosting, an agent's export settled
+//!   as the window's close; a window started again takes over.
 //! - `proxygpu` (R1, issue 17): a headless host that rendered yields to the window; its process (the same pid) then
 //!   holds no GPU device and less memory (its front started itself again), a descriptor it inherited still open (an
 //!   AppImage's keepalive pipe), an `--allow-dir` gone meanwhile only said, and once the window closed it hosts and
@@ -126,7 +127,30 @@
 //!   the live output alone and for the changes alone (`finder::ASKS`), Cmd-Q on the hidden app unhides it; a logout's
 //!   quit (`rlgo`) asks nothing, the changes lost, by no handler; the hook's change (`pedit=`) on a saved project waits
 //!   while the window is minimised (`min=`: no logic-only pass makes it), is made once restored, and the Dock's Quit on
-//!   the window minimised again has its handler restore it for the change.
+//!   the window minimised again has its handler restore it for the change. The screens' keys under the question
+//!   (`keys=`, `at=1` inside the clip): S splits nothing and F10 is no menu's while it asks; once cancelled S splits,
+//!   Cmd/Ctrl+W asks as a close does, and Ctrl+Q off macOS too (Cmd-Q as an egui event alone does nothing on macOS,
+//!   where it is winit's menu's); Cmd/Ctrl+N and the menus' Open Project… (`menu=`) ask first, Cancel keeping the
+//!   project; under the quit question (an agent's export) F10 and Cmd/Ctrl+1 do nothing.
+//! - `menukeys` (the menus' stage 2: the keymap through `keys=`, egui's layer, `menubar=off`): with a clip (undo 1,
+//!   redo 0) Cmd/Ctrl+Shift+Z runs nothing and leaves the history; Cmd/Ctrl+Z undoes the editor's step and Cmd/Ctrl+Y
+//!   redoes it; Cmd/Ctrl+1 and +2 run their places once each; Cmd/Ctrl+E opens the Export sheet, which holds Cmd/
+//!   Ctrl+1 until Escape closes it (`menudump=`); on the Library the Edit place and Undo asked in one file (`menu=`)
+//!   both run, Undo checked against the state the Edit place left; in the Library's search field (`press=search`)
+//!   Cmd/Ctrl+Z undoes the typing, timing-proof (TextEdit's undo point waits for 1 s of the same text); on Linux
+//!   Ctrl+W deletes a word there (`x5desk: menu: ran`, nine in all).
+//! - `menushutter` (the menus' own path, `menu=`, the shutter's state from the last UI pass): on the simulated camera
+//!   in Photo mode the shutter takes one photo (on its shared card); asked with the Library in one file, its press is
+//!   dropped (`not drawn`) and the shutter drawn again takes none; on another place it is disabled and takes none;
+//!   recording in Video mode with the window minimised once that shows (`minfile=`: AppKit's on macOS, as the user
+//!   minimises it; egui's elsewhere), Mark Highlight runs within 2 s and the window stays minimised; Undo then is
+//!   dropped (`window hidden`), and the Library brings the window back, focuses it and shows.
+//!
+//! The menu cases (`menukeys`, `menushutter`, `discmenu`, `unsaved`'s key step, the key steps of `disc`, `headstop` and
+//! `lost`) give their keys and items as egui's events and the window's inbox asks: no check of theirs needs the app
+//! active, so they run on a locked screen too. They take the focus where a step closes the window (`unsaved`'s Cmd/
+//! Ctrl+W, and Ctrl+Q off macOS: the quit trigger activates the app and focuses the window, as `askclose=` does) and in
+//! `menushutter`'s last step (restored, as `hidden` does).
 //!
 //! Stage 7b's cases press the window's buttons by name (the hook's `press=`) and read what its agents' parts say on
 //! stderr, as drawn (`x5desk: activity: head: …`, `camera: wait: …`, `capture: agent: …`, `library: note: …`):
@@ -135,18 +159,21 @@
 //!   call with a marker password in its arguments shown scrubbed and the marker nowhere in the window's output (R6);
 //!   Pause refuses the agent's export in Pause's words, Resume lets it on, neither writes the tiers file or the
 //!   window's config; Show log names the agents' log.
-//! - `headstop`: Stop agents' jobs asks first, listing an agent's export, recording and slow download; Cancel leaves
-//!   them; Stop pauses agents (said before the rest), cancels the export and the download, stops the recording (its
-//!   clip on the card), and writes neither the tiers file nor the window's config.
+//! - `headstop`: Stop agents' jobs asks first, listing an agent's export, recording and slow download, the menus' keys
+//!   held meanwhile; Cancel leaves them; Stop pauses agents (said before the rest), cancels the export and the
+//!   download, stops the recording (its clip on the card), and writes neither the tiers file nor the window's config.
 //! - `headtake`: a headless host's export makes the window wait: the header says what for, with Take over now
 //!   (Settings' line too, `cardtake`); pressed, the export ends with `host::TOOK` and the window hosts.
 //! - `headretry`: the endpoint's dir missing, the window cannot host, with Retry (header and `cardretry`); nothing
 //!   asks again by itself; once the dir is made, Retry hosts.
 //! - `headmem`: the agents' kept files held by another process (the test): the header's memory note.
 //! - `headshot`: a screenshot of the header, paused and with a call (`X5DESK_SHOT`, gated by `shotgate=`).
-//! - `disc`: with an agent's recording on the window's camera Disconnect asks; Cancel leaves it recording and
-//!   connected; Stop it and disconnect pauses agents (said before the stop), stops the recording (its clip on the
-//!   card), then disconnects; without one (`disc-none`) Disconnect asks nothing.
+//! - `disc`: with an agent's recording on the window's camera Disconnect asks, the menus' keys held meanwhile; Cancel
+//!   leaves it recording and connected; Stop it and disconnect pauses agents (said before the stop), stops the
+//!   recording (its clip on the card), then disconnects; without one (`disc-none`) Disconnect asks nothing, and the
+//!   camera's own question (Sync time…) holds the menus' keys while it shows, not once Escape answered it.
+//! - `discmenu`: the menus' Disconnect (`menu=`) on the Library, the agent's recording begun after the window left the
+//!   Camera place, asks all the same; Cancel leaves it recording; after the agent's own stop it disconnects at once.
 //! - `discend`: the question withdrawn once the agent's own stop ended the recording: the Disconnect goes as without
 //!   one, agents not paused.
 //! - `discshot`: a screenshot of the Disconnect question; the screenshot's close asks nothing.
@@ -348,6 +375,8 @@ mod unix {
             ("minidle", min_idle),
             ("quithand", quit_hand),
             ("unsaved", unsaved),
+            ("menukeys", menu_keys),
+            ("menushutter", menu_shutter),
             ("head", head),
             ("headstop", head_stop),
             ("headtake", head_take),
@@ -355,6 +384,7 @@ mod unix {
             ("headmem", head_memory),
             ("headshot", head_shot),
             ("disc", disc),
+            ("discmenu", disc_menu),
             ("discagain", disc_again),
             ("discend", disc_end),
             ("discshot", disc_shot),
@@ -418,7 +448,6 @@ mod unix {
     }
 
     /// The hook's file `p` written whole, by a rename (it reads and removes what it finds).
-    #[cfg(target_os = "macos")]
     fn put(p: &Path, b: &[u8]) {
         let tmp = p.with_extension("tmp");
         std::fs::write(&tmp, b).unwrap();
@@ -2112,7 +2141,8 @@ mod unix {
     }
 
     /// The lost GPU alert's restart: a GPU lost last time that is not here was the Settings pick, so the alert shows at
-    /// the start; its choice `again` once `lostfile` exists (the hook's restart says what it would start): `on_exit`
+    /// the start (first a window whose alert holds the menus' keys, `keys=`, until Escape keeps this GPU for now, the
+    /// marker kept); its choice `again` once `lostfile` exists (the hook's restart says what it would start): `on_exit`
     /// ends the hosting while an agent's export runs (settled as the window's close), the endpoint goes back to a front
     /// within the bound, and a window started again takes over. Then the window's device lost (`gpu-lose`): egui's
     /// renderer panics out of the event loop (on this Mac before any alert), and the window's drop ends the hosting the
@@ -2126,6 +2156,14 @@ mod unix {
         std::fs::write(&prefs, "gpu=x5desk test GPU\n").unwrap();
         let mark = "name=x5desk test GPU\nvendor=0\ndevice=0\ndriver=test\nat=0\nwhy=a test's\n";
         std::fs::write(t.t.join("gpu-lost"), mark).unwrap();
+        // the alert is a modal state of the menus' until answered
+        let more = format!(",prefs={}{}", prefs.display(), holds(&t));
+        let mut w = t.window_with("lost0", &ep, &d, &d, &more);
+        assert!(until(60.0, || ep.exists()), "no socket:\n{}", w.out());
+        held(&t, &w, "view.edit", "cmd+2", || keyed(&t, &w, "escape"));
+        w.said("x5desk: tab: editor\n", 10.0);
+        assert!(w.close().success(), "{}", w.out());
+        assert!(t.t.join("gpu-lost").exists(), "Keep leaves the marker");
         let go = t.t.join("go");
         let more = format!(
             ",lost=again,lostfile={},prefs={}",
@@ -4379,17 +4417,20 @@ mod unix {
     /// it over (asked close again), and its Don't Save closes (nothing runs: no quit question; New's Don't Save would
     /// have kept the window). Save on a titled project (saved with the clip by `esave=`, opened by `project=` with a
     /// second) asked from the Library: the Edit place shown again, the file written with both clips, the window closed.
-    /// With an agent's export running, Don't Save goes on to the quit question, whose Cancel keeps the window and the
-    /// changes (the next close asks again). A saved project (`esave=`) with an agent's export: the quit question alone;
-    /// the project changed under it (`pedit=`): a close meanwhile raises no second question, its Quit now asks about
-    /// the change first, the window kept, Don't Save brings the quit question back and its Quit now closes; the end of
-    /// Quit when done's wait (the agent's cancel) asks first likewise, and Don't Save closes, nothing running. With
-    /// only a live output (`rtmp=`, Go live on) a close asks the quit question with the outputs' line and no Quit when
-    /// done. On macOS, with the pass's own restore left out (`norestore`, as `quithand`): the Dock's Quit on the window
-    /// minimised with another app in front has its handler restore it for the live output alone and for the unsaved
-    /// project alone (`finder::ASKS`), Cmd-Q on the app hidden unhide it; the session's end (a logout, `rlgo`) quits
-    /// without asking, the changes lost, by no handler that shows the window; and the hook's change (`pedit=`) waits
-    /// for a UI pass while the window is minimised, as the user's do ([`unsaved_mac`]).
+    /// The screens' keys under the question (`keys=`): S and F10 do nothing; once cancelled S splits, Cmd/Ctrl+W asks
+    /// as a close does, off macOS Ctrl+Q too, and Cmd/Ctrl+N and the menus' Open Project… (`menu=`) ask first, Cancel
+    /// keeping the project. With an agent's export running, Don't Save goes on to the quit question, under which F10
+    /// and Cmd/Ctrl+1 do nothing, and whose Cancel keeps the window and the changes (the next close asks again). A
+    /// saved project (`esave=`) with an agent's export: the quit question alone; the project changed under it
+    /// (`pedit=`): a close meanwhile raises no second question, its Quit now asks about the change first, the window
+    /// kept, Don't Save brings the quit question back and its Quit now closes; the end of Quit when done's wait (the
+    /// agent's cancel) asks first likewise, and Don't Save closes, nothing running. With only a live output (`rtmp=`,
+    /// Go live on) a close asks the quit question with the outputs' line and no Quit when done. On macOS, with the
+    /// pass's own restore left out (`norestore`, as `quithand`): the Dock's Quit on the window minimised with another
+    /// app in front has its handler restore it for the live output alone and for the unsaved project alone
+    /// (`finder::ASKS`), Cmd-Q on the app hidden unhide it; the session's end (a logout, `rlgo`) quits without asking,
+    /// the changes lost, by no handler that shows the window; and the hook's change (`pedit=`) waits for a UI pass
+    /// while the window is minimised, as the user's do ([`unsaved_mac`]).
     fn unsaved() {
         let t = Tmp::new("unsaved");
         let d = t.d.clone();
@@ -4397,9 +4438,10 @@ mod unix {
         let ep = t.sock("e1");
         let asking = t.t.join("ask");
         let more = format!(
-            ",clip={},askclose={}{}",
+            ",clip={},askclose={},keys={}{}",
             rec.display(),
             asking.display(),
+            t.t.join("keys").display(),
             presses(&t)
         );
         // the clip on the timeline: the project modified
@@ -4447,6 +4489,90 @@ mod unix {
         );
         drop(w);
         println!("  a close over New's question, closed by Don't Save");
+
+        // the screens' keys under the question (`keys=`, egui's layer): S splits nothing while it asks and F10 is no
+        // menu's; once cancelled S splits (the playhead inside the clip, `at=1`: none at its start) and F10 is taken;
+        // then Cmd/Ctrl+W asks as a close does (Decision 3), and off macOS Ctrl+Q too; the menus' New Project (Cmd/
+        // Ctrl+N) and Open Project… (`menu=`) ask first (Decision 1), Cancel keeping the project
+        let keys = format!(
+            ",clip={},at=1,askclose={},keys={},menu={}{}",
+            rec.display(),
+            asking.display(),
+            t.t.join("keys").display(),
+            t.t.join("menu").display(),
+            presses(&t)
+        );
+        let mut w = t.window_with("unsaved-k", &ep, &d, &d, &keys);
+        w.said("x5desk editor: 1 clips", 60.0);
+        w.said("x5desk editor: settled", 120.0);
+        w.said("x5desk: editor: history 1/0\n", 10.0);
+        ask(&t);
+        assert!(until(30.0, || asks(&w) == 1), "{}", w.out());
+        keyed(&t, &w, "s");
+        keyed(&t, &w, "f10");
+        std::thread::sleep(Duration::from_secs(1));
+        let o = w.out();
+        let history = |o: &str| o.matches("x5desk: editor: history ").count();
+        assert_eq!(history(&o), 1, "S taken by the question: {o}");
+        assert!(
+            !o.contains("x5desk: menu: f10"),
+            "F10 under a question: {o}"
+        );
+        press(&t, &w, &["unsaved-cancel"]);
+        w.said("x5desk: unsaved: answered cancel", 10.0);
+        keyed(&t, &w, "s");
+        w.said("x5desk: editor: history 2/0\n", 10.0);
+        keyed(&t, &w, "f10");
+        w.said("x5desk: menu: f10\n", 10.0);
+        // Close Window's Cmd/Ctrl+W (no field focused) closes as the close button does: the question first
+        keyed(&t, &w, "cmd+w");
+        assert!(until(30.0, || asks(&w) == 2), "Close Window:\n{}", w.out());
+        press(&t, &w, &["unsaved-cancel"]);
+        assert!(until(10.0, || unsaved_said(&w.out(), "answered cancel") == 2));
+        // Quit's key: off macOS Ctrl+Q, the keymap's, likewise; on macOS Cmd-Q is winit's menu's (finder's reroute),
+        // never the keymap's, so as an egui event alone it does nothing
+        keyed(&t, &w, "cmd+q");
+        #[cfg(not(target_os = "macos"))]
+        {
+            assert!(until(30.0, || asks(&w) == 3), "Quit:\n{}", w.out());
+            press(&t, &w, &["unsaved-cancel"]);
+            assert!(until(10.0, || unsaved_said(&w.out(), "answered cancel") == 3));
+        }
+        #[cfg(target_os = "macos")]
+        {
+            std::thread::sleep(Duration::from_secs(1));
+            assert_eq!(asks(&w), 2, "Cmd-Q no key of the keymap's:\n{}", w.out());
+        }
+        // New Project's Cmd/Ctrl+N and Open Project… through the menus' path: the question first, Cancel keeping the
+        // project (no new one: its history would be 0/0) and opening no dialog
+        for (how, route, id) in [
+            ("key", "new", "file.new"),
+            ("item", "open", "file.openproject"),
+        ] {
+            let n = unsaved_said(&w.out(), "answered cancel");
+            match how {
+                "key" => keyed(&t, &w, "cmd+n"),
+                _ => item(&t, id),
+            }
+            let ok = until(30.0, || {
+                unsaved_said(&w.out(), &format!("asked {route}")) == 1
+            });
+            assert!(ok, "{id}: asked first:\n{}", w.out());
+            press(&t, &w, &["unsaved-cancel"]);
+            let ok = until(10.0, || unsaved_said(&w.out(), "answered cancel") == n + 1);
+            assert!(ok, "{id}: cancelled:\n{}", w.out());
+            assert_eq!(ran(&w.out(), id), 1, "{}", w.out());
+        }
+        std::thread::sleep(Duration::from_secs(1));
+        let o = w.out();
+        assert_eq!(history(&o), 2, "the project kept: {o}");
+        assert!(!o.contains("x5desk: editor: history 0/0"), "{o}");
+        assert_eq!(ran(&o, "file.close"), 1, "{o}");
+        assert!(w.close().success(), "{}", w.out());
+        drop(w);
+        println!(
+            "  the screens' keys under the question, Close Window's, Quit's, New Project's and Open Project…'s"
+        );
 
         // Save on a titled project (saved with the clip, opened with a second one) from another place: the Edit place
         // shown again, the file written, the close going on, nothing running
@@ -4513,6 +4639,19 @@ mod unix {
             asked(&o)[0].starts_with("An agent's export synth1800"),
             "{o}"
         );
+        // the quit question is a modal state of the menus': F10 opens nothing, Cmd/Ctrl+1 runs nothing
+        let at = w.out().len();
+        keyed(&t, &w, "f10");
+        keyed(&t, &w, "cmd+1");
+        std::thread::sleep(Duration::from_secs(1));
+        let o = w.out();
+        let menus = [
+            "x5desk: menu: f10",
+            "x5desk: menu: ran",
+            "x5desk: tab: library",
+        ];
+        let m: Vec<_> = menus.iter().filter(|m| o[at..].contains(**m)).collect();
+        assert!(m.is_empty(), "under the quit question, {m:?}: {o}");
         press(&t, &w, &["quit-cancel"]);
         w.said("x5desk: quit: answered cancel", 10.0);
         ask(&t);
@@ -4869,6 +5008,283 @@ mod unix {
         format!(",press={}", t.t.join("press").display())
     }
 
+    /// The hook's file `p` written whole once the hook took the last one ([`put`]).
+    fn hand(p: &Path, b: &[u8]) {
+        assert!(until(10.0, || !p.exists()), "{} not taken", p.display());
+        put(p, b)
+    }
+
+    /// Presses key spec `s` as egui-winit would (`keys=<t>/keys`, one spec a line): once the window said it delivered
+    /// it (`x5desk: keys: <s>`).
+    fn keyed(t: &Tmp, w: &Win, s: &str) {
+        let said = format!("x5desk: keys: {s}\n");
+        let n = w.out().matches(&said).count();
+        hand(&t.t.join("keys"), s.as_bytes());
+        let ok = until(15.0, || w.out().matches(&said).count() > n);
+        assert!(ok, "{s} not delivered:\n{}", w.out());
+    }
+
+    /// Asks for menu item `id` as the menus ask (`menu=<t>/menu`).
+    fn item(t: &Tmp, id: &str) {
+        hand(&t.t.join("menu"), id.as_bytes())
+    }
+
+    /// Item `id`'s line of the table as the last UI pass's state has it (`menudump=<t>/dump`), after `want `.
+    fn dumped(t: &Tmp, w: &Win, id: &str) -> String {
+        let at = w.out().len();
+        hand(&t.t.join("dump"), b"");
+        let last = "x5desk: menu: help.keys | want ";
+        let ok = until(10.0, || w.out()[at..].contains(last));
+        assert!(ok, "no dump:\n{}", w.out());
+        let o = w.out();
+        let p = format!("x5desk: menu: {id} | want ");
+        let l = o[at..].lines().find_map(|l| l.strip_prefix(p.as_str()));
+        l.unwrap_or_else(|| panic!("no {id}:\n{o}")).to_string()
+    }
+
+    /// The commands run, `x5desk: menu: ran <id>` (every id with none).
+    fn ran(o: &str, id: &str) -> usize {
+        o.matches(&format!("x5desk: menu: ran {id}")).count()
+    }
+
+    /// A modal state of the menus' (a question, the Export sheet, the lost GPU alert) in the window: once the state
+    /// published has it (`menudump=`: the place item `id` off), the place's key `k` (`keys=`) runs nothing; once
+    /// `answer` ended it (`id` on again), the key runs `id`.
+    fn held(t: &Tmp, w: &Win, id: &str, k: &str, answer: impl FnOnce()) {
+        let ok = until(30.0, || dumped(t, w, id).contains(" off "));
+        assert!(ok, "{id} not held:\n{}", w.out());
+        let n = ran(&w.out(), "");
+        keyed(t, w, k);
+        std::thread::sleep(Duration::from_secs(1));
+        let o = w.out();
+        assert_eq!(ran(&o, ""), n, "{k} under the modal state: {o}");
+        answer();
+        let ok = until(10.0, || dumped(t, w, id).contains(" on "));
+        assert!(ok, "{id} not on again:\n{}", w.out());
+        let n = ran(&w.out(), id);
+        keyed(t, w, k);
+        let ok = until(10.0, || ran(&w.out(), id) == n + 1);
+        assert!(ok, "{k} once answered:\n{}", w.out());
+    }
+
+    /// The hook's tokens for [`held`] in case `t`: `keys=`, `menudump=`, `menubar=off`.
+    fn holds(t: &Tmp) -> String {
+        format!(
+            ",keys={},menudump={},menubar=off",
+            t.t.join("keys").display(),
+            t.t.join("dump").display()
+        )
+    }
+
+    /// The menus' keys through the keymap, as egui-winit sends them (`keys=`, egui's layer; `menubar=off`): with a clip
+    /// on the timeline (undo 1, redo 0) Cmd/Ctrl+Shift+Z runs nothing and leaves the history (no Undo for it); Cmd/
+    /// Ctrl+Z undoes the editor's step and Cmd/Ctrl+Y redoes it, the table's Undo and Redo; Cmd/Ctrl+1 and +2 each run
+    /// their place once; Cmd/Ctrl+E opens the Export sheet, under which Cmd/Ctrl+1 runs nothing, and once Escape closed
+    /// it the Library; on the Library the Edit place and Undo asked together (`menu=`, one file: one UI pass) both run,
+    /// Undo checked against the state Edit left (a state taken once, the Library's, has it off); in the Library's
+    /// search field (`press=search`) Cmd/Ctrl+Z undoes the typing, not the editor's step (timing-proof: TextEdit makes
+    /// an undo point once its text was the same for 1 s), and on Linux Ctrl+W deletes the word before the cursor, the
+    /// window kept. Nine commands run in all.
+    fn menu_keys() {
+        let t = Tmp::new("menukeys");
+        let d = t.d.clone();
+        let rec = short(&d);
+        let ep = t.sock("e1");
+        let more = format!(
+            ",clip={},menu={}{}{}",
+            rec.display(),
+            t.t.join("menu").display(),
+            holds(&t),
+            presses(&t)
+        );
+        let mut w = t.window_with("menukeys", &ep, &d, &d, &more);
+        w.said("x5desk editor: 1 clips", 60.0);
+        w.said("x5desk editor: settled", 120.0);
+        w.said("x5desk: editor: history 1/0\n", 10.0);
+        let history = |w: &Win| w.out().matches("x5desk: editor: history ").count();
+        keyed(&t, &w, "cmd+shift+z");
+        std::thread::sleep(Duration::from_secs(1));
+        let o = w.out();
+        assert_eq!((ran(&o, ""), history(&w)), (0, 1), "nothing to redo: {o}");
+        // the editor's Undo and Redo, the table's now: Cmd/Ctrl+Z, then Redo's second key, Cmd/Ctrl+Y
+        keyed(&t, &w, "cmd+z");
+        w.said("x5desk: editor: history 0/1\n", 10.0);
+        keyed(&t, &w, "cmd+y");
+        let redone = |w: &Win| w.out().matches("x5desk: editor: history 1/0\n").count();
+        assert!(until(10.0, || redone(&w) == 2), "redone:\n{}", w.out());
+        let o = w.out();
+        let undo = (ran(&o, "edit.undo"), ran(&o, "edit.redo"), history(&w));
+        assert_eq!(undo, (1, 1, 3), "{o}");
+        let tab = |w: &Win, s: &str| w.out().matches(&format!("x5desk: tab: {s}\n")).count();
+        keyed(&t, &w, "cmd+1");
+        assert!(until(10.0, || tab(&w, "library") == 1), "{}", w.out());
+        keyed(&t, &w, "cmd+2");
+        assert!(until(10.0, || tab(&w, "editor") == 2), "{}", w.out());
+        // the Export sheet holds the menus' keys until Escape closes it: Cmd/Ctrl+1 then runs
+        keyed(&t, &w, "cmd+e");
+        w.said("x5desk: menu: ran file.export", 10.0);
+        held(&t, &w, "view.library", "cmd+1", || keyed(&t, &w, "escape"));
+        assert!(until(10.0, || tab(&w, "library") == 2), "{}", w.out());
+        let o = w.out();
+        assert_eq!(
+            (ran(&o, "view.library"), ran(&o, "view.edit")),
+            (2, 1),
+            "{o}"
+        );
+        // two items in one UI pass, each checked against the state as it runs: Undo on the Edit place the first showed
+        // (the clip's step undone), then the Library again for the search field
+        item(&t, "view.edit edit.undo");
+        let ok = until(10.0, || ran(&w.out(), "edit.undo") == 2);
+        assert!(ok, "Undo after the Edit place:\n{}", w.out());
+        let undone = |w: &Win| w.out().matches("x5desk: editor: history 0/1\n").count();
+        assert!(until(10.0, || undone(&w) == 2), "undone:\n{}", w.out());
+        let o = w.out();
+        assert!(!o.contains("x5desk: menu: edit.undo: disabled"), "{o}");
+        assert_eq!((ran(&o, "view.edit"), tab(&w, "editor")), (2, 3), "{o}");
+        keyed(&t, &w, "cmd+1");
+        assert!(until(10.0, || tab(&w, "library") == 3), "{}", w.out());
+        // the search field's own undo
+        press(&t, &w, &["search"]);
+        keyed(&t, &w, "text:a b");
+        w.said("x5desk: library: search: a b\n", 10.0);
+        std::thread::sleep(Duration::from_millis(1200));
+        keyed(&t, &w, "text:x");
+        w.said("x5desk: library: search: a bx\n", 10.0);
+        std::thread::sleep(Duration::from_millis(1200));
+        keyed(&t, &w, "cmd+z");
+        let undone = |w: &Win| w.out().matches("x5desk: library: search: a b\n").count();
+        assert!(until(10.0, || undone(&w) == 2), "undone:\n{}", w.out());
+        #[cfg(not(target_os = "macos"))]
+        {
+            keyed(&t, &w, "ctrl+w");
+            w.said("x5desk: library: search: a \n", 10.0);
+            assert!(w.alive(), "Ctrl+W in a field closes nothing:\n{}", w.out());
+        }
+        let o = w.out();
+        assert_eq!((ran(&o, ""), history(&w)), (9, 4), "{o}");
+        assert!(w.close().success(), "{}", w.out());
+    }
+
+    /// The photos on the simulated camera's shared card (`album.json`'s files, `.insp`).
+    fn photos(d: &Path) -> usize {
+        let s = std::fs::read_to_string(d.join("album.json")).unwrap_or_default();
+        let v: Value = serde_json::from_str(&s).unwrap_or(Value::Null);
+        (v["uris"].as_array().into_iter().flatten())
+            .filter(|u| u.as_str().is_some_and(|u| u.ends_with(".insp")))
+            .count()
+    }
+
+    /// The menus' shutter and Mark Highlight on the simulated camera (`msim=`), through the menus' own path (`menu=`,
+    /// the shutter's state from the last UI pass): on the Camera place in Photo mode the shutter takes one photo (on
+    /// the shared card); asked with the Library in one file, so the place changes in the pass the press waits in, it
+    /// is dropped at that pass's end (`not drawn`) and the shutter drawn again takes none; on another place it is
+    /// disabled and takes none. Recording in Video mode, the window minimised once that shows (`minfile=`: on macOS as
+    /// the user minimises it, AppKit's; elsewhere egui's), Mark Highlight runs within 2 s, the window left minimised:
+    /// it needs no window, `logic` runs it. Undo then is dropped, said (`menu: edit.undo: window hidden`), and runs
+    /// neither then nor once the window shows; the Library brings the window back (`Minimized(false)`), focuses it once
+    /// shown and runs once.
+    fn menu_shutter() {
+        let t = Tmp::new("menushutter");
+        let d = t.d.clone();
+        let ep = t.sock("e1");
+        let hooks = format!(
+            ",menu={},menudump={}{}",
+            t.t.join("menu").display(),
+            t.t.join("dump").display(),
+            presses(&t)
+        );
+        let more = format!(",capture,cmode=PHOTO_SINGLE{hooks}");
+        let mut w = t.window_with("menushutter", &ep, &d, &d, &more);
+        assert!(until(60.0, || ep.exists()), "no socket:\n{}", w.out());
+        let photo = "\"Take Photo\" run: \"-\" 0x0 on ";
+        let ok = until(90.0, || dumped(&t, &w, "camera.shutter").starts_with(photo));
+        assert!(ok, "the shutter drawn, in Photo mode:\n{}", w.out());
+        let n = photos(&d);
+        item(&t, "camera.shutter");
+        w.said("x5desk: menu: ran camera.shutter", 10.0);
+        assert!(
+            until(30.0, || photos(&d) == n + 1),
+            "one photo:\n{}",
+            w.out()
+        );
+        // a press no shutter takes, the place changed in its pass (one file's items run in one UI pass): dropped at the
+        // pass's end, so the shutter drawn again takes no photo
+        let ok = until(10.0, || dumped(&t, &w, "camera.shutter").starts_with(photo));
+        assert!(ok, "the shutter usable again:\n{}", w.out());
+        item(&t, "camera.shutter view.library");
+        w.said("x5desk: menu: camera.shutter: not drawn", 10.0);
+        let o = w.out();
+        let runs = (ran(&o, "camera.shutter"), ran(&o, "view.library"));
+        assert_eq!(runs, (2, 1), "{o}");
+        press(&t, &w, &["rail-camera"]);
+        let ok = until(10.0, || dumped(&t, &w, "camera.shutter").starts_with(photo));
+        assert!(ok, "the shutter drawn again:\n{}", w.out());
+        let more = until(5.0, || photos(&d) != n + 1);
+        assert!(!more, "no photo of the press dropped:\n{}", w.out());
+        press(&t, &w, &["rail-library"]);
+        let elsewhere = |w: &Win| w.out().matches("x5desk: tab: library\n").count() == 2;
+        assert!(until(10.0, || elsewhere(&w)), "{}", w.out());
+        let ok = until(10.0, || dumped(&t, &w, "camera.shutter").contains(" off "));
+        assert!(ok, "off elsewhere:\n{}", w.out());
+        item(&t, "camera.shutter");
+        w.said("x5desk: menu: camera.shutter: disabled", 10.0);
+        std::thread::sleep(Duration::from_secs(2));
+        let o = w.out();
+        assert_eq!((photos(&d), ran(&o, "camera.shutter")), (n + 1, 2), "{o}");
+        assert!(w.close().success(), "{}", w.out());
+        drop(w);
+        println!("  the shutter, and a press dropped");
+
+        // minimised on demand once recording shows (AppKit's own minimise on macOS, egui's elsewhere)
+        let min = t.t.join("min");
+        let more = format!(
+            ",capture,cmode=VIDEO_NORMAL,crec{hooks},minfile={}",
+            min.display()
+        );
+        let mut w = t.window_with("menushutter-h", &ep, &d, &d, &more);
+        assert!(until(60.0, || ep.exists()), "no socket:\n{}", w.out());
+        let ok = until(90.0, || dumped(&t, &w, "camera.highlight").contains(" on "));
+        assert!(ok, "recording in a mode that marks:\n{}", w.out());
+        let at = w.out().len();
+        put(&min, b"");
+        let m = match cfg!(target_os = "macos") {
+            true => "x5desk: minfile: windows miniaturized: 1",
+            false => "the window iconified through egui",
+        };
+        assert!(until(20.0, || w.out()[at..].contains(m)), "{}", w.out());
+        w.said("x5desk: window: hidden after", 40.0);
+        let at = w.out().len();
+        item(&t, "camera.highlight");
+        let ok = until(2.0, || ran(&w.out()[at..], "camera.highlight") == 1);
+        let o = w.out();
+        assert!(ok, "run while minimised:\n{o}");
+        assert!(!o[at..].contains("x5desk: window: shown again"), "{o}");
+        println!("  Mark Highlight, minimised");
+        // a command on the window's content is dropped while it is hidden, and none runs once it shows again
+        item(&t, "edit.undo");
+        w.said("x5desk: menu: edit.undo: window hidden", 10.0);
+        // one that shows something brings it back, focuses it once shown and runs there (AppKit restores and the
+        // window draws on a locked screen too)
+        item(&t, "view.library");
+        let o = w.said("x5desk: window: focused again once restored", 30.0);
+        assert!(o[at..].contains("x5desk: window: shown again"), "{o}");
+        assert!(
+            until(10.0, || ran(&w.out(), "view.library") == 1),
+            "{}",
+            w.out()
+        );
+        w.said("x5desk: tab: library\n", 10.0);
+        std::thread::sleep(Duration::from_secs(1));
+        let o = w.out();
+        assert_eq!(
+            (ran(&o, "edit.undo"), ran(&o, "view.library")),
+            (0, 1),
+            "{o}"
+        );
+        assert!(w.close().success(), "{}", w.out());
+        println!("  minimised: Undo dropped, the Library shown");
+    }
+
     /// What Pause, Resume and Stop agents' jobs must leave as it was (they hold in memory only): the agents' tiers
     /// file (`<agents>/mcp`) and every file under the case's config dir, with their bytes.
     fn kept(t: &Tmp) -> Vec<(PathBuf, Option<Vec<u8>>)> {
@@ -4981,16 +5397,17 @@ mod unix {
     }
 
     /// Stop agents' jobs (stage 7b): with an agent's export, its slow download and its recording running, Stop asks
-    /// first, listing them; Cancel leaves all three running; Stop pauses agents first (their calls refused but the
-    /// job tools; the header says so), then cancels the export and the download and stops the recording (its clip on
-    /// the card); in memory only (the tiers file and the window's config as they were).
+    /// first, listing them (the menus' keys held meanwhile, `keys=`); Cancel leaves all three running; Stop pauses
+    /// agents first (their calls refused but the job tools; the header says so), then cancels the export and the
+    /// download and stops the recording (its clip on the card); in memory only (the tiers file and the window's config
+    /// as they were).
     fn head_stop() {
         let t = Tmp::new("headstop");
         let d = t.d.clone();
         let src = long(&d);
         let file = src.file_stem().unwrap().to_string_lossy().to_string();
         let ep = t.sock("e1");
-        let more = format!(",activity=agents,drate=0.02{}", presses(&t));
+        let more = format!(",activity=agents,drate=0.02{}{}", presses(&t), holds(&t));
         let mut w = t.window_with("headstop", &ep, &d, &d, &more);
         assert!(until(60.0, || ep.exists()), "no socket:\n{}", w.out());
         let mut a = t.mcp(&ep, &d, false);
@@ -5007,7 +5424,11 @@ mod unix {
         );
         heads(&w, "Stop agents' jobs", 30.0);
         let files = kept(&t);
-        press(&t, &w, &["stop", "stop-no"]);
+        press(&t, &w, &["stop"]);
+        w.said("x5desk: activity: stop asked: ", 10.0);
+        held(&t, &w, "view.activity", "cmd+5", || {
+            press(&t, &w, &["stop-no"])
+        });
         let o = w.said("x5desk: activity: stop answered no", 10.0);
         let q = (o.lines())
             .find_map(|l| l.strip_prefix("x5desk: activity: stop asked: "))
@@ -5262,14 +5683,15 @@ mod unix {
     /// The Disconnect question (stage 7b, R2): with an agent's recording running on the window's camera, the Camera
     /// place's Disconnect asks first; Cancel leaves it recording and connected; Stop it and disconnect pauses agents
     /// (said before the stop), stops the recording (its clip on the card), then disconnects. Without an agent's
-    /// recording Disconnect asks nothing, as before.
+    /// recording Disconnect asks nothing, as before. The menus' keys (`keys=`) are held while the question shows, and
+    /// while a camera's own question does (Sync time…, `press=sync-time`, answered by Escape), not once answered.
     fn disc() {
         for rec in [true, false] {
             let name = if rec { "disc" } else { "disc-none" };
             let t = Tmp::new(name);
             let d = t.d.clone();
             let ep = t.sock("e1");
-            let more = format!(",camera=settings{}", presses(&t));
+            let more = format!(",camera=settings{}{}", presses(&t), holds(&t));
             let mut w = t.window_with(name, &ep, &d, &d, &more);
             assert!(until(60.0, || ep.exists()), "no socket:\n{}", w.out());
             let mut a = t.mcp(&ep, &d, false);
@@ -5280,6 +5702,10 @@ mod unix {
                 "the window's own camera"
             );
             if !rec {
+                // the camera's question holds the menus' keys while drawn, and not once answered (the window clears
+                // what the last pass drew)
+                press(&t, &w, &["sync-time"]);
+                held(&t, &w, "view.camera", "cmd+3", || keyed(&t, &w, "escape"));
                 press(&t, &w, &["disconnect"]);
                 assert!(until(10.0, || conn(&mut a) == "off"), "disconnected");
                 assert!(
@@ -5310,7 +5736,9 @@ mod unix {
                                     Activity.")),
                 "{o}"
             );
-            press(&t, &w, &["disc-no"]);
+            held(&t, &w, "view.camera", "cmd+3", || {
+                press(&t, &w, &["disc-no"])
+            });
             w.said("x5desk: disconnect: answered no", 10.0);
             std::thread::sleep(Duration::from_secs(1));
             assert_eq!(a.ok("capture_status", json!({}))["capturing"], true);
@@ -5344,6 +5772,59 @@ mod unix {
             assert_eq!(new.len(), 1, "the recording's clip on the card: {new:?}");
             assert!(a.close().success(), "{}", a.stderr());
         }
+    }
+
+    /// The menus' Disconnect (`menu=`) on the Library while an agent records, the recording begun after the window
+    /// left the Camera place (which so never read it): it asks all the same, by the hosting's word as the pass ends;
+    /// Cancel leaves the recording running and the camera connected. Once the agent stopped it, Disconnect asks nothing
+    /// and disconnects.
+    fn disc_menu() {
+        let t = Tmp::new("discmenu");
+        let d = t.d.clone();
+        let ep = t.sock("e1");
+        let menu = t.t.join("menu");
+        let more = format!(",camera=settings,menu={}{}", menu.display(), presses(&t));
+        let mut w = t.window_with("discmenu", &ep, &d, &d, &more);
+        assert!(until(60.0, || ep.exists()), "no socket:\n{}", w.out());
+        let mut a = t.mcp(&ep, &d, false);
+        a.kind("window", 30.0);
+        let conn = |a: &mut Kid| a.ok("status", json!({}))["camera"]["connection"].clone();
+        assert!(
+            until(30.0, || conn(&mut a) == "on"),
+            "the window's own camera"
+        );
+        a.ok("capture_mode", json!({ "mode": "VIDEO_NORMAL" }));
+        press(&t, &w, &["rail-library"]);
+        w.said("x5desk: tab: library\n", 10.0);
+        assert_eq!(
+            a.ok("capture_record", json!({ "action": "start" }))["capturing"],
+            true
+        );
+        item(&t, "camera.disconnect");
+        w.said("x5desk: menu: ran camera.disconnect", 10.0);
+        w.said("x5desk: disconnect: asked: ", 10.0);
+        press(&t, &w, &["disc-no"]);
+        w.said("x5desk: disconnect: answered no", 10.0);
+        std::thread::sleep(Duration::from_secs(1));
+        assert_eq!(a.ok("capture_status", json!({}))["capturing"], true);
+        assert_eq!(conn(&mut a), "on");
+        // the agent's own stop: the menus' Disconnect goes at once
+        a.ok("capture_record", json!({ "action": "stop" }));
+        item(&t, "camera.disconnect");
+        assert!(
+            until(10.0, || conn(&mut a) == "off"),
+            "disconnected:\n{}",
+            w.out()
+        );
+        let o = w.out();
+        let n = (
+            ran(&o, "camera.disconnect"),
+            o.matches("x5desk: disconnect: asked: ").count(),
+        );
+        assert_eq!(n, (2, 1), "{o}");
+        assert_eq!(o.matches("x5desk: tab: ").count(), 2, "the place kept: {o}");
+        assert!(w.close().success(), "{}", w.out());
+        assert!(a.close().success(), "{}", a.stderr());
     }
 
     /// The Disconnect question's yes stops the agent's recording before it disconnects (the camera's answer to the

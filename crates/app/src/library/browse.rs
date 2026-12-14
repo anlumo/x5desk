@@ -1111,6 +1111,10 @@ impl Library {
                                thumbnails; the first search looks at each once); file names holding the words come \
                                first";
                     let r = ui.add(te).on_hover_text(t(tip));
+                    // the test hook's `press=search` focuses it, as a click does
+                    if crate::press::hit("search") {
+                        r.request_focus()
+                    }
                     used = r.changed() || r.gained_focus();
                     if !self.query.is_empty() {
                         let (r, res) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::click());
@@ -2659,7 +2663,7 @@ impl Library {
     }
 
     /// Asks for a file to open (the portal dialog blocks: off the UI thread).
-    pub(super) fn dialog(&mut self) {
+    pub(crate) fn dialog(&mut self) {
         if self.dlg.is_some() {
             return;
         }

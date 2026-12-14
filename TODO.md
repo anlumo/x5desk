@@ -1774,8 +1774,32 @@ format the SD card.
   the window, then a pick: the question first, Don't Save loading the file, Cancel keeping the project; Linux in the
   handoff (the window case, Alt-F4) and Windows by hand; and whether their session's end reaches the window as an
   ordinary close, which would hold a logout up with the question, against the user's decision: that goes back to the
-  user. Case `unsaved`'s key step (the screens' keys under the question, `keys=s`) waits for stage 2, which brings
-  `keys=`.
+  user. Case `unsaved`'s key step (the screens' keys under the question, `keys=s`) came with stage 2's `keys=`.
+- [ ] **Menus, stage 2** (branch `macos-menu`, the menus' design `target/menu/design.md` §6 stage 2: one command table
+  for the shortcuts, on every OS). Settled: `menu.rs`'s table (`menu::BAR`: every menu and item, its keys per OS, its
+  rules over the published `menu::State`, its kind) and the keymap, which takes the table's Ctrl keys on Linux and
+  Windows and, while no menu bar of ours is up, its Cmd keys on macOS (winit's menu keeps Cmd-Q, Cmd-H and
+  Option-Cmd-H): exact modifiers, the place digits by position first, a disabled command's key taken, a focused text
+  field's Undo, Redo and (off macOS) Ctrl+W left to it, Cut, Copy, Paste and Select All always egui's, F10 taken; egui's
+  own keyboard zoom and Cmd/Ctrl+Q off; the editor's Cmd-Z and Cmd-Y code gone; the screens' plain keys only with no
+  widget focused, no popup open and no Cmd or Ctrl held; commands run in `ui` (`App.due`), Mark Highlight in `logic`;
+  the hooks `menu=`, `menudump=` (the table's side), `keys=` (one spec a line, egui's layer) and `menubar=off`; Help's
+  Edit card and Menu commands card from the table; en-GB's "Minimise". New keys on every OS: Settings (Cmd/Ctrl+,), New
+  Project (N), Open… (O), Close Window (W), Save Project (S), Save Project As… (Shift+S), Export… (E), the places (1 to
+  5), Refresh (R; F5 off macOS), Control-Cmd-F or F11 for full screen, Cmd-? or F1 for Help; Cmd/Ctrl+Plus, Minus, 0
+  and Ctrl+Q are the table's now. The Windows check reaches `cam`, `link`, `media` and `mcp` only: `app` stops at
+  `turso_sdk_kit`'s build script (`rc.exe was not found in PATH and ProgramFiles(x86) is not set`), so Windows stays by
+  hand (stage 4). Left by hand: the keys on real keyboards on Linux (the handoff: the window cases `menukeys`,
+  `menushutter` with `menushutter-h`'s minimise, dropped Undo and restore under egui's minimise, `unsaved`, `discmenu`,
+  and the `held` steps of `disc`, `headstop` and `lost`'s `lost0`) and Windows (stage 4), Ctrl+W in a Linux text field,
+  the digit rule on French AZERTY (Ctrl+4 reaching Stream) and Swiss German (Ctrl+Shift+1 zooming in) layouts, and the
+  keypad with Num Lock off (Ctrl+keypad-4 a word back in a text field, no place; Ctrl+keypad-5 is still Stream on Linux,
+  whose Begin key egui-winit gives as the digit, and none on Windows, whose Clear it names); on macOS before the bar,
+  what a real Cmd-? (Cmd-Shift-/) and Cmd-Plus give egui as their logical key (stage 3 checks them on the bar by hand).
+  Follow-ups the table leaves out (design §2.13): Start and Stop Live Preview, built as the shutter's press is, and
+  Webcam Mode (Linux, the popup's) as items; Loop Playback, Go to Beginning and Go to End, new keys no screen has; Undo
+  and Redo named by their step, which the editor's history does not name; Add x5desk to an Agent…, an app-menu item
+  after Settings… once Settings can scroll to AI agents once.
 - [ ] **`server::render::tests::polls` is flaky under load** (found in M4 stage 3's review, the same at its base
   7137e6c): with five mcp test processes at once, more than the test-only `TRIM` (1 s) can pass between the fake GPU
   turning Ready and the first export, so the poller trims once early and the count reads 2. Wait for the first trim

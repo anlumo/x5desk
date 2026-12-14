@@ -300,6 +300,10 @@
 < In OBS, check Allow Transparency on the Syphon Client source: without it OBS shows the whole picture.
 > In OBS, tick Allow Transparency on the Syphon Client source: without it OBS shows the whole picture.
 
+# app/menu
+< Minimize
+> Minimise
+
 # app/player
 < Stabilize
 > Stabilise

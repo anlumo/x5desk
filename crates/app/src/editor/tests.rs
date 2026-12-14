@@ -372,6 +372,40 @@ fn history() {
     assert_eq!(r, Err("b.lrv: no full-resolution file".into()));
 }
 
+/// The menus' undo and redo depths (`Editor::depths`) count what the history takes in at its next sync: an edit made
+/// since, the extras not settled; a change empties the redo side.
+#[test]
+fn depths() {
+    let g = Arc::new(Gpu::new().unwrap());
+    let cx = stitch::Ctx::new(&g.device, &g.queue);
+    let mut e = Editor::new(
+        &g,
+        &cx,
+        &egui::Context::default(),
+        player::still(&g, &cx),
+        None,
+    );
+    let f = e.pj.file("/nowhere/a.insv", 20.0).unwrap();
+    e.ed(|p| p.insert(0, Clip::new(f, 0.0, 10.0)));
+    assert_eq!(
+        (e.history(), e.depths()),
+        ((0, 0), (1, 0)),
+        "an edit not synced"
+    );
+    e.sync();
+    assert_eq!((e.history(), e.depths()), ((1, 0), (1, 0)));
+    e.undo();
+    assert_eq!((e.history(), e.depths()), ((0, 1), (0, 1)));
+    e.x.denoise = Some(0.5);
+    assert_eq!(
+        (e.history(), e.depths()),
+        ((0, 1), (1, 0)),
+        "extras not settled"
+    );
+    e.sync();
+    assert_eq!((e.history(), e.depths()), ((1, 0), (1, 0)));
+}
+
 /// Adjustments are per clip (no samples needed): a project file from before, with the timeline's adjustments in
 /// `"x5desk"`, loads with them on every clip and saves them there; a drag on the Colour tab's Exposure slider (egui
 /// input, the slider found through AccessKit) changes the selected clip's only, as one undo step and without pausing
@@ -2279,7 +2313,8 @@ fn waveform() {
 /// The unsaved project's Save As (`unsaved.rs`), its dialog stood in for by a channel (no panel opens): its pick,
 /// taken on the Edit place and on any other (the save needs none), says once whether it saved: a file picked is
 /// written, the dialog cancelled or the save failed (`err` set) is not. It and Open… are refused, `err` saying why,
-/// while another of the editor's dialogs is up; one of their own counts.
+/// while another of the editor's dialogs is up, and so are the menus' Save Project As…, Open Project… and Add
+/// Recording…; one of their own counts.
 #[test]
 fn save_as() {
     let g = Arc::new(Gpu::new().unwrap());
@@ -2319,6 +2354,25 @@ fn save_as() {
     e.err = None;
     assert!(!e.open_dialog() && e.err.is_some());
     assert!(e.dlg.as_ref().is_some_and(|d| d.0 == Dlg::Add));
+    // the menus' Save Project As… and Open Project… (the project saved) likewise; Add Recording… under Save As's
+    assert!(!e.modified());
+    let refused = |e: &mut Editor, f: fn(&mut Editor), was: Dlg, how: &str| {
+        e.err = None;
+        f(e);
+        assert!(e.err.is_some(), "{how}: said");
+        assert!(e.dlg.as_ref().is_some_and(|d| d.0 == was), "{how}");
+        assert!(e.then.is_none() && e.replace.is_none(), "{how}");
+    };
+    refused(&mut e, |e| e.save_dialog(), Dlg::Add, "Save As");
+    refused(
+        &mut e,
+        |e| e.want(crate::unsaved::Route::Open),
+        Dlg::Add,
+        "Open…",
+    );
+    let (_tx, rx) = mpsc::channel();
+    e.dlg = Some((Dlg::Save, rx));
+    refused(&mut e, |e| e.add_dialog(), Dlg::Save, "Add Recording");
     // their own dialog up already: it counts
     for d in [Dlg::Open, Dlg::Save] {
         let (_tx, rx) = mpsc::channel();

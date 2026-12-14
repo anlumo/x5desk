@@ -579,6 +579,38 @@ fn tc(ui: &mut Ui, w: f32, v: &mut f64, lo: f64, hi: f64) -> Response {
     field(ui, w, dv)
 }
 
+/// The Edit place's plain keys pressed in a pass ([`keys`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Pressed {
+    pub play: bool,
+    pub split: bool,
+    pub delete: bool,
+    pub key: bool,
+    /// the playhead a frame back or on (-1, 1), with Shift a second
+    pub step: Option<(f64, bool)>,
+}
+
+/// The Edit place's plain keys in input `i`, none while `busy` (a widget has the focus or a popup is open) and none
+/// with Cmd (Ctrl off macOS) held (the menus' keys): Space plays or pauses, S splits, Delete deletes the selected clip
+/// (also Backspace on macOS, the key its keyboards label delete; fn+delete is Delete), K adds a reframing key, ← and →
+/// move the playhead a frame, with Shift a second (as Resolve).
+pub fn keys(i: &egui::InputState, busy: bool) -> Pressed {
+    use crate::menu::bare;
+    use egui::Key as K;
+    if busy {
+        return Pressed::default();
+    }
+    let on = |k| bare(i, k).is_some();
+    let arrow = |k, d| bare(i, k).map(|shift| (d, shift));
+    Pressed {
+        play: on(K::Space),
+        split: on(K::S),
+        delete: on(K::Delete) || cfg!(target_os = "macos") && on(K::Backspace),
+        key: on(K::K),
+        step: arrow(K::ArrowLeft, -1.0).or(arrow(K::ArrowRight, 1.0)),
+    }
+}
+
 /// The source time clip `k` starts on (a freeze frame's picture).
 fn src0(tl: &edit::Timeline, k: usize) -> f64 {
     let c = &tl.clips[k];
@@ -849,6 +881,21 @@ impl Editor {
         }
     }
 
+    /// A copy of clip `k` right after it.
+    pub fn duplicate(&mut self, k: usize) {
+        self.ed(|p| p.dup(k));
+    }
+
+    /// The playhead a frame back or on (`d`: -1, 1), with `second` a second (as Resolve's Shift+arrows).
+    pub fn nudge(&mut self, d: f64, second: bool) {
+        let dt = if second {
+            1.0
+        } else {
+            self.pj.tl().out.fps.t(1)
+        };
+        self.seek(self.t + d * dt);
+    }
+
     /// Brings the history up to date: edit's new steps, then the extras once they settle (no button held, no text
     /// being typed: a slider's drag or a text's edit is one step). A change drops the steps undone, as edit does.
     fn sync(&mut self) {
@@ -919,6 +966,16 @@ impl Editor {
     /// Undo and redo depths.
     pub fn history(&self) -> (usize, usize) {
         (self.hist.len(), self.fut.len())
+    }
+
+    /// The depths with the steps not in the history yet: an edit since the last [`Editor::sync`], or extras not
+    /// settled (the menus' Undo and Redo, which take them in).
+    pub fn depths(&self) -> (usize, usize) {
+        let new = self.pj.history().0.saturating_sub(self.eh.0) + (self.x != self.xs) as usize;
+        match new {
+            0 => self.history(),
+            n => (self.hist.len() + n, 0),
+        }
     }
 
     /// The track keys go on: the output timeline's or the clip's under the playhead.
@@ -1414,14 +1471,15 @@ impl Editor {
 
     /// The Project popup's New or Open… (`r`): with changes not saved only asked for (`replace`: the window asks the
     /// unsaved project's question first, then goes on to it, `unsaved.rs`), else a new project or Open…'s dialog at
-    /// once. A close is the window's own (`App::logic`): nothing here.
+    /// once (refused while another is up, [`Editor::open_dialog`]). A close is the window's own (`App::logic`): nothing
+    /// here.
     pub fn want(&mut self, r: crate::unsaved::Route) {
         use crate::unsaved::Route;
         match r {
             Route::Close => {}
             _ if self.modified() => self.replace = Some(r),
             Route::New => self.blank(),
-            Route::Open => self.dialog(Dlg::Open),
+            Route::Open => _ = self.open_dialog(),
         }
     }
 
@@ -1442,6 +1500,22 @@ impl Editor {
             self.dialog(Dlg::Save);
             self.then = Some(None);
             true
+        }
+    }
+
+    /// The menus' Add Recording…: the media list's "+" dialog; refused, `err` saying so, while another of the editor's
+    /// dialogs is up (as [`Editor::open_dialog`]).
+    pub fn add_dialog(&mut self) {
+        if self.other(Dlg::Add) {
+            self.dialog(Dlg::Add)
+        }
+    }
+
+    /// The menus' Save Project As… (and Save on an untitled project): the Project popup's Save as… dialog; refused
+    /// as [`Editor::add_dialog`].
+    pub fn save_dialog(&mut self) {
+        if self.other(Dlg::Save) {
+            self.dialog(Dlg::Save)
         }
     }
 
@@ -2133,49 +2207,27 @@ impl Editor {
         lab: &mut Lab,
         set: crate::export::Set,
     ) {
-        if ui.ctx().memory(|m| m.focused().is_none()) {
-            let (sp, s, del, k, z, y, l, r, sh) = ui.input(|i| {
-                let c = i.modifiers.command;
-                (
-                    i.key_pressed(egui::Key::Space),
-                    i.key_pressed(egui::Key::S) && !c,
-                    // the key Mac keyboards label delete is Backspace (fn+delete is Delete)
-                    i.key_pressed(egui::Key::Delete)
-                        || cfg!(target_os = "macos") && i.key_pressed(egui::Key::Backspace),
-                    i.key_pressed(egui::Key::K),
-                    c && i.key_pressed(egui::Key::Z),
-                    c && i.key_pressed(egui::Key::Y),
-                    i.key_pressed(egui::Key::ArrowLeft),
-                    i.key_pressed(egui::Key::ArrowRight),
-                    i.modifiers.shift,
-                )
-            });
-            if sp {
-                if self.playing {
-                    self.pause()
-                } else {
-                    self.play()
-                }
+        // the plain keys (Undo and Redo are the menus', `menu.rs`)
+        let busy = crate::menu::busy(ui.ctx());
+        let p = ui.input(|i| keys(i, busy));
+        if p.play {
+            if self.playing {
+                self.pause()
+            } else {
+                self.play()
             }
-            if s {
-                self.split();
-            }
-            if let (true, Some(k)) = (del, self.sel) {
-                self.delete(k);
-            }
-            if k {
-                self.key_here();
-            }
-            match (z, sh, y) {
-                (true, false, _) => self.undo(),
-                (true, true, _) | (_, _, true) => self.redo(),
-                _ => {}
-            }
-            // a frame, with Shift a second (as Resolve)
-            if l || r {
-                let dt = if sh { 1.0 } else { self.pj.tl().out.fps.t(1) };
-                self.seek(self.t + if l { -dt } else { dt });
-            }
+        }
+        if p.split {
+            self.split();
+        }
+        if let (true, Some(k)) = (p.delete, self.sel) {
+            self.delete(k);
+        }
+        if p.key {
+            self.key_here();
+        }
+        if let Some((d, second)) = p.step {
+            self.nudge(d, second);
         }
         // a low window (a laptop's at zoom 1, the 1440 × 900 design's at 0.6 would not be): less room around
         self.low = ui.available_height() < 600.0;

@@ -493,6 +493,95 @@ impl Library {
         true
     }
 
+    /// What the Viewer shows (`View::None`: the browser shows), whether its item exports (as [`Library::spec`]: a
+    /// photo, a player with its main file), whether its player has its main file (the editor takes only that): the
+    /// menus' state.
+    pub fn viewed(&self) -> (crate::menu::View, bool, bool) {
+        use crate::menu::View;
+        match (&self.player, &self.photo, &self.movie) {
+            _ if !self.viewing => (View::None, false, false),
+            (Some(p), ..) => {
+                let main = !p.lock().unwrap().work.main.is_empty();
+                (View::Player, main, main)
+            }
+            (_, Some(_), _) => (View::Photo, true, false),
+            (.., Some(_)) => (View::Movie, false, false),
+            _ => (View::None, false, false),
+        }
+    }
+
+    /// The Viewer's player or movie plays.
+    pub fn playing(&self) -> bool {
+        match (&self.player, &self.movie) {
+            (Some(p), _) => p.lock().unwrap().playing(),
+            (_, Some(m)) => m.playing(),
+            _ => false,
+        }
+    }
+
+    /// Play or pause the Viewer's player or movie (the menus', as Space).
+    pub fn play_pause(&mut self) {
+        match (&self.player, &mut self.movie) {
+            (Some(p), _) => {
+                let mut p = p.lock().unwrap();
+                match p.playing() {
+                    true => p.pause(),
+                    false => p.play(),
+                }
+            }
+            (_, Some(m)) => m.play(!m.playing()),
+            _ => {}
+        }
+    }
+
+    /// The Viewer's player or movie a frame back or on (`d`), paused (as ← and →).
+    pub fn step(&mut self, d: isize) {
+        match (&self.player, &mut self.movie) {
+            (Some(p), _) => p.lock().unwrap().step(d),
+            (_, Some(m)) => m.step(d),
+            _ => {}
+        }
+    }
+
+    /// The Viewer's player a second back or on (`d`), as Shift with ← and →.
+    pub fn hop(&mut self, d: f64) {
+        if let Some(p) = &self.player {
+            p.lock().unwrap().hop(d)
+        }
+    }
+
+    /// Grab still, as the Viewer's button: a JPEG of the player's frame as shown (the 360 frame with the whole sphere
+    /// showing), queued by the window (`ask`).
+    pub fn grab_ask(&mut self) {
+        if let Some(s) = self.spec().filter(|s| !s.photo && self.player.is_some()) {
+            let pano = s.view.mode == stitch::Mode::Equirect;
+            self.ask = Some((s, Some(pano)));
+        }
+    }
+
+    /// Add to edit, as the Viewer's button: the player's main file for the editor's timeline (`add`).
+    pub fn add_ask(&mut self) {
+        if let Some(p) = &self.player {
+            self.add = p.lock().unwrap().work.main.first().cloned()
+        }
+    }
+
+    /// Auto edit, as the player's button: its main file with its stabilisation for an auto edit (`auto`).
+    pub fn auto_ask(&mut self) {
+        let a = self.player.as_ref().and_then(|p| {
+            let p = p.lock().unwrap();
+            Some((p.work.main.first()?.clone(), p.stab()))
+        });
+        if a.is_some() {
+            self.auto = a
+        }
+    }
+
+    /// The browser's picture search's words (the test hook says them as they change).
+    pub fn query(&self) -> &str {
+        &self.query
+    }
+
     /// The open player, for the live outputs.
     pub fn source(&self) -> Option<crate::live::Src> {
         self.player.clone().map(|p| p as _)
@@ -594,21 +683,19 @@ impl Library {
                                 .on_disabled_hover_text(t("The editor takes the main file, not the proxy alone"))
                                 .clicked()
                             {
-                                self.add = f;
+                                self.add_ask();
                             }
                         }
                         // as shown: the view, or with the whole sphere showing the 360 frame
-                        if let Some(s) = spec.filter(|s| !s.photo) {
-                            let pano = s.view.mode == stitch::Mode::Equirect;
-                            if btn(ui, Some(viewer::GRAB), "Grab still", false, false, None, true)
+                        if spec.as_ref().is_some_and(|s| !s.photo)
+                            && btn(ui, Some(viewer::GRAB), "Grab still", false, false, None, true)
                                 .on_hover_text(
                                     t("A JPEG of this frame as shown: the view, or with the whole sphere showing the \
                                      360 frame; night frames get noise reduction"),
                                 )
                                 .clicked()
-                            {
-                                self.ask = Some((s, Some(pano)));
-                            }
+                        {
+                            self.grab_ask();
                         }
                         ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                             browse::title(ui, &stem, &sub, &files)
