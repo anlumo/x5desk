@@ -12,6 +12,11 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// `p` canonical and plain: the form `mcp::paths::readable` takes (it refuses std's verbatim `\\?\` form on Windows).
+fn canonical(p: impl AsRef<Path>) -> PathBuf {
+    PathBuf::from(mcp::paths::shown(&std::fs::canonicalize(p).unwrap()))
+}
+
 /// A temp dir of the test's and its endpoint, removed whole when it drops.
 struct Tmp {
     d: PathBuf,
@@ -70,6 +75,9 @@ fn x5desk(t: &Tmp, args: &[&str]) -> Command {
         .env("XDG_CONFIG_HOME", t.d.join("config"))
         .env("XDG_CACHE_HOME", t.d.join("cache"))
         .env("TMPDIR", t.d.join("tmp"))
+        // Windows' temp dir
+        .env("TMP", t.d.join("tmp"))
+        .env("TEMP", t.d.join("tmp"))
         .env("USERPROFILE", t.d.join("home"))
         .env("APPDATA", t.d.join("config"))
         .env("LOCALAPPDATA", t.d.join("cache"))
@@ -1548,11 +1556,9 @@ fn gpu_blur_synth() {
         (&none, &none, &json!(0), &json!(2)),
         "{v}"
     );
-    assert!(
-        v["path"]
-            .as_str()
-            .unwrap()
-            .ends_with("/synth300_blur_2.00s_360_3840.jpg"),
+    assert_eq!(
+        Path::new(v["path"].as_str().unwrap()).file_name(),
+        Some("synth300_blur_2.00s_360_3840.jpg".as_ref()),
         "{v}"
     );
     let c = r["result"]["content"].as_array().unwrap();
@@ -1573,11 +1579,9 @@ fn gpu_blur_synth() {
         (&json!(60), &json!(20), &json!(true)),
         "{v}"
     );
-    assert!(
-        v["path"]
-            .as_str()
-            .unwrap()
-            .ends_with("/synth300_blur_flat_1280x720.mp4"),
+    assert_eq!(
+        Path::new(v["path"].as_str().unwrap()).file_name(),
+        Some("synth300_blur_flat_1280x720.mp4".as_ref()),
         "{v}"
     );
     let s = k.until(&h, 120, |v| v["phase"] == "detecting");
@@ -1766,7 +1770,7 @@ fn x5_samples() {
             .map(|n| d.join(n))
             .expect("an .insv in X5_SAMPLES"),
     };
-    let real = std::fs::canonicalize(&src).unwrap();
+    let real = canonical(&src);
     let _g = gpu();
     let t = Tmp::new("x5");
     let mut k = gpu_kid(&t, real.parent().unwrap(), "", &warm());
@@ -1923,7 +1927,7 @@ fn x5_lens() {
         println!("X5_SAMPLES unset: skipped");
         return;
     };
-    let real = std::fs::canonicalize(d.join("v627.insv")).unwrap();
+    let real = canonical(d.join("v627.insv"));
     let _g = gpu();
     let t = Tmp::new("lens");
     let mut k = gpu_kid(&t, real.parent().unwrap(), "", &warm());
@@ -2091,7 +2095,7 @@ fn x5_blur() {
             .map(|n| d.join(n))
             .expect("an .insv in X5_SAMPLES"),
     };
-    let real = std::fs::canonicalize(&src).unwrap();
+    let real = canonical(&src);
     let _g = gpu();
     let t = Tmp::new("x5blur");
     let mut k = gpu_kid(&t, real.parent().unwrap(), "", &warm());
@@ -2504,7 +2508,7 @@ fn x5_samples_worker() {
             .map(|n| d.join(n))
             .expect("an .insv in X5_SAMPLES"),
     };
-    let real = std::fs::canonicalize(&src).unwrap();
+    let real = canonical(&src);
     let _g = gpu();
     let t = Arc::new(Tmp::new("wx5"));
     let out = t.d.join("agent");
