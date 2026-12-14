@@ -12,6 +12,8 @@ mod io;
 #[cfg(feature = "sim")]
 mod sim;
 mod tcp;
+#[cfg(test)]
+mod ucd2;
 mod usb;
 mod wire;
 
