@@ -76,6 +76,20 @@ pub fn x5(p: &Path) -> bool {
     EXT.iter().any(|x| x.eq_ignore_ascii_case(e))
 }
 
+/// `p` canonicalised, and on Windows in the plain form of [`shown`] where it has one (UTF-8 paths): what an agent is
+/// shown and may give back.
+pub fn canonical(p: &Path) -> std::io::Result<PathBuf> {
+    std::fs::canonicalize(p).map(unverbatim)
+}
+
+/// The canonical path `c` in the plain form of [`shown`] on Windows where it has one (UTF-8 paths).
+fn unverbatim(c: PathBuf) -> PathBuf {
+    match c.to_str() {
+        Some(u) if cfg!(windows) => PathBuf::from(plain(u)),
+        _ => c,
+    }
+}
+
 /// The roots that exist, canonicalised, without repeats.
 pub fn canon(v: impl IntoIterator<Item = PathBuf>) -> Vec<PathBuf> {
     let mut o: Vec<PathBuf> = vec![];
@@ -130,10 +144,7 @@ pub fn readable(s: &str, roots: &[PathBuf]) -> Result<PathBuf, String> {
     }
     // plain on Windows, so what is returned is input `readable` takes again (the siblings of a recording are checked
     // from it) and shows as an agent wrote it
-    Ok(match c.to_str() {
-        Some(u) if cfg!(windows) => PathBuf::from(plain(u)),
-        _ => c,
-    })
+    Ok(unverbatim(c))
 }
 
 /// The subfolder `s` of the agent folder: relative, without `..`, a root, a drive or a share; `:` is refused too

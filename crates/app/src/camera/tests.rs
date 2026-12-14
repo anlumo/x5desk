@@ -13,6 +13,8 @@ use std::{
 /// until the clock is set, then the clock as set, by the time "camera clock set to …" is noted; the same after Sync
 /// time; after a refused sync it shows the clock still behind, after one that took the clock and refused the zone the
 /// clock as set, next to the refusal.
+// the connect's clock needs an IANA zone, which Windows has none of (`cam::camera::clock`)
+#[cfg(unix)]
 #[test]
 fn clock_row() {
     let f = card(&NAMES[..2]);

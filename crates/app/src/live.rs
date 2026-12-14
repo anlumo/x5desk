@@ -6489,6 +6489,8 @@ mod tests {
     /// setting, Ready while on and not live; its switch's tip names the plugin and where it is served (macOS: the
     /// .plugin and the service name, never "Linux and macOS only"; Linux: the .so and the socket). macOS: the plugin's
     /// line (one of its states) on the card.
+    // OBS has no source on Windows: its card there reads otherwise
+    #[cfg(unix)]
     #[test]
     fn obs_card() {
         let g = Arc::new(Gpu::new().unwrap());

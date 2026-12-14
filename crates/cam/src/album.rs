@@ -50,8 +50,12 @@ impl Item {
     }
 }
 
+/// The file name of `u`: a camera's URI (`/DCIM/Camera01/x.insv`) or a local file's path, which on Windows has `\`s
+/// (a camera's names never do, see [`safe`]; elsewhere a `\` is part of a name).
 pub fn name(u: &str) -> &str {
-    u.rsplit('/').next().unwrap_or(u)
+    u.rsplit(|c| c == '/' || (cfg!(windows) && c == '\\'))
+        .next()
+        .unwrap_or(u)
 }
 
 /// Whether a file name the camera lists is safe to join to a folder, on every system alike: one plain component (not
@@ -472,6 +476,23 @@ pub fn date(d: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn names() {
+        assert_eq!(name("/DCIM/Camera01/VID_1.insv"), "VID_1.insv");
+        assert_eq!(name("VID_1.insv"), "VID_1.insv");
+        // a local file's path: its separators, and on Windows `\` is one
+        let local = std::path::Path::new("dl").join("VID_1.insv");
+        assert_eq!(name(&local.display().to_string()), "VID_1.insv");
+        assert_eq!(
+            name(r"C:\dl\VID_1.insv"),
+            if cfg!(windows) {
+                "VID_1.insv"
+            } else {
+                r"C:\dl\VID_1.insv"
+            }
+        );
+    }
 
     fn meta(t: u64, size: u64, ms: u32, d: [i32; 2]) -> Option<pb::Metadata> {
         Some(pb::Metadata {

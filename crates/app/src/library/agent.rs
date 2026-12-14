@@ -631,7 +631,8 @@ mod tests {
         let f = |dir: &Path, n: &str| {
             let p = dir.join(n);
             std::fs::write(&p, b"x").unwrap();
-            std::fs::canonicalize(p).unwrap()
+            // plain, as an agent gives it: `readable` refuses the verbatim form
+            PathBuf::from(mcp::paths::shown(&std::fs::canonicalize(p).unwrap()))
         };
         let main = f(&inn, "VID_20260116_152935_00_603.insv");
         let lrv = f(&inn, "LRV_20260116_152935_01_603.lrv");
@@ -655,7 +656,11 @@ mod tests {
         no(w(vec![], Some(&main)), "not an X5 recording's .lrv");
         no(
             w(vec![&inn.join("VID_gone_00_1.insv")], None),
-            "No such file",
+            if cfg!(windows) {
+                "cannot find the file"
+            } else {
+                "No such file"
+            },
         );
         no(w(vec![&PathBuf::from("in/x.insv")], None), "absolute");
         no(w(vec![], None), "nothing to open");
