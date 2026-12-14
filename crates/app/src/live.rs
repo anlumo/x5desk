@@ -1535,6 +1535,12 @@ impl Live {
         move || now(&sh.lock().unwrap_or_else(std::sync::PoisonError::into_inner))
     }
 
+    /// Go live is on (Stop not pressed since): the outputs switched on run, and a close of the window stops them (the
+    /// quit question asks first, `quit::Work::live`).
+    pub fn is_live(&self) -> bool {
+        self.live
+    }
+
     /// The outputs that stream the Viewer's player now, for other threads (agents' player tools, `library::agent`),
     /// as [`Live::now`] under the short lock ([`streams`]).
     pub fn streams(&self) -> impl Fn() -> Option<String> + Send + Sync + 'static {

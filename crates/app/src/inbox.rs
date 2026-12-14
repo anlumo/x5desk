@@ -12,13 +12,18 @@ use std::{
 /// What is asked.
 #[derive(Debug, PartialEq)]
 pub enum Ask {
-    /// a close as by the window's close button, which the quit question may hold up: macOS's plain Quit (the app
-    /// menu's, Cmd-Q, the Dock's: `finder.rs`) and the test hook's `askclose=`
+    /// a close as by the window's close button, which the unsaved project's question or the quit question may hold
+    /// up: macOS's plain Quit (the app menu's, Cmd-Q, the Dock's: `finder.rs`) and the test hook's `askclose=`
     Close,
     /// an agent's open in the Viewer (`open_file`, `library::agent`), answered through it
     Open(Arc<crate::library::agent::Opening>),
     /// a file opened as the user opens one, a drop's way (the Library shown with it): the test hook's `uopen=`
     Show(PathBuf),
+    /// the project changed as an edit changes it (its denoise, an undo step): the test hook's `pedit=`; `logic` only
+    /// counts it and the next `ui` pass changes the project (none while the window is hidden), as the user's edits
+    /// are made, so no ask touches the project between a `ui` pass and the next `logic` (`finder::ASKS` takes the
+    /// project as the end of the last `ui` pass saw it)
+    Edit,
 }
 
 /// The asks not taken yet, and the window's context once it is up.

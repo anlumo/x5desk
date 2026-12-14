@@ -1714,14 +1714,16 @@ format the SD card.
   own Quit on a minimised x5desk with another app in front, and a real Cmd-M before Cmd-Q, are open (only the build
   before the fix was tried by hand). A plain Quit (the Dock's, Cmd-Q, a script's `quit`) with nothing unfinished closes
   the window unseen, as before S9d (fix round 2: the handler shows the window only while agents' renders or recording,
-  read at the quit, or the user's exports, as the window's pass saw them last, are unfinished; `minidle` checks it); a
+  read at the quit, or the user's exports, as the window's pass saw them last, are unfinished, and since the menus'
+  stage 1 also while a live output runs or the project has unsaved changes; `minidle` checks it); a
   user's export that ended since the last pass would still show the window for a moment (not tested). `quitmin`'s three
   rounds, its two checks that the app is active included, passed on an unlocked screen on 2026-12-14 (S9d's verification
   run, on fix round 1's code). Since fix round 2 every other check of `quitmin`, `minidle` and `reroute` is a plain one,
   which a locked screen does not skip, and the pass's half and egui's stale flag were shown failing on a locked screen
   (`quitmin` at its first round's `status`, `minidle` at its restore). Fix round 3's `quithand` checks the handler's
   effects with the pass's own restore left out (the hook's `norestore`): it fails without the handler's `deminiaturize:`
-  (`status` not shown again) and with `finder::EXPORTS` never stored (`nothing unfinished`); its unhide fails the case
+  (`status` not shown again) and with `finder::ASKS` never stored (`nothing unfinished`; S9d's `EXPORTS`, renamed and
+  widened in the menus' stage 1); its unhide fails the case
   only with its activation out too, as activating a hidden app unhides it. Still to see on an unlocked screen (it stayed
   locked through fix rounds 2 and 3): the final code passing `quitmin`, `minidle`, `reroute` and `quithand` whole
   (`X5_WINDOW_CASES=quitmin,minidle,reroute,quithand`, the last line `window: passed …`), the pass's half taken out
@@ -1736,6 +1738,44 @@ format the SD card.
   Linux's checks by hand (Show log's `xdg-open`, the header and the questions, a minimised, obscured or hidden window
   and its player, a session's end), the first stitch on a slower GPU, the player's proxy switch while an agent plays,
   and a Mac with two GPUs (Host, below).
+- [ ] **Menus, stage 1** (branch `macos-menu`, the menus' design `target/menu/design.md` §6 stage 1: a close asks before
+  it ends a stream or drops an unsaved project). Settled: a running live output counts as work (`quit::Work::live`, Go
+  live on): the quit question lists "Live outputs: they stop" and, with only those running, offers Quit now and Cancel
+  (Quit when done never waits for them); the unsaved project's question (`unsaved.rs`, the user's decision "ask
+  everywhere"): Save, Don't Save or Cancel before the editor's New and Open… and before every close (the close button,
+  Alt-F4, macOS's Cmd-Q and the Dock's Quit), the quit question following while work runs; not asked at the session's
+  end (macOS's logout, restart or shutdown: the changes lost, as decided) nor at the lost GPU alert's restart; a failed
+  save cancels; Don't Save on a close drops the changes for that close only (`Editor::dropped`, cleared by a new project
+  and by a cancelled close); a close while the question is up for New or Open… takes it over; S9d's gate word renamed
+  `finder::ASKS` and widened to a live output and an unsaved project, so a minimised or hidden x5desk shows the
+  question; `askclose=` repeatable; window case `unsaved`. Fix round 1: the quit question's Quit when done offered or
+  not as it first shows, so its buttons stay put while the work changes; its own close (Quit now, Quit when done's wait
+  over) asks the unsaved question first about changes made under it (`App::quit_close`), and a close while it is up
+  raises no second question; Save As's pick for the question taken whatever place shows; Save As and Open… after the
+  question refused, saying why, while another of the editor's file dialogs is up; the Project popup's New and Open…
+  disabled while the question is up. Fix round 2: Open…'s pick asks the question first, the file held and loaded once it
+  goes on, when the project got changes not saved since the dialog opened (Linux and Windows leave the window usable
+  under it); the test hook's `pedit=` changes the project, so case `unsaved` now checks the quit question's own closes
+  reading the project and a close under it raising no second question, and New disabled under the question. Fix round 3:
+  the hook's `pedit=` change is made by the next UI pass (none while the window is minimised), as the user's edits are,
+  so `logic`'s asks touch no project and `finder::ASKS` misses no edit (case `unsaved` checks it on macOS); the Project
+  popup's New and Open… go through one `Editor::want` (unit-tested), and Open… has a press name, `project-open`: case
+  `unsaved` checks that it asks and that it is disabled under the question. `App.modified` reads `Editor::modified` once
+  a UI pass: on a synthetic 300-clip project (156 KB of JSON) a call took 2.6 ms in a debug build and 0.6 ms in a
+  release one, 100 clips 0.9 and 0.2 ms; a generation counter in `Editor` is the follow-up should a real project show a
+  cost. Left by hand: `ed.modified()` timed once on a long real project in the running app; with nothing else running or
+  unsaved, an agent's job that ends while the window is minimised, then the Dock's Quit: `nothing unfinished`, the
+  window left as it is (agents stay out of `ASKS` by `quit::pass_would_ask`'s signature and the store in `App::logic`,
+  which no test reaches); the questions by hand on macOS (Cmd-Q, the close button and the Dock's Quit with unsaved
+  changes, Save on an untitled project through Save As then on to the close, New and Open… from the Project popup, Go
+  live then Cmd-Q); a real change under the quit question (a saved project, the user's export running, a tracking run in
+  the editor ending while the question shows), then Quit now or Quit when done's end: the unsaved question, not a close
+  (the window case changes the project by the hook's `pedit=`); Open… on Linux and Windows: its dialog up, an edit in
+  the window, then a pick: the question first, Don't Save loading the file, Cancel keeping the project; Linux in the
+  handoff (the window case, Alt-F4) and Windows by hand; and whether their session's end reaches the window as an
+  ordinary close, which would hold a logout up with the question, against the user's decision: that goes back to the
+  user. Case `unsaved`'s key step (the screens' keys under the question, `keys=s`) waits for stage 2, which brings
+  `keys=`.
 - [ ] **`server::render::tests::polls` is flaky under load** (found in M4 stage 3's review, the same at its base
   7137e6c): with five mcp test processes at once, more than the test-only `TRIM` (1 s) can pass between the fake GPU
   turning Ready and the first export, so the poller trims once early and the count reads 2. Wait for the first trim

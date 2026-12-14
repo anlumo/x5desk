@@ -34,6 +34,7 @@ use crate::{
     l10n::t,
     lab::Lab,
     player::{self, Eye, Lens, Look},
+    press,
     theme::*,
     viewer,
 };
@@ -311,12 +312,27 @@ pub struct Editor {
     raft: bool,
     pub err: Option<String>,
     dlg: Option<(Dlg, mpsc::Receiver<Option<PathBuf>>)>,
+    /// the unsaved project's question (`unsaved.rs`): New or Open… asked for with changes not saved (the window asks
+    /// first, then goes on to it); the question up (`App::ui` sets it each pass: the Project popup's New and Open…
+    /// wait for its answer); the changes dropped by a close's Don't Save (the close then goes on without asking
+    /// again; cleared by a new project, [`Editor::take`], and by a cancelled close); its Save As up (None), then
+    /// whether it saved ([`Editor::save_as`], [`Editor::saved_as`]); the project as Open…'s dialog found it, and its
+    /// pick held for the question while the project got changes since (Linux and Windows leave the window usable
+    /// under the dialog: [`Editor::pick`]), loaded once it goes on (dropped by a new project and a cancelled question)
+    pub replace: Option<crate::unsaved::Route>,
+    pub asking: bool,
+    pub dropped: bool,
+    then: Option<Option<bool>>,
+    open_at: Option<String>,
+    pub opening: Option<PathBuf>,
     /// a timeline export with its `export::parse` tokens: for the Export sheet, or queued at once
     pub ask: Option<(Tl, String, bool)>,
     hook: Option<Hook>,
-    /// test hook: playback statistics (frames shown, start: wall time and playhead); play once idle
+    /// test hook: playback statistics (frames shown, start: wall time and playhead); play once idle; say once the
+    /// set-up settled
     log: Option<(u64, Option<(std::time::Instant, f64)>)>,
     autoplay: bool,
+    settle: bool,
     /// test hook: the highlight marks every file shows instead of its own (`marks=`)
     marks: Option<Vec<f64>>,
     /// tracking: the run, armed (a box drawn in the viewer starts one), the box being drawn
@@ -648,10 +664,17 @@ impl Editor {
             raft: true,
             err: None,
             dlg: None,
+            replace: None,
+            asking: false,
+            dropped: false,
+            then: None,
+            open_at: None,
+            opening: None,
             ask: None,
             hook,
             log: None,
             autoplay: false,
+            settle: false,
             marks: None,
             trk: None,
             arm: false,
@@ -1353,9 +1376,11 @@ impl Editor {
         Ok(())
     }
 
-    /// Takes over a project: no history, the playhead at the start.
+    /// Takes over a project: no history, the playhead at the start, no changes dropped and no Open… pick held (those
+    /// were the project's it replaces).
     fn take(&mut self, pj: Project, x: Extra, path: Option<PathBuf>) {
         self.pause();
+        (self.dropped, self.opening) = (false, None);
         self.saved = doc::save(&pj, &x);
         (self.pj, self.xs, self.x, self.path) = (pj, x.clone(), x, path);
         (self.hist, self.fut, self.eh, self.mq.0) = (vec![], vec![], (0, 0), None);
@@ -1375,8 +1400,64 @@ impl Editor {
         self.take(pj, x, None);
     }
 
+    /// The project has changes not saved: it serialises the whole project (the window reads it once a pass, at the
+    /// end of `App::ui`, and fresh where a project could be dropped).
     pub fn modified(&self) -> bool {
         doc::save(&self.pj, &self.x) != self.saved
+    }
+
+    /// The project's name: its file's, else Untitled.
+    pub fn name(&self) -> String {
+        (self.path.as_ref().and_then(|p| p.file_stem()))
+            .map_or(t("Untitled").into(), |s| s.to_string_lossy().into_owned())
+    }
+
+    /// The Project popup's New or Open… (`r`): with changes not saved only asked for (`replace`: the window asks the
+    /// unsaved project's question first, then goes on to it, `unsaved.rs`), else a new project or Open…'s dialog at
+    /// once. A close is the window's own (`App::logic`): nothing here.
+    pub fn want(&mut self, r: crate::unsaved::Route) {
+        use crate::unsaved::Route;
+        match r {
+            Route::Close => {}
+            _ if self.modified() => self.replace = Some(r),
+            Route::New => self.blank(),
+            Route::Open => self.dialog(Dlg::Open),
+        }
+    }
+
+    /// Open Project…'s dialog after the unsaved project's question; one the user opened counts (its pick asks again
+    /// only about changes made after this). False, with `err` saying so, while another of the editor's dialogs is up
+    /// (Linux, Windows: their dialogs leave the window usable).
+    pub fn open_dialog(&mut self) -> bool {
+        self.other(Dlg::Open) && {
+            self.dialog(Dlg::Open);
+            true
+        }
+    }
+
+    /// Save As for the unsaved project's question: its dialog, its pick taken on any place ([`Editor::saved_as`] then
+    /// says whether it saved); one the user opened counts. False, as [`Editor::open_dialog`], while another is up.
+    pub fn save_as(&mut self) -> bool {
+        self.other(Dlg::Save) && {
+            self.dialog(Dlg::Save);
+            self.then = Some(None);
+            true
+        }
+    }
+
+    /// No dialog of the editor's but `d` is up; else false, `err` saying so.
+    fn other(&mut self, d: Dlg) -> bool {
+        let free = self.dlg.as_ref().is_none_or(|x| x.0 == d);
+        if !free {
+            self.err = Some(t("Close the other file dialog first.").into());
+        }
+        free
+    }
+
+    /// Once [`Editor::save_as`]'s dialog picked: whether it saved (its dialog cancelled, or the save failed with
+    /// `err` set: not); then none.
+    pub fn saved_as(&mut self) -> Option<bool> {
+        self.then.take_if(|t| t.is_some()).flatten()
     }
 
     /// The export job of the timeline.
@@ -1562,15 +1643,20 @@ impl Editor {
     }
 
     /// Every frame on the editor (`shown`), else it pauses: replies, the clock, the frame due. The test hook sets up
-    /// either way: the Effects tab's hooks (`lab=`) wait on the player's tracking with the editor hidden.
+    /// either way: the Effects tab's hooks (`lab=`) wait on the player's tracking with the editor hidden; so does the
+    /// unsaved project's Save As take its pick (`unsaved.rs`).
     pub fn tick(&mut self, shown: bool) {
         if let Some(h) = self.hook.take() {
-            self.log = Some((0, None));
+            (self.log, self.settle) = (Some((0, None)), true);
             self.apply(h);
         }
         if !shown {
             if self.playing {
                 self.pause();
+            }
+            // the unsaved project's question waits for its Save As whatever place shows: the save needs none
+            if self.then == Some(None) {
+                self.pick()
             }
             return;
         }
@@ -1628,15 +1714,7 @@ impl Editor {
                 }
             }
         }
-        if let Some((d, r)) = &self.dlg
-            && let Ok(p) = r.try_recv()
-        {
-            let d = *d;
-            self.dlg = None;
-            if let Some(p) = p {
-                self.picked(d, &p);
-            }
-        }
+        self.pick();
         if self.playing {
             let d = self.pj.tl().dur();
             if let Some(s) = &self.snd {
@@ -1677,6 +1755,12 @@ impl Editor {
         if self.autoplay && !self.playing && self.settled() {
             self.autoplay = false;
             self.play();
+        }
+        // test hook: the set-up's frame shown with its RAFT stitch (the first one, burn tuning its kernels, would hold
+        // a close's teardown up past its bound)
+        if self.settle && self.settled() {
+            self.settle = false;
+            eprintln!("x5desk editor: settled")
         }
         self.rekey();
         self.place();
@@ -1930,6 +2014,10 @@ impl Editor {
     }
 
     fn dialog(&mut self, d: Dlg) {
+        // Open…'s pick asks first about changes made from here on ([`Editor::pick`])
+        if d == Dlg::Open && self.dlg.as_ref().is_none_or(|x| x.0 == d) {
+            self.open_at = Some(doc::save(&self.pj, &self.x))
+        }
         if self.dlg.is_some() {
             return;
         }
@@ -1962,7 +2050,40 @@ impl Editor {
         self.dlg = Some((d, rx));
     }
 
-    fn picked(&mut self, d: Dlg, p: &Path) {
+    /// The editor's dialog's pick once it came: what it does done; for the unsaved project's Save As whether it saved
+    /// ([`Editor::saved_as`]). Open…'s, while the project has changes not saved made since its dialog opened (Linux
+    /// and Windows leave the window usable under it), is held (`opening`) for the unsaved project's question
+    /// (`replace`), loaded once that goes on (`unsaved.rs`).
+    fn pick(&mut self) {
+        if let Some((d, r)) = &self.dlg
+            && let Ok(p) = r.try_recv()
+        {
+            let d = *d;
+            self.dlg = None;
+            let at = self.open_at.take();
+            let ok = match p {
+                Some(p) if d == Dlg::Open && self.since(at) => {
+                    (self.opening, self.replace) = (Some(p), Some(crate::unsaved::Route::Open));
+                    false
+                }
+                Some(p) => self.picked(d, &p),
+                None => false,
+            };
+            if d == Dlg::Save && self.then == Some(None) {
+                self.then = Some(Some(ok))
+            }
+        }
+    }
+
+    /// The project has changes not saved other than those it had as `at` (as Open…'s dialog found it: none, or those
+    /// the unsaved project's Don't Save let go).
+    fn since(&self, at: Option<String>) -> bool {
+        let now = doc::save(&self.pj, &self.x);
+        now != self.saved && Some(now) != at
+    }
+
+    /// Dialog `d` picked `p`: whether what it does went through (else `err` says why).
+    fn picked(&mut self, d: Dlg, p: &Path) -> bool {
         let r = match d {
             Dlg::Add => self.add(p, None).map(|_| ()),
             Dlg::Open => self.load(p),
@@ -1995,9 +2116,11 @@ impl Editor {
                 Ok(())
             }
         };
+        let ok = r.is_ok();
         if let Err(e) = r {
             self.err = Some(e);
         }
+        ok
     }
 
     /// The Edit place; `media`: the library's videos (drag them onto the timeline); `lab`: the Effects tab's effects,
@@ -2103,8 +2226,7 @@ impl Editor {
             tl.clips.len(),
             tl.out.fps.num as f64 / tl.out.fps.den as f64,
         );
-        let title = (self.path.as_ref().and_then(|p| p.file_stem()))
-            .map_or(t("Untitled").into(), |s| s.to_string_lossy().into_owned());
+        let title = self.name();
         let sub = trn!(
             n,
             "{n} clip · {len} · {state}",
@@ -2142,12 +2264,26 @@ impl Editor {
             let fps = format_args!("{fps:.2}");
             let res = (res.on_hover_text(tr!("{at} · {fps} fps\nNew, Open…, Save, Save as…", at, fps)))
                 .on_hover_cursor(egui::CursorIcon::PointingHand);
+            // the test hook's presses by name (`press=`): `project` opens the popup, `project-new` its New,
+            // `project-open` its Open…
+            if press::hit("project") {
+                egui::Popup::open_id(ui.ctx(), egui::Popup::default_response_id(&res))
+            }
             egui::Popup::menu(&res).show(|ui| {
-                if ui.button(t("New")).clicked() {
-                    self.blank();
+                // with changes not saved the window asks first ([`Editor::want`]); neither while it asks
+                use crate::unsaved::Route;
+                let free = !self.asking;
+                if ui.add_enabled(free, egui::Button::new(t("New"))).clicked()
+                    || (free && press::hit("project-new"))
+                {
+                    ui.close();
+                    self.want(Route::New)
                 }
-                if ui.button(t("Open…")).clicked() {
-                    self.dialog(Dlg::Open);
+                if ui.add_enabled(free, egui::Button::new(t("Open…"))).clicked()
+                    || (free && press::hit("project-open"))
+                {
+                    ui.close();
+                    self.want(Route::Open)
                 }
                 if ui.add_enabled(self.path.is_some(), egui::Button::new(t("Save"))).clicked()
                     && let Some(p) = self.path.clone()

@@ -84,7 +84,8 @@
 //! - `quitcl`: the window as a headless host's client while that runs an agent's export: a close asks nothing; with
 //!   the user's own export running in the window, it asks about that alone and `now` closes.
 //! - `quitrtmp`: the window streams to RTMP (`rtmp=`, a port nothing listens on: its publisher keeps trying) and holds
-//!   an agent's export back: the question says the export waits for the stream, and `when-done` closes at once.
+//!   an agent's export back: the question says the export waits for the stream, then the live outputs' line (Go live
+//!   is on), and `when-done` closes at once.
 //! - `hidden`: the window minimised (`min=`) still answers host-thread tools (`status`, `camera_status`, `job_list`,
 //!   `album_download`) while it draws no UI pass; a close asked while it is minimised restores it and asks, on macOS
 //!   AppKit's occlusion read by the passes that ran while it was hidden (`main::hidden`), fewer than ten a second (no
@@ -110,7 +111,22 @@
 //!   no agent's job: the Dock's Quit on the window minimised with another app in front has its handler restore it
 //!   (`status` shown again) and activate the app, and on the app hidden (Cmd-H) unhide it (the pass says the app
 //!   shown; its activation alone unhides it too), each before the question, which lists the user's export
-//!   (`finder::EXPORTS`).
+//!   (`finder::ASKS`, the pass's word, which counts it).
+//! - `unsaved` (the menus' stage 1): a recording on the timeline (`clip=`) leaves the project with changes not saved: a
+//!   close (`askclose=`, repeatable) asks about them first (`press=`'s `unsaved-cancel` keeps the window; the Project
+//!   popup opened under it takes no press of its New or Open…), so do the Project popup's New and Open… (`project`,
+//!   `project-new`, `project-open`); a close while New's question is up takes it over, and its Don't Save closes, no
+//!   quit question with nothing running; Save on a titled project (`esave=`, then `project=`) from the Library shows
+//!   the Edit place, writes the file and closes; with an agent's export, Don't Save then the quit question, whose
+//!   Cancel keeps the window and the changes (asked again); a saved project (`esave=`) with an agent's export, the
+//!   project changed under the quit question (`pedit=`): a close meanwhile raises no second question, Quit now and the
+//!   end of Quit when done's wait (the agent's cancel) ask about the change first, the window kept; a live output alone
+//!   (`rtmp=`): the quit question with the outputs' line and no Quit when done. macOS, the pass's own restore left out
+//!   (`norestore`): the Dock's Quit on the window minimised with another app in front has its handler restore it for
+//!   the live output alone and for the changes alone (`finder::ASKS`), Cmd-Q on the hidden app unhides it; a logout's
+//!   quit (`rlgo`) asks nothing, the changes lost, by no handler; the hook's change (`pedit=`) on a saved project waits
+//!   while the window is minimised (`min=`: no logic-only pass makes it), is made once restored, and the Dock's Quit on
+//!   the window minimised again has its handler restore it for the change.
 //!
 //! Stage 7b's cases press the window's buttons by name (the hook's `press=`) and read what its agents' parts say on
 //! stderr, as drawn (`x5desk: activity: head: …`, `camera: wait: …`, `capture: agent: …`, `library: note: …`):
@@ -331,6 +347,7 @@ mod unix {
             ("quitmin", quit_min),
             ("minidle", min_idle),
             ("quithand", quit_hand),
+            ("unsaved", unsaved),
             ("head", head),
             ("headstop", head_stop),
             ("headtake", head_take),
@@ -3656,8 +3673,10 @@ mod unix {
         let o = w.out();
         assert!(x.success(), "{x:?}:\n{o}");
         println!("  closed {} after the ask", secs(t0));
+        // Go live is on: the outputs' line after the export's
         let line = format!(
-            "An agent's export {file}_pano57.mp4: waits for your RTMP stream, which ends with x5desk"
+            "An agent's export {file}_pano57.mp4: waits for your RTMP stream, which ends with x5desk; Live outputs: \
+             they stop"
         );
         assert_eq!(asked(&o), [line], "{o}");
         assert!(
@@ -4233,7 +4252,8 @@ mod unix {
 
     /// macOS: what a plain Quit's handler does, each seen by its effect: the pass shows nothing of a close it holds up
     /// (the hook's `norestore`), and only the user's own export runs (`export=` of synth1800; an agent attached with no
-    /// job), which the handler knows from the passes (`finder::EXPORTS`). The Dock's Quit (`aequit=`) on the window
+    /// job), which the handler knows from the passes (`finder::ASKS`, the pass's word, which counts the user's
+    /// exports). The Dock's Quit (`aequit=`) on the window
     /// minimised as by its yellow button with another app in front (`minfile=`'s `away`): the handler's line `unhidden
     /// false, restored 1, …` (not `nothing unfinished`), the question listing the export, `status` shown again (the
     /// handler's `deminiaturize:` alone), the app active again (its activation alone; not reached on a screen that
@@ -4346,6 +4366,472 @@ mod unix {
         println!("  macOS only");
     }
 
+    /// The window's lines `x5desk: unsaved: <s>` in its output `o` (the unsaved project's question asked and answered).
+    fn unsaved_said(o: &str, s: &str) -> usize {
+        o.matches(&format!("x5desk: unsaved: {s}\n")).count()
+    }
+
+    /// The unsaved project's question and live outputs as work (the menus' stage 1). A synthetic recording on the
+    /// timeline (`clip=`) leaves the project with changes not saved. A close by the hook's `askclose=` (repeatable)
+    /// asks about them first, not about work (the Project popup opened under the question takes no press of its New or
+    /// Open…): Cancel keeps the window; the Project popup's New (`press=project`, `project-new`) and Open…
+    /// (`project-open`) ask too, and Cancel keeps the clips (New asks again); a close while New's question is up takes
+    /// it over (asked close again), and its Don't Save closes (nothing runs: no quit question; New's Don't Save would
+    /// have kept the window). Save on a titled project (saved with the clip by `esave=`, opened by `project=` with a
+    /// second) asked from the Library: the Edit place shown again, the file written with both clips, the window closed.
+    /// With an agent's export running, Don't Save goes on to the quit question, whose Cancel keeps the window and the
+    /// changes (the next close asks again). A saved project (`esave=`) with an agent's export: the quit question alone;
+    /// the project changed under it (`pedit=`): a close meanwhile raises no second question, its Quit now asks about
+    /// the change first, the window kept, Don't Save brings the quit question back and its Quit now closes; the end of
+    /// Quit when done's wait (the agent's cancel) asks first likewise, and Don't Save closes, nothing running. With
+    /// only a live output (`rtmp=`, Go live on) a close asks the quit question with the outputs' line and no Quit when
+    /// done. On macOS, with the pass's own restore left out (`norestore`, as `quithand`): the Dock's Quit on the window
+    /// minimised with another app in front has its handler restore it for the live output alone and for the unsaved
+    /// project alone (`finder::ASKS`), Cmd-Q on the app hidden unhide it; the session's end (a logout, `rlgo`) quits
+    /// without asking, the changes lost, by no handler that shows the window; and the hook's change (`pedit=`) waits
+    /// for a UI pass while the window is minimised, as the user's do ([`unsaved_mac`]).
+    fn unsaved() {
+        let t = Tmp::new("unsaved");
+        let d = t.d.clone();
+        let rec = short(&d);
+        let ep = t.sock("e1");
+        let asking = t.t.join("ask");
+        let more = format!(
+            ",clip={},askclose={}{}",
+            rec.display(),
+            asking.display(),
+            presses(&t)
+        );
+        // the clip on the timeline: the project modified
+        let mut w = t.window_with("unsaved", &ep, &d, &d, &more);
+        // set up, and its first RAFT stitch done: a close's teardown never waits for that past its bound
+        w.said("x5desk editor: 1 clips", 60.0);
+        w.said("x5desk editor: settled", 120.0);
+        let asks = |w: &Win| unsaved_said(&w.out(), "asked close");
+        ask(&t);
+        assert!(until(30.0, || asks(&w) == 1), "{}", w.out());
+        // New and Open… wait for its answer: the Project popup opens under it, they take no press
+        press(&t, &w, &["project"]);
+        unpressed(&t, &w, "project-new");
+        unpressed(&t, &w, "project-open");
+        assert_eq!(unsaved_said(&w.out(), "asked new"), 0, "{}", w.out());
+        assert_eq!(unsaved_said(&w.out(), "asked open"), 0, "{}", w.out());
+        press(&t, &w, &["unsaved-cancel"]);
+        w.said("x5desk: unsaved: answered cancel", 10.0);
+        // New, then Open…, from the Project popup: each asks, and Cancel keeps the clips
+        press(&t, &w, &["project", "project-new"]);
+        w.said("x5desk: unsaved: asked new", 10.0);
+        press(&t, &w, &["unsaved-cancel"]);
+        assert!(until(10.0, || unsaved_said(&w.out(), "answered cancel") == 2));
+        press(&t, &w, &["project", "project-open"]);
+        w.said("x5desk: unsaved: asked open", 10.0);
+        press(&t, &w, &["unsaved-cancel"]);
+        assert!(until(10.0, || unsaved_said(&w.out(), "answered cancel") == 3));
+        assert!(w.alive(), "{}", w.out());
+        // the clip kept: New asks again; a close while it is up takes it over (said again), and its Don't Save then
+        // closes, nothing running (New's would have made a new project and kept the window)
+        press(&t, &w, &["project", "project-new"]);
+        let ok = until(10.0, || unsaved_said(&w.out(), "asked new") == 2);
+        assert!(ok, "New asks again:\n{}", w.out());
+        ask(&t);
+        assert!(until(30.0, || asks(&w) == 2), "taken over:\n{}", w.out());
+        press(&t, &w, &["unsaved-dont"]);
+        let x = w.wait(END);
+        let o = w.out();
+        assert!(x.success(), "{x:?}:\n{o}");
+        assert!(asked(&o).is_empty(), "no quit question: {o}");
+        assert_eq!(unsaved_said(&o, "answered dont"), 1, "{o}");
+        assert!(
+            o.contains("x5desk: agents: the endpoint handed back in"),
+            "{o}"
+        );
+        drop(w);
+        println!("  a close over New's question, closed by Don't Save");
+
+        // Save on a titled project (saved with the clip, opened with a second one) from another place: the Edit place
+        // shown again, the file written, the close going on, nothing running
+        let p = t.t.join("p.x5edit");
+        let clips = |p: &Path| {
+            (std::fs::read_to_string(p).unwrap())
+                .matches("{\"file\": ")
+                .count()
+        };
+        let saving = format!(",clip={},esave={}", rec.display(), p.display());
+        let mut w = t.window_with("unsaved-s0", &ep, &d, &d, &saving);
+        w.said("x5desk editor: 1 clips", 60.0);
+        w.said("x5desk editor: settled", 120.0);
+        assert!(w.close().success(), "{}", w.out());
+        assert_eq!(clips(&p), 1, "saved by the hook");
+        let titled = format!(
+            ",project={},clip={},askclose={}{}",
+            p.display(),
+            rec.display(),
+            asking.display(),
+            presses(&t)
+        );
+        let mut w = t.window_with("unsaved-s", &ep, &d, &d, &titled);
+        w.said("x5desk editor: 2 clips", 60.0);
+        w.said("x5desk editor: settled", 120.0);
+        press(&t, &w, &["rail-library"]);
+        w.said("x5desk: tab: library", 10.0);
+        ask(&t);
+        assert!(until(30.0, || asks(&w) == 1), "{}", w.out());
+        press(&t, &w, &["unsaved-save"]);
+        let x = w.wait(END);
+        let o = w.out();
+        assert!(x.success(), "{x:?}:\n{o}");
+        let edit = o.matches("x5desk: tab: editor\n").count();
+        assert_eq!(edit, 2, "the Edit place shown again: {o}");
+        assert!(asked(&o).is_empty(), "no quit question: {o}");
+        assert_eq!(unsaved_said(&o, "answered save"), 1, "{o}");
+        assert_eq!(clips(&p), 2, "saved to its file");
+        drop(w);
+        println!("  Save on a titled project");
+
+        // an agent's export: Don't Save, then the quit question; its Cancel keeps the window and the changes
+        let src = long(&d);
+        let mut w = t.window_with("unsaved-x", &ep, &d, &d, &more);
+        // set up, and its first RAFT stitch done: a close's teardown never waits for that past its bound
+        w.said("x5desk editor: 1 clips", 60.0);
+        w.said("x5desk editor: settled", 120.0);
+        assert!(until(60.0, || ep.exists()), "no socket:\n{}", w.out());
+        let mut a = t.mcp(&ep, &d, false);
+        a.kind("window", 30.0);
+        let j = exporting(&mut a, &src);
+        ask(&t);
+        assert!(until(30.0, || asks(&w) == 1), "{}", w.out());
+        assert!(
+            asked(&w.out()).is_empty(),
+            "the unsaved question first: {}",
+            w.out()
+        );
+        press(&t, &w, &["unsaved-dont"]);
+        let ok = until(30.0, || asked(&w.out()).len() == 1);
+        let o = w.out();
+        assert!(ok, "the quit question after Don't Save:\n{o}");
+        assert!(
+            asked(&o)[0].starts_with("An agent's export synth1800"),
+            "{o}"
+        );
+        press(&t, &w, &["quit-cancel"]);
+        w.said("x5desk: quit: answered cancel", 10.0);
+        ask(&t);
+        assert!(until(30.0, || asks(&w) == 2), "asks again: {}", w.out());
+        press(&t, &w, &["unsaved-cancel"]);
+        assert!(until(10.0, || unsaved_said(&w.out(), "answered cancel") == 1));
+        assert!(w.alive(), "{}", w.out());
+        assert!(w.close().success(), "{}", w.out());
+        a.kind("headless", 20.0);
+        let v = a.ok("job_status", json!({ "job": j }));
+        assert_eq!(v["note"], "x5desk's window closed", "{v}");
+        assert!(a.close().success(), "{}", a.stderr());
+        println!("  the quit question after Don't Save");
+
+        // the project changed under the quit question: a close meanwhile raises no second question; Quit now asks about
+        // the change first (`App::quit_close`), the window kept; Don't Save, then the quit question again, whose Quit
+        // now closes
+        let (mut w, mut a, j) = changed_under_quit(&t, "unsaved-q", &ep, &rec, &src);
+        let closes = |w: &Win| w.out().matches("x5desk: askclose=").count();
+        let n = closes(&w);
+        ask(&t);
+        assert!(until(10.0, || closes(&w) > n), "{}", w.out());
+        std::thread::sleep(Duration::from_secs(3));
+        assert_eq!(asks(&w), 0, "no second question: {}", w.out());
+        press(&t, &w, &["quit-now"]);
+        assert!(
+            until(30.0, || asks(&w) == 1),
+            "Quit now asks first:\n{}",
+            w.out()
+        );
+        assert!(w.alive(), "{}", w.out());
+        press(&t, &w, &["unsaved-dont"]);
+        let ok = until(30.0, || asked(&w.out()).len() == 2);
+        assert!(ok, "the quit question again:\n{}", w.out());
+        press(&t, &w, &["quit-now"]);
+        let x = w.wait(END);
+        let o = w.out();
+        assert!(x.success(), "{x:?}:\n{o}");
+        assert_eq!(unsaved_said(&o, "asked close"), 1, "{o}");
+        drop(w);
+        a.kind("headless", 20.0);
+        let v = a.ok("job_status", json!({ "job": j }));
+        assert_eq!(v["note"], "x5desk's window closed", "{v}");
+        assert!(a.close().success(), "{}", a.stderr());
+        println!("  a change under the quit question, then Quit now");
+
+        // likewise Quit when done: its wait over (the agent's cancel) asks about the change first, the window kept;
+        // Don't Save then closes, nothing running
+        let (mut w, mut a, j) = changed_under_quit(&t, "unsaved-w", &ep, &rec, &src);
+        press(&t, &w, &["quit-when-done"]);
+        w.said("x5desk: quit: waiting: ", 10.0);
+        a.ok("job_cancel", json!({ "job": j }));
+        assert!(
+            until(30.0, || asks(&w) == 1),
+            "the wait's end asks first:\n{}",
+            w.out()
+        );
+        assert!(w.alive(), "{}", w.out());
+        press(&t, &w, &["unsaved-dont"]);
+        let x = w.wait(END);
+        let o = w.out();
+        assert!(x.success(), "{x:?}:\n{o}");
+        assert_eq!(asked(&o).len(), 1, "no quit question again: {o}");
+        assert!(
+            !o.contains("x5desk: quit: the work is done; closing"),
+            "{o}"
+        );
+        drop(w);
+        a.kind("headless", 20.0);
+        assert!(a.close().success(), "{}", a.stderr());
+        println!("  a change under Quit when done's wait");
+
+        // a live output alone (Go live on with RTMP to a port nothing listens on): the quit question, no Quit when done
+        let port = (std::net::TcpListener::bind("127.0.0.1:0").unwrap())
+            .local_addr()
+            .unwrap()
+            .port();
+        #[cfg(target_os = "macos")]
+        let (min, ev) = (t.t.join("min"), t.t.join("ev"));
+        #[cfg(target_os = "macos")]
+        let mac = format!(
+            ",norestore,minfile={},aequit={}",
+            min.display(),
+            ev.display()
+        );
+        #[cfg(not(target_os = "macos"))]
+        let mac = String::new();
+        let live = format!(
+            ",rtmp=rtmp://127.0.0.1:{port}/live/k,askclose={}{}{mac}",
+            asking.display(),
+            presses(&t)
+        );
+        let mut w = t.window_with("unsaved-l", &ep, &d, &d, &live);
+        assert!(until(60.0, || ep.exists()), "no socket:\n{}", w.out());
+        let outs = "Live outputs: they stop";
+        ask(&t);
+        assert!(until(30.0, || asked(&w.out()).len() == 1), "{}", w.out());
+        assert_eq!(asked(&w.out()), [outs], "{}", w.out());
+        unpressed(&t, &w, "quit-when-done");
+        press(&t, &w, &["quit-cancel"]);
+        w.said("x5desk: quit: answered cancel", 10.0);
+        // macOS: minimised with another app in front, the Dock's Quit: its handler restores it for the output alone
+        #[cfg(target_os = "macos")]
+        {
+            let m = "x5desk: minfile: windows miniaturized: 1; the app inactive";
+            let at = w.out().len();
+            put(&min, b"away");
+            assert!(until(20.0, || w.out()[at..].contains(m)), "{}", w.out());
+            let at = w.out().len();
+            put(&ev, b"");
+            let ok = until(10.0, || !quits(&w.out()[at..]).is_empty());
+            let o = w.out();
+            assert!(ok, "no handler's line:\n{o}");
+            let f = ["unhidden false, restored 1, the app activated"];
+            assert_eq!(quits(&o[at..]), f, "{o}");
+            assert!(until(30.0, || asked(&w.out()).len() == 2), "{}", w.out());
+            assert_eq!(asked(&w.out())[1], outs, "{}", w.out());
+            press(&t, &w, &["quit-cancel"]);
+            assert!(until(10.0, || {
+                w.out().matches("x5desk: quit: answered cancel").count() == 2
+            }));
+        }
+        assert!(unsaved_said(&w.out(), "asked close") == 0, "{}", w.out());
+        assert!(w.close().success(), "{}", w.out());
+        println!("  a live output alone");
+        #[cfg(target_os = "macos")]
+        unsaved_mac(&t, &ep, &rec);
+    }
+
+    /// [`unsaved`]'s macOS part: the unsaved project alone, the pass's own restore left out (`norestore`). The Dock's
+    /// Quit on the window minimised with another app in front: the handler restores it (`restored 1`, not `nothing
+    /// unfinished`: `finder::ASKS` counts the changes), then the question; Cmd-Q (`askquit=`) on the app hidden
+    /// (`hide=`): `unhidden true`, the question; each Cancel. Then the session's end (`aequit=` with `rlgo`, as
+    /// `reroute`'s logout): no question, no handler's line, the session's line, a clean exit. Then a saved project
+    /// (`esave=`) and the window minimised by egui (`min=`): the hook's change (`pedit=`) waits for a UI pass (none
+    /// said while it is minimised), is made once it is restored (`minfile=`'s `restore`), and the Dock's Quit on the
+    /// window minimised again has the handler restore it for the change (`restored 1`), then the question, whose Don't
+    /// Save closes.
+    #[cfg(target_os = "macos")]
+    fn unsaved_mac(t: &Tmp, ep: &Path, rec: &Path) {
+        let d = &t.d;
+        let (min, ev, hide, menu) = (
+            t.t.join("min"),
+            t.t.join("ev"),
+            t.t.join("hide"),
+            t.t.join("menu"),
+        );
+        let more = format!(
+            ",norestore,clip={},minfile={},aequit={},hide={},askquit={}{}",
+            rec.display(),
+            min.display(),
+            ev.display(),
+            hide.display(),
+            menu.display(),
+            presses(t)
+        );
+        let mut w = t.window_with("unsaved-m", ep, d, d, &more);
+        // set up, and its first RAFT stitch done: a close's teardown never waits for that past its bound
+        w.said("x5desk editor: 1 clips", 60.0);
+        w.said("x5desk editor: settled", 120.0);
+        // a pass that ended with the clip on the timeline stores the word
+        assert!(until(60.0, || ep.exists()), "no socket:\n{}", w.out());
+        let asks = |w: &Win| unsaved_said(&w.out(), "asked close");
+        let m = "x5desk: minfile: windows miniaturized: 1; the app inactive";
+        let at = w.out().len();
+        put(&min, b"away");
+        assert!(until(20.0, || w.out()[at..].contains(m)), "{}", w.out());
+        // each quit: the handler's line at once, then the question
+        let quit = |w: &Win, round: &str, line: &str, n: usize| {
+            let at = w.out().len();
+            match round {
+                "dock" => put(&ev, b""),
+                _ => std::fs::write(&menu, b"").unwrap(),
+            }
+            let ok = until(10.0, || !quits(&w.out()[at..]).is_empty());
+            let o = w.out();
+            assert!(ok, "{round}: no handler's line:\n{o}");
+            assert_eq!(quits(&o[at..]), [line], "{round}: {o}");
+            assert!(until(30.0, || asks(w) == n), "{round}: {}", w.out());
+            assert!(asked(&w.out()).is_empty(), "{round}: {}", w.out());
+        };
+        quit(
+            &w,
+            "dock",
+            "unhidden false, restored 1, the app activated",
+            1,
+        );
+        press(t, &w, &["unsaved-cancel"]);
+        w.said("x5desk: unsaved: answered cancel", 10.0);
+        let at = w.out().len();
+        std::fs::write(&hide, b"").unwrap();
+        let hid = "x5desk: window: the app hidden";
+        assert!(until(10.0, || w.out()[at..].contains(hid)), "{}", w.out());
+        quit(
+            &w,
+            "hidden",
+            "unhidden true, restored 0, the app activated",
+            2,
+        );
+        press(t, &w, &["unsaved-cancel"]);
+        assert!(until(10.0, || unsaved_said(&w.out(), "answered cancel") == 2));
+        // the session's end: quits without asking, the changes lost
+        let at = w.out().len();
+        put(&ev, b"rlgo");
+        let x = w.wait(END);
+        let o = w.out();
+        assert!(x.success(), "{x:?}:\n{o}");
+        let o = &o[at..];
+        assert!(!o.contains("x5desk: unsaved: asked"), "no question: {o}");
+        assert!(!o.contains("x5desk: finder: quit: "), "no handler: {o}");
+        assert!(
+            o.contains("x5desk: quit: the session ends (rlgo): x5desk quits without asking"),
+            "{o}"
+        );
+        println!("  macOS: the handler for the project alone; the session's end");
+        drop(w);
+
+        // the hook's change (`pedit=`) on a saved project while the window is minimised waits for a UI pass, as the
+        // user's own edits do: once restored the change is made, and the Dock's Quit on the window minimised again has
+        // its handler show it for the change (the pass's word, from the end of the last UI pass, misses no edit).
+        // Minimised by egui's own `Minimized` (`min=`, after the set-up's UI pass), so eframe runs logic-only passes
+        // alone: AppKit's minimise (`minfile=`) may still get UI passes where eframe hears of no occlusion (a locked
+        // screen's window is covered from its start)
+        let pedit = t.t.join("pedit");
+        let more = format!(
+            ",norestore,clip={},esave={},min=3,pedit={},minfile={},aequit={}{}",
+            rec.display(),
+            t.t.join("unsaved-p.x5edit").display(),
+            pedit.display(),
+            min.display(),
+            ev.display(),
+            presses(t)
+        );
+        let mut w = t.window_with("unsaved-p", ep, d, d, &more);
+        w.said("x5desk editor: 1 clips", 60.0);
+        let hidden = [
+            "x5desk: window: hidden after",
+            "x5desk: window: shown again",
+        ];
+        let ok = until(30.0, || last_of(&w.out(), &hidden) == Some(hidden[0]));
+        assert!(ok, "minimised by `min=`:\n{}", w.out());
+        let changed = "x5desk: pedit: the project changed";
+        let at = w.out().len();
+        std::fs::write(&pedit, b"").unwrap();
+        let ok = until(10.0, || w.out()[at..].contains("x5desk: pedit="));
+        assert!(ok, "pedit= not taken:\n{}", w.out());
+        // the watcher's passes for 2 s, logic-only ones
+        std::thread::sleep(Duration::from_secs(3));
+        assert!(
+            !w.out()[at..].contains(changed),
+            "changed by no logic-only pass:\n{}",
+            w.out()
+        );
+        put(&min, b"restore");
+        let back = "x5desk: minfile: windows miniaturized: 0; ";
+        assert!(until(20.0, || w.out()[at..].contains(back)), "{}", w.out());
+        let ok = until(10.0, || w.out()[at..].contains(changed));
+        assert!(ok, "changed by the UI pass once restored:\n{}", w.out());
+        // its first RAFT stitch done: a close's teardown never waits for that past its bound
+        w.said("x5desk editor: settled", 120.0);
+        let at = w.out().len();
+        put(&min, b"away");
+        assert!(until(20.0, || w.out()[at..].contains(m)), "{}", w.out());
+        let at = w.out().len();
+        put(&ev, b"");
+        let ok = until(10.0, || !quits(&w.out()[at..]).is_empty());
+        let o = w.out();
+        assert!(ok, "no handler's line:\n{o}");
+        let f = ["unhidden false, restored 1, the app activated"];
+        assert_eq!(quits(&o[at..]), f, "{o}");
+        assert!(until(30.0, || asks(&w) == 1), "{}", w.out());
+        press(t, &w, &["unsaved-dont"]);
+        let x = w.wait(END);
+        let o = w.out();
+        assert!(x.success(), "{x:?}:\n{o}");
+        assert!(asked(&o).is_empty(), "no quit question: {o}");
+        assert_eq!(o.matches(changed).count(), 1, "{o}");
+        println!("  macOS: the hook's change waits for a UI pass");
+    }
+
+    /// [`unsaved`]'s window `name` on a project saved as it is (`clip=`, then `esave=`) with an agent's export of
+    /// `src` running: a close asks the quit question alone; then the project changed under it (`pedit=`).
+    fn changed_under_quit(
+        t: &Tmp,
+        name: &str,
+        ep: &Path,
+        rec: &Path,
+        src: &Path,
+    ) -> (Win, Kid, Value) {
+        let d = &t.d;
+        let more = format!(
+            ",clip={},esave={},askclose={},pedit={}{}",
+            rec.display(),
+            t.t.join(format!("{name}.x5edit")).display(),
+            t.t.join("ask").display(),
+            t.t.join("pedit").display(),
+            presses(t)
+        );
+        let w = t.window_with(name, ep, d, d, &more);
+        w.said("x5desk editor: 1 clips", 60.0);
+        w.said("x5desk editor: settled", 120.0);
+        assert!(until(60.0, || ep.exists()), "no socket:\n{}", w.out());
+        let mut a = t.mcp(ep, d, false);
+        a.kind("window", 30.0);
+        let j = exporting(&mut a, src);
+        ask(t);
+        assert!(until(30.0, || asked(&w.out()).len() == 1), "{}", w.out());
+        let o = w.out();
+        assert!(
+            asked(&o)[0].starts_with("An agent's export synth1800"),
+            "{o}"
+        );
+        let n = unsaved_said(&o, "asked close");
+        assert_eq!(n, 0, "saved: the quit question alone: {o}");
+        std::fs::write(t.t.join("pedit"), b"").unwrap();
+        w.said("x5desk: pedit: the project changed", 10.0);
+        (w, a, j)
+    }
+
     /// Presses the window's buttons `names` by name (the hook's `press=<t>/press`), one after another ([`pressed`]).
     fn press(t: &Tmp, w: &Win, names: &[&str]) {
         for n in names {
@@ -4363,6 +4849,19 @@ mod unix {
         std::fs::write(&tmp, n).unwrap();
         std::fs::rename(&tmp, &p).unwrap();
         until(15.0, || w.out().matches(&said).count() > before)
+    }
+
+    /// Offers the window's button `n` by name as [`pressed`] does, in a pass that draws no button taking it: said so
+    /// within 15 s (`x5desk: press: <n>: not shown`).
+    fn unpressed(t: &Tmp, w: &Win, n: &str) {
+        let (p, tmp) = (t.t.join("press"), t.t.join("press.tmp"));
+        assert!(until(10.0, || !p.exists()), "the last press not taken");
+        let said = format!("x5desk: press: {n}: not shown\n");
+        let before = w.out().matches(&said).count();
+        std::fs::write(&tmp, n).unwrap();
+        std::fs::rename(&tmp, &p).unwrap();
+        let ok = until(15.0, || w.out().matches(&said).count() > before);
+        assert!(ok, "{n} taken:\n{}", w.out());
     }
 
     /// The hook's `press=` token for case `t`.

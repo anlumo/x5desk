@@ -10,17 +10,17 @@
 //! files (both tried). The handler queues the paths and wakes the UI, which takes them each frame ([`take`]) and opens
 //! them in the Library, never as a drop onto the Edit place's timeline; the launch's wait for its first frame.
 //!
-//! Quit: a plain Quit becomes the window's close, which the quit question may hold up (`quit.rs`), instead of AppKit's
-//! `terminate:`, whose end no question can stop. The app menu's Quit (Cmd-Q), which winit's menu sends to `terminate:`,
-//! is retargeted at the app's start ([`reroute`]); kAEQuitApplication (the Dock's Quit, a script's `quit`, the
-//! session's end) gets a handler of ours beside `odoc`'s. The menu's Quit and a plain quit event both ask for the close
-//! through the window's inbox (`inbox.rs`), having made the window able to draw first while work is unfinished
-//! ([`close`]: the app unhidden if it was hidden, Cmd-H, which the Dock's Quit leaves so; minimised windows restored;
-//! the app activated), so the quit question shows at once; with nothing unfinished the window is left as it is and
-//! closes unseen. A quit whose reason (kAEQuitReason) says the session ends (log out, restart, shut down, quit
-//! all: [`ends`]) goes on to `terminate:` at once instead, with no question, no inbox and nothing shown: its
-//! applicationWillTerminate reaches eframe's `on_exit`, whose end is bounded (the agents' hand-back too), then AppKit
-//! exits.
+//! Quit: a plain Quit becomes the window's close, which the questions may hold up (an unsaved project's, `unsaved.rs`,
+//! and the quit question, `quit.rs`), instead of AppKit's `terminate:`, whose end no question can stop. The app menu's
+//! Quit (Cmd-Q), which winit's menu sends to `terminate:`, is retargeted at the app's start ([`reroute`]);
+//! kAEQuitApplication (the Dock's Quit, a script's `quit`, the session's end) gets a handler of ours beside `odoc`'s.
+//! The menu's Quit and a plain quit event both ask for the close through the window's inbox (`inbox.rs`), having made
+//! the window able to draw first while a close would ask ([`close`]: the app unhidden if it was hidden, Cmd-H, which
+//! the Dock's Quit leaves so; minimised windows restored; the app activated), so the question shows at once; with
+//! nothing to ask about the window is left as it is and closes unseen. A quit whose reason (kAEQuitReason) says the
+//! session ends (log out, restart, shut down, quit all: [`ends`]) goes on to `terminate:` at once instead, with no
+//! question, no inbox and nothing shown, unsaved changes to the project lost: its applicationWillTerminate reaches
+//! eframe's `on_exit`, whose end is bounded (the agents' hand-back too), then AppKit exits.
 //!
 //! Safe: Apple events and menu actions arrive on the main thread from the event loop, between winit's callbacks, not
 //! inside an egui pass (the test hooks' presses and events too: [`press_quit`], [`send_quit`], [`send_open`], [`hide`],
@@ -58,10 +58,11 @@ use std::{
 /// Under the test hook (main sets it): a plain Quit's close says on stderr what it did to show the window ([`close`]).
 pub static HOOK: AtomicBool = AtomicBool::new(false);
 
-/// The user's exports run or wait, as the window's pass saw them last (`App::logic`; they begin in a pass): with
-/// agents' unfinished work ([`AGENTS`]) what a close would ask about, and a plain Quit's handler shows the window
-/// first only then ([`close`]).
-pub static EXPORTS: AtomicBool = AtomicBool::new(false);
+/// A close would ask by the window's pass's side of the work, as the pass saw it last (`App::logic`, from
+/// `quit::pass_would_ask`): the user's exports run or wait (they begin in a pass), a live output runs, or the project
+/// has changes neither saved nor dropped. With agents' unfinished work ([`AGENTS`], never part of this word) what a
+/// close would ask about, and a plain Quit's handler shows the window first only then ([`close`]).
+pub static ASKS: AtomicBool = AtomicBool::new(false);
 
 /// The window's hosting of agents, once it hosts ([`agents`]): their unfinished work read at the quit itself, as an
 /// agent may begin or end some while the window runs no pass.
@@ -113,7 +114,7 @@ define_class!(
         }
 
         /// kAEQuitApplication: the session ends ([`ends`]): AppKit's own quit at once, else the window's close, shown
-        /// first while work is unfinished ([`close`]). Only an event this process sent itself from another thread,
+        /// first while the close would ask ([`close`]). Only an event this process sent itself from another thread,
         /// which nothing does ([`send_quit`] sends from the main thread's run loop), comes off the main thread, where
         /// nothing of AppKit's may be touched: the window's close alone.
         #[unsafe(method(quitEvent:reply:))]
@@ -228,8 +229,8 @@ define_class!(
             }
         }
 
-        /// The app menu's Quit (Cmd-Q), retargeted here ([`reroute`]): the window's close, shown first while work is
-        /// unfinished ([`close`]).
+        /// The app menu's Quit (Cmd-Q), retargeted here ([`reroute`]): the window's close, shown first while the close
+        /// would ask ([`close`]).
         #[unsafe(method(quit:))]
         fn quit(&self, _sender: Option<&AnyObject>) {
             close(MainThreadMarker::from(self))
@@ -238,17 +239,17 @@ define_class!(
 );
 
 /// A plain Quit's close (the menu's, a quit event's but the session's end), from the handler on the main thread, asked
-/// through the window's inbox. While work a close would end is unfinished (the user's exports, [`EXPORTS`]; agents'
-/// renders or recording, [`AGENTS`], a panic in that read counted so: [`caught`]) the window is made able to draw
-/// first (a hidden app unhidden, minimised windows restored, the app activated), so the quit question shows at once:
-/// the pass that takes the close would restore the window too (`App::logic`, which asks AppKit: egui never hears of a
-/// minimise the user made), but a hidden window's pass runs on eframe's timer, which App Nap may stretch. With nothing
-/// unfinished the window is left as it is, and the pass closes it unseen. Under the hook ([`HOOK`]) what it did is
-/// said before the close is asked: `x5desk: finder: quit: unhidden <bool>, restored <n>, the app activated`, or `…
-/// nothing unfinished, the window left as it is`.
+/// through the window's inbox. While the close would ask (by the pass's side, [`ASKS`]: the user's exports, a live
+/// output, an unsaved project; or agents' renders or recording, [`AGENTS`], a panic in that read counted so:
+/// [`caught`]) the window is made able to draw first (a hidden app unhidden, minimised windows restored, the app
+/// activated), so the question shows at once: the pass that takes the close would restore the window too
+/// (`App::logic`, which asks AppKit: egui never hears of a minimise the user made), but a hidden window's pass runs on
+/// eframe's timer, which App Nap may stretch. With nothing to ask about the window is left as it is, and the pass
+/// closes it unseen. Under the hook ([`HOOK`]) what it did is said before the close is asked: `x5desk: finder: quit:
+/// unhidden <bool>, restored <n>, the app activated`, or `… nothing unfinished, the window left as it is`.
 fn close(mtm: MainThreadMarker) {
     let agents = || AGENTS.get().is_some_and(|h| !h.unfinished().is_empty());
-    let busy = EXPORTS.load(Relaxed) || caught(agents);
+    let busy = ASKS.load(Relaxed) || caught(agents);
     if !busy {
         if HOOK.load(Relaxed) {
             eprintln!("x5desk: finder: quit: nothing unfinished, the window left as it is")

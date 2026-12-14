@@ -92,12 +92,14 @@ x5desk is a personal project. It is not affiliated with, endorsed by or supporte
   Disconnecting the camera while an agent's recording runs on it asks first, then pauses agents and stops that recording
   before it disconnects (if the recording ends while it asks, it just disconnects). The Camera place says when an agent
   is taking a photo or deleting files on the camera, and the Library says when an agent opened a card, with Back to the
-  camera. Closing the window while an agent's render or recording runs asks first, listing them: Quit when done (agents
-  get no new jobs meanwhile, and the window closes once they end; an agent's export waiting for your RTMP stream, which
-  ends only with the window, isn't waited for), Quit now (renders canceled, the recording stopped) or Cancel; agents'
-  downloads go on when an agent next uses x5desk. On macOS Cmd-Q and the Dock's Quit ask the same way, bringing a
-  minimized, hidden or background x5desk to the front to ask (with nothing running it just quits); logging out,
-  restarting or shutting down doesn't ask (x5desk hands the agents over and quits).
+  camera. Closing the window while an agent's render or recording or a live output runs asks first, listing them: Quit
+  when done (agents get no new jobs meanwhile, and the window closes once they end; an agent's export waiting for your
+  RTMP stream, which ends only with the window, isn't waited for, nor are live outputs: with only those running it
+  offers Quit now and Cancel), Quit now (renders canceled, the recording and the live outputs stopped) or Cancel;
+  agents' downloads go on when an agent next uses x5desk. With unsaved changes to the project, New, Open and quitting
+  ask first whether to save them: Save, Don't Save or Cancel. On macOS Cmd-Q and the Dock's Quit ask the same way,
+  bringing a minimized, hidden or background x5desk to the front to ask (with nothing running and nothing unsaved it
+  just quits); logging out, restarting or shutting down doesn't ask (x5desk hands the agents over and quits).
 
 The app's Help has a page for each place, with its keys. Settings x5desk has not been run with on a real X5 are marked
 untested in the app. `ARCHITECTURE.md` describes the code, `TODO.md` what is open.

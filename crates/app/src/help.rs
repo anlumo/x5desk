@@ -428,7 +428,8 @@ fn guide(p: Page) -> Guide {
                      double-click one to append it (Media lists the timeline's recordings, then the Library's recent \
                      and downloaded ones; + adds a file). Trim clips at their edges, split them at the playhead (S), \
                      reorder them by dragging, delete the selected one (Delete); a clip's menu (right click) moves, \
-                     splits, duplicates or deletes it. Click the project's name for New, Open, Save and Save as.",
+                     splits, duplicates or deletes it. Click the project's name for New, Open, Save and Save as. With \
+                     changes not saved, New, Open and closing x5desk ask first: Save, Don't Save or Cancel.",
                 ),
                 (
                     "Clip and Reframe",
@@ -659,10 +660,12 @@ fn guide(p: Page) -> Guide {
                 ),
                 (
                     "Quitting",
-                    "Closing x5desk while your exports, or an agent's render or recording, still run asks first and \
-                     lists them: Quit when done (agents get no new requests meanwhile, and x5desk quits once they \
-                     end), Quit now (they end, your exports too) or Cancel. Agents' downloads go on when an agent \
-                     next uses x5desk.",
+                    "Closing x5desk while your exports, a live output, or an agent's render or recording still run \
+                     asks first and lists them: Quit when done (agents get no new requests meanwhile, and x5desk quits \
+                     once they end; the live outputs stop then), Quit now (they end, your exports and the live \
+                     outputs too) or Cancel; with only live outputs running, Quit now or Cancel. Agents' downloads go \
+                     on when an agent next uses x5desk. A project with changes not saved is asked about first: Save, \
+                     Don't Save or Cancel.",
                 ),
                 (
                     "Where files go",

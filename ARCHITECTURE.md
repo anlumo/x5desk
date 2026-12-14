@@ -629,7 +629,8 @@ code uses them.
   after), queues the paths and wakes the UI, which takes them each frame and opens the first in the Library whatever
   place shows (`main::route`: a drop on the Edit place goes onto its timeline, these never do), un-minimising the
   window.
-- Quit (M4 stage 7a, `finder.rs`): a plain Quit asks first, as the close button does (the quit question, below).
+- Quit (M4 stage 7a, `finder.rs`): a plain Quit asks first, as the close button does (the unsaved project's question,
+  then the quit question, below).
   winit's app menu sends Quit (Cmd-Q) to `terminate:`, whose end nothing can stop; `finder::reroute` (from the app
   creator, once winit's menu is up) gives that item a target and action of ours, which ask the window to close through
   its inbox. kAEQuitApplication (the Dock's Quit, a script's `quit`, the session's end) gets a handler of ours beside
@@ -652,13 +653,17 @@ code uses them.
   says restored, the pass sends `Minimized(false)` to put egui's flag right (winit's restore of a window not
   miniaturised does nothing). The handler's restore makes the question show at once also when App Nap stretches a
   hidden window's pass (eframe's timer, at least 100 ms; App Nap is held off while long work runs, `cam::awake`, an
-  agent's renders included); what it counts as unfinished is the window's `quit::Work`: agents' renders and recording,
-  read at the quit through the hosting's `Local::unfinished` (an agent may begin or end work while the window runs no
-  pass), and the user's exports as the window's pass saw them last (`finder::EXPORTS`: they begin in a pass). That
+  agent's renders included); what it counts is what makes a close ask (`quit::would_ask`): agents' renders and
+  recording, read at the quit through the hosting's `Local::unfinished` (an agent may begin or end work while the
+  window runs no pass), and the pass's side as the window's pass saw it last (`finder::ASKS`, stored by `App::logic`
+  from `quit::pass_would_ask`: the user's exports, which begin in a pass, a running live output, and a project with
+  changes neither saved nor dropped, the menus' stage 1; agents are never part of that word, by the function's
+  signature and the store, so a pass a moment old never shows the window for agents who finished meanwhile). That
   read takes the hosting's and its host's locks on the main thread, as the pass does, none held into AppKit; a panic
   in it (a lock a host's task poisoned) is caught and counted as work unfinished, so nothing unwinds into AppKit's
-  dispatch (objc2's methods are `extern "C-unwind"`). With nothing unfinished it leaves the window as it is, and the
-  pass closes it unseen, as before stage S9d; should the pass find work after all, it restores the window itself.
+  dispatch (objc2's methods are `extern "C-unwind"`). With nothing unfinished and no live output or unsaved project
+  (`ASKS` false, agents idle) it leaves the window as it is, and the pass closes it unseen, as before stage S9d; should
+  the pass find something to ask about after all, it restores the window itself.
   Under the hook the handler says what it did before it asks for the close (`x5desk: finder: quit: unhidden <bool>,
   restored <n>, the app activated`, or `… nothing unfinished, the window left as it is`); with the hook's `norestore`
   the pass shows nothing of a close it holds up, so a window case (`quithand`) sees what the handler alone does. A
@@ -1100,7 +1105,9 @@ code uses them.
     order as clicks on them, one a UI pass, `press.rs`: the Agents header's `take`, `retry`, `pause`, `resume`, `stop`,
     `log`, its Stop confirmation's `stop-yes`, `stop-no`, Settings' AI agents line's `take`, `retry`, the Camera place's
     `connect` (not connected, the camera on USB in app mode; stage 9), `disconnect`, its question's `disc-yes`,
-    `disc-no`, the Library's `back`, the quit question's `quit-when-done`, `quit-now`, `quit-cancel` (stage S9d);
+    `disc-no`, the Library's `back`, the quit question's `quit-when-done`, `quit-now`, `quit-cancel` (stage S9d), the
+    Edit place's Project popup `project` (it opens), its New `project-new` and its Open… `project-open`, the unsaved
+    project's question's `unsaved-save`, `unsaved-dont`, `unsaved-cancel` (the menus' stage 1);
     `x5desk: press: <name>` once a button drawn in that pass took it, `… <name>: not shown` otherwise; the file removed,
     so written whole, by a rename), `mslow=<code>/<ms>` (the window's simulated camera answers that request code of
     `link::code` so much later: an agent's slow photo, delete or stop), `shotgate=<file>` (with `X5DESK_SHOT` the
@@ -1116,29 +1123,36 @@ code uses them.
     came of it>; disconnecting`, `… withdrawn: <why>` when its camera is no longer connected or the recording ended, `…
     pressed again: the agent's recording is being stopped` while its yes stops it), and Show log's path instead of
     showing it in a file manager (`x5desk: activity: show log: <path>`);
-  - quit: `askclose=<file>` (a close as by the close button once the file exists, through the window's inbox: the quit
-    question may come first; with `X5DESK_SHOT` the screenshot waits until the question has shown for 0.5 s),
-    `askquit=<file>` (macOS: the app menu's Quit pressed as Cmd-Q presses it), `hide=<file>` (macOS: the app hidden as
-    by Cmd-H), `aequit=<file>` (macOS: each time the file appears, a kAEQuitApplication sent to the process by its pid,
-    its kAEQuitReason the file's four characters, e.g. `rlgo`, none when empty; the file then removed, so it is written
-    whole, by a rename), `aeopen=<file>` (macOS: likewise a kAEOpenDocuments with the file whose path the file holds;
-    `x5desk: finder: asked to open <path>` once the window takes it, `x5desk: finder: <path> shown, the Library idle`
-    once the Library is idle with it), `minfile=<file>` (macOS: each time the file appears, the window minimised as by
-    its yellow button, AppKit's own minimise, which egui does not hear of; with `away` in the file another app then in
-    front: the app hidden, which activates another, and unhidden without being activated, as `deactivate` alone left
-    it active; with `restore` instead the minimised windows restored and the app activated as a click on the Dock tile
-    does; a second later, from the main thread's run loop, `x5desk: minfile: windows miniaturized: <n>; the app
-    active|inactive`; written whole, by a rename), `norestore` (macOS: the pass that holds up a close for the question
-    restores, unhides, activates and focuses nothing, so only a plain Quit's handler shows the window),
-    `quitq=<answer>[+<answer>…]` (`when-done`, `now`, `cancel`: the next answer at each showing, Quit when done's wait
-    a showing of its own that `when-done` leaves unanswered, the last answer again once they are spent); a hook run
-    says on macOS what a plain Quit's handler did to show the window before the close (`x5desk: finder: quit: unhidden
-    <bool>, restored <n>, the app activated`, or `… nothing unfinished, the window left as it is` when nothing a close
-    would end runs), the question's lines when it shows (`x5desk: quit: <lines joined by "; ">`, while Quit when done
-    waits `x5desk: quit: waiting: <lines>`), its answers once they took effect (`x5desk: quit: answered <answer>`),
-    Quit when done's close (`x5desk: quit: the work is done; closing`), the window hidden or
-    shown again with the UI passes drawn so far (`x5desk: window: hidden after <n> UI passes`, `… shown again after <n>
-    UI passes`, on macOS with AppKit's occlusion then, `(AppKit: all covered|visible)`, as it shows again also how often
+  - quit: `askclose=<file>` (each time the file appears, a close as by the close button, through the window's inbox: the
+    unsaved project's question or the quit question may come first; with `X5DESK_SHOT` the screenshot waits until the
+    quit question has shown for 0.5 s; the file then removed, the menus' stage 1), `pedit=<file>` (each time the file
+    appears, the project changed as an edit changes it, its denoise, through the inbox, by the next UI pass as every
+    edit is, none while the window is hidden: `x5desk: pedit: the project changed`; the file then removed),
+    `askquit=<file>` (macOS: the app menu's Quit pressed as Cmd-Q presses it),
+    `hide=<file>` (macOS: the app hidden as by Cmd-H), `aequit=<file>` (macOS:
+    each time the file appears, a kAEQuitApplication sent to the process by its pid, its kAEQuitReason the file's four
+    characters, e.g. `rlgo`, none when empty; the file then removed, so it is written whole, by a rename),
+    `aeopen=<file>` (macOS: likewise a kAEOpenDocuments with the file whose path the file holds; `x5desk: finder: asked
+    to open <path>` once the window takes it, `x5desk: finder: <path> shown, the Library idle` once the Library is idle
+    with it), `minfile=<file>` (macOS: each time the file appears, the window minimised as by its yellow button,
+    AppKit's own minimise, which egui does not hear of; with `away` in the file another app then in front: the app
+    hidden, which activates another, and unhidden without being activated, as `deactivate` alone left it active; with
+    `restore` instead the minimised windows restored and the app activated as a click on the Dock tile does; a second
+    later, from the main thread's run loop, `x5desk: minfile: windows miniaturized: <n>; the app active|inactive`;
+    written whole, by a rename), `norestore` (macOS: the pass that holds up a close for the question restores, unhides,
+    activates and focuses nothing, so only a plain Quit's handler shows the window), `quitq=<answer>[+<answer>…]`
+    (`when-done`, `now`, `cancel`: the next answer at each showing, Quit when done's wait a showing of its own that
+    `when-done` leaves unanswered, as it does a question with only live outputs, the last answer again once they are
+    spent); a hook run says on macOS what a plain
+    Quit's handler did to show the window before the close (`x5desk: finder: quit: unhidden <bool>, restored <n>, the
+    app activated`, or `… nothing unfinished, the window left as it is` when a close would not ask: nothing
+    unfinished, no live output, no unsaved project), the
+    unsaved project's question when it first shows and once answered (`x5desk: unsaved: asked close|new|open`, `x5desk:
+    unsaved: answered save|dont|cancel`), the quit question's lines when it shows (`x5desk: quit: <lines joined by ";
+    ">`, while Quit when done waits `x5desk: quit: waiting: <lines>`), its answers once they took effect (`x5desk: quit:
+    answered <answer>`), Quit when done's close (`x5desk: quit: the work is done; closing`), the window hidden or shown
+    again with the UI passes drawn so far (`x5desk: window: hidden after <n> UI passes`, `… shown again after <n> UI
+    passes`, on macOS with AppKit's occlusion then, `(AppKit: all covered|visible)`, as it shows again also how often
     the passes read that while it was hidden, `(AppKit: visible; read <k> times while hidden)`), a window restored to
     ask focused once it shows (`x5desk: window: focused again once restored`) and, on macOS, AppKit's occlusion, the
     app's Cmd-H state and whether another app is in front as they change (`x5desk: window: AppKit says all
@@ -1165,7 +1179,9 @@ code uses them.
   - editor: `editor`, `project=<file>`, `clip=<file>` (repeatable), `undo=<n>`, `redo=<n>`, `at=<s>`, `sel=<k>`,
     `etab=clip|reframe|colour|audio|effects|overlays` (or a tab's label, e.g. `color`; overlays: the Effects tab's),
     `e360`, `epreset=<preset>`, `esave=<file>`, `tlexport=<preset>[:noraft][:qp=<n>]` (queued at once, no sheet),
-    `eplay`;
+    `eplay`; once set up the editor says `x5desk editor: settled` when its frame first shows with its RAFT stitch (a
+    case that closes the window waits for it: a close during the first stitch, burn tuning its kernels, can outlast the
+    exit's bound in the teardown);
   - AI and Effects: `box=<x0>/<y0>/<x1>/<y1>`, `restab=off|free|horizon|direction[/<σ>]`, `ebox=<x0>/<y0>/<x1>/<y1>`,
     `blur`, `plates` (the player's plate blur preview), `autoedit[=<preset>[:faces][:plates]]`, `lab=<effect>` (the
     Effects tab; the first file the timeline's clip unless `clip=` or `project=` set it up), `lrange=<a>/<b>` (instead
@@ -1747,22 +1763,38 @@ code uses them.
   minimised as AppKit says; agents' `status` `window.shown`), the window's inbox (`inbox.rs`: what other threads and
   AppKit's callbacks ask, finder.rs's style, each push a repaint, taken with `mem::take`; `Ask::Close`, a close as by
   the close button, from macOS's plain Quit and the hook's `askclose=`; `Ask::Open`, an agent's `open_file` with its
-  answer (stage 8b); `Ask::Show`, the hook's `uopen=`: a file opened as the user opens one, the Library shown with it),
-  and the quit trigger. A close requested (the close button, Alt-F4 as eframe delivers them, the macOS Quit rerouted)
-  while work would end with it (`quit::Work`: agents' renders and a recording an agent started through the window's
-  host, `Hosting::unfinished`, only while the window hosts, so none while another process hosts and none on Windows; the
-  user's exports running or waiting, `Exp::busy`) is held up with `CancelClose`, a minimised window restored
-  (`Minimized(false)`, and `Focus` again once the pass no longer sees it minimised: winit's macOS focus does nothing
+  answer (stage 8b); `Ask::Show`, the hook's `uopen=`: a file opened as the user opens one, the Library shown with it;
+  `Ask::Edit`, the hook's `pedit=`: the project changed as an edit changes it, only counted here and made by the next
+  UI pass, so no ask touches the project and `finder::ASKS` misses no edit), and the quit trigger. A close requested
+  (the close button, Alt-F4 as eframe delivers them, the macOS Quit rerouted) while work would end with it
+  (`quit::Work`: agents' renders and a recording an agent started through the window's host, `Hosting::unfinished`, only
+  while the window hosts, so none while another process hosts and none on Windows; the user's exports running or
+  waiting, `Exp::busy`; a running live output, `Work::live`, Go live on, `Live::is_live`, the menus' stage 1), or while
+  the project has changes neither saved nor dropped (`quit::would_ask`, both read fresh at the close:
+  `Editor::modified`, `App::work`), is held up with `CancelClose`, a minimised window restored (`Minimized(false)`, and
+  `Focus` again once the pass no longer sees it minimised: winit's macOS focus does nothing
   while the window is still miniaturised, and both went out in one batch; on macOS the pass asks AppKit whether it is,
   as egui hears only of its own `Minimized`, stage S9d), on macOS a hidden app unhidden and the app activated
   (`activateIgnoringOtherApps`, as winit's `Focus` does for a window that is not minimised: the Dock's Quit leaves
-  another app in front), the window focused, and `ui` shows the quit question (macOS's plain Quit has restored the
-  window and activated the app already, above): each agent's render with its share made and its file, an agent's
-  recording with its time (and when its timer stops it), "Your export: N running", and, beside those, "Downloads
-  continue when an agent next uses x5desk" while agents' downloads are unfinished (`Unfinished::downloads`; a quit does
-  not end them, so they alone ask nothing). An agent's export the window's encoder holds back (`Unfinished::held`, the
-  renders' `waits`) says what it waits for: "waits for your export" (waited for: it starts once the user's export ended)
-  or, while the RTMP stream runs (`Work::stream`), "waits for your RTMP stream, which ends with x5desk": the stream ends
+  another app in front), the window focused, and `ui` shows the unsaved project's question first while the project
+  has such changes (below; the trigger's last step chooses, `unsaved::first`), else the quit question (macOS's plain
+  Quit has restored the window and activated the app already, above): each agent's render with its share made and its
+  file, an agent's recording with its time (and when its timer stops it), "Your export: N running", "Live outputs: they
+  stop", and, beside those, "Downloads continue when an agent next uses x5desk" while agents' downloads are unfinished
+  (`Unfinished::downloads`; a quit does not end them, so they alone ask nothing). Live outputs run until they are
+  stopped, so Quit when done never waits for them (`Work::done`): with only those running the question offers Quit now
+  and Cancel (`Work::waits`), and with agents' work or the user's exports too the outputs stop when the window closes.
+  Whether it offers Quit when done is settled as it first shows (`quit::Ask::first`, `Ask::offer`), so its buttons
+  stay put under the pointer while the work changes: one that showed for live outputs alone does not gain it when an
+  agent's render begins, one whose work ended keeps it ("Nothing is running anymore."). A close while the quit
+  question is up leaves it alone, even with changes made under it since: its own close asks about those (below).
+  Not asked at all: the session's end, which quits at once (on macOS through `finder.rs`, unsaved changes lost, as the
+  user decided; whether Linux's and Windows' session's end reaches the window as an ordinary close, which would then
+  ask, is not known yet: their checks by hand), and the lost GPU alert's restart (`MAY_CLOSE`), whose alert shows only
+  at a start, over a new project, before anything is edited. An agent's export the window's encoder holds back
+  (`Unfinished::held`, the renders' `waits`) says what it waits for: "waits for your export" (waited for: it starts once
+  the user's export ended) or, while the RTMP stream runs (`Work::stream`), "waits for your RTMP stream, which ends with
+  x5desk": the stream ends
   only with the window and the question is modal, so nobody could stop it, and Quit when done waits for neither (the
   close's end sweeps the export). While it shows, the screen under it takes no keys, as under the Export sheet (the
   Capture place's Space would press the shutter); Escape and a click outside it are its Cancel; it is drawn again each
@@ -1774,13 +1806,19 @@ code uses them.
   ran past its timer for `quit::GRACE` (10 s: the host's timer stops it then and tries again every 5 s while that fails,
   the link lost; the close's end makes the last try; one the camera has not shown capturing runs out `host::LATE` and
   its seconds after the start's answer at the latest, `Rec::ends_in`, so a camera gone before it began holds the quit up
-  no longer), looked at every 250 ms meanwhile, hidden too; its wait shows Quit now and Cancel. Quit now closes at once;
-  both go through `on_exit` as any close (agents' renders swept "x5desk's window closed", the agent's recording stopped,
-  the user's exports cancelled by `Exp`'s drop); Cancel lets agents on again after Quit when done (agents' Pause
-  untouched), also while it waits. Nothing unfinished: no question, the close goes on. Closes that must go through set
-  `main::MAY_CLOSE` first: the test hooks' (`close=`, the screenshot's, the run's end with its queue), the lost GPU
-  alert's restart, the question's own answers. Nothing new repaints at frame rate (Linux's frames as before: the pass
-  draws nothing and asks for nothing unless a close is held up; the question's fade-in is egui's Modal's, a repaint each
+  no longer), looked at every 250 ms meanwhile, hidden too; its wait shows Quit now and Cancel. Quit now closes at once.
+  Both closes (`App::quit_close`) first read the project again: changes made under the question that are neither saved
+  nor dropped (`unsaved::pending`: a tracking, auto framing or auto edit run that ended meanwhile, an editor dialog's
+  pick on Linux or Windows) end the question (Quit when done's wait too, agents let on again) and make it a close as
+  any other, without `MAY_CLOSE`: the trigger holds it up, the window shown, for the unsaved project's question, whose
+  Save or Don't Save asks for the close again (the quit question then follows while work runs). Both go through
+  `on_exit` as any close (agents' renders swept "x5desk's window closed", the agent's recording stopped, the user's
+  exports cancelled by `Exp`'s drop); Cancel lets agents on again after Quit when done (agents' Pause untouched), also
+  while it waits. Nothing unfinished: no question, the close goes on. Closes that must
+  go through set `main::MAY_CLOSE` first: the test hooks' (`close=`, the screenshot's, the run's end with its queue),
+  the lost GPU alert's restart, the question's own answers. Nothing new repaints at frame rate (Linux's frames as
+  before: the pass draws nothing and asks for nothing unless a close is held up; the question's fade-in is egui's
+  Modal's, a repaint each
   pass for about 0.2 s, unpaced by vsync on a locked screen). macOS's Quit reroute is in macOS, above. Tests
   (`app/tests/window.rs`, answers by `quitq=`): `quit` (an agent's export of synth1800, the close asked by `askclose=`:
   `cancel` leaves the window, the export and agents' calls (`camera_status` answered), a hook's close after it asks
@@ -1798,7 +1836,8 @@ code uses them.
   host's client while it runs an agent's export: no question, the export goes on there; with the user's export running
   in the window the question lists that alone), `quitrtmp` (the window streams to RTMP, `rtmp=` to a port nothing
   listens on, so its publisher keeps trying and the stream runs: an agent's export held back by it is listed as waiting
-  for the stream, and `when-done` closes at once, the export settled as the window's close), `hidden` (minimised by
+  for the stream, then the live outputs' line, Go live being on, and `when-done` closes at once, waiting for neither,
+  the export settled as the window's close), `hidden` (minimised by
   `min=`: `status` (`window.shown` false), `camera_status`, `job_list` and an `album_download` answered with no UI pass
   drawn; a close asked then restores it and asks, the UI passes unchanged until it showed again, on macOS AppKit's
   occlusion read by the passes run while it was hidden (counted under the hook, whatever AppKit reports, so a locked
@@ -1823,20 +1862,94 @@ code uses them.
   Dock's Quit on the minimised window leaves it as it is, `nothing unfinished`, and it closes unseen with no question,
   which fails with the handler restoring whatever is unfinished), `quithand` (macOS, stage S9d: the handler's effects
   alone, the pass showing nothing under the hook's `norestore`, only the user's own export running; the Dock's Quit on
-  the window minimised with another app in front: `restored 1`, which fails with `finder::EXPORTS` never stored, the
-  question, `status` shown again, which fails without the handler's `deminiaturize:`, the app active again; then on the
-  app hidden by `hide=`: `unhidden true`, the pass saying the app shown, which fails with neither the handler's unhide
-  nor its activation, as activating a hidden app unhides it too; Quit now cancels the export). A locked screen or a
+  the window minimised with another app in front: `restored 1`, which fails with `finder::ASKS` never stored (the
+  pass's word, which counts the user's exports), the question, `status` shown again, which fails without the handler's
+  `deminiaturize:`, the app active again; then on the app hidden by `hide=`: `unhidden true`, the pass saying the app
+  shown, which fails with neither the handler's unhide nor its activation, as activating a hidden app unhides it too;
+  Quit now cancels the export), `unsaved` (the menus'
+  stage 1, below: the unsaved project's question and live outputs as work). A locked screen or a
   sleeping display keeps the app from becoming active, so `quitmin`'s two checks of that and `quithand`'s one then say
   "not reached" (`window: <case>: NOT REACHED …`, and the run's last line `window: done in … s; NOT REACHED: …` instead
   of `window: passed …`; the run still passes) while their rounds go on; all else there is a plain check, as AppKit
-  minimises and restores and the window draws on a locked screen too; app's `quit::tests::work`, `held`, `buttons` (the
+  minimises and restores and the window draws on a locked screen too; app's `quit::tests::work`, `held`, `live` (a
+  live output is work, listed, never waited for), `asks` (`would_ask` and `pass_would_ask`), `buttons` (the
   question's buttons, Escape and a click outside it answer as they say, by AccessKit's nodes; no Quit when done in the
-  wait; drawn again within a second), `pressed` (the hook's presses of them by name), `answers`, `inbox::tests::asks`,
+  wait, nor with only live outputs; drawn again within a second), `pressed` (the hook's presses of them by name),
+  `offer` (Quit when done's offer settled as it first shows: kept once the user's export ended, not gained by a
+  live-only question when an agent's render begins), `answers`, `inbox::tests::asks`,
   `finder::tests::quit_reasons`, `finder::tests::poisoned_read` (the handler's read of agents' work through a poisoned
   lock caught, counted as unfinished), `l10n::tests::gb` (the source's "anymore", en-GB's "any more"); mcp's
   `tests/attached.rs` `unfinished_downloads`, `quitting`, `tools` (`window.shown`), `remote::tests::encoder`
   (`Unfinished::held`).
+- The unsaved project's question (the menus' stage 1, `unsaved.rs`; the user's decision "ask everywhere"): Save, Don't
+  Save or Cancel, the window's own question in the quit question's look (`quit::frame`, `quit::BACKDROP`), drawn by
+  `App::ui` after the CentralPanel over whatever place shows, before the editor's New and Open… (its Project popup's
+  `Editor::want`: with changes not saved it only asks, `Editor::replace`, the window answers and goes on) and before
+  every close while the project has changes neither saved nor dropped (the trigger above; its last step chooses this
+  question over the quit question). Save switches to the Edit place and saves to the project's file, a failed save's
+  error shown there and the close (or New, Open…) cancelled; an untitled project goes through Save As: the question
+  waits hidden (`Ask::saving`) for the editor's pick, which it takes whatever place shows (`Editor::save_as`,
+  `Editor::saved_as`; the editor's other picks wait for the Edit place), and goes on once saved, cancelled with the
+  dialog. Save As, and Open… after the question, are refused while another of the editor's dialogs is up (Linux,
+  Windows: their dialogs leave the window usable): "Close the other file dialog first." on the Edit place, the question
+  cancelled. While the question is up, Save As's wait included, the Project popup's New and Open… are disabled
+  (`Editor::asking`). Open…'s pick asks too when the project got changes not saved since its dialog opened (Linux and
+  Windows leave the window usable under it; macOS's panel is modal): `Editor::pick` holds the file (`Editor::opening`)
+  and asks for the question, whose Save or Don't Save then loads it on the Edit place and whose Cancel drops it (as a
+  new project does); changes it had when the dialog opened (the question's Don't Save let them go) and changes saved
+  since ask nothing. Don't Save goes on: before New or Open… just to them (a new project edited afterwards asks again;
+  Open…'s dialog cancelled leaves the changes, and a close asks); on a close it marks the changes dropped
+  (`Editor::dropped`, the project's, so `Editor::take`, which New and every load go through, clears it) and asks for the
+  close again, which then goes on to the quit question while work runs, else closes. Every cancelled close (this
+  question's Cancel, its Save As's, the quit question's after Don't Save) clears `dropped`, so the next close asks
+  again. A close while the question is up for New or Open… takes it over (`unsaved::ask`, `Ask::close`: Don't Save then
+  drops the changes and closes; a pending Save As goes on to the close). Escape or a click outside is Cancel. While it
+  shows, the screen under it takes no keys (the key swallowing's `asks`, beside the quit question's), so the editor's S,
+  K or Delete cannot change the project under it; the camera's and Bluetooth's questions draw inside the CentralPanel
+  and keep their own. `App.modified` (`Editor::modified`, a serialisation of the whole project compared with the saved
+  text) is read once a UI pass, at its end after every edit of the pass, and fresh where a project could be dropped (the
+  trigger, New, Open…); `logic` takes it for `finder::ASKS` (macOS): no edit is made between a UI pass and the next
+  `logic`, whose asks touch no project (the hook's `pedit=` is only counted there and made by the next UI pass). Its
+  cost in a debug build: about 0.2 ms for 20 clips, 0.9 ms for 100 and 2.6 ms for 300 (156 KB of JSON; a release build
+  about a fifth of that), measured once with a synthetic project. The test hook says `x5desk: unsaved: asked
+  close|new|open` when it first shows (again after a close took it over) and `x5desk: unsaved: answered
+  save|dont|cancel`, and presses its buttons by name (`unsaved-save`, `unsaved-dont`, `unsaved-cancel`) and the Project
+  popup's (`project` opens it, `project-new`, `project-open`). Tests: app's `unsaved::tests::decisions` (a close for
+  each of changes not saved, agents' work, a live output and each answer: which question comes next or whether the
+  window closes; a failed save keeps the window), `under_quit` (what the quit question's close reads: changes made under
+  it pending, none after Don't Save, again after its Cancel), `save_as`, `dropped` (its scope: Open…'s Don't Save sets
+  nothing, its dialog cancelled leaving a close to ask, nor New's; a load clears it, a cancelled close clears it),
+  `close_over_new` (`unsaved::ask`), `buttons` and `pressed` (as the quit question's); `editor::tests::save_as` (Save
+  As's pick, stood in for by a channel, on the Edit place and off it: saved, cancelled, failed, said once; Save As and
+  Open… refused while another dialog is up), `editor::tests::open_held` (Open…'s pick, stood in for likewise, held after
+  changes made under its dialog and loaded once the question goes on, dropped by its Cancel; loaded at once without such
+  changes), `editor::tests::want` (the Project popup's New and Open… with changes not saved only ask, the project kept
+  and no dialog opened; New without them at once); `app/tests/window.rs` `unsaved` (`clip=` leaves the project modified:
+  a close by the repeatable `askclose=` asks, the Project popup opened under the question takes no press of its New or
+  Open…, Cancel keeps the window, the Project popup's New and then its Open… ask, Cancel keeps the clips, New asks again
+  and a close takes its question over, whose Don't Save closes with no quit question; Save on a titled project
+  (`esave=`, then `project=` with a second clip) asked from the Library shows the Edit place again, writes both clips
+  and closes; with an agent's export, Don't Save then the quit question, whose Cancel keeps the window and the next
+  close asks again; a saved project (`esave=`) with an agent's export, the quit question up and the project changed
+  under it (`pedit=`): a close meanwhile raises no second question, Quit now asks about the change first and keeps the
+  window, its Don't Save brings the quit question back, whose Quit now closes; likewise Quit when done's wait ended by
+  the agent's cancel asks first, and Don't Save closes; with only `rtmp=` live the quit question with the outputs' line
+  and no Quit when done (its press not shown); macOS, under `norestore`, the Dock's Quit on the window minimised with
+  another app in front shows it for the live output alone and for the unsaved project alone, `restored 1`, Cmd-Q on the
+  hidden app `unhidden true`, a logout's quit, `rlgo`, quits without asking, by no handler, the process ending cleanly,
+  and the hook's change (`pedit=`) on a saved project waits while the window is minimised, is made once it is restored,
+  and the Dock's Quit on the window minimised again shows it for the change, `restored 1`). Each failed with its code
+  taken out: the trigger without the unsaved project, `ASKS` without the live output or without the unsaved project,
+  `Work::live` never set, a one-shot `askclose=`, the Project popup's press, the quit question's Cancel leaving
+  `dropped` set, a close leaving New's question as it was (in `unsaved::ask` and in `App::ask_unsaved`), Save not
+  showing the Edit place or not asking for the close again, Save As's pick taken only on the Edit place or not said, the
+  dialogs not refused, Quit when done's offer following the work pass by pass, Open…'s Don't Save setting `dropped`,
+  either of `App::quit_close`'s closes going through without reading the project, the trigger raising this question
+  under a quit question that is up, New or Open… taking its press under the question, Open… going to its dialog with
+  changes not saved (`Editor::want`) or its press not taken, the hook's change made by `logic` (a logic-only pass while
+  minimised), the session's end not told apart (`rlgo` asked like the Dock's Quit), and Open…'s pick not held, or held
+  by the wrong measure (no note of the project as the dialog found it, or changes saved since counted), or its held file
+  not loaded or not dropped.
 - What the window shows and asks while it hosts agents (M4 stage 7b; `activity/head.rs`, `confirm.rs`, `press.rs`,
   `App::agents_state` and `App::agents_acts` in main.rs). Each UI pass fills in what the shown place says from `Hosting`
   (unix; nothing on Windows, where the window hosts none). Activity's Agents header (the Agents filter, redrawn each

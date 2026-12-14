@@ -92,7 +92,8 @@
 //! `overlays`: the Effects tab showing the overlays), `e360` (preview the 360 frame), `epreset=<preset>` (the
 //! export preset the viewer frames for), `esave=<file>` (save the project), `tlexport=<preset>[:noraft][:qp=<n>]` (queue
 //! the timeline's export at once; the run ends with the queue), `eplay` (play once the editor is idle, at `vol=`;
-//! prints the frames shown when it stops). Settings and help: `settings[=<section>]` (start on the Settings screen,
+//! prints the frames shown when it stops); once set up the editor says `x5desk editor: settled` when its frame first
+//! shows with its RAFT stitch. Settings and help: `settings[=<section>]` (start on the Settings screen,
 //! scrolled to that section: `general`, `audio`, `cache`, `camera`, `graphics`, `gpu` (Graphics' GPU to use),
 //! `agents`, `add` (AI agents from the agent folder on)), `passed=<adapter name>` (Settings' Graphics shows it passed
 //! over, its device not opened, as a fallback at the start would),
@@ -160,9 +161,12 @@
 //! quit question, as every close of the hook's), `takenow=<file>` (the window's hosting takes over now, as "Take over
 //! now" would, once that file exists, looked for every 100 ms, and the window waits for a busy host, looked at every
 //! 50 ms up to 30 s: `x5desk: takenow=<file>: taking over now`, else `… the window does not wait: <state>` and
-//! nothing). Quit: `askclose=<file>` (once that file exists, a close
-//! as by the window's close button, through the window's inbox: the quit question may come first; with `X5DESK_SHOT`
-//! the screenshot waits until the question has shown for half a second), `askquit=<file>` (macOS: the app menu's Quit
+//! nothing). Quit: `askclose=<file>` (each time that file appears, a
+//! close as by the window's close button, through the window's inbox: the unsaved project's question or the quit
+//! question may come first; with `X5DESK_SHOT` the screenshot waits until the quit question has shown for half a
+//! second; the file then removed), `pedit=<file>` (each time that file appears, the project changed as an edit
+//! changes it, its denoise, by the next UI pass, as every edit is (none while the window is hidden); `x5desk: pedit:
+//! the project changed`; the file then removed), `askquit=<file>` (macOS: the app menu's Quit
 //! pressed as Cmd-Q presses it, from the main thread's run loop, once that file exists), `hide=<file>` (macOS: the app
 //! hidden as by Cmd-H once that file exists; `x5desk: window: the app hidden`), `aequit=<file>` (macOS: each time
 //! that file appears, a kAEQuitApplication Apple event sent to this process by its pid, as the Dock's Quit or the
@@ -177,13 +181,15 @@
 //! loop; the file then removed: write it whole, by a rename), `norestore` (macOS: the pass that holds up a close for
 //! the question restores, unhides, activates and focuses nothing, so only a plain Quit's handler shows the window),
 //! `quitq=<answer>[+<answer>…]` (`when-done`, `now`, `cancel`: the quit question answered so each time it shows, the
-//! next answer at each showing, Quit when done's wait a showing of its own that `when-done` leaves unanswered, the last
-//! answer again once they are spent); macOS's plain Quit (the menu's, a quit event's but the session's end) says what
-//! its handler did to show the window before it asks for the close (`x5desk: finder: quit: unhidden <bool>, restored
-//! <n>, the app activated`, with nothing unfinished `… nothing unfinished, the window left as it is`); the question's
-//! lines on stderr when it shows (`x5desk: quit: <lines, joined by "; ">`; while Quit when done waits `x5desk: quit:
-//! waiting: <lines>`), its answers once given (`x5desk: quit: answered <answer>`), and the window hidden or shown again
-//! with the UI passes it drew so far (`x5desk: window: hidden after <n> UI passes`, `… shown
+//! next answer at each showing, Quit when done's wait a showing of its own that `when-done` leaves unanswered, as it
+//! does a question with only live outputs, the last answer again once they are spent); macOS's plain Quit (the
+//! menu's, a quit event's but the session's end) says what its handler did to show the window before it asks for the
+//! close (`x5desk: finder: quit: unhidden <bool>, restored <n>, the app activated`, with nothing to ask about `…
+//! nothing unfinished, the window left as it is`); the unsaved project's question when it first shows and once
+//! answered (`x5desk: unsaved: asked close|new|open`, `x5desk: unsaved: answered save|dont|cancel`); the quit
+//! question's lines on stderr when it shows (`x5desk: quit: <lines, joined by "; ">`; while Quit when done waits
+//! `x5desk: quit: waiting: <lines>`), its answers once given (`x5desk: quit: answered <answer>`), and the window
+//! hidden or shown again with the UI passes it drew so far (`x5desk: window: hidden after <n> UI passes`, `… shown
 //! again after <n> UI passes`; macOS with what AppKit said last of its occlusion, `(AppKit: all covered|visible)`, as
 //! it shows again also how often its pass read that while the window was hidden, `(AppKit: visible; read <k> times
 //! while hidden)`, and `x5desk: window: AppKit says all covered|visible` when that changes, `x5desk: window: the app
@@ -195,12 +201,14 @@
 //! `stop-no`, Settings' AI agents line's `take`, `retry`, the Camera place's `connect` (not connected, the camera on
 //! USB in app mode), `disconnect` and its question's `disc-yes`, `disc-no`, the Library's `back`, the rail's places
 //! `rail-library`, `rail-edit`, `rail-camera`, `rail-stream`, `rail-activity`, `rail-settings`, `rail-help`, the quit
-//! question's `quit-when-done`, `quit-now`, `quit-cancel`; `x5desk: press: <name>` once taken, `… <name>: not
-//! shown` when no button of that pass took it; the file then removed: write it whole, by a rename), `mslow=<code>/<ms>`
-//! (the window's simulated camera, `msim=`, answers that request code of `link::code`, e.g. 3 for a photo, so many ms
-//! later), `shotgate=<file>` (with `X5DESK_SHOT` the screenshot waits until that file exists); what they say on stderr
-//! when it changes: Activity's header as drawn while it shows (`x5desk: activity: head: <its texts and buttons in
-//! drawing order, joined by " | ">`, `Head::drew`), the Camera place's wait text and the Capture screen's agent's photo
+//! question's `quit-when-done`, `quit-now`, `quit-cancel`, the Edit place's Project popup `project` (it opens), its
+//! New `project-new` and its Open… `project-open`, the unsaved project's question's `unsaved-save`, `unsaved-dont`,
+//! `unsaved-cancel`; `x5desk: press: <name>` once taken, `… <name>: not shown` when no button of that pass took it; the
+//! file then removed: write it whole, by a rename), `mslow=<code>/<ms>` (the window's simulated camera, `msim=`,
+//! answers that request code of `link::code`, e.g. 3 for a photo, so many ms later), `shotgate=<file>` (with
+//! `X5DESK_SHOT` the screenshot waits until that file exists); what they say on stderr when it changes: Activity's
+//! header as drawn while it shows (`x5desk: activity: head: <its texts and buttons in drawing order, joined by " | ">`,
+//! `Head::drew`), the Camera place's wait text and the Capture screen's agent's photo
 //! as drawn while the Camera place shows (`x5desk: camera: wait: <text>`, `x5desk: capture: agent: <text>`, `… none`
 //! once gone) and its live preview's pictures shown, in steps of 150 (`x5desk: capture: preview: <n> pictures shown`,
 //! `… none` once it stopped), the Library's note on an agent's card as drawn (`x5desk: library: note: <text>`) and the
@@ -247,6 +255,7 @@ mod quit;
 mod replay;
 mod settings;
 mod theme;
+mod unsaved;
 mod viewer;
 mod webcam;
 
@@ -373,8 +382,9 @@ pub struct Test {
     pub close: Option<PathBuf>,
     /// the window's hosting takes over now once this file exists (`takenow=`)
     pub takenow: Option<PathBuf>,
-    /// a close as by the close button once this file exists (`askclose=`); macOS: the app menu's Quit (`askquit=`),
-    /// the app hidden as by Cmd-H (`hide=`); the quit question's answers, one each time it shows (`quitq=`)
+    /// a close as by the close button each time this file appears (`askclose=`); macOS: the app menu's Quit
+    /// (`askquit=`), the app hidden as by Cmd-H (`hide=`), once this file exists; the quit question's answers, one each
+    /// time it shows (`quitq=`)
     pub askclose: Option<PathBuf>,
     #[cfg(target_os = "macos")]
     pub askquit: Option<PathBuf>,
@@ -393,6 +403,8 @@ pub struct Test {
     /// macOS: the pass that holds up a close shows nothing (`norestore`): only a plain Quit's handler does
     #[cfg(target_os = "macos")]
     pub norestore: bool,
+    /// the project changed as an edit changes it, by the next UI pass, each time this file appears (`pedit=`)
+    pub pedit: Option<PathBuf>,
     pub quitq: Vec<quit::Answer>,
     /// Activity's agents' rows on stderr when they change (`arows`)
     pub arows: bool,
@@ -616,6 +628,7 @@ impl Test {
                 "minfile" => t.minfile = Some(v.into()),
                 #[cfg(target_os = "macos")]
                 "norestore" => t.norestore = true,
+                "pedit" => t.pedit = Some(v.into()),
                 "quitq" => t.quitq = v.split('+').filter_map(quit::Answer::parse).collect(),
                 "arows" => t.arows = true,
                 "press" => t.press = Some(v.into()),
@@ -1215,6 +1228,12 @@ struct App {
     hook: bool,
     /// the quit question while it shows; the test hook's answers to it, the next first (`quitq=`)
     quit: Option<quit::Ask>,
+    /// the unsaved project's question while it is up (`unsaved.rs`); whether the project has changes not saved, as the
+    /// end of the last `ui` pass saw them (`Editor::modified`, once a pass: `logic`'s word for macOS's Quit handlers)
+    unsaved: Option<unsaved::Ask>,
+    modified: bool,
+    /// the test hook's changes of the project asked for (`pedit=`), made by the next `ui` pass, as every edit is
+    pedits: u32,
     quitq: Vec<quit::Answer>,
     /// under the hook's `askclose=` the screenshot shows the quit question: when that first showed
     qshot: bool,
@@ -1660,37 +1679,51 @@ impl App {
                 c.request_repaint();
             });
         }
-        // `askclose=` (and on macOS `askquit=`, `hide=`): a close as the user's, which may ask, the app menu's Quit
-        // pressed, the app hidden, once the file is there
+        // `askclose=`, `pedit=` (and on macOS `askquit=`, `hide=`): a close as the user's, which may ask, and the
+        // project changed, each time the file appears (the file then removed), the app menu's Quit pressed, the app
+        // hidden, once the file is there
         let asks = test.as_ref().map_or(vec![], |t| {
             let close = || inbox::push(inbox::Ask::Close);
-            let v: [(_, fn(), _); 1] = [(t.askclose.clone(), close, "askclose: asking to quit")];
+            let edit = || inbox::push(inbox::Ask::Edit);
+            let v: [(_, fn(), _, _); 2] = [
+                (t.askclose.clone(), close, "askclose: asking to quit", true),
+                (t.pedit.clone(), edit, "pedit: changing the project", true),
+            ];
             #[cfg(target_os = "macos")]
             let v = v.into_iter().chain([
                 (
                     t.askquit.clone(),
                     finder::press_quit as fn(),
                     "askquit: asking to quit",
+                    false,
                 ),
-                (t.hide.clone(), finder::hide, "hide: hiding the app"),
+                (t.hide.clone(), finder::hide, "hide: hiding the app", false),
             ]);
             v.into_iter()
-                .filter_map(|(p, f, n)| Some((p?, f, n)))
+                .filter_map(|(p, f, n, again)| Some((p?, f, n, again)))
                 .collect::<Vec<_>>()
         });
-        for (p, f, n) in asks {
+        for (p, f, n, again) in asks {
             let c = cc.egui_ctx.clone();
             std::thread::spawn(move || {
-                while !p.exists() {
-                    std::thread::sleep(Duration::from_millis(100))
-                }
-                let (k, w) = n.split_once(": ").unwrap();
-                eprintln!("x5desk: {k}={}: {w}", p.display());
-                f();
-                // passes for 2 s, which say what came of it (AppKit hides an app, or performs, a little later)
-                for _ in 0..20 {
-                    std::thread::sleep(Duration::from_millis(100));
-                    c.request_repaint()
+                loop {
+                    while !p.exists() {
+                        std::thread::sleep(Duration::from_millis(100))
+                    }
+                    if again {
+                        _ = std::fs::remove_file(&p);
+                    }
+                    let (k, w) = n.split_once(": ").unwrap();
+                    eprintln!("x5desk: {k}={}: {w}", p.display());
+                    f();
+                    // passes for 2 s, which say what came of it (AppKit hides an app, or performs, a little later)
+                    for _ in 0..20 {
+                        std::thread::sleep(Duration::from_millis(100));
+                        c.request_repaint()
+                    }
+                    if !again {
+                        break;
+                    }
                 }
             });
         }
@@ -1863,6 +1896,9 @@ impl App {
             lostfile,
             hook,
             quit: None,
+            unsaved: None,
+            modified: false,
+            pedits: 0,
             quitq,
             qshot,
             qseen: None,
@@ -1896,7 +1932,7 @@ impl App {
     }
 
     /// What a close would end now (`quit.rs`): agents' work through the window's host while it hosts (none on Windows,
-    /// where the window hosts nothing), the user's exports, whether the RTMP stream runs.
+    /// where the window hosts nothing), the user's exports, whether the RTMP stream runs, whether Go live is on.
     fn work(&self) -> quit::Work {
         #[cfg(unix)]
         let agents = (self.hosting.as_ref()).map_or_else(Default::default, |h| h.unfinished());
@@ -1906,6 +1942,7 @@ impl App {
             agents,
             exports: self.exp.busy(),
             stream: self.live.now()().0,
+            live: self.live.is_live(),
         }
     }
 
@@ -1919,8 +1956,10 @@ impl App {
     }
 
     /// The quit question's answer `a`: Quit when done refuses agents' new calls and waits (`App::logic` closes once
-    /// the work is done; its wait a showing of its own), Quit now closes, Cancel lets agents on again after Quit when
-    /// done. Said under the hook once it took effect.
+    /// the work is done; its wait a showing of its own), Quit now closes (both by [`App::quit_close`], which asks about
+    /// changes made meanwhile first), Cancel lets agents on again after Quit when done and keeps the project's changes
+    /// (no longer dropped by the unsaved project's Don't Save: the next close asks again). Said under the hook once it
+    /// took effect.
     fn answer(&mut self, ctx: &egui::Context, a: quit::Answer) {
         let Some(q) = &self.quit else { return };
         match a {
@@ -1935,18 +1974,65 @@ impl App {
                 ctx.request_repaint()
             }
             quit::Answer::Now => {
-                self.quit = None;
-                MAY_CLOSE.store(true, Relaxed);
-                ctx.send_viewport_cmd(egui::ViewportCommand::Close)
+                self.quit_close(ctx);
             }
             quit::Answer::Cancel => {
                 if self.quit.take().is_some_and(|q| q.when) {
                     self.quitting(false)
                 }
+                unsaved::cancel(&mut self.ed, unsaved::Route::Close)
             }
         }
         if self.hook {
             eprintln!("x5desk: quit: answered {}", a.name())
+        }
+    }
+
+    /// The quit question's close (Quit now; Quit when done once the work is done): through `MAY_CLOSE`, asking
+    /// nothing again, unless the project got changes under the question that are neither saved nor dropped (a
+    /// tracking, auto framing or auto edit run that ended meanwhile, an editor dialog's pick): then a close as any
+    /// other (Quit when done's wait over, agents let on again), which `logic`'s trigger holds up, the window shown, for
+    /// the unsaved project's question; its Save or Don't Save asks for the close again, the quit question following
+    /// while work runs. Whether it closes.
+    fn quit_close(&mut self, ctx: &egui::Context) -> bool {
+        let waited = self.quit.take().is_some_and(|q| q.when);
+        let pending = unsaved::pending(&self.ed);
+        match pending {
+            true if waited => self.quitting(false),
+            true => {}
+            false => MAY_CLOSE.store(true, Relaxed),
+        }
+        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        !pending
+    }
+
+    /// The unsaved project's question for `route` (`unsaved.rs`), drawn by `ui`; a close while it is up takes it over.
+    fn ask_unsaved(&mut self, route: unsaved::Route) {
+        self.unsaved = Some(unsaved::ask(self.unsaved, route))
+    }
+
+    /// What the unsaved project's answer, or its Save As's pick, leads to (`unsaved::Then`): the Edit place shown, the
+    /// question kept for Save As's pick, Open Project…'s dialog (either refused while another of the editor's dialogs
+    /// is up: the question cancelled, the Edit place showing why), the close asked again (no `MAY_CLOSE`: the quit
+    /// question follows while work runs).
+    fn unsaved_then(&mut self, ctx: &egui::Context, t: unsaved::Then) {
+        if t.edit {
+            self.tab = Tab::Editor
+        }
+        self.unsaved = t.ask;
+        if t.save_as
+            && !self.ed.save_as()
+            && let Some(q) = self.unsaved.take()
+        {
+            let t = unsaved::saved(&mut self.ed, q, false);
+            return self.unsaved_then(ctx, t);
+        }
+        // refused while another of the editor's dialogs is up, its error then shown on the Edit place
+        if t.open && !self.ed.open_dialog() {
+            self.tab = Tab::Editor
+        }
+        if t.close {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close)
         }
     }
 
@@ -2271,12 +2357,14 @@ impl eframe::App for App {
     /// Before each UI frame, and alone while eframe draws nothing for the hidden window (minimised or covered as egui
     /// knows it) after a repaint request; twice in a discarded pass. No UI here: macOS's occlusion ([`HIDDEN`]),
     /// whether the window is shown (agents' `status`), on macOS egui's minimised flag put right after a restore it was
-    /// not told of and whether the user's exports run (`finder::EXPORTS`, for the Quit handlers), the asks of other
-    /// threads and AppKit's callbacks (`inbox.rs`), the quit trigger (a close while work would end with it is held up:
-    /// `CancelClose`, a minimised window restored (on macOS minimised as AppKit says: egui hears only of its own
-    /// `Minimized`), a hidden app unhidden and the app activated (macOS), the window focused, again once it shows after
-    /// a restore, the quit question then shown by `ui`), Quit when done's close once the work is done (looked at every
-    /// 250 ms while it waits). Nothing here repaints at frame rate.
+    /// not told of and whether a close would ask by the pass's side of the work (`finder::ASKS`: the user's exports, a
+    /// live output, an unsaved project not dropped; for the Quit handlers), the asks of other threads and AppKit's
+    /// callbacks (`inbox.rs`), the quit trigger (a close while work would end with it, or while the project has
+    /// changes neither saved nor dropped, `quit::would_ask`, is held up: `CancelClose`, a minimised window restored (on
+    /// macOS minimised as AppKit says: egui hears only of its own `Minimized`), a hidden app unhidden and the app
+    /// activated (macOS), the window focused, again once it shows after a restore, then `ui` shows the unsaved
+    /// project's question, else the quit question, unless that is up), Quit when done's close once the work is done
+    /// (looked at every 250 ms while it waits; [`App::quit_close`]). Nothing here repaints at frame rate.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let (emin, occluded, close) = ctx.input(|i| {
             let v = i.viewport();
@@ -2316,10 +2404,19 @@ impl eframe::App for App {
                 (true, false) => {}
             }
         }
-        // macOS: the user's exports for a plain Quit's handler (`finder::close`), which reads agents' work itself (each
-        // pass: `idle` stops at the first job not over)
+        // macOS: whether a close would ask by the pass's side (`finder::ASKS`: the user's exports, a live output, an
+        // unsaved project not dropped, as the end of the last `ui` pass saw it) for a plain Quit's handler
+        // (`finder::close`), which reads agents' work itself; never `self.work()`, a pass old for agents (each pass:
+        // `idle` stops at the first job not over)
         #[cfg(target_os = "macos")]
-        finder::EXPORTS.store(!self.exp.idle(), Relaxed);
+        finder::ASKS.store(
+            quit::pass_would_ask(
+                !self.exp.idle(),
+                self.live.is_live(),
+                self.modified && !self.ed.dropped,
+            ),
+            Relaxed,
+        );
         let hid = min || occluded;
         #[cfg(target_os = "macos")]
         if let Some(app) = &app {
@@ -2382,9 +2479,20 @@ impl eframe::App for App {
                     self.lib.open(&p);
                     ctx.request_repaint()
                 }
+                // the test hook's change of the project, made by the next `ui` pass (none while the window is hidden),
+                // as every edit is: no ask here touches the project, which `finder::ASKS` (above) takes as the end of
+                // the last `ui` pass saw it
+                inbox::Ask::Edit => {
+                    self.pedits += 1;
+                    ctx.request_repaint()
+                }
             }
         }
-        if close && !MAY_CLOSE.load(Relaxed) && !self.work().is_empty() {
+        // the work and the project's changes read fresh, at a close alone
+        let ask = (close && !MAY_CLOSE.load(Relaxed))
+            .then(|| unsaved::first(&self.work(), unsaved::pending(&self.ed)))
+            .flatten();
+        if let Some(ask) = ask {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             // the test hook's `norestore` (macOS) leaves showing the window to a plain Quit's handler
             #[cfg(target_os = "macos")]
@@ -2410,7 +2518,16 @@ impl eframe::App for App {
                 }
                 ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
             }
-            self.quit.get_or_insert_default();
+            // the unsaved project's question first (a close takes New's or Open…'s over), else the quit question; one
+            // that is up already stays alone, its own close asking about the project first (`App::quit_close`)
+            match ask {
+                unsaved::First::Unsaved if self.quit.is_none() => {
+                    self.ask_unsaved(unsaved::Route::Close)
+                }
+                _ => {
+                    self.quit.get_or_insert_default();
+                }
+            }
             ctx.request_repaint();
         }
         let w = (self.quit.as_ref())
@@ -2424,10 +2541,7 @@ impl eframe::App for App {
             }
             match w.done(q.out) {
                 true => {
-                    self.quit = None;
-                    MAY_CLOSE.store(true, Relaxed);
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                    if self.hook {
+                    if self.quit_close(ctx) && self.hook {
                         eprintln!("x5desk: quit: the work is done; closing")
                     }
                 }
@@ -2532,7 +2646,21 @@ impl eframe::App for App {
         }
         // what the shown place says of agents (Activity's header, Settings' button, the Camera place's)
         self.agents_state(&ctx);
+        // the test hook's changes of the project (`pedit=`, taken by `logic`), as a slider's: an undo step once the
+        // editor syncs
+        for _ in 0..std::mem::take(&mut self.pedits) {
+            let x = &mut self.ed.x;
+            x.denoise = Some(x.denoise.map_or(0.5, |d| d / 2.0));
+            eprintln!("x5desk: pedit: the project changed");
+        }
         self.ed.tick(self.tab == Tab::Editor);
+        // the unsaved project's Save As picked (whatever place shows): on to what it asked for, or cancelled
+        if let Some(q) = self.unsaved.filter(|q| q.saving)
+            && let Some(ok) = self.ed.saved_as()
+        {
+            let t = unsaved::saved(&mut self.ed, q, ok);
+            self.unsaved_then(&ctx, t)
+        }
         // the Effects tab: the selected clip's recording, a finished tracking and auto framing run of it (the
         // editor's, else the Viewer's)
         let spec = self.ed.spec();
@@ -2719,12 +2847,17 @@ impl eframe::App for App {
                     self.tab = self.last[i]
                 }
             });
-        // the screen under the sheet or a question (the quit question, Stop agents' jobs, the Disconnect question)
-        // takes no keys (the player's Space and arrows, the Capture place's shutter, typed into the sheet; Escape is
-        // the question's)
-        let asks = self.quit.is_some() || self.stop.is_some() || self.disc.is_some();
+        // the screen under the sheet or a question (the quit question, the unsaved project's while it shows, Stop
+        // agents' jobs, the Disconnect question) takes no keys (the player's Space and arrows, the Capture place's
+        // shutter, the editor's S, K and Delete, typed into the sheet; Escape is the question's)
+        let asks = self.quit.is_some()
+            || self.unsaved.is_some_and(|q| !q.saving)
+            || self.stop.is_some()
+            || self.disc.is_some();
         let keys = (self.exp.sheet_open() || asks)
             .then(|| ctx.input_mut(|i| std::mem::take(&mut i.events)));
+        // the Project popup's New and Open… wait for the unsaved project's answer (its Save As too)
+        self.ed.asking = self.unsaved.is_some();
         // what the Camera place draws of agents this pass
         (self.cam.drew_wait, self.cam.drew_del, self.cap.drew) = (None, None, None);
         egui::CentralPanel::default_margins().show(ui, |ui| {
@@ -2788,6 +2921,10 @@ impl eframe::App for App {
         if let Some(e) = keys {
             ctx.input_mut(|i| i.events = e);
         }
+        // the editor's New or Open… with changes not saved: the unsaved project's question first
+        if let Some(r) = self.ed.replace.take() {
+            self.ask_unsaved(r)
+        }
         // as drawn (said under the hook): the place shown, Activity's Agents header, the Library's note on a card an
         // agent opened and the Viewer's label on a file an agent opened, the Camera place's wait text and agent's
         // delete, the Capture screen's agent's photo and its preview's pictures (none of it read without the hook)
@@ -2833,34 +2970,50 @@ impl eframe::App for App {
         }
         // what was pressed of agents' parts, their questions (under the quit question)
         self.agents_acts(&ctx);
+        // the unsaved project's question (asked by `logic`'s trigger or the editor's New and Open…; hidden while its
+        // Save As picks): said under the hook when it first shows and once answered
+        if let Some(q) = self.unsaved.as_mut().filter(|q| !q.saving) {
+            if !q.shown && self.hook {
+                eprintln!("x5desk: unsaved: asked {}", q.route.name())
+            }
+            q.shown = true;
+            let q = *q;
+            if let Some(a) = unsaved::show(&ctx, &self.ed.name()) {
+                if self.hook {
+                    eprintln!("x5desk: unsaved: answered {}", a.name())
+                }
+                let t = unsaved::answer(&mut self.ed, q, a);
+                self.unsaved_then(&ctx, t)
+            }
+        }
         // the quit question (`App::logic` raised it): its lines said and the hook's next answer given when it first
         // shows, and when Quit when done's wait first shows
         if let Some(w) = self.quit.is_some().then(|| self.work())
             && let Some(q) = &mut self.quit
         {
-            let waiting = q.when;
-            let hooked = match q.shown {
-                true => None,
-                false => {
-                    q.shown = true;
+            let hooked = match q.first(&w) {
+                false => None,
+                true => {
                     self.qseen.get_or_insert_with(Instant::now);
                     if self.hook {
-                        let s = if waiting { "waiting: " } else { "" };
+                        let s = if q.when { "waiting: " } else { "" };
                         eprintln!("x5desk: quit: {s}{}", w.lines().join("; "))
                     }
-                    // the wait offers no Quit when done
+                    // the wait offers no Quit when done, nor does a question with only live outputs to end
                     let a = self.quitq.first().copied();
-                    let a = a.filter(|a| !(waiting && *a == quit::Answer::WhenDone));
+                    let a = a.filter(|a| q.offer || *a != quit::Answer::WhenDone);
                     if a.is_some() && self.quitq.len() > 1 {
                         self.quitq.remove(0);
                     }
                     a
                 }
             };
-            if let Some(a) = quit::show(&ctx, &w, waiting).or(hooked) {
+            if let Some(a) = quit::show(&ctx, &w, q).or(hooked) {
                 self.answer(&ctx, a)
             }
         }
+        // whether the project has changes not saved, once a pass after every edit of it (`logic` reads it)
+        self.modified = self.ed.modified();
         // what the user last set in the Export sheet (its folder too) once it closed, and in the editor's sound
         // settings, once a slider's drag is over
         let p = &mut self.set.p;
@@ -3531,6 +3684,11 @@ mod tests {
         assert_eq!(t.export, ["flat1080"]);
         #[cfg(target_os = "macos")]
         assert!(super::Test::parse("aequit=/t/q,norestore").norestore && !t.norestore);
+        let p = super::Test::parse("askclose=/t/a,pedit=/t/e").pedit;
+        assert_eq!(
+            (p.as_deref(), t.pedit),
+            (Some(std::path::Path::new("/t/e")), None)
+        );
     }
 
     /// `acancel` cancels each agent's job that runs, `acancel=<file>` only while that file exists.
