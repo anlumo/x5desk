@@ -49,7 +49,10 @@ impl Dir {
         ] {
             std::fs::write(d.join("in").join(f), b"x").unwrap();
         }
-        Dir(std::fs::canonicalize(d).unwrap())
+        // canonical (/tmp is a link on macOS) and plain: an agent's paths are the ones `readable` takes
+        Dir(std::path::PathBuf::from(crate::paths::shown(
+            &std::fs::canonicalize(d).unwrap(),
+        )))
     }
 
     fn rec(&self) -> PathBuf {

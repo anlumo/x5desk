@@ -1809,23 +1809,27 @@ mod tests {
             refused(Path::new("/Applications/x5desk.app/Contents/MacOS/x5desk")),
             None
         );
-        // an AppImage: the file, never its mount; without the runtime's variables the mount is refused
-        let (m, img) = ("/tmp/.mount_x5deskAbC12", "/home/a/x5desk.AppImage");
-        let bin = PathBuf::from(m).join("usr/bin/x5desk");
-        let os = |s: &str| Some(OsString::from(s));
-        assert_eq!(named(bin.clone(), os(img), os(m)), PathBuf::from(img));
-        assert_eq!(named(bin.clone(), None, None), bin);
-        assert_eq!(named(bin.clone(), os("x5desk.AppImage"), os(m)), bin);
-        assert!(refused(&bin).unwrap().contains("AppImage"));
-        let x = PathBuf::from("/tmp/appimage_extracted_0520453c/usr/bin/x5desk");
-        assert!(refused(&x).is_some());
-        assert_eq!(
-            named(x, os(img), os("/tmp/appimage_extracted_0520453c")),
-            PathBuf::from(img)
-        );
-        let usr = PathBuf::from("/usr/bin/x5desk");
-        assert_eq!(named(usr.clone(), os(img), os(m)), usr);
-        assert_eq!(refused(&usr), None);
+        // AppImages are Linux's
+        #[cfg(unix)]
+        {
+            // an AppImage: the file, never its mount; without the runtime's variables the mount is refused
+            let (m, img) = ("/tmp/.mount_x5deskAbC12", "/home/a/x5desk.AppImage");
+            let bin = PathBuf::from(m).join("usr/bin/x5desk");
+            let os = |s: &str| Some(OsString::from(s));
+            assert_eq!(named(bin.clone(), os(img), os(m)), PathBuf::from(img));
+            assert_eq!(named(bin.clone(), None, None), bin);
+            assert_eq!(named(bin.clone(), os("x5desk.AppImage"), os(m)), bin);
+            assert!(refused(&bin).unwrap().contains("AppImage"));
+            let x = PathBuf::from("/tmp/appimage_extracted_0520453c/usr/bin/x5desk");
+            assert!(refused(&x).is_some());
+            assert_eq!(
+                named(x, os(img), os("/tmp/appimage_extracted_0520453c")),
+                PathBuf::from(img)
+            );
+            let usr = PathBuf::from("/usr/bin/x5desk");
+            assert_eq!(named(usr.clone(), os(img), os(m)), usr);
+            assert_eq!(refused(&usr), None);
+        }
         let exe = "/Users/a b/it's/x5desk";
         let c = configs(exe);
         // Claude Desktop on Linux writes its config over while it runs: an entry added then is dropped

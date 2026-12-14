@@ -2500,7 +2500,14 @@ pub(crate) mod tests {
             )
         );
         assert_eq!(v["settings"]["preset"], "pano57");
-        assert_eq!(v["source"][0], "/v/VID_20260117_141148_00_635.insv");
+        assert_eq!(
+            v["source"][0],
+            std::env::temp_dir()
+                .join("v")
+                .join("VID_20260117_141148_00_635.insv")
+                .display()
+                .to_string()
+        );
         assert_eq!(told(RKind::Export, &r.prog(0)), "export: starting the GPU");
         let t = Instant::now();
         r.v[0].live = Some(Snap {
@@ -3929,7 +3936,10 @@ pub(crate) mod tests {
         )
         .await
         .unwrap();
-        assert_eq!(w["path"], paths::shown(&a.join("a/b/clip.mp4")));
+        assert_eq!(
+            w["path"],
+            paths::shown(&a.join("a").join("b").join("clip.mp4"))
+        );
         let s = call(&c, "render_still", json!({ "path": p, "wait_s": 0 }))
             .await
             .unwrap();
