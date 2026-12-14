@@ -637,15 +637,44 @@ code uses them.
   kAEReallyLogOut, kAEShowRestartDialog, kAEShowShutdownDialog, kAERestart, kAEShutDown or kAEQuitAll (`finder::ends`)
   goes on to `terminate:` at once with no question and no inbox: AppKit's applicationWillTerminate reaches eframe's
   `on_exit` (bounded, the agents' hand-back included), then AppKit exits; any other (none: a plain Quit) becomes the
-  window's close. The Dock's Quit reaches an app hidden with Cmd-H without unhiding it, and `Focus` leaves a hidden
-  app's ordered-out window as it is, so the trigger unhides the app (`NSApplication::unhide`, which activates it) when
-  it raises the question. An event the process sends itself from another thread is handled on that thread (seen with
-  the hook below): off the main thread the handler touches nothing of AppKit's and asks for the close. The hooks'
-  presses (`askquit=`, `hide=`) and events (`aequit=`, `aeopen=`) are performed on the main thread's run loop
-  (`performSelectorOnMainThread`), between winit's callbacks as a key press or another process's event comes: the
-  menu's `terminate:` pressed from inside an egui pass re-enters winit's event handler and panics. Not tried: a real
-  logout (System Events' `log out` would quit the user's apps); stage 9 checks by hand that logging out with x5desk
-  hosting and an agent's export running is not held up by a question and hands the endpoint back.
+  window's close. Before it asks for that close, while work a close would end is unfinished, the handler makes the
+  window able to draw, on the main thread (`finder::close`, stage S9d): a hidden app unhidden (the Dock's Quit reaches
+  an app hidden with Cmd-H without unhiding it, and `Focus` leaves a hidden app's ordered-out window as it is),
+  minimised windows restored (`deminiaturize:`), the app activated (`activateIgnoringOtherApps`). Stage 9's check by
+  hand found the Dock's Quit doing nothing on a minimised x5desk while an agent's export ran, until the user restored
+  the window, when the question showed at once (Cmd-Q on a minimised window with x5desk in front too, `quitmin` without
+  the fix): the window's pass took the close and held it up, but egui on macOS hears of a minimise only through its own
+  `Minimized` (egui-winit reads AppKit's state at the start alone, emilk/egui#3494), so it never restored a window the
+  user had minimised, and winit's `Focus` does nothing for a miniaturised one. The pass now takes AppKit's answer alone
+  on macOS (`App::logic`). eframe draws by egui's `ViewportInfo` (egui's own minimised flag, or occlusion), and after
+  egui's own `Minimized(true)` (only the test hook's `min=` sends one) egui says minimised still once the user restored
+  the window from the Dock, so eframe would draw nothing for good: once a pass saw AppKit say minimised, and AppKit then
+  says restored, the pass sends `Minimized(false)` to put egui's flag right (winit's restore of a window not
+  miniaturised does nothing). The handler's restore makes the question show at once also when App Nap stretches a
+  hidden window's pass (eframe's timer, at least 100 ms; App Nap is held off while long work runs, `cam::awake`, an
+  agent's renders included); what it counts as unfinished is the window's `quit::Work`: agents' renders and recording,
+  read at the quit through the hosting's `Local::unfinished` (an agent may begin or end work while the window runs no
+  pass), and the user's exports as the window's pass saw them last (`finder::EXPORTS`: they begin in a pass). That
+  read takes the hosting's and its host's locks on the main thread, as the pass does, none held into AppKit; a panic
+  in it (a lock a host's task poisoned) is caught and counted as work unfinished, so nothing unwinds into AppKit's
+  dispatch (objc2's methods are `extern "C-unwind"`). With nothing unfinished it leaves the window as it is, and the
+  pass closes it unseen, as before stage S9d; should the pass find work after all, it restores the window itself.
+  Under the hook the handler says what it did before it asks for the close (`x5desk: finder: quit: unhidden <bool>,
+  restored <n>, the app activated`, or `… nothing unfinished, the window left as it is`); with the hook's `norestore`
+  the pass shows nothing of a close it holds up, so a window case (`quithand`) sees what the handler alone does. A
+  session's end restores and activates nothing; a test sees only that it does not go by `finder::close`: AppKit's
+  restore and activation take effect after the process has ended (a temporary restore in that branch left AppKit
+  saying minimised and inactive), and winit closes the windows in applicationWillTerminate, before `on_exit`. An
+  event the process sends itself from another
+  thread is handled on that thread (seen with the hook below): off the main thread the handler touches nothing of
+  AppKit's and asks for the close alone. The hooks' presses (`askquit=`, `hide=`), events (`aequit=`, `aeopen=`) and
+  minimise (`minfile=`) are performed on the main thread's run loop (`performSelectorOnMainThread`), between winit's
+  callbacks as a key press or another process's event comes: the menu's `terminate:` pressed from inside an egui pass
+  re-enters winit's event handler and panics. Checked by hand in stage 9 (2026-12-13), x5desk hosting with an agent's
+  export running: a logout's quit came with reason `rlgo`, quit without asking ("x5desk: quit: the session ends (rlgo):
+  x5desk quits without asking"), handed the endpoint back in 0.2 s and the window's process ended within about a second;
+  the user then cancelled the logout, so its end and the time applicationWillTerminate is given were not seen. The
+  Dock's Quit on a hidden x5desk asked by itself.
 - Tests: `video`'s `tests/mac.rs` round-trips synthetic pictures through encode and decode (H.264, H.265, Main 10,
   RTMP's low-latency settings) with key requests, checked with `ffprobe`; `cbr` checks the rate within 10 % at 100 ms
   and 1 s and no filler, `renew` an invalidated session (`Encoder::invalidate`, a hidden hook), `hardware` every
@@ -1069,25 +1098,24 @@ code uses them.
     Settings shows, AI agents' line on the window's hosting each time it changes (`x5desk: settings: agents: <line>`);
   - agents' parts (stage 7b): `press=<file>` (each time the file appears, the buttons it names, a word each, pressed in
     order as clicks on them, one a UI pass, `press.rs`: the Agents header's `take`, `retry`, `pause`, `resume`, `stop`,
-    `log`, its Stop confirmation's `stop-yes`, `stop-no`, Settings' AI agents line's `take`, `retry`, the Camera
-    place's `connect` (not connected, the camera on USB in app mode; stage 9), `disconnect`, its question's `disc-yes`,
-    `disc-no`, the Library's `back`; `x5desk: press: <name>` once a
-    button drawn in that pass took it, `… <name>: not shown` otherwise; the file removed, so written whole, by a
-    rename), `mslow=<code>/<ms>` (the window's simulated camera answers that request code of `link::code` so much
-    later: an agent's slow photo, delete or stop), `shotgate=<file>` (with `X5DESK_SHOT` the screenshot waits for the
-    file); a hook run says what these parts show, as drawn, as it changes (`x5desk: activity: head: <the header's texts
-    and buttons in drawing order joined by " | ">` while Activity shows, `head::Head::drew`; `x5desk: camera: wait:
-    <text>` by the not-connected Camera place, `x5desk: camera: deleting: <text>` by its header's chip, `x5desk:
-    capture: agent: <text>` by the Capture screen's shutter and `x5desk: capture: preview: <n> pictures shown` by its
-    live preview, in steps of 150 pictures (stage 9: a line every few seconds while it runs) while the Camera place
-    shows, `x5desk: library: note:
-    <text>` by the Library's head; `… none` once gone), its questions (`x5desk: activity: stop asked: <text> <lines
-    joined by "; ">`, `… stop answered yes|no`, `… stop: agents paused` once its yes paused them, `… stopped agents'
-    jobs: <n>; their recording: <what came of it>`; `x5desk: disconnect: asked: <text>`, `… answered yes|no`, `… agents
-    paused` once its yes paused them, `… the agent's recording: <what came of it>; disconnecting`, `… withdrawn: <why>`
-    when its camera is no longer connected or the recording ended, `… pressed again: the agent's recording is being
-    stopped` while its yes stops it), and Show log's path instead of showing it in a file manager (`x5desk: activity:
-    show log: <path>`);
+    `log`, its Stop confirmation's `stop-yes`, `stop-no`, Settings' AI agents line's `take`, `retry`, the Camera place's
+    `connect` (not connected, the camera on USB in app mode; stage 9), `disconnect`, its question's `disc-yes`,
+    `disc-no`, the Library's `back`, the quit question's `quit-when-done`, `quit-now`, `quit-cancel` (stage S9d);
+    `x5desk: press: <name>` once a button drawn in that pass took it, `… <name>: not shown` otherwise; the file removed,
+    so written whole, by a rename), `mslow=<code>/<ms>` (the window's simulated camera answers that request code of
+    `link::code` so much later: an agent's slow photo, delete or stop), `shotgate=<file>` (with `X5DESK_SHOT` the
+    screenshot waits for the file); a hook run says what these parts show, as drawn, as it changes (`x5desk: activity:
+    head: <the header's texts and buttons in drawing order joined by " | ">` while Activity shows, `head::Head::drew`;
+    `x5desk: camera: wait: <text>` by the not-connected Camera place, `x5desk: camera: deleting: <text>` by its header's
+    chip, `x5desk: capture: agent: <text>` by the Capture screen's shutter and `x5desk: capture: preview: <n> pictures
+    shown` by its live preview, in steps of 150 pictures (stage 9: a line every few seconds while it runs) while the
+    Camera place shows, `x5desk: library: note: <text>` by the Library's head; `… none` once gone), its questions
+    (`x5desk: activity: stop asked: <text> <lines joined by "; ">`, `… stop answered yes|no`, `… stop: agents paused`
+    once its yes paused them, `… stopped agents' jobs: <n>; their recording: <what came of it>`; `x5desk: disconnect:
+    asked: <text>`, `… answered yes|no`, `… agents paused` once its yes paused them, `… the agent's recording: <what
+    came of it>; disconnecting`, `… withdrawn: <why>` when its camera is no longer connected or the recording ended, `…
+    pressed again: the agent's recording is being stopped` while its yes stops it), and Show log's path instead of
+    showing it in a file manager (`x5desk: activity: show log: <path>`);
   - quit: `askclose=<file>` (a close as by the close button once the file exists, through the window's inbox: the quit
     question may come first; with `X5DESK_SHOT` the screenshot waits until the question has shown for 0.5 s),
     `askquit=<file>` (macOS: the app menu's Quit pressed as Cmd-Q presses it), `hide=<file>` (macOS: the app hidden as
@@ -1095,18 +1123,27 @@ code uses them.
     its kAEQuitReason the file's four characters, e.g. `rlgo`, none when empty; the file then removed, so it is written
     whole, by a rename), `aeopen=<file>` (macOS: likewise a kAEOpenDocuments with the file whose path the file holds;
     `x5desk: finder: asked to open <path>` once the window takes it, `x5desk: finder: <path> shown, the Library idle`
-    once the Library is idle with it), `quitq=<answer>[+<answer>…]` (`when-done`, `now`, `cancel`: the next answer at
-    each showing, Quit when done's wait a showing of its own that `when-done` leaves unanswered, the last answer again
-    once they are spent); a hook run says the question's lines when it shows (`x5desk: quit: <lines joined by "; ">`,
-    while Quit when done waits `x5desk: quit: waiting: <lines>`), its answers once they took effect (`x5desk: quit:
-    answered <answer>`), Quit when done's close (`x5desk: quit: the work is done; closing`), the window hidden or shown
-    again with the UI passes drawn so far (`x5desk: window: hidden after <n> UI passes`, `… shown again after <n> UI
-    passes`, on macOS with AppKit's occlusion then, `(AppKit: all covered|visible)`, as it shows again also how often
+    once the Library is idle with it), `minfile=<file>` (macOS: each time the file appears, the window minimised as by
+    its yellow button, AppKit's own minimise, which egui does not hear of; with `away` in the file another app then in
+    front: the app hidden, which activates another, and unhidden without being activated, as `deactivate` alone left
+    it active; with `restore` instead the minimised windows restored and the app activated as a click on the Dock tile
+    does; a second later, from the main thread's run loop, `x5desk: minfile: windows miniaturized: <n>; the app
+    active|inactive`; written whole, by a rename), `norestore` (macOS: the pass that holds up a close for the question
+    restores, unhides, activates and focuses nothing, so only a plain Quit's handler shows the window),
+    `quitq=<answer>[+<answer>…]` (`when-done`, `now`, `cancel`: the next answer at each showing, Quit when done's wait
+    a showing of its own that `when-done` leaves unanswered, the last answer again once they are spent); a hook run
+    says on macOS what a plain Quit's handler did to show the window before the close (`x5desk: finder: quit: unhidden
+    <bool>, restored <n>, the app activated`, or `… nothing unfinished, the window left as it is` when nothing a close
+    would end runs), the question's lines when it shows (`x5desk: quit: <lines joined by "; ">`, while Quit when done
+    waits `x5desk: quit: waiting: <lines>`), its answers once they took effect (`x5desk: quit: answered <answer>`),
+    Quit when done's close (`x5desk: quit: the work is done; closing`), the window hidden or
+    shown again with the UI passes drawn so far (`x5desk: window: hidden after <n> UI passes`, `… shown again after <n>
+    UI passes`, on macOS with AppKit's occlusion then, `(AppKit: all covered|visible)`, as it shows again also how often
     the passes read that while it was hidden, `(AppKit: visible; read <k> times while hidden)`), a window restored to
-    ask focused once it shows (`x5desk: window: focused again once restored`) and, on macOS, AppKit's occlusion and the
-    app's Cmd-H state as they change (`x5desk: window: AppKit says all covered|visible`, `x5desk: window: the app
-    hidden|shown`); every other close of the hook's (`close=`, the screenshot's, the run's end with its queue) skips the
-    question;
+    ask focused once it shows (`x5desk: window: focused again once restored`) and, on macOS, AppKit's occlusion, the
+    app's Cmd-H state and whether another app is in front as they change (`x5desk: window: AppKit says all
+    covered|visible`, `x5desk: window: the app hidden|shown`, `x5desk: window: the app inactive|active`); every other
+    close of the hook's (`close=`, the screenshot's, the run's end with its queue) skips the question;
   - live: `live` (the Stream place), `end` (its columns scrolled to their ends), `rtmp=<url>`, `res=`, `fps=`, `kbps=`,
     `obs` (the OBS source; macOS: served as `io.github.anlumo.x5desk.test.hook.<pid>` unless `obsaddr=`), `syphon`
     (macOS: the Syphon servers), `obsaddr=<socket path|service name>` (where the OBS source is served: a plugin under
@@ -1363,7 +1400,9 @@ code uses them.
   own, begun just before, opens none), `camera_status` and `status` saying whose session it is; `status` says
   `kind: window`, whether the window's auto-connect reconnects an agent's session after a lost link (on) or a lost link
   ends it (off), and whether the window is shown (`window: {shown}`: `Attach::shown`, which `App::logic` sets at each
-  pass; false while minimised or hidden as eframe knows it). Not connected while an agent's recording may run, the
+  pass; false while minimised, hidden or covered by others as eframe knows it: AppKit's occlusion, which includes
+  another Space, and X11's fully obscured; on macOS minimised as AppKit says). Not connected while an agent's recording
+  may run, the
   capture tools say it may still run in the camera. For the window: `pause` (new calls refused but `status` and the job
   tools; nothing written to the config), `quitting` (likewise while the window's quit question's Quit when done waits,
   the refusal saying the window quits once its running work ends and an agent's x5desk mcp takes over then, not Pause's
@@ -1703,28 +1742,31 @@ code uses them.
   leaves it held, `Agent::failed`), `held_stays` (not held while a lane is wedged or driver work outlasts the wait).
 - The window's quit (M4 stage 7a; `main.rs` `App::logic`, `quit.rs`, `inbox.rs`, `finder.rs`). `App::logic`, eframe's
   hook before each UI frame and alone while the window is hidden after a repaint request (twice in a discarded pass),
-  draws nothing: macOS's occlusion (`HIDDEN`, above), whether the window is shown (minimised or hidden as eframe knows
-  it; agents' `status` `window.shown`), the window's inbox (`inbox.rs`: what other threads and AppKit's callbacks ask,
-  finder.rs's style, each push a repaint, taken with `mem::take`; `Ask::Close`, a close as by the close button, from
-  macOS's plain Quit and the hook's `askclose=`; `Ask::Open`, an agent's `open_file` with its answer (stage 8b);
-  `Ask::Show`, the hook's `uopen=`: a file opened as the user opens one, the Library shown with it), and the quit
-  trigger. A close requested (the close button, Alt-F4 as eframe delivers them, the macOS Quit rerouted) while work
-  would end with it (`quit::Work`: agents' renders and a recording an agent started through the window's host,
-  `Hosting::unfinished`, only while the window hosts, so none while another process hosts and none on Windows; the
+  draws nothing: macOS's occlusion (`HIDDEN`, above), whether the window is shown (minimised, hidden or covered by
+  others as eframe knows it: AppKit's occlusion, which includes another Space, and X11's fully obscured; on macOS
+  minimised as AppKit says; agents' `status` `window.shown`), the window's inbox (`inbox.rs`: what other threads and
+  AppKit's callbacks ask, finder.rs's style, each push a repaint, taken with `mem::take`; `Ask::Close`, a close as by
+  the close button, from macOS's plain Quit and the hook's `askclose=`; `Ask::Open`, an agent's `open_file` with its
+  answer (stage 8b); `Ask::Show`, the hook's `uopen=`: a file opened as the user opens one, the Library shown with it),
+  and the quit trigger. A close requested (the close button, Alt-F4 as eframe delivers them, the macOS Quit rerouted)
+  while work would end with it (`quit::Work`: agents' renders and a recording an agent started through the window's
+  host, `Hosting::unfinished`, only while the window hosts, so none while another process hosts and none on Windows; the
   user's exports running or waiting, `Exp::busy`) is held up with `CancelClose`, a minimised window restored
-  (`Minimized(false)`, and `Focus` again once eframe no longer sees it minimised: winit's macOS focus does nothing while
-  the window is still miniaturised, and both went out in one batch), on macOS a hidden app unhidden and the app
-  activated (`activateIgnoringOtherApps`, as winit's `Focus` does for a window that is not minimised: the Dock's Quit
-  leaves another app in front), the window focused, and `ui` shows the quit question: each agent's render with its share
-  made and its file, an agent's recording with its time (and when its timer stops it), "Your export: N running", and,
-  beside those, "Downloads continue when an agent next uses x5desk" while agents' downloads are unfinished
-  (`Unfinished::downloads`; a quit does not end them, so they alone ask nothing). An agent's export the window's encoder
-  holds back (`Unfinished::held`, the renders' `waits`) says what it waits for: "waits for your export" (waited for: it
-  starts once the user's export ended) or, while the RTMP stream runs (`Work::stream`), "waits for your RTMP stream,
-  which ends with x5desk": the stream ends only with the window and the question is modal, so nobody could stop it, and
-  Quit when done waits for neither (the close's end sweeps the export). While it shows, the screen under it takes no
-  keys, as under the Export sheet (the Capture place's Space would press the shutter); Escape and a click outside it are
-  its Cancel; it is drawn again each second (`quit::show`), so an export's share and a recording's time stay current
+  (`Minimized(false)`, and `Focus` again once the pass no longer sees it minimised: winit's macOS focus does nothing
+  while the window is still miniaturised, and both went out in one batch; on macOS the pass asks AppKit whether it is,
+  as egui hears only of its own `Minimized`, stage S9d), on macOS a hidden app unhidden and the app activated
+  (`activateIgnoringOtherApps`, as winit's `Focus` does for a window that is not minimised: the Dock's Quit leaves
+  another app in front), the window focused, and `ui` shows the quit question (macOS's plain Quit has restored the
+  window and activated the app already, above): each agent's render with its share made and its file, an agent's
+  recording with its time (and when its timer stops it), "Your export: N running", and, beside those, "Downloads
+  continue when an agent next uses x5desk" while agents' downloads are unfinished (`Unfinished::downloads`; a quit does
+  not end them, so they alone ask nothing). An agent's export the window's encoder holds back (`Unfinished::held`, the
+  renders' `waits`) says what it waits for: "waits for your export" (waited for: it starts once the user's export ended)
+  or, while the RTMP stream runs (`Work::stream`), "waits for your RTMP stream, which ends with x5desk": the stream ends
+  only with the window and the question is modal, so nobody could stop it, and Quit when done waits for neither (the
+  close's end sweeps the export). While it shows, the screen under it takes no keys, as under the Export sheet (the
+  Capture place's Space would press the shutter); Escape and a click outside it are its Cancel; it is drawn again each
+  second (`quit::show`), so an export's share and a recording's time stay current
   whatever else repaints. Quit when done refuses agents' new calls (`Hosting::quitting`, `Host::quitting` beside
   `paused`: as under Pause, status and the job tools still answer, but the refusal says the window quits once its
   running work ends and an agent's x5desk mcp takes over then) and closes once no render (but those the RTMP stream
@@ -1767,11 +1809,34 @@ code uses them.
   else said and left out: here it would,
   `AEDeterminePermissionToAutomateTarget` -1744; a plain quit while the app is hidden by `hide=` unhides it and asks; an
   `odoc` by `aeopen=` still reaches the window; once the Library is idle with that file, a logout's quit, `rlgo`, quits
-  without asking and `on_exit` hands back); app's `quit::tests::work`, `held`, `buttons` (the question's buttons, Escape
-  and a click outside it answer as they say, by AccessKit's nodes; no Quit when done in the wait; drawn again within a
-  second), `answers`, `inbox::tests::asks`, `finder::tests::quit_reasons`, `l10n::tests::gb` (the source's "anymore",
-  en-GB's "any more"); mcp's `tests/attached.rs` `unfinished_downloads`, `quitting`, `tools` (`window.shown`),
-  `remote::tests::encoder` (`Unfinished::held`).
+  without asking and `on_exit` hands back; the handler's line at each plain quit, `unhidden true` for the hidden app's;
+  the logout with the window minimised and another app in front goes by no handler: no handler's line), `quitmin`
+  (macOS, stage S9d: the window minimised as by its yellow button, `minfile=`, an agent's export running; the Dock's
+  Quit with another app in front and Cmd-Q have their handler restore it and activate the app at once, `restored 1`,
+  its line before the question's, and the hook's `askclose=`, which no handler sees, is restored by the pass, which
+  focuses it once it shows; each question drawn and answered by its buttons through `press=`, Cancel, Cancel, then
+  Quit now; it fails without the handler's half, its line missing, without agents' work read at the quit, `nothing
+  unfinished`, and without the pass's half, on a locked screen at the first round's `status` not shown, where no
+  occlusion event comes and only AppKit's read says minimised), `minidle` (macOS, stage S9d: minimised by `min=`,
+  egui's own `Minimized`, and restored as from the Dock, `minfile=`'s `restore`: shown again, `status` too, and drawn
+  again, a rail place pressed, which fails without the pass putting egui's flag right; then, nothing unfinished, the
+  Dock's Quit on the minimised window leaves it as it is, `nothing unfinished`, and it closes unseen with no question,
+  which fails with the handler restoring whatever is unfinished), `quithand` (macOS, stage S9d: the handler's effects
+  alone, the pass showing nothing under the hook's `norestore`, only the user's own export running; the Dock's Quit on
+  the window minimised with another app in front: `restored 1`, which fails with `finder::EXPORTS` never stored, the
+  question, `status` shown again, which fails without the handler's `deminiaturize:`, the app active again; then on the
+  app hidden by `hide=`: `unhidden true`, the pass saying the app shown, which fails with neither the handler's unhide
+  nor its activation, as activating a hidden app unhides it too; Quit now cancels the export). A locked screen or a
+  sleeping display keeps the app from becoming active, so `quitmin`'s two checks of that and `quithand`'s one then say
+  "not reached" (`window: <case>: NOT REACHED …`, and the run's last line `window: done in … s; NOT REACHED: …` instead
+  of `window: passed …`; the run still passes) while their rounds go on; all else there is a plain check, as AppKit
+  minimises and restores and the window draws on a locked screen too; app's `quit::tests::work`, `held`, `buttons` (the
+  question's buttons, Escape and a click outside it answer as they say, by AccessKit's nodes; no Quit when done in the
+  wait; drawn again within a second), `pressed` (the hook's presses of them by name), `answers`, `inbox::tests::asks`,
+  `finder::tests::quit_reasons`, `finder::tests::poisoned_read` (the handler's read of agents' work through a poisoned
+  lock caught, counted as unfinished), `l10n::tests::gb` (the source's "anymore", en-GB's "any more"); mcp's
+  `tests/attached.rs` `unfinished_downloads`, `quitting`, `tools` (`window.shown`), `remote::tests::encoder`
+  (`Unfinished::held`).
 - What the window shows and asks while it hosts agents (M4 stage 7b; `activity/head.rs`, `confirm.rs`, `press.rs`,
   `App::agents_state` and `App::agents_acts` in main.rs). Each UI pass fills in what the shown place says from `Hosting`
   (unix; nothing on Windows, where the window hosts none). Activity's Agents header (the Agents filter, redrawn each
@@ -1885,8 +1950,12 @@ code uses them.
   `Error::Busy`). Every refusal is
   mcp's, from `Player::state` (M4's R3): every tool but `view_frame` while a running live output shows the Viewer
   ("x5desk's window is streaming this player; stop the output first (RTMP)"), `open_file` while the Viewer runs a Deep
-  Track, auto framing or a frame grab, `play` while the window is hidden (`Attach::shown`: "the window is hidden:
-  playing would only play sound; view_frame shows any frame"). `open_file` waits for the app's open (its inbox, bounded
+  Track, auto framing or a frame grab, `play` while the window is not shown (`Attach::shown`: "x5desk's window is not on
+  screen (minimised, hidden, covered or on another Space): playing would only play sound; view_frame shows any frame";
+  stage 9 by hand: AppKit says a window covered by another app's or on another Space is not shown, so `play` is refused
+  there too, while `seek`, `set_view` and `view_frame` work; on Linux winit reports a covered window only on X11, fully
+  obscured, and on Wayland neither that nor a minimise, so `play`'s description says "while the system reports"
+  it). `open_file` waits for the app's open (its inbox, bounded
   by `player::OPEN`, 20 s, the host giving up 5 s later: "…; it may still open: status or view_frame shows what the
   Viewer shows";
   an open the app answers `Late` is withdrawn, never applied afterwards, which the trait asks of 8b: the window's

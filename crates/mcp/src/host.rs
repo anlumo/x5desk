@@ -350,8 +350,8 @@ pub struct Attach {
     /// what the window encodes now (a live output, the user's export; none: nothing): agents' exports wait before
     /// their lanes meanwhile ([`LiveSt::Waiting`]), stills don't; read on the host's threads like `uses`
     pub encoding: Arc<dyn Fn() -> Option<String> + Send + Sync>,
-    /// whether the window is shown (not minimised, not hidden as it knows it), set at each of its passes: `status`,
-    /// and `play` refused while it is not (the player would only play sound)
+    /// whether the window is shown (not minimised, hidden, covered or on another Space, as its passes know it), set
+    /// at each of its passes: `status`, and `play` refused while it is not (the player would only play sound)
     pub shown: Arc<AtomicBool>,
     /// its Viewer's player, which the player tools drive ([`crate::player`]); none: they are refused here too
     pub player: Option<Arc<dyn crate::player::Player>>,

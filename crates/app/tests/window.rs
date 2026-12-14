@@ -94,9 +94,23 @@
 //! - `reroute` (macOS): the app menu's Quit pressed as Cmd-Q presses it (the hook's `askquit=`) asks; a plain
 //!   kAEQuitApplication to the window's pid asks (the window's own, the hook's `aequit=`; the test's own only where
 //!   sending it needs no consent prompt, `AEDeterminePermissionToAutomateTarget` asked not to ask, else said and left
-//!   out), also while the app is hidden (the hook's `hide=`: it is unhidden to ask); a kAEOpenDocuments (the hook's
-//!   `aeopen=`) still reaches the window; once the Library is idle with that file, one whose reason is a logout goes
-//!   on without asking (`on_exit`'s hand-back).
+//!   out), also while the app is hidden (the hook's `hide=`: it is unhidden to ask), each quit's handler saying what
+//!   it did to show the window; a kAEOpenDocuments (the hook's `aeopen=`) still reaches the window; once the Library
+//!   is idle with that file and the window minimised with another app in front, one whose reason is a logout goes on
+//!   without asking and by no handler that shows the window (no handler's line; `on_exit`'s hand-back).
+//! - `quitmin` (macOS, S9's check by hand): the window minimised as by its yellow button (the hook's `minfile=`, which
+//!   egui does not hear of) while an agent's export runs; the Dock's Quit (`aequit=`) with another app in front
+//!   (`away`) and Cmd-Q (`askquit=`) with x5desk in front have their handler restore it and activate the app before
+//!   it asks (`x5desk: finder: quit: …`), and a close the handler never saw (`askclose=`) is restored by the pass;
+//!   each question drawn and answered by its buttons (`press=`: `quit-cancel` twice, then `quit-now`).
+//! - `minidle` (macOS): minimised by `min=` (egui's own minimise) and restored as from the Dock (`minfile=`'s
+//!   `restore`): shown again; then minimised with another app in front, the Dock's Quit with nothing unfinished leaves
+//!   it minimised, and it closes unseen with no question.
+//! - `quithand` (macOS): the pass's own restore left out (the hook's `norestore`), the user's own export running and
+//!   no agent's job: the Dock's Quit on the window minimised with another app in front has its handler restore it
+//!   (`status` shown again) and activate the app, and on the app hidden (Cmd-H) unhide it (the pass says the app
+//!   shown; its activation alone unhides it too), each before the question, which lists the user's export
+//!   (`finder::EXPORTS`).
 //!
 //! Stage 7b's cases press the window's buttons by name (the hook's `press=`) and read what its agents' parts say on
 //! stderr, as drawn (`x5desk: activity: head: …`, `camera: wait: …`, `capture: agent: …`, `library: note: …`):
@@ -143,7 +157,10 @@
 //! Not libtest (`harness = false`), as the Syphon test: the cases run one after another (each opens the GPU: a window
 //! and a render worker), and where no display exists (no GUI session on macOS, no `DISPLAY` on Linux) it says so and
 //! passes. It reads libtest's arguments as one test named `window` would ([`wanted`]); `X5_WINDOW_CASES=<name>,…` runs
-//! those cases only.
+//! those cases only. Only checks that the app becomes active can go unreached here, as a locked screen or a sleeping
+//! display keeps it behind (macOS's `quitmin` and `quithand`, [`reached`]): the case goes on and then says `window:
+//! <name>: NOT REACHED in <s> s: <why>` instead of passing, and the run's last line is `window: done in <s> s; NOT
+//! REACHED: <name> (<why>)` instead of `window: passed in <s> s`; cargo still passes.
 //!
 //! Stage 9's opt-in run on a real X5 over USB is `window/x5.rs` (module `unix::x5`, its own file): with
 //! `X5_CAMERA_WINDOW=<scratch dir>` only its cases run (`X5_WINDOW_CASES` narrows them; arguments, a missing display or
@@ -273,6 +290,8 @@ mod unix {
             return;
         }
         let want = |n: &str| only.as_deref().is_none_or(|o| o.split(',').any(|x| x == n));
+        // the cases not reached here, with why: named in the run's last line too
+        let mut not = vec![];
         for (name, f) in [
             ("hosts", hosts as fn()),
             ("takeover", takeover),
@@ -309,6 +328,9 @@ mod unix {
             ("hidden", hidden),
             ("hiddenwd", hidden_wait),
             ("reroute", reroute),
+            ("quitmin", quit_min),
+            ("minidle", min_idle),
+            ("quithand", quit_hand),
             ("head", head),
             ("headstop", head_stop),
             ("headtake", head_take),
@@ -333,16 +355,132 @@ mod unix {
             }
             let t = Instant::now();
             f();
-            println!(
-                "window: {name}: passed in {:.1} s",
-                t.elapsed().as_secs_f64()
-            );
+            let s = t.elapsed().as_secs_f64();
+            let why = std::mem::take(&mut *UNREACHED.lock().unwrap()).join("; ");
+            match why.is_empty() {
+                false => {
+                    println!("window: {name}: NOT REACHED in {s:.1} s: {why}");
+                    not.push(format!("{name} ({why})"))
+                }
+                true => println!("window: {name}: passed in {s:.1} s"),
+            }
         }
         // the real-X5 run's dry run on the simulated camera: only when `X5_WINDOW_CASES` names its cases
         if x5::named(only.as_deref()) {
             x5::run(x5::Cam::Sim, None, only.as_deref());
         }
-        println!("window: passed in {:.1} s", t0.elapsed().as_secs_f64());
+        // a run with a check not reached did not pass whole: its last line says so (it still does not fail)
+        let s = t0.elapsed().as_secs_f64();
+        match not.is_empty() {
+            true => println!("window: passed in {s:.1} s"),
+            false => println!("window: done in {s:.1} s; NOT REACHED: {}", not.join(", ")),
+        }
+    }
+
+    /// Why the case running could not reach a check here, each part, said by the case loop instead of its passing.
+    static UNREACHED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+    /// Whether what `what` says came out (`ok`); when it did not because the screen shows nothing ([`screen_off`]),
+    /// "not reached" (said, the case going on, the case loop saying it instead of "passed"), else a failure with
+    /// window `w`'s output. Only for what such a screen keeps from coming: the app becoming active (`quitmin`,
+    /// `quithand`); AppKit minimises and restores, and the window draws, on a locked screen too (seen in S9d), so
+    /// those are plain checks.
+    #[cfg(target_os = "macos")]
+    fn reached(ok: bool, what: &str, w: &Win) {
+        if ok {
+            return;
+        }
+        match screen_off() {
+            Some(why) => {
+                let why = format!("{why}: {what}");
+                println!("  not reached: {why}");
+                UNREACHED.lock().unwrap().push(why)
+            }
+            None => panic!("{what}:\n{}", w.out()),
+        }
+    }
+
+    /// The hook's file `p` written whole, by a rename (it reads and removes what it finds).
+    #[cfg(target_os = "macos")]
+    fn put(p: &Path, b: &[u8]) {
+        let tmp = p.with_extension("tmp");
+        std::fs::write(&tmp, b).unwrap();
+        std::fs::rename(&tmp, p).unwrap();
+    }
+
+    /// Which of the lines `v` the window's output `o` said last.
+    #[cfg(target_os = "macos")]
+    fn last_of<'a>(o: &str, v: &[&'a str]) -> Option<&'a str> {
+        (v.iter().filter_map(|l| Some((o.rfind(l)?, *l))))
+            .max()
+            .map(|(_, l)| l)
+    }
+
+    /// What macOS's plain Quit's handler did to show the window, at each such quit in the output `o` (`x5desk: finder:
+    /// quit: <what>`).
+    #[cfg(target_os = "macos")]
+    fn quits(o: &str) -> Vec<&str> {
+        o.lines()
+            .filter_map(|l| l.strip_prefix("x5desk: finder: quit: "))
+            .collect()
+    }
+
+    /// Why the screen shows nothing now, if it does not (macOS): the session's screen locked
+    /// (`CGSSessionScreenIsLocked` in `CGSessionCopyCurrentDictionary`), or the main display asleep.
+    #[cfg(target_os = "macos")]
+    fn screen_off() -> Option<&'static str> {
+        use std::ffi::{c_char, c_void};
+        #[link(name = "CoreGraphics", kind = "framework")]
+        unsafe extern "C" {
+            fn CGSessionCopyCurrentDictionary() -> *const c_void;
+            fn CGMainDisplayID() -> u32;
+            fn CGDisplayIsAsleep(display: u32) -> u32;
+        }
+        #[link(name = "CoreFoundation", kind = "framework")]
+        unsafe extern "C" {
+            fn CFRelease(cf: *const c_void);
+            fn CFStringCreateWithCString(
+                a: *const c_void,
+                s: *const c_char,
+                enc: u32,
+            ) -> *const c_void;
+            fn CFDictionaryGetValue(d: *const c_void, k: *const c_void) -> *const c_void;
+            fn CFGetTypeID(cf: *const c_void) -> usize;
+            fn CFBooleanGetTypeID() -> usize;
+            fn CFBooleanGetValue(b: *const c_void) -> u8;
+        }
+        // SAFETY: the session's dictionary (owned, or null) and the key made here (owned, UTF-8: kCFStringEncodingUTF8)
+        // are each released once; the value got is the dictionary's, read as a CFBoolean only if it is one
+        let locked = unsafe {
+            let d = CGSessionCopyCurrentDictionary();
+            if d.is_null() {
+                return Some("no GUI session");
+            }
+            let k = CFStringCreateWithCString(
+                std::ptr::null(),
+                c"CGSSessionScreenIsLocked".as_ptr(),
+                0x0800_0100,
+            );
+            let v = if k.is_null() {
+                k
+            } else {
+                CFDictionaryGetValue(d, k)
+            };
+            let l =
+                !v.is_null() && CFGetTypeID(v) == CFBooleanGetTypeID() && CFBooleanGetValue(v) != 0;
+            if !k.is_null() {
+                CFRelease(k)
+            }
+            CFRelease(d);
+            l
+        };
+        // SAFETY: plain functions of a display's id
+        let asleep = unsafe { CGDisplayIsAsleep(CGMainDisplayID()) != 0 };
+        match (locked, asleep) {
+            (true, _) => Some("the screen is locked"),
+            (_, true) => Some("the display is asleep"),
+            _ => None,
+        }
     }
 
     /// Why no window can open here, if none can: macOS without a GUI session (`CGSessionCopyCurrentDictionary` gives
@@ -3689,10 +3827,12 @@ mod unix {
     /// macOS: the app menu's Quit, pressed as Cmd-Q presses it (`askquit=`, from the main thread's run loop), asks; so
     /// does a plain kAEQuitApplication to the window's pid (the window's own, `aequit=`, through the Apple event
     /// manager as the Dock's; and the test's, where sending one needs no consent prompt), also while the app is hidden
-    /// (`hide=`, as by Cmd-H: it is unhidden to ask); a kAEOpenDocuments (`aeopen=`) still reaches the window beside
-    /// the quit handler; once the Library is idle with that file, one whose reason is a logout (kAEReallyLogOut) goes
-    /// on to AppKit's quit without asking, `on_exit` handing the endpoint back and settling the agent's export as the
-    /// window's close.
+    /// (`hide=`, as by Cmd-H: it is unhidden to ask); each such quit's handler says what it did to show the window
+    /// (`x5desk: finder: quit: …`: unhidden only the hidden app). A kAEOpenDocuments (`aeopen=`) still reaches the
+    /// window beside the quit handler; once the Library is idle with that file, and the window then minimised with
+    /// another app in front (`minfile=`'s `away`), one whose reason is a logout (kAEReallyLogOut) goes on to AppKit's
+    /// quit without asking and without the handler that shows the window (no handler's line), `on_exit` handing the
+    /// endpoint back and settling the agent's export as the window's close.
     #[cfg(target_os = "macos")]
     fn reroute() {
         let t = Tmp::new("reroute");
@@ -3700,13 +3840,14 @@ mod unix {
         let src = long(&d);
         let ep = t.sock("e1");
         let (menu, ev, hide) = (t.t.join("menu"), t.t.join("ev"), t.t.join("hide"));
-        let open = t.t.join("open");
+        let (open, min) = (t.t.join("open"), t.t.join("min"));
         let more = format!(
-            ",askquit={},aequit={},hide={},aeopen={}",
+            ",askquit={},aequit={},hide={},aeopen={},minfile={}",
             menu.display(),
             ev.display(),
             hide.display(),
-            open.display()
+            open.display(),
+            min.display()
         );
         let mut w = asking(&t, "reroute", &ep, "cancel", &more);
         assert!(until(60.0, || ep.exists()), "no socket:\n{}", w.out());
@@ -3766,6 +3907,10 @@ mod unix {
         });
         assert!(shown, "the app unhidden to ask:\n{}", w.out());
         assert_eq!(asked(&w.out()).len(), asks, "{}", w.out());
+        // each quit's handler: the hidden app's last
+        let mut f = vec!["unhidden false, restored 0, the app activated"; asks - 1];
+        f.push("unhidden true, restored 0, the app activated");
+        assert_eq!(quits(&w.out()), f, "{}", w.out());
         assert!(w.alive());
         // Finder's Open: the file the agent exports, opened in the window (its handler kept beside the quit's); the
         // logout once the Library is idle with it (a close during the player's first RAFT stitch can outlast the
@@ -3786,10 +3931,39 @@ mod unix {
             "  the Library idle with Finder's file {} after it opened",
             secs(t1)
         );
+        // the logout with the window minimised and another app in front, as the pass sees it
+        let at = w.out().len();
+        put(&min, b"away");
+        let m = "x5desk: minfile: windows miniaturized: 1; the app inactive";
+        let shows = [
+            "x5desk: window: hidden after",
+            "x5desk: window: shown again",
+        ];
+        let app = [
+            "x5desk: window: the app inactive",
+            "x5desk: window: the app active",
+        ];
+        let ok = until(20.0, || w.out()[at..].contains(m))
+            && until(10.0, || {
+                let o = w.out();
+                last_of(&o, &shows) == Some(shows[0]) && last_of(&o, &app) == Some(app[0])
+            });
+        assert!(
+            ok,
+            "the logout's window minimised, another app in front:\n{}",
+            w.out()
+        );
+        let at = w.out().len();
         event(b"rlgo");
         let x = w.wait(END);
         let o = w.out();
         println!("  the logout's quit: {x:?}");
+        // a session's end goes by no `finder::close`: no handler's line. (Restore code elsewhere goes unseen: AppKit
+        // restores and activates after the process has ended, and winit closes the windows before `on_exit`.)
+        assert!(
+            !o[at..].contains("x5desk: finder: quit: "),
+            "no handler at the logout: {o}"
+        );
         assert!(
             o.contains("x5desk: quit: the session ends (rlgo): x5desk quits without asking"),
             "{o}"
@@ -3811,19 +3985,384 @@ mod unix {
         println!("  macOS only");
     }
 
-    /// Presses the window's buttons `names` by name (the hook's `press=<t>/press`), one after another: each written
-    /// once the hook took the last one (a rename: whole), and waited for until the window says it was taken.
-    fn press(t: &Tmp, w: &Win, names: &[&str]) {
-        let (p, tmp) = (t.t.join("press"), t.t.join("press.tmp"));
-        for n in names {
-            assert!(until(10.0, || !p.exists()), "the last press not taken");
-            let said = format!("x5desk: press: {n}\n");
-            let before = w.out().matches(&said).count();
-            std::fs::write(&tmp, n).unwrap();
-            std::fs::rename(&tmp, &p).unwrap();
-            let ok = until(15.0, || w.out().matches(&said).count() > before);
-            assert!(ok, "{n} not pressed:\n{}", w.out());
+    /// macOS: a plain Quit while the window is minimised as by its yellow button (`minfile=`, AppKit's own minimise,
+    /// which egui does not hear of) and an agent's export runs: the question is drawn (its lines said) and answered by
+    /// its own buttons (`press=`). The pass's half is checked on its own (`askclose=`); the handler's here by its
+    /// line, by its effects in `quithand`. The Dock's Quit (a plain kAEQuitApplication, the window's own by
+    /// `aequit=`) with another app in front (`away`, seen by the pass first)
+    /// and the app menu's Quit (Cmd-Q, `askquit=`) with x5desk in front have their handler restore the window and
+    /// activate the app at once, work being unfinished (`x5desk: finder: quit: unhidden false, restored 1, …`, before
+    /// the question's lines); a close the handler never saw (`askclose=`, the inbox's close alone) is restored by the
+    /// pass, which asks AppKit whether the window is minimised (the window focused once it shows, which only that
+    /// restore asks for). Answered Cancel twice: the window and the export stay, `status` says it is shown again, after
+    /// the Dock's Quit the app is active again; then Quit now: the window closes, the export settled as its close, the
+    /// endpoint handed back. Before, the pass held the close up but never restored the window (S9's check by hand:
+    /// nothing happened until the user did). A locked screen or a sleeping display keeps the app from becoming active
+    /// (x5desk in front for Cmd-Q, active again after the Dock's Quit): those two are then "not reached" ([`reached`]),
+    /// the rest still checked.
+    #[cfg(target_os = "macos")]
+    fn quit_min() {
+        let t = Tmp::new("quitmin");
+        let d = t.d.clone();
+        let src = long(&d);
+        let ep = t.sock("e1");
+        let (ev, menu) = (t.t.join("ev"), t.t.join("menu"));
+        let (ask, min) = (t.t.join("ask"), t.t.join("min"));
+        let more = format!(
+            ",aequit={},askquit={},askclose={},minfile={}{}",
+            ev.display(),
+            menu.display(),
+            ask.display(),
+            min.display(),
+            presses(&t)
+        );
+        let mut w = t.window_with("quitmin", &ep, &d, &d, &more);
+        assert!(until(60.0, || ep.exists()), "no socket:\n{}", w.out());
+        let mut a = t.mcp(&ep, &d, false);
+        a.kind("window", 30.0);
+        let j = exporting(&mut a, &src);
+        // what the hook says of its minimise a second later, from the main thread's run loop
+        let said = |w: &Win| {
+            let o = w.out();
+            let v = o.lines().filter(|l| l.starts_with("x5desk: minfile: "));
+            v.map(String::from).collect::<Vec<_>>()
+        };
+        let shown = |a: &mut Kid, on: bool| {
+            until(10.0, || {
+                a.kind("window", 5.0)["host"]["window"]["shown"] == on
+            })
+        };
+        let app = [
+            "x5desk: window: the app inactive",
+            "x5desk: window: the app active",
+        ];
+        // each round: another app in front, the quit (the Dock's, the inbox's close alone, the menu's), the answer
+        let rounds = [
+            (true, "dock", "cancel"),
+            (false, "close", "cancel"),
+            (false, "menu", "now"),
+        ];
+        for (away, quit, answer) in rounds {
+            let before = said(&w).len();
+            put(&min, if away { b"away" } else { b"" });
+            let done = until(20.0, || said(&w).len() > before);
+            let l = said(&w).pop().unwrap_or_default();
+            assert!(
+                done && l.starts_with("x5desk: minfile: windows miniaturized: 1; the app "),
+                "{quit}: minimised: {l:?}:\n{}",
+                w.out()
+            );
+            let front = l.ends_with(" active");
+            match quit {
+                // another app in front, as the pass sees it: "the app active" after the quit is then news
+                "dock" => {
+                    assert!(!front, "another app in front: {}", w.out());
+                    let ok = until(10.0, || last_of(&w.out(), &app) == Some(app[0]));
+                    assert!(
+                        ok,
+                        "{quit}: the pass sees another app in front:\n{}",
+                        w.out()
+                    );
+                }
+                // x5desk in front as Cmd-Q comes: not so on a screen that shows nothing (not reached, the round runs)
+                "menu" => reached(front, &format!("{quit}: x5desk in front: {l:?}"), &w),
+                _ => {}
+            }
+            assert!(
+                shown(&mut a, false),
+                "{quit}: status: not shown:\n{}",
+                w.out()
+            );
+            let (asks, t0, at) = (asked(&w.out()).len(), Instant::now(), w.out().len());
+            match quit {
+                "dock" => put(&ev, b""),
+                "close" => std::fs::write(&ask, b"").unwrap(),
+                _ => std::fs::write(&menu, b"").unwrap(),
+            }
+            // the handler says what it did at once, before the question is drawn
+            if quit != "close" {
+                let ok = until(10.0, || !quits(&w.out()[at..]).is_empty());
+                let o = w.out();
+                assert!(ok, "{quit}: no handler's line:\n{o}");
+                let f = ["unhidden false, restored 1, the app activated"];
+                assert_eq!(quits(&o[at..]), f, "{quit}: {o}");
+            }
+            let ok = until(30.0, || asked(&w.out()).len() > asks);
+            let o = w.out();
+            assert!(ok, "{quit}: a quit on the minimised window asks:\n{o}");
+            println!("  {quit}: the question drawn {} after the quit", secs(t0));
+            let q = asked(&o);
+            assert!(
+                q.len() == asks + 1 && q[asks].starts_with("An agent's export synth1800"),
+                "{o}"
+            );
+            let o = &o[at..];
+            match quit {
+                // no handler: the pass restored the window, and focuses it once it shows
+                "close" => {
+                    assert!(quits(o).is_empty(), "{quit}: no handler: {o}");
+                    let f = "x5desk: window: focused again once restored";
+                    let ok = until(10.0, || w.out()[at..].contains(f));
+                    assert!(ok, "{quit}: the pass restored it:\n{}", w.out());
+                }
+                _ => {
+                    let fa = o.find("x5desk: finder: quit: ").unwrap();
+                    let qa = o.find(&format!("x5desk: quit: {}", q[asks])).unwrap();
+                    assert!(fa < qa, "{quit}: restored before it asks: {o}");
+                }
+            }
+            let p = format!("quit-{answer}");
+            assert!(pressed(&t, &w, &p), "{quit}: {p} not pressed:\n{}", w.out());
+            // said by the pass that took the press
+            let s = format!("x5desk: quit: answered {answer}");
+            let ok = until(10.0, || w.out()[at..].contains(&s));
+            assert!(ok, "{quit}: answered {answer}:\n{}", w.out());
+            if answer == "cancel" {
+                assert!(w.alive(), "{}", w.out());
+                let v = a.ok("job_status", json!({ "job": j }));
+                assert_eq!(v["state"], "running", "the export goes on: {v}");
+                assert!(
+                    shown(&mut a, true),
+                    "{quit}: status: shown again:\n{}",
+                    w.out()
+                );
+                // a screen that shows nothing keeps the app behind: not reached, the rounds after still run
+                let ok = !away || until(10.0, || w.out()[at..].contains(app[1]));
+                reached(ok, &format!("{quit}: the app active again"), &w);
+            }
         }
+        let x = w.wait(END);
+        let o = w.out();
+        assert!(x.success(), "{x:?}:\n{o}");
+        assert!(
+            o.contains("x5desk: agents: the endpoint handed back in"),
+            "{o}"
+        );
+        a.kind("headless", 20.0);
+        let v = a.ok("job_status", json!({ "job": j }));
+        assert_eq!(v["note"], "x5desk's window closed", "{v}");
+        assert!(a.close().success(), "{}", a.stderr());
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn quit_min() {
+        println!("  macOS only");
+    }
+
+    /// macOS: the window with nothing unfinished (an agent attached, no job of its). Minimised by the hook's `min=`
+    /// (egui's own `Minimized`, which egui then goes on believing) and restored as from the Dock (`minfile=`'s
+    /// `restore`: AppKit's, egui not told): shown again, `status` too, as the pass reads AppKit's minimise, and drawn
+    /// again (a rail place pressed: only a UI pass takes it), as the pass puts egui's flag right. Then minimised as by
+    /// its yellow button with another app in front, and the Dock's Quit (`aequit=`): its handler leaves the window as
+    /// it is (`x5desk: finder: quit: nothing unfinished, …`), and the window closes unseen (not shown again) with no
+    /// question, handing the endpoint back.
+    #[cfg(target_os = "macos")]
+    fn min_idle() {
+        let t = Tmp::new("minidle");
+        let d = t.d.clone();
+        let ep = t.sock("e1");
+        let (ev, min) = (t.t.join("ev"), t.t.join("min"));
+        let more = format!(
+            ",min=2,aequit={},minfile={}{}",
+            ev.display(),
+            min.display(),
+            presses(&t)
+        );
+        let mut w = t.window_with("minidle", &ep, &d, &d, &more);
+        assert!(until(60.0, || ep.exists()), "no socket:\n{}", w.out());
+        let mut a = t.mcp(&ep, &d, false);
+        a.kind("window", 30.0);
+        let shown = |a: &mut Kid, on: bool| {
+            until(10.0, || {
+                a.kind("window", 5.0)["host"]["window"]["shown"] == on
+            })
+        };
+        let hid = [
+            "x5desk: window: hidden after",
+            "x5desk: window: shown again",
+        ];
+        let ok = until(30.0, || last_of(&w.out(), &hid) == Some(hid[0]));
+        assert!(
+            ok && shown(&mut a, false),
+            "minimised by `min=`:\n{}",
+            w.out()
+        );
+        let at = w.out().len();
+        put(&min, b"restore");
+        let back = "x5desk: minfile: windows miniaturized: 0; ";
+        let ok = until(20.0, || w.out()[at..].contains(back));
+        assert!(ok, "restored as from the Dock:\n{}", w.out());
+        let ok = until(10.0, || last_of(&w.out(), &hid) == Some(hid[1]));
+        assert!(
+            ok && shown(&mut a, true),
+            "shown again once restored:\n{}",
+            w.out()
+        );
+        // drawn again: a press is taken by a UI pass alone (eframe draws by egui's flag)
+        let p = pressed(&t, &w, "rail-library");
+        assert!(p, "a UI pass once restored:\n{}", w.out());
+        let at = w.out().len();
+        put(&min, b"away");
+        let m = "x5desk: minfile: windows miniaturized: 1; the app inactive";
+        let ok = until(20.0, || w.out()[at..].contains(m));
+        assert!(ok, "minimised, another app in front:\n{}", w.out());
+        let ok = until(10.0, || last_of(&w.out(), &hid) == Some(hid[0]));
+        assert!(ok && shown(&mut a, false), "hidden again:\n{}", w.out());
+        let (at, t0) = (w.out().len(), Instant::now());
+        put(&ev, b"");
+        let x = w.wait(END);
+        let o = w.out();
+        assert!(x.success(), "{x:?}:\n{o}");
+        println!("  closed {} after the Dock's Quit", secs(t0));
+        let f = ["nothing unfinished, the window left as it is"];
+        assert_eq!(quits(&o[at..]), f, "{o}");
+        assert!(!o[at..].contains(hid[1]), "closed unseen: {o}");
+        assert!(asked(&o).is_empty(), "nothing to ask: {o}");
+        assert!(
+            o.contains("x5desk: agents: the endpoint handed back in"),
+            "{o}"
+        );
+        a.kind("headless", 20.0);
+        assert!(a.close().success(), "{}", a.stderr());
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn min_idle() {
+        println!("  macOS only");
+    }
+
+    /// macOS: what a plain Quit's handler does, each seen by its effect: the pass shows nothing of a close it holds up
+    /// (the hook's `norestore`), and only the user's own export runs (`export=` of synth1800; an agent attached with no
+    /// job), which the handler knows from the passes (`finder::EXPORTS`). The Dock's Quit (`aequit=`) on the window
+    /// minimised as by its yellow button with another app in front (`minfile=`'s `away`): the handler's line `unhidden
+    /// false, restored 1, …` (not `nothing unfinished`), the question listing the export, `status` shown again (the
+    /// handler's `deminiaturize:` alone), the app active again (its activation alone; not reached on a screen that
+    /// shows nothing, [`reached`]); Cancel. Then the Dock's Quit on the app hidden as by Cmd-H (`hide=`): `unhidden
+    /// true, restored 0, …`, the question, the pass saying the app shown (the handler's unhide, or its activation,
+    /// which unhides a hidden app too, also on a locked screen where it stays inactive); Quit now: the window closes,
+    /// the export cancelled (nothing in its folder), the endpoint handed back.
+    #[cfg(target_os = "macos")]
+    fn quit_hand() {
+        let t = Tmp::new("quithand");
+        let d = t.d.clone();
+        let src = long(&d);
+        let ep = t.sock("e1");
+        let (go, out) = (t.t.join("go"), t.t.join("out"));
+        std::fs::create_dir_all(&out).unwrap();
+        let (ev, hide, min) = (t.t.join("ev"), t.t.join("hide"), t.t.join("min"));
+        let more = format!(
+            ",norestore,aequit={},hide={},minfile={},stab=off,export=flat1080,exportfile={},dest={}{}",
+            ev.display(),
+            hide.display(),
+            min.display(),
+            go.display(),
+            out.display(),
+            presses(&t)
+        );
+        let mut w = t.window_at("quithand", Some(&ep), &d, &d, &more, &[&src]);
+        assert!(until(60.0, || ep.exists()), "no socket:\n{}", w.out());
+        let mut a = t.mcp(&ep, &d, false);
+        a.kind("window", 30.0);
+        w.said("x5desk: exportfile: the exports wait for", 60.0);
+        std::fs::write(&go, b"").unwrap();
+        w.said("x5desk: exportfile: queued, 1 running or waiting", 30.0);
+        let shown = |a: &mut Kid, on: bool| {
+            until(10.0, || {
+                a.kind("window", 5.0)["host"]["window"]["shown"] == on
+            })
+        };
+        let app = [
+            "x5desk: window: the app inactive",
+            "x5desk: window: the app active",
+        ];
+        let at = w.out().len();
+        put(&min, b"away");
+        let m = "x5desk: minfile: windows miniaturized: 1; the app inactive";
+        let ok = until(20.0, || w.out()[at..].contains(m))
+            && until(10.0, || last_of(&w.out(), &app) == Some(app[0]));
+        assert!(
+            ok && shown(&mut a, false),
+            "minimised, another app in front:\n{}",
+            w.out()
+        );
+        // each Dock's Quit: the handler's line at once, then the question (the user's export alone)
+        let quit = |w: &Win, round: &str, line: &str| {
+            let (t0, at) = (Instant::now(), w.out().len());
+            put(&ev, b"");
+            let ok = until(10.0, || !quits(&w.out()[at..]).is_empty());
+            let o = w.out();
+            assert!(ok, "{round}: no handler's line:\n{o}");
+            assert_eq!(quits(&o[at..]), [line], "{round}: {o}");
+            let ok = until(30.0, || !asked(&w.out()[at..]).is_empty());
+            let o = w.out();
+            assert!(ok, "{round}: the question:\n{o}");
+            println!("  {round}: the question drawn {} after the quit", secs(t0));
+            assert_eq!(asked(&o[at..]), ["Your export: 1 running"], "{round}: {o}");
+            at
+        };
+        let at = quit(&w, "dock", "unhidden false, restored 1, the app activated");
+        assert!(
+            shown(&mut a, true),
+            "dock: restored by the handler alone:\n{}",
+            w.out()
+        );
+        let ok = until(10.0, || w.out()[at..].contains(app[1]));
+        reached(ok, "dock: the app activated by the handler alone", &w);
+        assert!(pressed(&t, &w, "quit-cancel"), "{}", w.out());
+        w.said("x5desk: quit: answered cancel", 10.0);
+        assert!(w.alive(), "{}", w.out());
+        // the app hidden as by Cmd-H (its windows ordered out)
+        let at = w.out().len();
+        std::fs::write(&hide, b"").unwrap();
+        let ok = until(10.0, || {
+            w.out()[at..].contains("x5desk: window: the app hidden")
+        });
+        assert!(ok, "the app hidden:\n{}", w.out());
+        let at = quit(&w, "hidden", "unhidden true, restored 0, the app activated");
+        let ok = until(10.0, || {
+            w.out()[at..].contains("x5desk: window: the app shown")
+        });
+        assert!(ok, "hidden: unhidden by the handler:\n{}", w.out());
+        assert!(pressed(&t, &w, "quit-now"), "{}", w.out());
+        let x = w.wait(END);
+        let o = w.out();
+        assert!(x.success(), "{x:?}:\n{o}");
+        assert!(o.contains("x5desk: quit: answered now"), "{o}");
+        assert!(!o.contains("x5desk export:"), "cancelled, no end said: {o}");
+        let left: Vec<_> = (std::fs::read_dir(&out).unwrap().flatten())
+            .map(|e| e.path())
+            .collect();
+        assert!(left.is_empty(), "nothing of the export left: {left:?}");
+        assert!(
+            o.contains("x5desk: agents: the endpoint handed back in"),
+            "{o}"
+        );
+        a.kind("headless", 20.0);
+        assert!(a.close().success(), "{}", a.stderr());
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn quit_hand() {
+        println!("  macOS only");
+    }
+
+    /// Presses the window's buttons `names` by name (the hook's `press=<t>/press`), one after another ([`pressed`]).
+    fn press(t: &Tmp, w: &Win, names: &[&str]) {
+        for n in names {
+            assert!(pressed(t, w, n), "{n} not pressed:\n{}", w.out());
+        }
+    }
+
+    /// Presses the window's button `n` by name: written once the hook took the last one (a rename: whole); whether the
+    /// window said within 15 s that it was taken.
+    fn pressed(t: &Tmp, w: &Win, n: &str) -> bool {
+        let (p, tmp) = (t.t.join("press"), t.t.join("press.tmp"));
+        assert!(until(10.0, || !p.exists()), "the last press not taken");
+        let said = format!("x5desk: press: {n}\n");
+        let before = w.out().matches(&said).count();
+        std::fs::write(&tmp, n).unwrap();
+        std::fs::rename(&tmp, &p).unwrap();
+        until(15.0, || w.out().matches(&said).count() > before)
     }
 
     /// The hook's `press=` token for case `t`.
@@ -4899,7 +5438,7 @@ mod unix {
         println!("  turned while minimised: {d1:.1} apart");
         assert!(d1 > 10.0, "another view, another picture: {d1}");
         let e = error(&a.call("play", json!({})));
-        assert!(e.starts_with("the window is hidden"), "{e}");
+        assert!(e.starts_with("x5desk's window is not on screen"), "{e}");
         assert_eq!(a.ok("status", json!({}))["player"]["window_shown"], false);
         let o = w.out();
         assert!(

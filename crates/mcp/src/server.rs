@@ -622,8 +622,9 @@ pub const TOOLS: &[Def] = &[
         name: "play",
         tier: Tier::Player,
         desc: "Plays the Viewer's recording from the frame shown (from the start once at its end), with its sound \
-               on the user's speakers. Refused while x5desk's window is hidden (only the sound would play) and while \
-               a live output streams the Viewer.",
+               on the user's speakers. Refused while the system reports x5desk's window not on screen (minimised or \
+               hidden; on macOS also covered or on another Space: only the sound would play) and while a live \
+               output streams the Viewer.",
         schema: schema_for_empty_input,
         ann: Some((false, true)),
         gpu: false,
@@ -656,7 +657,7 @@ pub const TOOLS: &[Def] = &[
         desc: "The Viewer's frame as it shows it now (its view and stabilisation; paused, the RAFT stitch), as a \
                JPEG of at most 1568 px on its long side, saved in the agent folder or a subfolder (never over a \
                file) and answered with the file and the image. Waits up to 30 s for the frame to settle (the first \
-               stitch compiles GPU kernels); works while the window is hidden and while a live output streams.",
+               stitch compiles GPU kernels); works while the window is not on screen and while a live output streams.",
         schema: input::<player::FrameArgs>,
         ann: Some((false, false)),
         gpu: false,

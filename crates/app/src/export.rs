@@ -551,7 +551,8 @@ impl Item {
     }
 
     pub fn over(&self) -> bool {
-        matches!(self.st(), St::Done(..) | St::Failed(_) | St::Cancelled)
+        let s = self.st.lock().unwrap_or_else(|e| e.into_inner());
+        matches!(*s, St::Done(..) | St::Failed(_) | St::Cancelled)
     }
 
     /// Test: a job in state `st` that makes nothing.
