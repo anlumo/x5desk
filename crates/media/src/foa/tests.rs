@@ -81,10 +81,10 @@ fn sa3d_parse() {
 }
 
 /// `Layout::of` for channel configurations 0–8: without a box by the configuration (the loudspeakers' planes as many
-/// as the element decoder gives); first-order AmbiX in configuration 4 alone; every other box W alone, in every
-/// configuration (each of AmbiX's fields off alone among them): from the channel the map gives the first component,
-/// channel 0 where the configuration has no such channel; a malformed box, which the parse drops, as none. The X5's
-/// convention is unconfirmed.
+/// as the element decoder gives); first-order AmbiX in configuration 4 alone; every other box (each of AmbiX's fields
+/// off alone among them) W alone in every configuration but 1 and 2, which ignore any box: from the channel the map
+/// gives the first component, channel 0 where the configuration has no such channel; a malformed box, which the parse
+/// drops, as none. The X5's convention is unconfirmed.
 #[test]
 fn layout_of() {
     use Layout::*;
@@ -108,8 +108,13 @@ fn layout_of() {
             assert_eq!(Some(cs.count() as u16), aacsplit::channels(c), "{c}");
         }
     }
-    for (c, _) in plain {
-        let want = if c == 4 { Foa(&AMBIX) } else { Mono(0) };
+    // a box on one or two channels: as without it
+    let boxed = |c, other, none| match c {
+        1 | 2 => none,
+        _ => other,
+    };
+    for (c, none) in plain {
+        let want = boxed(c, if c == 4 { Foa(&AMBIX) } else { Mono(0) }, none);
         assert_eq!(
             Layout::of(c, Some(&ambix())),
             want,
@@ -153,23 +158,23 @@ fn layout_of() {
         .map(|(what, bx)| (*what, Sa3d::parse(&bx[8..]).unwrap()))
         .chain([("version 1, AmbiX's fields", v1)]);
     for (what, s) in other {
-        for (c, _) in plain {
+        for (c, none) in plain {
             assert_eq!(
                 Layout::of(c, Some(&s)),
-                Mono(0),
+                boxed(c, Mono(0), none),
                 "{what}, configuration {c}"
             );
         }
     }
-    // W elsewhere (the map's first entry), where the configuration has that channel: 1 of 2, 3 of 4, 5 of 6
+    // W elsewhere (the map's first entry), where the configuration has that channel: 1 of 3, 3 of 4, 5 of 6
     for (map, w, has) in [
-        ([1, 0, 2, 3], 1, 2..=7),
+        ([1, 0, 2, 3], 1, 3..=7),
         ([3, 0, 1, 2], 3, 4..=7),
         ([5, 0, 1, 2], 5, 6..=7),
     ] {
         let s = Sa3d::parse(&sa3d(0, 0, 1, 0, 0, &map)[8..]).unwrap();
-        for (c, _) in plain {
-            let want = Mono(if has.contains(&c) { w } else { 0 });
+        for (c, none) in plain {
+            let want = boxed(c, Mono(if has.contains(&c) { w } else { 0 }), none);
             assert_eq!(Layout::of(c, Some(&s)), want, "{map:?}, configuration {c}");
         }
     }
@@ -271,8 +276,8 @@ fn track(cc: u8, bx: &[u8]) -> Track {
 }
 
 /// A hand-built `SA3D` box in an `mp4a` (after `esds`), through `Mp4::open`: the track keeps it beside an unchanged
-/// codec; configuration 4 with it is AmbiX, without it the X5's; `Aac::of` reads it (a configuration-2 track with
-/// the box: W alone) and still refuses four channels as `Aac::new` does. A box short of its fields or of its channel
+/// codec; configuration 4 with it is AmbiX, without it the X5's; `Aac::of` reads it (a configuration-2 track ignores
+/// it: stereo) and still refuses four channels as `Aac::new` does. A box short of its fields or of its channel
 /// map, or one whose size runs past its `mp4a`, is ignored and the file opens.
 #[test]
 fn sa3d_through_mp4() {
@@ -301,7 +306,11 @@ fn sa3d_through_mp4() {
     }
     let t = track(2, &AMBIX_BOX);
     assert_eq!(t.sa3d, Some(ambix()));
-    assert_eq!(Aac::of(&t).unwrap().layout, Layout::Mono(0), "W alone");
+    assert_eq!(
+        Aac::of(&t).unwrap().layout,
+        Layout::Stereo,
+        "the box ignored"
+    );
     assert_eq!(Aac::of(&track(2, &[])).unwrap().layout, Layout::Stereo);
     assert_eq!(Aac::from_asc(&asc(2)).unwrap().layout, Layout::Stereo);
     let mut o = t.clone();
@@ -405,32 +414,54 @@ fn stereo_of_one_and_two() {
     }
 }
 
-/// A box x5desk does not take plays W from the channel its map names first: a two-channel track (500 and 700 Hz)
-/// whose box puts W in channel 1 gives [c1, c1] through `Aac::of`, bit-exact with `decode()`. A layout set by hand
-/// past the channels plays the last one.
+/// A box x5desk does not take plays W from the channel its map names first: a four-channel stream (the workspace
+/// encoder's elements joined) in the layout `Layout::of` gives it for a box that puts W in channel 1 (`Aac::of` still
+/// refuses four channels) gives [c1, c1], bit-exact with `decode()`. A two-channel track (500 and 700 Hz) with that
+/// box plays as decoded through `Aac::of`: the box ignored, as before any consumer read it. A layout set by hand past
+/// the channels plays the last one.
 #[test]
 fn stereo_of_w_elsewhere() {
-    let p = part(&[500.0, 700.0], 128000, false, false);
     let mut s = ambix();
     s.map = vec![1, 0, 2, 3];
+    let aus = join(&parts(), CONFIGS[1].1);
+    let (mut a, mut b) = (Aac::any(&asc(4)).unwrap(), Aac::any(&asc(4)).unwrap());
+    b.layout = Layout::of(4, Some(&s));
+    assert_eq!(b.layout, Layout::Mono(1));
+    let mut apart = 0;
+    for (n, au) in aus.iter().enumerate() {
+        let d = a.decode(au).unwrap();
+        let s = b.stereo(au).unwrap();
+        let want = d.chunks_exact(4).flat_map(|f| [f[1].to_bits(); 2]);
+        assert!(
+            s.iter().map(|x| x.to_bits()).eq(want),
+            "four channels, AU {n}"
+        );
+        apart += d.chunks_exact(4).filter(|f| f[0] != f[1]).count();
+    }
+    let p = part(&[500.0, 700.0], 128000, false, false);
     let (mut a, mut b) = (
         Aac::new(&p.asc).unwrap(),
         Aac::of(&bare(&p.asc, Some(s))).unwrap(),
     );
-    assert_eq!(b.layout, Layout::Mono(1));
-    let mut apart = 0;
+    assert_eq!(b.layout, Layout::Stereo);
+    let mut two = 0;
     for (n, au) in p.aus.iter().enumerate() {
         let d = a.decode(au).unwrap();
         let s = b.stereo(au).unwrap();
-        let want = d.chunks_exact(2).flat_map(|f| [f[1].to_bits(); 2]);
-        assert!(s.iter().map(|x| x.to_bits()).eq(want), "AU {n}");
-        apart += d.chunks_exact(2).filter(|f| f[0] != f[1]).count();
+        assert!(
+            s.iter()
+                .map(|x| x.to_bits())
+                .eq(d.iter().map(|x| x.to_bits())),
+            "two channels, AU {n}"
+        );
+        two += d.chunks_exact(2).filter(|f| f[0] != f[1]).count();
     }
     println!(
-        "{} AUs, {apart} frames where the channels differ",
+        "four channels: {} AUs, {apart} frames where c0 and c1 differ; two: {} AUs, {two}",
+        aus.len(),
         p.aus.len()
     );
-    assert!(apart > 1000, "the two channels alike");
+    assert!(apart > 1000 && two > 1000, "the channels alike");
     let (mut a, mut b) = (Aac::new(&p.asc).unwrap(), Aac::new(&p.asc).unwrap());
     b.layout = Layout::Mono(9);
     let d = a.decode(&p.aus[0]).unwrap();

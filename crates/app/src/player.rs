@@ -2670,7 +2670,7 @@ impl crate::live::Source for Player {
         self.tap.as_ref()?.as_ref().map(|t| &t.asc[..])
     }
 
-    fn audio(&mut self, f: &mut dyn FnMut(u64, &[u8])) {
+    fn audio(&mut self, f: &mut dyn FnMut(Option<u64>, &[u8])) {
         if let (Some(c), Some(Some(t))) = (self.clock.get(), &mut self.tap) {
             t.take(c, crate::live::mono(), f);
         }
@@ -2950,7 +2950,7 @@ mod tests {
     }
 
     /// The audio goes to the default output only when the stream on the picked device failed (media hands cpal's
-    /// error over inside an `Other`): a 5.1 AAC-LC file, which `media::audio::Aac::new` still refuses (`Other` as
+    /// error over inside an `Other`): a 5.1 AAC-LC file, which `media::audio::Aac::of` still refuses (`Other` as
     /// well), is no stream failure and goes to the silent clock without a second open, nor is a file without an AAC
     /// track.
     #[test]

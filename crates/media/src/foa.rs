@@ -86,23 +86,21 @@ pub static AMBIX: Foa = Foa {
 
 impl Layout {
     /// From an AAC track's channel configuration and its `SA3D` box. Without a box: 1 mono, 2 stereo, 4 the X5's 360°
-    /// audio, 3 and 5–7 loudspeakers; one the decoder refuses (0, a PCE; 8–15) channel 0. A box makes the track
-    /// ambisonic: first-order AmbiX in configuration 4 (version 0, periphonic, order 1, ACN, SN3D, 4 channels, the
-    /// identity map, as ffmpeg takes it) is [`AMBIX`]; any other box is W alone, with a log line: the channel the map
-    /// gives the first component (W in ACN and FuMa alike), channel 0 if the configuration has no such channel or the
-    /// box no map (a malformed box never gets here: `Sa3d::parse`).
+    /// audio, 3 and 5–7 loudspeakers; one the decoder refuses (0, a PCE; 8–15) channel 0. A box on one or two channels
+    /// is ignored, without a log line: they play as decoded (one channel is W alone either way, and no ambisonic
+    /// layout of the RFC has two). Otherwise a box makes the track ambisonic: first-order AmbiX in configuration 4
+    /// (version 0, periphonic, order 1, ACN, SN3D, 4 channels, the identity map, as ffmpeg takes it) is [`AMBIX`]; any
+    /// other box is W alone, with a log line: the channel the map gives the first component (W in ACN and FuMa alike),
+    /// channel 0 if the configuration has no such channel or the box no map (a malformed box never gets here:
+    /// `Sa3d::parse`).
     pub fn of(config: u16, sa3d: Option<&Sa3d>) -> Layout {
-        if let Some(s) = sa3d {
+        if let Some(s) = sa3d.filter(|_| !matches!(config, 1 | 2)) {
             let ambix = (s.version, s.kind, s.order, s.ordering, s.norm) == (0, 0, 1, 0, 0);
             if ambix && s.map == [0, 1, 2, 3] && config == 4 {
                 return Layout::Foa(&AMBIX);
             }
-            let n = match config {
-                1 | 2 => Some(config),
-                c => aacsplit::channels(c),
-            };
             let c = match s.map.first() {
-                Some(&w) if n.is_some_and(|n| w < n as u32) => w as u8,
+                Some(&w) if aacsplit::channels(config).is_some_and(|n| w < n as u32) => w as u8,
                 _ => 0,
             };
             // the map is short: `Sa3d::parse` takes 66 channels at most

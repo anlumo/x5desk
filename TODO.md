@@ -774,12 +774,12 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
 - [ ] **Four-channel AAC** (found by S9's real-X5 run, 2026-12-13, outside M4). The X5's recordings in that run have
   4-channel AAC (LC, 48 kHz, layout 4.0: the camera's "360° audio" setting, which the user records with since then); the
   user's own older sample `VID_20251128_134229_00_001.insv` has 2-channel AAC. symphonia-codec-aac 0.5.5 refuses more
-  than 2 channels ("aac: aac too complex", its `src/aac/mod.rs:456`), already at `media::audio::Aac::new`; since S1
-  media's own check there refuses them first, from the ASC alone ("AAC of 4 channels: not supported yet", the text
-  quoted below), so:
+  than 2 channels ("aac: aac too complex", its `src/aac/mod.rs:456`) as its decoder is made; since S1 media's own check
+  in the consumers' decoder (`Aac::of` / `Aac::from_asc` since S3, `Aac::new` before) refuses them first, from the ASC
+  alone ("AAC of 4 channels: not supported yet", the text quoted below), so:
   - the player (the Viewer, also for agents) plays such a file silently: "AAC of 4 channels: not supported yet: silent
-    clock" (`app/src/player.rs`, `audio::Player::open_on` failing; `audio::Conv` would refuse 4 channels too,
-    taking one or two only);
+    clock" (`app/src/player.rs`, `audio::Player::open_on` failing; since S3 it hands `audio::Conv` two channels,
+    `Aac::stereo`'s, so `Conv` takes any track the decoder takes);
   - the editor's preview sound mixes no such clip (its mixer reports the error and plays silence on, the clip's
     `Voice::new` in `editor/sound.rs`), and the timeline draws no waveform for it (`sound::peaks` fails);
   - exports that copy the source's AAC (the Viewer's and agents' exports, a plain cut of the editor's at 1×) copy the
@@ -788,10 +788,12 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
     they reach such a clip ("clip k: AAC: AAC of 4 channels: not supported yet", `export::Voice::new`), so the
     wind filter and RNNoise never run on it;
   - the live outputs (RTMP, OBS) get no sound from such a file played in the Viewer: `live::Outs::audio` decodes
-    nothing (RTMP's track stays silent, OBS gets none); the camera's preview carries no audio either way;
-  - the Auto edit fails outright on such a clip, not silently: its run scores loudness (`ai.rs`,
-    `track::high::Scores::audio`), whose decoder refuses the track, so the whole run ends with "<file>: AAC of 4
-    channels: not supported yet".
+    nothing (RTMP's track stays silent, OBS gets none); the camera's preview carries no audio either way; the Live
+    screen's audio line says "Audio: no sound (format not supported)." (since S3; before, "the video's sound, 48000
+    Hz");
+  - the Auto edit scores no loudness for such a clip (since S3: `track::Scorer::audio` skips a track the decoder
+    refuses, with "<file>: loudness left out: AAC of 4 channels: not supported yet" on stderr, and the clip's other
+    signals pick its highlights; before, the whole run failed with that reason after its scan).
   Under way on its own branch (`audio-360`, 2026-12-13): the four channels are first-order ambisonics with the omni
   channel (W) first (elements SCE CPE SCE, all decodable by the stock decoder one element at a time); every consumer
   gets W on both sides first, the view-following decode and spatial 360° exports later.
@@ -809,8 +811,9 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
     loudspeakers, first-order ambisonics) from the AAC channel configuration and the track's `SA3D` box, which
     `mp4::Track::sa3d` keeps (strictly parsed, 66 channels at most; a malformed one is ignored, never an error opening
     the file). Configuration 4 without a box is the X5's 360° audio (`foa::X5`: W is channel 0); first-order AmbiX
-    (ACN, SN3D, the identity map) in configuration 4 is `foa::AMBIX`; any other box gives W alone, from the channel
-    its map gives the first component (channel 0 if the track has no such channel), with a log line. Layouts tell
+    (ACN, SN3D, the identity map) in configuration 4 is `foa::AMBIX`; any other box on more than two channels gives W
+    alone, from the channel its map gives the first component (channel 0 if the track has no such channel), with a log
+    line; one on one or two channels is ignored (since S3: no ambisonic layout has two). Layouts tell
     `X5` from `AMBIX` by which static it is, not by value, so a calibration cannot make them equal. The trailer's
     audio mode (#61, `insv::Meta::audio_mode`) reads 10 in the user's 360° clips and their proxy, 9 in the two-channel
     one. `Aac::stereo` hears any layout on two channels: one channel on both sides, stereo as decoded (both bit-exact
@@ -818,19 +821,51 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
     as W on both sides by its static's `w` (bit-exact, the user's clips included); a layout set by hand that does not
     fit the channels gives the first two, so it is always two samples a frame. `Aac::of` (a track) and
     `Aac::from_asc` (an ASC alone) set the layout. No consumer uses them yet.
-  - Still open: `Aac::new`, which every consumer above calls, refuses more than two channels until they take W (S3, S4),
-    as `Aac::of` and `Aac::from_asc` do. Music import refuses them too: M4A / MP4 music through `Aac::new` (`music.rs`'s
-    `mp4`; the symphonia registry it falls back to refuses as well), ADTS music through symphonia's registry. Once
-    `Aac::new` takes more than two channels, `music.rs`'s MP4 path, which keeps the first two planes, must mix them down
-    by the AAC layout (`Aac::stereo`, as its symphonia path mixes by symphonia's channels, S3) or go on refusing them. A
-    PCE or a CCE stays unsupported. The X5's dipoles (`foa::X5`: order, polarity, front and gains, an ACN lean, `known`
-    false) wait for the user's clap recording, and W's level against the two-channel modes (`w`, 1.0) for a paired one.
-    Nothing reads #61 yet: the Library's and MCP `file_info`'s "360° audio", and a log line where it and the channel
-    configuration disagree, are S4's. `foa::Layout::of` logs once per call, so once per `Aac` built on a track whose
-    box it does not take: when S3's consumers call `Aac::of`, log once per file. Before `X5.known` is set (S5): a
-    configuration-4 track whose `SA3D` box is malformed (short, longer than its map, over 66 channels) is taken as the
-    X5's, the box ignored as S2 has it, though the X5 writes none and such a file comes from another tool: decide
-    whether it should be W alone instead, which needs `Track::sa3d` to say that a box was there.
+  - Settled (S3, every consumer on two channels): the player (and the movie player), the editor's preview sound and
+    waveforms, the export's mixdown, the Auto edit's loudness, M4A / MP4 music and the live outputs build their
+    decoder from the track (`Aac::of`; the live outputs, which have the ASC alone, `Aac::from_asc`) and take their PCM
+    from `Aac::stereo`, no longer the first two planes; the decoded PCM of one and two channels is unchanged, bit for
+    bit (a mono track on both sides; the loudness is the mean square of the two sides, a mono track's as its one
+    channel's), tested per consumer through its own path with the workspace encoder's mono and stereo tracks (RTMP:
+    its encoder's input by `live::lay`'s test, bit for bit, the stream after its re-encode), and a four-channel one is
+    refused by each as before. Two device-level changes: the player opens a two-channel stream for a mono track on
+    Linux (one before, its ring then 1.36 s of it, now 0.68 s as for stereo; macOS already chose the device's own
+    channels, and plays the same samples), and OBS gets a mono source as dual mono with two channels announced
+    (`live::format` says two for every source the decoder takes; one it refuses, as its ASC says, as before). The Live
+    screen's "no sound (format not supported)" also covers a one- or two-channel track the decoder refuses (AAC Main,
+    LTP, SSR, 960-sample frames: before, "the video's sound" while silence went out) and an ASC that does not parse
+    (before, "silent, the video has no sound"); with no rate for such a track, the screen no longer says that the
+    stream's rate differs. A one- or two-channel track with an `SA3D` box plays as decoded, as before. Found on the
+    way and fixed: the live outputs' decoder went on across a jump of the source (a Viewer seek, a loop, a stall over
+    0.5 s), so RTMP and OBS got the first packet after it decoded on an unrelated packet's overlap, a click at every
+    seek while live; `live::Tap` now hands the packet before the first heard, unheard, on which the decoder restarts
+    (`live::hear`), as the player's does, so every packet is bit-exact after a jump too (`live::tests::tap_restarts`,
+    and `obs_on_two` with a jump). The same held after a packet that fails to read (`Tap` restarts after it:
+    `tap_unread`), at a switch to a source that does not restart there (the webcam, or a player paused meanwhile, whose
+    ASC is the last source's: an export's and the webcam microphone's are the same two bytes), and within the webcam
+    microphone's stream, at a new encoder after lost input or after a second dropped while no output listened (Linux).
+    The outputs' decoder now restarts at every switch of source (`obs_switch`), and the webcam hands an empty packet, a
+    restart, before those packets (`webcam::put`, `webcam::tests::mic_restarts`).
+  - Still open: `Aac::of` and `Aac::from_asc`, which the consumers now call, refuse more than two channels until they
+    take W (S4), as `Aac::new` (tests only) does. Music import refuses them too: M4A / MP4 music through `Aac::of`
+    (`music.rs`'s `mp4`; the symphonia registry it falls back to refuses as well), ADTS music through symphonia's
+    registry. A PCE or a CCE stays unsupported. The X5's dipoles (`foa::X5`: order, polarity, front and gains, an ACN
+    lean, `known` false) wait for the user's clap recording, and W's level against the two-channel modes (`w`, 1.0) for
+    a paired one. Nothing reads #61 yet: the Library's and MCP `file_info`'s "360° audio", and a log line where it and
+    the channel configuration disagree, are S4's. `foa::Layout::of` logs once per call, so once per `Aac` built on a
+    track whose box it does not take; no consumer gets there before S4 (`Aac::of` refuses such a track first), but
+    from then the editor's preview would log once per clip at every play or seek: log once per file. S3's tests
+    have run on macOS only: before S4, run `cargo test -p media`, `-p export` and `-p app --bin x5desk` (debug
+    builds, so `feed`'s channel check is live) on the Linux machine with its samples (v606, v635, v627) in
+    `X5_SAMPLES`. That covers the export's copy MD5s and mixdown, the editor's `mix`, live's `stream` and
+    `rtmp_reconnect`, media's `aac_matches_ffmpeg` with them, and the new tests whose decisive part is Linux's or has
+    not run there: media's `audio::tests::opens_mono_on_two` (its 48000 × 2 stream is asserted off macOS only) and
+    `feed_on_two`, the app's `live::tests::obs_on_two` and `obs_switch` (OBS over DMA-BUF), `rtmp_on_two`,
+    `format_on_two`, `tap_restarts`, `tap_unread` and `webcam::tests::mic_restarts`; the microphone's own restarts
+    (`webcam::mic`) want a run of Webcam Mode live with its sound. Before `X5.known` is set (S5): a configuration-4
+    track whose `SA3D` box is malformed (short, longer than its map, over 66 channels) is taken as the X5's, the box
+    ignored as S2 has it, though the X5 writes none and such a file comes from another tool: decide whether it should be
+    W alone instead, which needs `Track::sa3d` to say that a box was there.
   - Found by S1, pre-existing: symphonia's decoder panics on a malformed packet whose max_sfb is past the scalefactor
     bands, or that has more than 64 sections. The element path refuses such packets before they reach it, but the
     1–2 channel path, unchanged, still hands them over.

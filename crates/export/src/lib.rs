@@ -59,6 +59,8 @@ use video::{Cfg, Codec, Decoder, Encoder, Gpu, Packet, Rate, decode::OUT};
 
 #[cfg(feature = "synth")]
 pub mod synth;
+#[cfg(all(test, feature = "synth"))]
+mod tests;
 
 /// A frame counts as shown at t this much early (a time rounded to audio samples still shows its frame).
 const EPS: f64 = 1e-3;
@@ -968,7 +970,7 @@ struct Voice {
     tr: (usize, usize),
     sh: i64,
     dec: Aac,
-    /// next packet; decoded stereo from source frame `s0` (presentation time × 48 kHz)
+    /// next packet; decoded stereo (`Aac::stereo`) from source frame `s0` (presentation time × 48 kHz)
     i: usize,
     pkt: Vec<u8>,
     src: Vec<f32>,
@@ -1008,10 +1010,7 @@ impl Voice {
         let cl = &p.clips[c];
         let (fi, ti) = cl.aac.ok_or("no audio")?;
         let (m, tr) = (&cl.mp4[fi], &cl.mp4[fi].tracks[ti]);
-        let mp4::Codec::Aac { asc, .. } = &tr.codec else {
-            unreachable!("Clip::open takes AAC only")
-        };
-        let dec = Aac::new(asc).map_err(|e| format!("clip {k}: AAC: {e}"))?;
+        let dec = Aac::of(tr).map_err(|e| format!("clip {k}: AAC: {e}"))?;
         if dec.rate as f64 != R {
             return Err(format!(
                 "clip {k}: audio at {} Hz, the mix runs at 48 kHz",
@@ -1092,11 +1091,9 @@ impl Voice {
                     .resize(self.src.len() + 2 * gap.max(0) as usize, 0.0);
                 m.read(&x, &mut self.pkt)
                     .map_err(|e| format!("clip {}: audio: {e}", self.k))?;
-                let ch = self.dec.ch.max(1) as usize;
-                match self.dec.decode(&self.pkt) {
-                    // mono on both sides, else the first two channels
-                    Ok(pcm) => (pcm.chunks_exact(ch))
-                        .for_each(|f| self.src.extend_from_slice(&[f[0], f[ch.min(2) - 1]])),
+                match self.dec.stereo(&self.pkt) {
+                    // mono on both sides
+                    Ok(pcm) => self.src.extend_from_slice(pcm),
                     // a damaged packet: silence for it
                     Err(_) => self.src.resize(self.src.len() + 2 * x.dur as usize, 0.0),
                 }

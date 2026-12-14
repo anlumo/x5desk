@@ -1,9 +1,10 @@
-//! Music import: MP3, FLAC, WAV, Ogg Vorbis and AAC (ADTS) through symphonia, M4A / MP4 AAC through our demuxer
-//! and symphonia's AAC decoder (symphonia 0.5 ignores MP4 edit lists, which carry the encoder delay); decoded to
-//! interleaved f32 stereo at 48 kHz (mono plays on both sides, more channels mix down: centres and the other
-//! sides at −3 dB as in ITU-R BS.775, no LFE, so peaks may pass 1.0: [`crate::foa::bs775`]). Gapless: the MP3 and
-//! Vorbis decoders trim the delay and padding the container gives, the edit list trims M4A (fragmented too). HE-AAC
-//! plays its AAC-LC core (symphonia 0.5 has no SBR): in time, but band-limited to a quarter of the output rate.
+//! Music import: MP3, FLAC, WAV, Ogg Vorbis and AAC (ADTS) through symphonia, M4A / MP4 AAC through our demuxer and
+//! symphonia's AAC decoder (symphonia 0.5 ignores MP4 edit lists, which carry the encoder delay), heard on two by its
+//! layout ([`Aac::stereo`]); decoded to interleaved f32 stereo at 48 kHz (mono plays on both sides, more channels mix
+//! down: centres and the other sides at −3 dB as in ITU-R BS.775, no LFE, so peaks may pass 1.0:
+//! [`crate::foa::bs775`]). Gapless: the MP3 and Vorbis decoders trim the delay and padding the container gives, the
+//! edit list trims M4A (fragmented too). HE-AAC plays its AAC-LC core (symphonia 0.5 has no SBR): in time, but
+//! band-limited to a quarter of the output rate.
 
 use crate::{
     audio::Aac,
@@ -86,9 +87,6 @@ fn mp4(path: &Path) -> Option<Src> {
         .iter()
         .position(|t| matches!(t.codec, Codec::Aac { .. }))?;
     let k = &m.tracks[t];
-    let Codec::Aac { asc, .. } = &k.codec else {
-        unreachable!()
-    };
     // media time of the first sample: 0 but in a fragment that starts later (`tfdt`)
     let d0 = k.samples.first().map_or(0, |s| s.dts.max(0) as u64);
     let total = d0 + k.samples.iter().map(|s| s.dur as u64).sum::<u64>();
@@ -101,7 +99,7 @@ fn mp4(path: &Path) -> Option<Src> {
         }
         None => (d0, total),
     };
-    let aac = Aac::new(asc).ok()?;
+    let aac = Aac::of(k).ok()?;
     let [pos, first, end] = [d0, first, end].map(|x| scale(x, aac.rate, k.timescale));
     Some(Src::Mp4 {
         aac,
@@ -274,9 +272,9 @@ impl Music {
                     match k.samples.get(*i) {
                         Some(sm) if *pos < *end => {
                             m.read(sm, pkt)?;
-                            let (c, p0) = (aac.ch as usize, *pos);
+                            let p0 = *pos;
                             *i += 1;
-                            let s = match aac.decode(pkt) {
+                            let s = match aac.stereo(pkt) {
                                 Ok(s) => s,
                                 // a damaged frame: silence of its length keeps the timing
                                 Err(_) => {
@@ -288,15 +286,12 @@ impl Music {
                                 }
                             };
                             // the decoded length places the next frame: scaled ticks may round apart
-                            *pos += (s.len() / c) as u64;
+                            *pos += (s.len() / 2) as u64;
                             let (a, b) =
                                 ((*from).max(p0) - p0, (*end).min(*pos).saturating_sub(p0));
                             if a < b {
-                                self.tmp.extend(
-                                    s[a as usize * c..b as usize * c]
-                                        .chunks_exact(c)
-                                        .flat_map(|f| [f[0], f[(c > 1) as usize]]),
-                                );
+                                self.tmp
+                                    .extend_from_slice(&s[2 * a as usize..2 * b as usize]);
                             }
                             true
                         }
@@ -393,7 +388,7 @@ mod tests {
     use crate::{
         aacenc::Enc,
         mux::Mux,
-        tests::{encoder, out, tool},
+        tests::{encoder, fixtures, m4a, out, tool},
     };
     use std::f64::consts::TAU;
 
@@ -754,5 +749,50 @@ mod tests {
             );
             assert!(y.len() == 2 * 144000 && y == base && m.duration == 3.0 && worst == 0.0);
         }
+    }
+
+    /// M4A music is heard on two by its layout (`Aac::stereo`): a mono track on both sides, a stereo one as it is,
+    /// bit-exact with the decoder's planes (48 kHz: no resampling). A track the decoder refuses (four channels) is left
+    /// to symphonia, as before it was heard on two: it fails as the same file does under a name the M4A path does not
+    /// take. The tracks: the workspace encoder's.
+    #[test]
+    fn m4a_on_two() {
+        for ch in [1, 2] {
+            let f = fixtures().join(format!("music-{ch}-{}.m4a", std::process::id()));
+            let asc = m4a(&f, ch);
+            let m = Mp4::open(&f).unwrap();
+            let (mut a, mut b, mut want) = (Aac::any(&asc).unwrap(), vec![], vec![]);
+            let c = ch as usize;
+            for s in &m.tracks[0].samples {
+                m.read(s, &mut b).unwrap();
+                want.extend(
+                    a.decode(&b)
+                        .unwrap()
+                        .chunks_exact(c)
+                        .flat_map(|f| [f[0], f[c - 1]]),
+                );
+            }
+            let (got, mu) = (load(&f).unwrap(), Music::open(&f).unwrap());
+            std::fs::remove_file(&f).unwrap();
+            let bits = |x: &[f32]| x.iter().map(|v| v.to_bits()).collect::<Vec<_>>();
+            println!(
+                "{ch} channel(s): {} frames, {} as decoded",
+                got.len() / 2,
+                want.len() / 2
+            );
+            assert_eq!((mu.rate, mu.ch), (48000, c));
+            assert_eq!(bits(&got), bits(&want), "{ch} channel(s)");
+            assert!(got.iter().any(|x| x.abs() > 0.1), "{ch} channel(s): silent");
+        }
+        let f = fixtures().join(format!("music-4-{}.m4a", std::process::id()));
+        let g = f.with_extension("x5");
+        m4a(&f, 4);
+        std::fs::copy(&f, &g).unwrap();
+        let (a, b) = (Music::open(&f).err(), Music::open(&g).err());
+        std::fs::remove_file(&f).unwrap();
+        std::fs::remove_file(&g).unwrap();
+        let (a, b) = (a.unwrap(), b.unwrap());
+        println!("four channels: {a}");
+        assert_eq!((a.kind(), a.to_string()), (b.kind(), b.to_string()));
     }
 }

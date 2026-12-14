@@ -275,7 +275,7 @@ impl Source for Fake {
         None
     }
 
-    fn audio(&mut self, _: &mut dyn FnMut(u64, &[u8])) {}
+    fn audio(&mut self, _: &mut dyn FnMut(Option<u64>, &[u8])) {}
 
     fn aim(&mut self) -> Option<(&mut stitch::View, u64, [u32; 2])> {
         (!self.gone).then_some((&mut self.view, self.n, [256, 128]))
