@@ -929,13 +929,12 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
   2026-12-14 (`cargo check --target x86_64-pc-windows-msvc`; turso_sdk_kit's build script, under burn, wants `rc.exe`:
   a symlink named so to `llvm-rc` on PATH serves): the libraries and the app check, with 14 warnings, mostly dead code
   where the window's hosting of agents is Unix only. The test targets build too (`--all-targets`), the tests that need
-  symlinks, FIFOs, signals, `mcp::remote` or `libc::mktime` gated with `cfg(unix)`. Run on Windows 2026-12-14
-  (`cargo test --release --workspace --no-fail-fast`, RTX 3080, no samples): 730 passed, 54 failed. Left: `mcp`'s
-  `server::player::tests::opened_then` and `rechecked` hang (and 23 more of that crate's lib tests never reported
-  after they were killed); `mcp`'s `render`, `tools` and `app`'s `mcp` tests compare paths with the server's output
-  that carries `\\?\` (canonicalised), about 40; `cam` finds no IANA time zone, so the clock isn't set (`camera::tests`);
-  app's `l10n::tests::gb`, `library::*`, `live::tests::obs_card`; `export`'s `jpeg_synthetic` needs `djpeg`, `fx`'s
-  `luts_match_ffmpeg` hands ffmpeg an unescaped `C:` path, `media`'s `music::formats` a file it can't find.
+  symlinks, FIFOs, signals, `mcp::remote` or `libc::mktime` gated with `cfg(unix)`. Run on Windows 2026-12-14 (`cargo test --release --workspace --no-fail-fast`, RTX 3080, no samples): 877 passed, 2 failed,
+  6 ignored. Fails: `export`'s `jpeg_synthetic` (the `djpeg` here wants an output file, it doesn't write to stdout) and
+  `media`'s `music::formats` (a file it can't find). Gated with `cfg(unix)` because Windows has no IANA time zone, so the
+  camera's clock is never set (`cam::camera::clock`; a Windows to IANA zone mapping would lift it): `camera::tests`'
+  clock tests, `mcp`'s `attached::{release,sessions,connect_race}`, `app`'s `clock_row`; and `live::tests::obs_card`, as
+  OBS has no source here.
 
 ## AI features
 
