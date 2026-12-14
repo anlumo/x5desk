@@ -34,13 +34,16 @@ pub struct Calib {
     pub version: u32,
     /// Per-lens square side of the calibration frame (X5: 5376).
     pub side: f64,
-    /// Field of view in degrees (lens type 113 = X5: 200).
+    /// Field of view in degrees (lens types 113 = X5 and 193 = X6: 200).
     pub fov: f64,
     pub lens: [Lens; 2],
 }
 
 /// Lens type 113 (X5, "A3"): FOV and the v1 polynomial normalised to radians.
 const X5_TYPE: u32 = 113;
+/// X6 v6 calibration, observed with and without premium guards.
+/// Both use a 200° field of view for the 7680 video crop.
+const X6_TYPE: u32 = 193;
 const X5_FOV: f64 = 200.0;
 const X5_POLY: [f64; 4] = [1.0, -0.15262551, 0.22872608, -0.076451022];
 
@@ -73,8 +76,19 @@ impl Calib {
         } else {
             (num(per - 2)?, num(per - 1)?, num(per)? as u32)
         };
-        if ty != X5_TYPE {
-            return Err(format!("lens type {ty} unsupported (X5 = {X5_TYPE})"));
+        match ty {
+            X5_TYPE => {}
+            X6_TYPE if version == 6 => {}
+            X6_TYPE => {
+                return Err(format!(
+                    "X6 lens type 193 requires v6 calibration, got v{version}"
+                ));
+            }
+            _ => {
+                return Err(format!(
+                    "lens type {ty} unsupported (X5 = {X5_TYPE}, X6 = {X6_TYPE})"
+                ));
+            }
         }
         let side = w / 2.0;
         if side != h {
@@ -277,6 +291,21 @@ mod tests {
         for (s, v) in [(V1, 1), (V3, 3), (V6, 6)] {
             assert_eq!(Calib::parse(s).unwrap().version, v);
         }
+    }
+
+    /// Only the v6 layout has been observed on the X6.
+    #[test]
+    fn lens_types() {
+        let x6 = V6.replace("_10752_5376_113_", "_15488_7744_193_");
+        let c = Calib::parse(&x6).unwrap();
+        assert_eq!((c.version, c.side, c.fov), (6, 7744.0, 200.0));
+        let e = Calib::parse(&V6.replace("_10752_5376_113_", "_10752_5376_999_")).unwrap_err();
+        assert!(e.contains("lens type 999"), "{e}");
+        let v3 = V3.replace("_10752_5376_113_", "_15488_7744_193_");
+        assert!(Calib::parse(&v3).unwrap_err().contains("v3"));
+        // v1 keeps the type in its last token: lens_ver << 8 | lens_type
+        let v1 = V1.replace("_1137", &format!("_{}", (4 << 8) | 193));
+        assert!(Calib::parse(&v1).unwrap_err().contains("v1"));
     }
 
     #[test]
