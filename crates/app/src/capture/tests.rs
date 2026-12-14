@@ -675,6 +675,7 @@ struct Real {
     c: Capture,
     w: Worker,
     cam: Camera,
+    #[cfg_attr(not(unix), allow(dead_code))]
     notes: Arc<Mutex<Vec<(Instant, Note)>>>,
     album: Vec<Item>,
     albums: usize,
@@ -885,6 +886,7 @@ impl Real {
     }
 
     /// The shutter in a photo mode: the new photo's URI (the screen's note).
+    #[cfg_attr(not(unix), allow(dead_code))]
     fn photo(&mut self) -> Result<String, String> {
         let (t, prev) = (Instant::now(), self.c.st.note.clone());
         self.c.w.tx.send(Cmd::Shoot).unwrap();
@@ -1374,6 +1376,7 @@ fn shutter_cmds() {
 }
 
 /// The camera's wall clock in a file name (`IMG_20261025_034512_00_123.jpg`) read in this computer's zone, unix s.
+#[cfg(unix)]
 fn named(u: &str) -> Option<i64> {
     let p: Vec<&str> = crate::album::name(u).split('_').collect();
     let n = |s: &str, a: usize, b: usize| s.get(a..b)?.parse::<i32>().ok();
@@ -1388,6 +1391,7 @@ fn named(u: &str) -> Option<i64> {
     }
 }
 
+#[cfg(unix)]
 fn unix() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -1395,6 +1399,7 @@ fn unix() -> i64 {
 }
 
 /// Notifications by kind, as `kind ×count`.
+#[cfg_attr(not(unix), allow(dead_code))]
 fn codes(notes: &[(Instant, Note)]) -> String {
     let mut v: Vec<(String, usize)> = vec![];
     for (_, n) in notes {
@@ -1420,6 +1425,7 @@ fn codes(notes: &[(Instant, Note)]) -> String {
 /// after the manual one; a favourite on an existing clip and off again; a 5 s clip in VIDEO_NORMAL with a highlight
 /// mark (the clip's HIGHLIGHT trailer record) and the notifications meanwhile; the photo and the clip in the album,
 /// then deleted from it. Mode, settings and file list end as they began, also when a check fails.
+#[cfg(unix)]
 #[test]
 fn real_writes() {
     let Some(d) = std::env::var_os("X5_CAMERA_WRITE").map(PathBuf::from) else {

@@ -552,7 +552,10 @@ fn card_album() {
         ("LRV_20260117_141148_01_635.lrv", "v635.lrv"),
     ] {
         match &s {
+            #[cfg(unix)]
             Some(s) => std::os::unix::fs::symlink(s.join(f), c.join(n)).unwrap(),
+            #[cfg(not(unix))]
+            Some(s) => drop(std::fs::copy(s.join(f), c.join(n)).unwrap()),
             None => std::fs::write(c.join(n), vec![7u8; 300_000]).unwrap(),
         }
     }

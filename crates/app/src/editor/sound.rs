@@ -858,6 +858,7 @@ mod tests {
 
     /// A mixer told to quit before it opened the clips' files (its Sound dropped by a seek during playback) opens
     /// none: the next Sound waits for its thread (`DEV`). The files are FIFOs, whose open waits for a writer.
+    #[cfg(unix)]
     #[test]
     fn quit_setup() {
         use std::os::unix::{ffi::OsStrExt, fs::OpenOptionsExt};

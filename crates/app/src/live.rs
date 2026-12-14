@@ -4402,12 +4402,19 @@ mod tests {
         // an existing directory and file with looser permissions end up owner-only too
         std::fs::create_dir_all(&d.0).unwrap();
         std::fs::write(&f, "").unwrap();
-        let mode = |p: &Path, m| std::fs::set_permissions(p, std::fs::Permissions::from_mode(m));
-        mode(&d.0, 0o755).unwrap();
-        mode(&f, 0o644).unwrap();
+        #[cfg(unix)]
+        {
+            let mode =
+                |p: &Path, m| std::fs::set_permissions(p, std::fs::Permissions::from_mode(m));
+            mode(&d.0, 0o755).unwrap();
+            mode(&f, 0o644).unwrap();
+        }
         s.save(&f).unwrap();
-        let got = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
-        assert_eq!((got(&d.0), got(&f)), (0o700, 0o600));
+        #[cfg(unix)]
+        {
+            let got = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+            assert_eq!((got(&d.0), got(&f)), (0o700, 0o600));
+        }
         assert_eq!(
             Set::parse(&std::fs::read_to_string(&f).unwrap()).key,
             "abcdef"
@@ -4562,6 +4569,7 @@ mod tests {
     impl Kid {
         /// Spawns `c`. The child also gets SIGKILL when this thread ends, so a test process that dies without
         /// unwinding (killed, aborted) leaves no listener behind.
+        #[cfg(unix)]
         fn new(c: &mut std::process::Command, f: &Path) -> Kid {
             use std::os::unix::process::CommandExt;
             let pp = std::process::id();
@@ -4578,6 +4586,12 @@ mod tests {
                     Ok(())
                 })
             };
+            Kid(c.spawn().unwrap(), f.into())
+        }
+
+        /// Spawns `c`; with no fork to hook, a test process that dies without unwinding can leave its listener.
+        #[cfg(not(unix))]
+        fn new(c: &mut std::process::Command, f: &Path) -> Kid {
             Kid(c.spawn().unwrap(), f.into())
         }
     }

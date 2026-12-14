@@ -100,10 +100,12 @@ fn free_names() {
     let p = |n: &str| d.0.join(n);
     std::fs::write(p("a.mp4"), b"").unwrap();
     std::fs::write(p("b.mp4.part"), b"").unwrap();
+    #[cfg(unix)]
     std::os::unix::fs::symlink(p("nowhere"), p("d.mp4.part")).unwrap();
     assert!(!free(&p("a.mp4")));
     assert!(!free(&p("b.mp4")));
     assert!(free(&p("c.mp4")));
+    #[cfg(unix)]
     assert!(!free(&p("d.mp4")));
 }
 
