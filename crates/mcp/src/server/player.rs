@@ -2,21 +2,21 @@
 //! of the window has (`Attach::player`); `call_tool` refuses them on any other host first ([`NO_WINDOW`], and
 //! [`NO_PLAYER`] for a window that gives none). What keeps them off is decided here from the player's state (M4's R3):
 //! every tool but `view_frame` while a running live output streams the Viewer ([`STREAMING`]), `open_file` while the
-//! Viewer runs a Deep Track, auto framing or a frame grab on the file it shows, `play` while the window is hidden
-//! ([`HIDDEN`]); Pause refuses them all, as it refuses any new call (`call_tool`), and a call that changes the player
-//! looks at Pause and the window's being shown again right before it is made. Every player call runs on a blocking
-//! thread, its panic the call's failure, and is answered within a bound of its own ([`QUICK`], an open [`OPENING`], a
-//! frame [`DRAW`], each step of a wait within the wait), whatever the window does: past it the tool answers and the
-//! call ends unseen, so a call never holds the host (its camera's release, App Nap) longer than [`WAIT_MAX`]; at most
-//! [`CALLS`] of them at once ([`Seat`]: a stuck player costs that many threads), a call waiting for one [`SEAT`] at
-//! most and made only then, the rest of its bound its own (none queues to run later or starts at its bound's end).
-//! `open_file` checks its path as `file_info` does (the read roots, the X5 extensions), the recording's files too,
-//! hands the player exactly those files, and answers once the player settled (up to [`SETTLE`]), from what the Viewer
-//! shows then only if that is its open's, and once opened never as a call not made; `view_frame` waits up to
-//! [`STITCH`] for it to settle (the first RAFT stitch compiles GPU kernels), has the window draw the frame shown at
-//! most [`PREVIEW`] px on its long side, and saves it as a JPEG in the agent folder (published without replacing
-//! anything, numbered past names in use or being written), named and answered from what the draw says it is of, with
-//! the file and the image as a done `render_still` is.
+//! Viewer runs a Deep Track, auto framing or a frame grab on the file it shows, `play` while the window is not on
+//! screen ([`HIDDEN`]); Pause refuses them all, as it refuses any new call (`call_tool`), and a call that changes the
+//! player looks at Pause and the window's being shown again right before it is made. Every player call runs on a
+//! blocking thread, its panic the call's failure, and is answered within a bound of its own ([`QUICK`], an open
+//! [`OPENING`], a frame [`DRAW`], each step of a wait within the wait), whatever the window does: past it the tool
+//! answers and the call ends unseen, so a call never holds the host (its camera's release, App Nap) longer than
+//! [`WAIT_MAX`]; at most [`CALLS`] of them at once ([`Seat`]: a stuck player costs that many threads), a call waiting
+//! for one [`SEAT`] at most and made only then, the rest of its bound its own (none queues to run later or starts at
+//! its bound's end). `open_file` checks its path as `file_info` does (the read roots, the X5 extensions), the
+//! recording's files too, hands the player exactly those files, and answers once the player settled (up to [`SETTLE`]),
+//! from what the Viewer shows then only if that is its open's, and once opened never as a call not made; `view_frame`
+//! waits up to [`STITCH`] for it to settle (the first RAFT stitch compiles GPU kernels), has the window draw the frame
+//! shown at most [`PREVIEW`] px on its long side, and saves it as a JPEG in the agent folder (published without
+//! replacing anything, numbered past names in use or being written), named and answered from what the draw says it is
+//! of, with the file and the image as a done `render_still` is.
 //! Frames are never blurred: the Viewer's privacy preview is the user's (GUI settings never set agents' defaults), so
 //! their names carry no `_blur_` (M3's mark of an agent's own `blur`).
 
@@ -41,9 +41,11 @@ pub(crate) const NO_PLAYER: &str =
 pub(crate) const STREAMING: &str =
     "x5desk's window is streaming this player; stop the output first";
 
-/// What `play` answers while the window is hidden.
-pub(crate) const HIDDEN: &str =
-    "the window is hidden: playing would only play sound; view_frame shows any frame";
+/// What `play` answers while the window is not shown (`Attach::shown`): AppKit and winit say so of a window that is
+/// minimised, hidden, covered by others or on another Space (X11: obscured; Wayland: none of these), not of one on
+/// screen.
+pub(crate) const HIDDEN: &str = "x5desk's window is not on screen (minimised, hidden, covered or on another \
+     Space): playing would only play sound; view_frame shows any frame";
 
 /// What `view_frame` answers when the frame did not settle within [`STITCH`].
 pub(crate) const STITCHING: &str =

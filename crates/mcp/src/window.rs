@@ -511,6 +511,14 @@ impl Local {
         }
     }
 
+    /// What a quit would end of agents' ([`Hosting::unfinished`]; macOS's Quit handlers, which run between the window's
+    /// passes); nothing once the hosting is gone.
+    pub fn unfinished(&self) -> Unfinished {
+        let me = self.me.upgrade();
+        let h = me.and_then(|me| me.host.lock().unwrap().clone());
+        h.map(|h| h.unfinished()).unwrap_or_default()
+    }
+
     /// Stops the recording an agent started through the window's host ([`Hosting::stop_own`], blocking up to 5.5 s,
     /// the wait for a stop under way included: on a thread of the window's own, its Stop agents' jobs and its
     /// Disconnect question); none once the hosting is gone or it hosts none. The host is held meanwhile (an end in

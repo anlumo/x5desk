@@ -1,9 +1,10 @@
 //! The test hook's `press=<file>`: buttons of the window's agents' parts pressed by name, as a click on them would
 //! (Activity's Agents header, its Stop confirmation, Settings' AI agents line, the Camera place's Connect, Disconnect
-//! and its question, the Library's Back to the camera; the rail's places, `rail-<name>`). A thread queues the names;
-//! each UI pass takes the next one ([`begin`]), a button drawn in that pass takes it if it is its name ([`hit`]:
-//! `x5desk: press: <name>` on stderr), and one no button took is said and dropped at the pass's end ([`end`]: `x5desk:
-//! press: <name>: not shown`). With nothing queued (every run without the hook) [`hit`] is a lock and a compare.
+//! and its question, the Library's Back to the camera; the rail's places, `rail-<name>`; the quit question's answers,
+//! `quit-<answer>`). A thread queues the names; each UI pass takes the next one ([`begin`]), a button drawn in that
+//! pass takes it if it is its name ([`hit`]: `x5desk: press: <name>` on stderr), and one no button took is said and
+//! dropped at the pass's end ([`end`]: `x5desk: press: <name>: not shown`). With nothing queued (every run without the
+//! hook) [`hit`] is a lock and a compare.
 
 use eframe::egui;
 use std::{collections::VecDeque, sync::Mutex};

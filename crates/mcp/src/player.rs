@@ -1,10 +1,10 @@
 //! The seam to x5desk's window's player (M4b): what the player tools (`open_file`, `seek`, `play`, `pause`, `set_view`,
 //! `view_frame`; the `player` tier) ask of the Viewer, as plain data. Only a host of x5desk's window has one
 //! ([`crate::host::Attach::player`]); the app implements [`Player`] over its Library's player, an X5 recording's (a
-//! photo or a plain video is no recording here: [`St::open`] none). mcp decides every refusal from [`Player::state`]
-//! (a live output streaming the Viewer, a run of the Viewer's that an open would end, nothing open; the window hidden
-//! is `Attach::shown`), checks the paths, settles the player through [`Player::settle`] within its own bounds, and
-//! encodes and saves the frame; the app reports state and acts. Agents never write the window's state beyond the
+//! photo or a plain video is no recording here: [`St::open`] none). mcp decides every refusal from [`Player::state`] (a
+//! live output streaming the Viewer, a run of the Viewer's that an open would end, nothing open; the window not on
+//! screen is `Attach::shown`), checks the paths, settles the player through [`Player::settle`] within its own bounds,
+//! and encodes and saves the frame; the app reports state and acts. Agents never write the window's state beyond the
 //! player itself: an open is not added to the recents, switches no tab and raises no window; a view set is not saved.
 //!
 //! Threading: the host calls every method on a blocking thread of its runtime (`spawn_blocking`), never on the
