@@ -1329,7 +1329,7 @@ cuts on the music's beats), seam flow on exports and paused frames (RAFT-small),
 Tests on the real X5 send only request types the camera is known to take (unknown codes once rebooted it); never
 format the SD card.
 
-- [ ] **Live preview and downloads at once.** On 2026-12-04 the user's X5 left Android App mode "due to an error"
+- [x] **Live preview and downloads at once.** On 2026-12-04 the user's X5 left Android App mode "due to an error"
   (its own screen) during a download with the live view open, and came back as a USB disk. The Insta360 app never
   does both: opening its capture screen pauses all downloads, the album closes the preview, and it fetches one file at
   a time over one tunnel connection; x5desk runs both, 4 connections a file (the preview ~1 MB/s, the download
@@ -1338,6 +1338,8 @@ format the SD card.
   of a dead link (26 s → ~6 s: `link::io` sent each connection's close through the dead transport), the live view
   saying after 2 s without a picture that it shows the camera's last one, the note and the cut download saying the
   camera disconnected, and the download's time left (a 3 s exponential mean of the rate instead of the last 500 ms).
+  Decided 2026-12-15 (the user): left as it is, both at once with 4 connections a file; revisit if the camera drops
+  out of app mode again.
 - [ ] **M4 stage 1 left open** (the camera worker's seams for an agents' host). A pass of the app's own delete is one
   DELETE_FILES of up to 200 URIs (the batch size its tests pin), an agent's beside it of 10 (a headless host's 200, as
   before: stage 2); how long the X5 takes for 200 is unmeasured, so a Disconnect may wait for one such request of the
