@@ -6915,7 +6915,9 @@ mod tests {
             f: 0,
             skip: 2,
             rep: 0,
-            t0: mono() - 754_000_000_000,
+            // ahead, not behind: the clock counts from boot, which can be less than 754 s ago, and the uptime is t0's
+            // distance from now (`abs_diff`), floored; the half second is the time until `states` reads it
+            t0: mono() + 754_500_000_000,
             rate: 48000,
             err: None,
         };

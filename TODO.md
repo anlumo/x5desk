@@ -399,8 +399,9 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
   subject") failed in two full suites under load (2026-12-04, 2026-12-06) and passes alone (3 of 3). Seen once each
   on 2026-12-13 and passing on the next run: `export::agent::tests::kid_crash` in the full suite (the SIGABRT child's
   adapter line not read before its exit; 5 of 5 alone, then in the next full suite), the window test's `quitcl` (the
-  agent's export done at 85.7 fps before the check that it still runs). `live::tests::header` fails within 12.5 min of
-  boot: its `t0` is `mono() - 754 s`, which underflows before then (CLOCK_MONOTONIC counts from boot). The fake GPU
+  agent's export done at 85.7 fps before the check that it still runs). Fixed: `live::tests::header` failed within 12.5
+  min of boot: its `t0` was `mono() - 754 s`, which underflows before then (CLOCK_MONOTONIC counts from boot); it is
+  754.5 s ahead now, the header reading the distance (`abs_diff`), and passed at 11 min of uptime. The fake GPU
   check's "Text file busy" (`kid_every`, a script still open for writing in a process another test thread forked) is
   fixed in the test helper (it runs the script until it no longer fails so; 100 of 100). Fixed: the app's MCP test
   `x5_samples` asked for 10–40 s, written against a
