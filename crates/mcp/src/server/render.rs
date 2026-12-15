@@ -4338,6 +4338,12 @@ pub(crate) mod tests {
             .unwrap();
         f.run(4).set(running(Phase::Frames, 6));
         reads(&c, &cv["job"], "running").await;
+        // an idle spell between the jobs above may have trimmed it already (under load the test's JPEG, or a still
+        // whose whole life the poller never saw and its preview, outlast `TRIM`): each trim is logged before it is
+        // made, and none is made while this job is unfinished
+        let n = (std::fs::read_to_string(&h.sim().unwrap().log).unwrap())
+            .matches("no render for")
+            .count();
         let x = call(&c, "job_cancel", json!({ "job": cv["job"] }))
             .await
             .unwrap();
@@ -4347,11 +4353,11 @@ pub(crate) mod tests {
         );
         // idle: sleep allowed again, the GPU trimmed once
         until(|| h.sh.keep.lock().unwrap().is_none()).await;
-        until(|| f.trims.load(Relaxed) == 1).await;
+        until(|| f.trims.load(Relaxed) == n + 1).await;
         tokio::time::sleep(Duration::from_millis(1500)).await;
         assert_eq!(
             (f.trims.load(Relaxed), h.sh.rendering.load(Relaxed)),
-            (1, 0)
+            (n + 1, 0)
         );
         let log = std::fs::read_to_string(&h.sim().unwrap().log).unwrap();
         for l in [

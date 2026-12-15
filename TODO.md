@@ -1731,10 +1731,15 @@ format the SD card.
   Library's tile and Files sizes of a camera item not downloaded, each the trailer short; and the thumbnail caches
   (cam's `album::Cache`, the Library's search entries, `library::find::thumbed`), keyed by the listed size too, would
   fetch an item's thumbnail again (about 3.7 MB from an X5 clip's trailer) once a listing gives its full size.
-- [ ] **`server::render::tests::polls` is flaky under load** (found in M4 stage 3's review, the same at its base
-  7137e6c): with five mcp test processes at once, more than the test-only `TRIM` (1 s) can pass between the fake GPU
-  turning Ready and the first export, so the poller trims once early and the count reads 2. Wait for the first trim
-  only after `keep` is set, or raise `TRIM` under cfg(test).
+- [x] **`server::render::tests::polls` was flaky under load** (found in M4 stage 3's review, the same at its base
+  7137e6c; fixed 2026-12-15): the poller trimmed once early and the count read 2. Not before the first export (the
+  poller starts with the first job) but between the test's own jobs: after the first export the test makes a 3200 ×
+  1600 JPEG, and the still that follows can live and end between two of the poller's looks, so the poller saw one idle
+  spell from the export's end to past the still's preview, longer than the test-only `TRIM` (1 s) under load. The test
+  now counts the trims the log shows before its last job is cancelled (each is logged as it is made, none while a job
+  is unfinished) and wants exactly one more. With 5 parallel runs, 5 full lib runs and 40 CPU burners it failed 42 of
+  50 runs before and 0 of 50 after. Seen once under that load, not looked into: `host::tests::taken` ("let go",
+  host.rs:3338), 3 of 20 lib runs.
 - [ ] **Two older mcp tests failed once each while committing M4 stage 7b** (five full `cargo test -p mcp` runs on
   macOS; both passed alone and in the other runs): `endpoint::unix::tests::client_only` and `election` together ("a
   stale socket": a closed listener still took connections, as when a child spawned by another test at that moment
