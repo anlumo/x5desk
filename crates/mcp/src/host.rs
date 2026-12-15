@@ -1092,7 +1092,7 @@ impl Shared {
 
     /// GPU device `dev` ([`Render::epoch`]) was lost (`why`): every run of this host on it ([`Run::epoch`]: the
     /// in-process engine's one device, all of them) cancelled, each settled failed once it ends, or [`GRACE`] after;
-    /// headless, one being submitted is marked too (settled failed [`GRACE`] later; its run is not cancelled). A run
+    /// headless, one being submitted is marked too (its submit cancels the run it gets back, settled likewise). A run
     /// on another device goes on (the window's render worker: a retired one finishing its renders beside its stuck
     /// lane). A parked or waiting job never touched it: it is submitted once the GPU reads up again (the window's
     /// render worker: a new one's device), else refused then. On a host of x5desk's window a submit under way is left

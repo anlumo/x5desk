@@ -1747,11 +1747,14 @@ format the SD card.
   not done within `job_wait`'s 50 s, on a busy Mac). Also open: the window's other children (ffmpeg probes, `lsof`,
   `open` or `xdg-open`, `plutil`, `ditto`) still start with whatever is open, so on macOS a socket another thread makes
   just then (the endpoint's listener, a client's connection) goes with them for their short lives.
-- [ ] **A headless host never cancels the run of a submit under way at a device loss** (found in M4 stage 4b's fix
-  round, the same since M3): `Shared::lost` marks the job, so it is settled failed with the loss `GRACE` after, but no
-  cancel reaches the run its submit then returns (the runs already on their lanes are cancelled). On a device that is
-  really lost the run fails by itself; after a false loss (a probe that timed out) it renders on into a `.part` that was
-  removed. `server::render::submit` could cancel it when its `Live` carries a loss's mark.
+- [x] **A headless host never cancelled the run of a submit under way at a device loss** (found in M4 stage 4b's fix
+  round, the same since M3; fixed 2026-12-15): `Shared::lost` marked the job, so it was settled failed with the loss
+  `GRACE` after, but no cancel reached the run its submit then returned (the runs already on their lanes are
+  cancelled); after a false loss (a probe that timed out) it rendered on into a `.part` that was removed.
+  `server::render::submit` now cancels the run it gets back when its `Live` carries a mark: on a job being submitted
+  only `Shared::lost` puts one (headless; the watchdog marks runs only), so the run ends cancelled and the job is
+  settled failed with the loss at the poller's next look. A window's host is unchanged. `submit_lost` checks the
+  fake's run is stopped; it failed before the fix.
 - [x] **Activity listed jobs of one ms in record order** (M4 stage 4b's fix round 2; fixed in stage 5b):
   `activity::host::read` sorts by `(at, job::seq)` as `job_list` does (`activity::tests::read_order`).
 - [ ] **Link idle timeout 30 s against the app's 10 s USB watchdog:** a camera that takes data but sends nothing is

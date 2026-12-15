@@ -2099,8 +2099,8 @@ code uses them.
   backend), settles each that ended (a done still once its preview is kept), and probes the GPU at once after a job
   failed as a lost device fails one or a watchdog cancel, and a suspect one at most every 30 s: `poll(Poll)`, then a
   4 × 4 clear read back within 5 s. A failed probe makes it `Dead`: GPU tools off until the server restarts (Claude
-  Code: `/mcp`, reconnect), every run of the host cancelled (a submit under way only marked: its run is not cancelled,
-  TODO) and settled failed 15 s later at the latest; a parked or waiting job never touched the device and is left (an
+  Code: `/mcp`, reconnect), every run of the host cancelled (a submit under way marked: it cancels the run it gets
+  back) and settled failed 15 s later at the latest; a parked or waiting job never touched the device and is left (an
   export held back while it was being submitted loses that mark with the hold). On a host of x5desk's window the render
   worker that lost its device is retired instead (Render worker, above): GPU tools stay on, the next GPU call starts a
   new worker with a new device, the waiting jobs and a submit under way go there (no loss mark on those: the retired
