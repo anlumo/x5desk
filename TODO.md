@@ -1740,8 +1740,12 @@ format the SD card.
   spell from the export's end to past the still's preview, longer than the test-only `TRIM` (1 s) under load. The test
   now counts the trims the log shows before its last job is cancelled (each is logged as it is made, none while a job
   is unfinished) and wants exactly one more. With 5 parallel runs, 5 full lib runs and 40 CPU burners it failed 42 of
-  50 runs before and 0 of 50 after. Seen once under that load, not looked into: `host::tests::taken` ("let go",
-  host.rs:3338), 3 of 20 lib runs.
+  50 runs before and 0 of 50 after. `host::tests::taken` ("let go") failed under that load too: a child another
+  test was starting held a copy of the queue lock's descriptor from its fork until past its exec. The test now starts
+  no child while `kept` has the lock open (`remote::no_forks`; fixed 2026-12-16). With the `remote::` and `cli::`
+  tests shuffled, 8 at once beside 40 burners, it failed 4 of 400 before and 0 of 400 after (waiting for the children
+  being started only after `kept` returned still failed 1 of 400); full lib runs, 5 at once: 1 of 120 before, 0 of 80
+  after.
 - [ ] **Two older mcp tests failed once each while committing M4 stage 7b** (five full `cargo test -p mcp` runs on
   macOS; both passed alone and in the other runs): `endpoint::unix::tests::client_only` and `election` together ("a
   stale socket": a closed listener still took connections, as when a child spawned by another test at that moment

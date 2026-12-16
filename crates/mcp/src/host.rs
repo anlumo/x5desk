@@ -3220,6 +3220,8 @@ mod tests {
     /// file's size read), not those a forged or hand-edited file adds; a queue file that is no UTF-8 is moved aside;
     /// a jobs file there but unreadable is left alone, the queue in memory and the lock let go.
     #[tokio::test]
+    // the hold of `remote::FORKS` spans `kept` on purpose: only other threads' spawns take it, never this runtime's
+    #[allow(clippy::await_holding_lock)]
     async fn taken() {
         let d = std::env::temp_dir().join(format!("x5desk-mcp-taken-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
@@ -3329,6 +3331,9 @@ mod tests {
         if unsafe { libc::geteuid() } != 0 {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&jf, std::fs::Permissions::from_mode(0o000)).unwrap();
+            // no child starts while the lock is open (`remote::FORKS`): one being started holds a copy of every
+            // descriptor until past its exec, the lock's too, which then stays its after `kept` let go of it
+            let _f = crate::remote::no_forks();
             let (_, _, l, said) = kept(Some(&d), &agent).await;
             assert!(
                 l.is_none() && said[0].contains("stays in memory"),
