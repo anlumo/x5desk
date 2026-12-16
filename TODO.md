@@ -395,8 +395,13 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
   the clips hold almost no plate an export hides either (a pass over all of v635: 5 detections, none hidden), so
   `privacy_parity` compares plate detections only; the M4 figures (1.6 times the span, 160 MB freed by the trim)
   predate our detector.
-- [ ] **Tests that fail on main.** Flaky: the app's `live::follow::tests::pick` (real time: "the view 7.9° off the
-  subject") failed in two full suites under load (2026-12-04, 2026-12-06) and passes alone (3 of 3). Seen once each
+- [ ] **Tests that fail on main.** Fixed 2026-12-16: the app's `live::follow::tests::pick` ("the view 7.9° off the
+  subject (0.0° in the window)", full suites under load 12-04, 12-06) took the view's window as the last 23 samples,
+  but missing and lost samples weigh nothing in the smoothing and repeat the tracker's last box: with the models held
+  elsewhere for over 3 σ right after the last sample with weight and the subject then lost for 22 steps, the view
+  stays where the smoothing had it (behind a subject crossing at some 60°/s) while the last 23 samples give a 0° cone.
+  The window now ends at the last sample with weight. With a test-only thread holding the models 1.5 s of every 2 s
+  and 40 CPU burners it failed 1 of 15 with that very message, 0 of 15 after. Seen once each
   on 2026-12-13 and passing on the next run: `export::agent::tests::kid_crash` in the full suite (the SIGABRT child's
   adapter line not read before its exit; 5 of 5 alone, then in the next full suite), the window test's `quitcl` (the
   agent's export done at 85.7 fps before the check that it still runs). Fixed: `live::tests::header` failed within 12.5
