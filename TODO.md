@@ -1872,8 +1872,17 @@ format the SD card.
   policy. Since 2026-12-06 a child that ends with a non-zero code and no answer after naming an adapter (a driver's
   `exit()`, an abort turned into a code) counts as a crash on it (hook `gpu-check-exit`, `target/small-scratch`; on
   the Radeon alone and with both GPUs listed, the 4090 never opened); one that exits 0 that way still counts as an
-  error. Not covered: the window runs no self-test, so a 4090 that opens but decodes wrongly is still taken (the host's
-  child at every start would find it, +0.15–1.2 s a start). On macOS (2026-12-04) wgpu's Metal backend reports vendor 0,
+  error. Since 2026-12-16 the window runs the same check at every start (the user: "Do the test on every
+  start."), in a child before its device opens (`export::agent::Check`, awaited at `gpu::open`'s first `take`, the
+  window's adapter listing hidden behind it): on Automatic's adapter; or the Settings pick alone, then Automatic's order
+  without it; or `--gpu`'s alone. The GPU lost last time is `--skip`ped. An adapter that fails is passed over for the
+  process as on the host (Settings' Passed over, stderr). With none passing (one adapter alone too), the window starts
+  anyway on what it would have taken, less adapters a child crashed or hung on while another is left, and Graphics
+  says "GPU check failed" (`gpu::CHECK`). `--gpu`'s failure is said, never switched. No marker: the next start's check
+  finds it again. Hooks `gpu-check-*` drive it (`agent::tests::window_check`, fake children; `target/startcheck-scratch`).
+  On the Radeon +57 ms a start (median; check 67 ms, about 10 ms hidden; the child's 50 ms poll made it 101 ms, now
+  5 ms). A child that hangs holds the window's start up to `CHILD` (20 s) before the next adapter is tried. Not run: a
+  window (no display), the 4090, macOS. On macOS (2026-12-04) wgpu's Metal backend reports vendor 0,
   device 0 and no driver for every adapter, so one skipped adapter skipped them all and the host could open one its
   child passed over: the host now tells adapters apart by name too, and burn's cache dir adds the name where both ids
   are 0 (`0000-0000-Apple-M4`); a start whose every adapter crashed, hung or ended without an answer (one alone: every

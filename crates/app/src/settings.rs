@@ -809,7 +809,7 @@ pub struct Settings {
     /// the adapter running, and why the ones tried before it failed (`video::Gpu::first`, the test hook's `passed=`)
     run: wgpu::AdapterInfo,
     passed: Option<String>,
-    /// the GPU picked did not open at this start: x5desk runs on Automatic's
+    /// the GPU picked did not come up at this start: x5desk runs on Automatic's
     fell: bool,
     /// every adapter (`video::list`), listed on the device's instance when the page first shows
     cards: Option<Vec<(wgpu::AdapterInfo, [String; 2], bool)>>,
@@ -1543,6 +1543,23 @@ impl Settings {
                 };
                 warn(ui, "Passed over", w, t(s));
             }
+            if let Some(w) = gpu::CHECK.get() {
+                let run = &self.run.name;
+                let s = match FLAG.get() {
+                    Some(f) => tr!(
+                        "This start took --gpu {f}: x5desk runs on the {run} although it failed the check, and video \
+                         may not decode or show right.",
+                        f,
+                        run
+                    ),
+                    None => tr!(
+                        "No GPU passed it at this start: x5desk runs on the {run} anyway, and video may not decode or \
+                         show right. It checks again at the next start.",
+                        run
+                    ),
+                };
+                warn(ui, "GPU check failed", w, &s);
+            }
             if let Some(g) = &self.lost {
                 let run = &self.run.name;
                 let s = match (g.ask, g.chose) {
@@ -1629,9 +1646,9 @@ impl Settings {
             let tag = match (x == run, no) {
                 (true, _) => t("running now"),
                 (_, true) if self.fell && self.gpu0.as_ref() == Some(&x.name) => {
-                    t("did not open at this start: on Automatic")
+                    t("passed over at this start: on Automatic")
                 }
-                (_, true) => t("did not open at this start"),
+                (_, true) => t("passed over at this start"),
                 _ if self.lost.as_ref().is_some_and(|g| g.l.is(x)) => t("lost last time"),
                 _ => "",
             };

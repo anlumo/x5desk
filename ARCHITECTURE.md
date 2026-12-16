@@ -827,8 +827,10 @@ code uses them.
   (`WgpuSetup::Existing` with it). An MCP host hands it to its `gpu-check` child as `--gpu=<which>`. `--gpu list` prints
   `video::gpus` (index, name, driver, H.265 / H.264 decode and encode from the queue families, wgpu's high-performance
   adapter marked the default) and exits. Without the flag: wgpu's high-performance adapter (as `request_adapter` picks
-  it) while it comes up; when its device doesn't open (an MCP host: or it fails a self-test step with an error, or its
-  self-test child crashes, hangs or ends without an answer on it), the next adapter in wgpu's rank, said on the window's
+  it) while it comes up; when its device doesn't open, or it fails the self-test in a child (a step with an error, or
+  the child crashes, hangs or ends without an answer on it; an MCP host's before its first job, the window's at every
+  start before its device opens: `export::agent::Check`, none passing: the window starts anyway, Settings' Graphics
+  says "GPU check failed"), the next adapter in wgpu's rank, said on the window's
   stderr and in Settings' "Passed over" row, and in an MCP host's GPU-up log line and `status`' `gpu.passed_over`. A
   `--gpu` choice is never replaced; with `--gpu`, a crashed, hung or exited self-test child is retried on the schedule,
   as before. Without the flag the window takes the GPU picked in Settings (`settings::pick`: the settings file's `gpu`
@@ -2186,7 +2188,8 @@ code uses them.
   off); `gpu-open-fail` (`video::FAIL`: the first adapter's device doesn't open, in the window's process, the host and
   its child) `gpu-check-fail` (the child's first adapter fails step 3; it opens that adapter's device first, so not with
   the 4090 listed), `gpu-check-crash`, `gpu-check-exit` and `gpu-check-hang` (the child aborts, exits with 3, or hangs
-  past the host's 20 s, on its first adapter after naming it and before its device opens) test the fallback. The app's
+  past the host's 20 s, on its first adapter after naming it and before its device opens) test the fallback, the
+  window's start check's too. The app's
   `tests/mcp.rs` runs the real binary (`--sim`, endpoint, home, config, cache and temp dirs in a temp dir of its own):
   every stdout line JSON-RPC and the forced print on stderr, stdin's end,
   SIGTERM and SIGHUP ending a host with exit 0 and its socket and temp dir gone (one started with SIGHUP and SIGINT
