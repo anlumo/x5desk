@@ -669,11 +669,13 @@ fn child(
     let _ = thread::Builder::new()
         .name("x5-gpu-out".into())
         .spawn(move || {
-            let mut s = String::new();
-            if let Some(o) = out {
-                let _ = o.take(1 << 20).read_to_string(&mut s);
+            let Some(o) = out else { return };
+            for x in BufReader::new(o.take(1 << 20))
+                .split(b'\n')
+                .map_while(Result::ok)
+            {
+                let _ = tx.send(x);
             }
-            let _ = tx.send(s);
         });
     let l = log.clone();
     let _ = thread::Builder::new()
@@ -714,7 +716,16 @@ fn child(
             }
         }
     };
-    let line = rx.recv_timeout(Duration::from_secs(2)).unwrap_or_default();
+    // its lines up to its stdout's end, or those read 2 s after its own: another process may hold the pipe open
+    // longer (a child another thread is starting has a copy of every descriptor from its fork to its exec)
+    let end = Instant::now() + Duration::from_secs(2);
+    let line = std::iter::from_fn(|| {
+        rx.recv_timeout(end.saturating_duration_since(Instant::now()))
+            .ok()
+    })
+    .map(|x| String::from_utf8_lossy(&x).into_owned())
+    .collect::<Vec<_>>()
+    .join("\n");
     let on = mcp::cli::gpu_trying(&line);
     let last = line.lines().rfind(|l| !l.trim().is_empty()).unwrap_or("");
     let crash = |why: String| Fail::At {

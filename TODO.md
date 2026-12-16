@@ -401,9 +401,14 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
   elsewhere for over 3 σ right after the last sample with weight and the subject then lost for 22 steps, the view
   stays where the smoothing had it (behind a subject crossing at some 60°/s) while the last 23 samples give a 0° cone.
   The window now ends at the last sample with weight. With a test-only thread holding the models 1.5 s of every 2 s
-  and 40 CPU burners it failed 1 of 15 with that very message, 0 of 15 after. Seen once each
-  on 2026-12-13 and passing on the next run: `export::agent::tests::kid_crash` in the full suite (the SIGABRT child's
-  adapter line not read before its exit; 5 of 5 alone, then in the next full suite), the window test's `quitcl` (the
+  and 40 CPU burners it failed 1 of 15 with that very message, 0 of 15 after. `export::agent::tests::kid_crash`
+  (once in a full suite 2026-12-13, the SIGABRT child's adapter unnamed; not reproduced since): the host took the
+  self-test child's stdout at the pipe's end, waiting up to 2 s after the child's own, and a child another thread is
+  starting holds a copy of the write end from its fork to its exec. With the test's body looped in 8 GB processes
+  beside 8 threads starting children (3 at once, 40 burners) that end came up to 1.31 s late (1,225 times over
+  20 ms), never 2 s; 300 runs alone and 100 with the other kid tests passed. Since 2026-12-16 the host takes the
+  child's lines as they come and stops 2 s after its end, whatever holds the pipe (`export::agent::child`). Seen once
+  on 2026-12-13 and passing on the next run: the window test's `quitcl` (the
   agent's export done at 85.7 fps before the check that it still runs). Fixed: `live::tests::header` failed within 12.5
   min of boot: its `t0` was `mono() - 754 s`, which underflows before then (CLOCK_MONOTONIC counts from boot); it is
   754.5 s ahead now, the header reading the distance (`abs_diff`), and passed at 11 min of uptime. The fake GPU
