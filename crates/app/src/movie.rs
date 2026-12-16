@@ -287,11 +287,15 @@ impl Movie {
         self.playing
     }
 
+    /// The frame sought, else the one shown (0 before the first).
+    pub(crate) fn at(&self) -> usize {
+        self.want.or(self.held.map(|p| p.k)).unwrap_or(0)
+    }
+
     /// Shows frame `k` ± 1, paused.
     pub(crate) fn step(&mut self, d: isize) {
         self.play(false);
-        let k = self.want.or(self.held.map(|p| p.k)).unwrap_or(0);
-        self.seek(k.saturating_add_signed(d));
+        self.seek(self.at().saturating_add_signed(d));
     }
 
     /// The side panel's View section (a flat video: it shows as it is), the seek bar and the transport row, the

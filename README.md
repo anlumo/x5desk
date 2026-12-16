@@ -101,8 +101,10 @@ x5desk is a personal project. It is not affiliated with, endorsed by or supporte
   bringing a minimized, hidden or background x5desk to the front to ask (with nothing running and nothing unsaved it
   just quits); logging out, restarting or shutting down doesn't ask (x5desk hands the agents over and quits).
 
-The app's Help has a page for each place, with its keys. Settings x5desk has not been run with on a real X5 are marked
-untested in the app. `ARCHITECTURE.md` describes the code, `TODO.md` what is open.
+The app's Help has a page for each place, with its keys. Every command with a keyboard shortcut, apart from Escape, is
+in the menus, shown with its main key: on macOS in the menu bar, on Linux and Windows under the x5desk logo at the top
+left (or F10). Help › Keyboard Shortcuts lists every key, second keys and Escape included. Settings x5desk has not been
+run with on a real X5 are marked untested in the app. `ARCHITECTURE.md` describes the code, `TODO.md` what is open.
 
 ## Requirements
 

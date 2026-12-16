@@ -1,10 +1,26 @@
 //! The menus' commands carried out: `App::run` does what a command's item says, in a `ui` pass before the screens
-//! draw (the keymap's commands and the asks `logic` queued in `App.due`), checked against the state as it is then;
-//! `App::menu_ask` takes an ask from another thread in `logic`; `App::menu_state` reads the state the rules read.
+//! draw (the keymap's commands, the popup's picks and the asks `logic` queued, all in `App.due`), checked against the
+//! state as it is then (a popup's pick with the text state its item was shown with); `App::menu_ask` takes an ask of
+//! macOS's bar in `logic`; `App::menu_state` reads the state the rules read.
 
-use super::{Cmd, Due, Kind, OS, State, enabled, id, kind, pair};
+use super::{Cmd, OS, State, enabled, id, pair, selected};
+#[cfg(target_os = "macos")]
+use super::{Due, Taken, kind, taken};
 use crate::{Tab, camera, help, unsaved::Route};
 use eframe::egui::{self, Key as K, ViewportCommand as V};
+
+/// Hands an Edit command `c` to egui's focused text field (Copy: to a label's selection too), in the next pass: Undo,
+/// Redo and Select All as their keys, Cut, Copy and Paste as egui's requests, which eframe answers with their events.
+pub(super) fn hand(ctx: &egui::Context, c: Cmd) {
+    match c {
+        Cmd::Undo | Cmd::Redo => super::inject(ctx, pair(K::Z, c == Cmd::Redo, OS)),
+        Cmd::SelectAll => super::inject(ctx, pair(K::A, false, OS)),
+        Cmd::Cut => ctx.send_viewport_cmd(V::RequestCut),
+        Cmd::Copy => ctx.send_viewport_cmd(V::RequestCopy),
+        Cmd::Paste => ctx.send_viewport_cmd(V::RequestPaste),
+        _ => {}
+    }
+}
 
 impl crate::App {
     /// The menus' state now: the place, the modal states (the camera's and Bluetooth's questions as drawn), the text
@@ -17,8 +33,6 @@ impl crate::App {
         let (u, r) = self.ed.depths();
         let (view, export, main) = self.lib.viewed();
         let text = ctx.text_edit_focused();
-        let label =
-            ctx.with_plugin(|s: &mut egui::text_selection::LabelSelectionState| s.has_selection());
         State {
             tab: self.tab,
             modal: self.quit.is_some()
@@ -29,7 +43,7 @@ impl crate::App {
                 || self.set.alerting()
                 || self.cam.asking(),
             text,
-            copy: text || label == Some(true),
+            copy: text || selected(ctx),
             full: ctx.input(|i| i.viewport().fullscreen) == Some(true),
             view,
             export,
@@ -53,24 +67,25 @@ impl crate::App {
         }
     }
 
-    /// An ask for command `cmd` through the inbox (macOS's bar, the test hook's `menu=`), in `logic`; `fronted`: the
-    /// window was shown for it already, `min`: it is minimised. Mark Highlight runs at once (it needs no window),
-    /// against the state the last UI pass published; a command on the window's content while the window is hidden is
-    /// dropped (said under the hook); one that shows something brings a minimised window back and focuses it once
-    /// shown (said under the hook, `… <id>: refocus [fronted] [min]`); the rest waits for the next UI pass.
+    /// An ask for command `cmd` through the inbox (macOS's bar), in `logic` ([`taken`]); `fronted`: the window was
+    /// shown for it already, `min`: it is minimised. Mark Highlight runs at once (it needs no window), against the
+    /// state the last UI pass published; a command on the window's content while the window is hidden is dropped (said
+    /// under the hook); one that shows something brings a minimised window back and focuses it once shown (said under
+    /// the hook, `… <id>: refocus [fronted] [min]`); the rest waits for the next UI pass.
+    #[cfg(target_os = "macos")]
     pub(crate) fn menu_ask(&mut self, ctx: &egui::Context, cmd: Cmd, fronted: bool, min: bool) {
-        match kind(cmd) {
-            Kind::Device => self.run(ctx, cmd, self.menu),
-            Kind::Content if self.hid => {
+        match taken(kind(cmd), self.hid, min, fronted) {
+            Taken::Now => self.run(ctx, cmd, self.menu),
+            Taken::Dropped => {
                 if self.hook {
                     eprintln!("x5desk: menu: {}: window hidden", id(cmd))
                 }
             }
-            k => {
-                if k == Kind::Shows && min {
+            Taken::Queued { restore, focus } => {
+                if restore {
                     ctx.send_viewport_cmd(V::Minimized(false));
                 }
-                if k == Kind::Shows && (min || fronted) {
+                if focus {
                     self.refocus = true;
                     // which of the two asked for it (macOS's `run:` may have restored the window before this pass)
                     if self.hook {
@@ -79,17 +94,27 @@ impl crate::App {
                         eprintln!("x5desk: menu: {}: refocus{f}{m}", id(cmd))
                     }
                 }
-                self.due.push(Due { cmd });
+                self.due.push(Due { cmd, found: None });
                 ctx.request_repaint()
             }
         }
     }
 
-    /// The commands queued (`App.due`), each checked against the state as it is when it runs.
+    /// The commands queued (`App.due`), each checked against the state as it is when it runs (a popup's pick: with the
+    /// text state the popup found, `Due::state`). Once one of them shows another place, the text field left there has
+    /// the focus no more, before egui notices it is gone (a pass later: the keymap would leave a first Cmd/Ctrl+Z to
+    /// it).
     pub(crate) fn run_due(&mut self, ctx: &egui::Context) {
+        let tab = self.tab;
         for d in std::mem::take(&mut self.due) {
-            let s = self.menu_state(ctx);
+            let s = d.state(self.menu_state(ctx));
             self.run(ctx, d.cmd, s)
+        }
+        if self.tab != tab
+            && ctx.text_edit_focused()
+            && let Some(f) = ctx.memory(|m| m.focused())
+        {
+            ctx.memory_mut(|m| m.surrender_focus(f))
         }
     }
 
@@ -155,14 +180,11 @@ impl crate::App {
             Cmd::Export if lib => self.lib.ask = self.lib.spec().map(|s| (s, None)),
             Cmd::Export => self.ed.sheet(),
             Cmd::Grab => self.lib.grab_ask(),
-            // a text field's own undo, by its key (the next pass)
-            Cmd::Undo | Cmd::Redo if s.text => super::inject(ctx, pair(K::Z, c == Cmd::Redo, OS)),
+            // a text field's own undo
+            Cmd::Undo | Cmd::Redo if s.text => hand(ctx, c),
             Cmd::Undo => self.ed.undo(),
             Cmd::Redo => self.ed.redo(),
-            Cmd::Cut => ctx.send_viewport_cmd(V::RequestCut),
-            Cmd::Copy => ctx.send_viewport_cmd(V::RequestCopy),
-            Cmd::Paste => ctx.send_viewport_cmd(V::RequestPaste),
-            Cmd::SelectAll => super::inject(ctx, pair(K::A, false, OS)),
+            Cmd::Cut | Cmd::Copy | Cmd::Paste | Cmd::SelectAll => hand(ctx, c),
             Cmd::Delete | Cmd::Duplicate | Cmd::Earlier | Cmd::Later => {
                 let Some(k) = self.ed.sel else { return };
                 match c {

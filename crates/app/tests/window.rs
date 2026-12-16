@@ -129,57 +129,67 @@
 //!   quit (`rlgo`) asks nothing, the changes lost, by no handler; the hook's change (`pedit=`) on a saved project waits
 //!   while the window is minimised (`min=`: no logic-only pass makes it), is made once restored, and the Dock's Quit on
 //!   the window minimised again has its handler restore it for the change. The screens' keys under the question
-//!   (`keys=`, `at=1` inside the clip): S splits nothing and F10 is no menu's while it asks; once cancelled S splits,
-//!   Cmd/Ctrl+W asks as a close does, and Ctrl+Q off macOS too (Cmd-Q as an egui event alone does nothing on macOS,
-//!   where it is winit's menu's); Cmd/Ctrl+N and the menus' Open Project… (`menu=`) ask first, Cancel keeping the
-//!   project; under the quit question (an agent's export) F10 and Cmd/Ctrl+1 do nothing. On macOS through the bar too:
-//!   `unsavedbar`, below.
+//!   (`keys=`, `at=1` inside the clip): S splits nothing and F10 and the logo open nothing while it asks; once
+//!   cancelled F10 opens the logo's popup, under which S splits nothing, and closes it, S splits, Cmd/Ctrl+W asks as a
+//!   close does, and Ctrl+Q off macOS too (Cmd-Q as an egui event alone does nothing on macOS, where it is winit's
+//!   menu's); Cmd/Ctrl+N and the popup's Open Project… (`menu=`) ask first, Cancel keeping the project; under the quit
+//!   question (an agent's export) F10 and Cmd/Ctrl+1 do nothing. On macOS through the bar too: `unsavedbar`, below.
 //! - `menukeys` (the menus' stage 2: the keymap through `keys=`, egui's layer, `menubar=off`): with a clip (undo 1,
 //!   redo 0) Cmd/Ctrl+Shift+Z runs nothing and leaves the history; Cmd/Ctrl+Z undoes the editor's step and Cmd/Ctrl+Y
 //!   redoes it; Cmd/Ctrl+1 and +2 run their places once each; Cmd/Ctrl+E opens the Export sheet, which holds Cmd/
-//!   Ctrl+1 until Escape closes it (`menudump=`); on the Library the Edit place and Undo asked in one file (`menu=`)
-//!   both run, Undo checked against the state the Edit place left; in the Library's search field (`press=search`)
-//!   Cmd/Ctrl+Z undoes the typing, timing-proof (TextEdit's undo point waits for 1 s of the same text); on Linux
-//!   Ctrl+W deletes a word there (`x5desk: menu: ran`, nine in all).
-//! - `menushutter` (the menus' own path, `menu=` with `menubar=off`, the shutter's state from the last UI pass; on
-//!   macOS through the bar's items in `menushutterbar`, below): on the simulated camera in Photo mode the shutter takes
-//!   one photo (on its shared card); asked with the Library in one file, its press is dropped (`not drawn`) and the
-//!   shutter drawn again takes none; on another place it is disabled and takes none; recording in Video mode with the
-//!   window minimised once that shows (`minfile=`: AppKit's on macOS, as the user minimises it; egui's elsewhere), Mark
-//!   Highlight runs within 2 s and the window stays minimised; Undo then is dropped (`window hidden`; the bar's item
-//!   disabled), and the Library brings the window back, focuses it and shows.
+//!   Ctrl+1 until Escape closes it (`menudump=`); Cmd/Ctrl+1 and Cmd/Ctrl+E typed in one pass on the Edit place: the
+//!   Library shown, Export… checked against its state, off; in the Library's search field (`press=search`) Cmd/Ctrl+Z
+//!   undoes the typing, timing-proof (TextEdit's undo point waits for 1 s of the same text); on Linux Ctrl+W deletes a
+//!   word there (`x5desk: menu: ran`, eight in all).
+//! - `popup` (the menus' stage 4: the logo's popup, `menubar=off`): in a window lower than the rail's full height
+//!   (`zoom=2`, the small logo) over the Viewer its keys (F10, the arrows, Space, Escape) neither step nor play, nor
+//!   does Space in the pass of the Escape that closes it, an arrow in F10's pass leaves it open, its Next Frame and
+//!   Play do; View's Edit through it (`menu=`), a disabled item, macOS's own not in it; F10, →, Enter run New Project
+//!   once; Cmd/Ctrl+2 typed while it is open closes it and shows its place once; with a clip S splits nothing under it,
+//!   Cmd/Ctrl+Alt+S runs nothing, its Undo and Redo are the editor's; in the Library's search field they are the
+//!   field's (Undo by F10, ↓, → and Enter, timing-proof; Cmd/Ctrl+Z typed while it is open; Undo, then Redo in one
+//!   `menu=` file), typing goes on there after Escape, over what was selected, and after a pick, its Select All selects
+//!   the field's text; Cmd/Ctrl+Z in the pass after Cmd/Ctrl+2 left the field is the editor's; on Linux Ctrl+W deletes
+//!   a word there.
+//! - `menushutter` (the logo's popup, `menu=` with `menubar=off`; on macOS through the bar's items in `menushutterbar`,
+//!   below): on the simulated camera in Photo mode the shutter takes one photo (on its shared card); picked, then the
+//!   rail's Library pressed in the pass the press waits in, it is dropped (`not drawn`) and the shutter drawn again
+//!   takes none; on another place it is disabled and takes none; Space typed in the popup over the shutter takes none;
+//!   recording in Video mode Mark Highlight runs once.
 //! - macOS's menu bar (the menus' stage 3, `menu/mac.rs`; `menu=` performs the bar's items, `menudump=` compares the
 //!   bar with the table after its steps, `keys=` sends real presses: CGEvents made in the process, never posted):
 //!   `menubar` (the dump without a mismatch, the keys' case exact, Quit last and rerouted, the second keys hidden items
 //!   matched while hidden, the plain keys' items keyless, shown while their menu is open and keyless again once it
 //!   closed, the Services, Windows and Help menus ours, no Edit extras of AppKit's, no tab items, the Edit responder in
-//!   its slot and back there the pass after the dump's `unchain`, no defaults file written), `menuplaces` (the places
-//!   and Settings by key and item, Help's pages, the sizes' keys, a US Shift-Cmd-0 running nothing, Cmd-0 then Actual
-//!   Size's; full screen with `X5_MENU_FULLSCREEN=1`), `menutext` (a disabled Undo's Cmd-Z runs nothing, its action
-//!   never performed; the search field's own undo through the bar; Undo's and Redo's titles ours again after a native
-//!   panel's; ← moving its cursor; cut and paste with `X5_MENU_CLIPBOARD=1`; Cmd-A the bar's Select All; the commands
-//!   run, counted once settled), `menuedit` (S, Cmd-Z, Shift-Cmd-Z, Cmd-Y, a disabled Redo's Shift-Cmd-Z, Split Clip's
-//!   item, Cmd-S, ⌫ on the Edit place; the commands run, counted once settled), `menumin` (a minimised window shown
-//!   first by Settings' item and focused for that, `refocus fronted`; Cmd-M), `menumodal` (the items under the quit
-//!   question, AppKit's as AppKit validates them, the Library's item never performed by Cmd-1), `menugb` (Minimise,
-//!   retitled after `setlang=`), `menushutterbar` (`menushutter` through the bar's items: the shutter's off elsewhere
-//!   on the bar's side and never performed; minimised, Undo's item disabled, the Library's shows the window first and
-//!   focuses it for that), `unsavedbar` (`unsaved`'s New Project's, Open Project…'s and Close Window's items, Cmd-N and
-//!   Cmd-W ask first, Cancel keeping the project); `reroute` also performs the bar's Quit.
+//!   its slot and back there the pass after the dump's `unchain`, no defaults file written, the logo no button and no
+//!   popup of it), `menuplaces` (the places and Settings by key and item, Help's pages, the sizes' keys, a US
+//!   Shift-Cmd-0 running nothing, Cmd-0 then Actual Size's; full screen with `X5_MENU_FULLSCREEN=1`), `menutext` (a
+//!   disabled Undo's Cmd-Z runs nothing, its action never performed; the search field's own undo through the bar;
+//!   Undo's and Redo's titles ours again after a native panel's; ← moving its cursor; cut and paste with
+//!   `X5_MENU_CLIPBOARD=1`; Cmd-A the bar's Select All; the commands run, counted once settled), `menuedit` (S, Cmd-Z,
+//!   Shift-Cmd-Z, Cmd-Y, a disabled Redo's Shift-Cmd-Z, Split Clip's item, Cmd-S, ⌫ on the Edit place; the commands
+//!   run, counted once settled), `menumin` (a minimised window shown first by Settings' item and focused for that,
+//!   `refocus fronted`; Cmd-M), `menumodal` (the items under the quit question, AppKit's as AppKit validates them, the
+//!   Library's item never performed by Cmd-1), `menugb` (Minimise, retitled after `setlang=`), `menushutterbar`
+//!   (`menushutter` through the bar's items: the shutter's off elsewhere on the bar's side and never performed;
+//!   minimised once recording shows (`minfile=`, as the user minimises it), Mark Highlight runs within 2 s and the
+//!   window stays so, Undo's item is disabled, the Library's shows the window first and focuses it for that),
+//!   `unsavedbar` (`unsaved`'s New Project's, Open Project…'s and Close Window's items, Cmd-N and Cmd-W ask first,
+//!   Cancel keeping the project); `reroute` also performs the bar's Quit.
 //!
-//! The menu cases on egui's layer (`menukeys`, `menushutter`, `unsaved`'s key step, the key steps of `disc`,
-//! `headstop` and `lost`: `menubar=off`, egui's events and the window's inbox asks; `discmenu` off macOS) need no check
-//! of theirs the app active, so they run on a locked screen too. They take the focus where a step closes the window
+//! The menu cases on egui's layer (`menukeys`, `popup`, `menushutter`, `unsaved`'s key step, the key steps of `disc`,
+//! `headstop` and `lost`: `menubar=off`, egui's events and the logo's popup; `discmenu` off macOS) need no check of
+//! theirs the app active, so they run on a locked screen too. They take the focus where a step closes the window
 //! (`unsaved`'s Cmd/Ctrl+W, and Ctrl+Q off macOS: the quit trigger activates the app and focuses the window, as
-//! `askclose=` does) and in `menushutter`'s last step (restored, as `hidden` does). The cases through macOS's bar (the
-//! stage-3 cases above and on macOS `discmenu`, whose `menu=` performs the bar's Disconnect: it shows something, so it
-//! needs no key window and runs on a locked screen too) take the focus at each `menu=`, `menudump=` and `keys=` (the
-//! hook activates the app as a click would, and says whether the window is key, else whether the app is active);
-//! a check that needs the window key (an item on the window's content, a key its view gets) is not reached when the
-//! screen shows nothing or the app was not activated (another app stays in front: macOS's cooperative activation), the
-//! case saying why and stopping there; the app active without the window key fails. Their keys are a US layout's
-//! (`menu::mac::cg_key`'s codes, and the dump's keys as the table writes them): with another keyboard layout (the
-//! window says its id, `x5desk: menu: layout <id>`; US and ABC are taken) they are not reached either.
+//! `askclose=` does). The cases through macOS's bar (the stage-3 cases above and on macOS `discmenu`, whose `menu=`
+//! performs the bar's Disconnect: it shows something, so it needs no key window and runs on a locked screen too) take
+//! the focus at each `menu=`, `menudump=` and `keys=` (the hook activates the app as a click would, and says whether
+//! the window is key, else whether the app is active); a check that needs the window key (an item on the window's
+//! content, a key its view gets) is not reached when the screen shows nothing or the app was not activated (another app
+//! stays in front: macOS's cooperative activation), the case saying why and stopping there; the app active without the
+//! window key fails. Their keys are a US layout's (`menu::mac::cg_key`'s codes, and the dump's keys as the table writes
+//! them): with another keyboard layout (the window says its id, `x5desk: menu: layout <id>`; US and ABC are taken) they
+//! are not reached either.
 //!
 //! Stage 7b's cases press the window's buttons by name (the hook's `press=`) and read what its agents' parts say on
 //! stderr, as drawn (`x5desk: activity: head: …`, `camera: wait: …`, `capture: agent: …`, `library: note: …`):
@@ -409,6 +419,7 @@ mod unix {
             ("unsaved", unsaved),
             ("unsavedbar", unsaved_bar),
             ("menukeys", menu_keys),
+            ("popup", popup),
             ("menushutter", menu_shutter),
             ("menushutterbar", menu_shutter_bar),
             ("menubar", menu_bar),
@@ -4486,9 +4497,10 @@ mod unix {
     /// it over (asked close again), and its Don't Save closes (nothing runs: no quit question; New's Don't Save would
     /// have kept the window). Save on a titled project (saved with the clip by `esave=`, opened by `project=` with a
     /// second) asked from the Library: the Edit place shown again, the file written with both clips, the window closed.
-    /// The screens' keys under the question (`keys=`): S and F10 do nothing; once cancelled S splits, Cmd/Ctrl+W asks
-    /// as a close does, off macOS Ctrl+Q too, and Cmd/Ctrl+N and the menus' Open Project… (`menu=`) ask first, Cancel
-    /// keeping the project (the keymap's layer, `menubar=off`; on macOS through the bar in case `unsavedbar`,
+    /// The screens' keys under the question (`keys=`): S and F10 do nothing, nor does the logo; once cancelled F10
+    /// opens the logo's popup, under which S does nothing, and closes it, S splits; Cmd/Ctrl+W asks as a close does,
+    /// off macOS Ctrl+Q too, and Cmd/Ctrl+N and the popup's Open Project… (`menu=`) ask first, Cancel keeping the
+    /// project (the keymap's layer and the popup, `menubar=off`; on macOS through the bar in case `unsavedbar`,
     /// [`unsaved_bar`]). With an agent's export running, Don't Save goes on to the quit question, under which F10
     /// and Cmd/Ctrl+1 do nothing, and whose Cancel keeps the window and the changes (the next close asks again). A
     /// saved project (`esave=`) with an agent's export: the quit question alone; the project changed under it
@@ -4562,10 +4574,11 @@ mod unix {
         drop(w);
         println!("  a close over New's question, closed by Don't Save");
 
-        // the screens' keys under the question (`keys=`, egui's layer): S splits nothing while it asks and F10 is no
-        // menu's; once cancelled S splits (the playhead inside the clip, `at=1`: none at its start) and F10 is taken;
-        // then Cmd/Ctrl+W asks as a close does (Decision 3), and off macOS Ctrl+Q too; the menus' New Project (Cmd/
-        // Ctrl+N) and Open Project… (`menu=`) ask first (Decision 1), Cancel keeping the project
+        // the screens' keys under the question (`keys=`, egui's layer): S splits nothing while it asks and F10 and the
+        // logo open nothing; once cancelled F10 opens the popup, S splits nothing under it and splits once it is closed
+        // (the playhead inside the clip, `at=1`: none at its start); then Cmd/Ctrl+W asks as a close does (Decision 3),
+        // and off macOS Ctrl+Q too; the menus' New Project (Cmd/Ctrl+N) and Open Project… (the popup's, `menu=`) ask
+        // first (Decision 1), Cancel keeping the project
         let keys = format!(
             ",clip={},at=1,askclose={},keys={},menu={},menubar=off{}",
             rec.display(),
@@ -4590,12 +4603,23 @@ mod unix {
             !o.contains("x5desk: menu: f10"),
             "F10 under a question: {o}"
         );
+        unpressed(&t, &w, "logo");
+        unpressed(&t, &w, "menu-file");
         press(&t, &w, &["unsaved-cancel"]);
         w.said("x5desk: unsaved: answered cancel", 10.0);
-        keyed(&t, &w, "s");
-        w.said("x5desk: editor: history 2/0\n", 10.0);
+        // F10 opens the logo's popup, which holds the screens' keys; F10 again closes it, and S splits (after it: S
+        // twice at one place splits once anyway)
         keyed(&t, &w, "f10");
         w.said("x5desk: menu: f10\n", 10.0);
+        w.said("x5desk: keys: down (f10)\n", 10.0);
+        press(&t, &w, &["menu-file"]);
+        keyed(&t, &w, "s");
+        std::thread::sleep(Duration::from_secs(1));
+        assert_eq!(history(&w.out()), 1, "S under the popup: {}", w.out());
+        keyed(&t, &w, "f10");
+        unpressed(&t, &w, "menu-file");
+        keyed(&t, &w, "s");
+        w.said("x5desk: editor: history 2/0\n", 10.0);
         // Close Window's Cmd/Ctrl+W (no field focused) closes as the close button does: the question first
         keyed(&t, &w, "cmd+w");
         assert!(until(30.0, || asks(&w) == 2), "Close Window:\n{}", w.out());
@@ -4615,7 +4639,7 @@ mod unix {
             std::thread::sleep(Duration::from_secs(1));
             assert_eq!(asks(&w), 2, "Cmd-Q no key of the keymap's:\n{}", w.out());
         }
-        // New Project's Cmd/Ctrl+N and Open Project… through the menus' path: the question first, Cancel keeping the
+        // New Project's Cmd/Ctrl+N and Open Project… through the popup: the question first, Cancel keeping the
         // project (no new one: its history would be 0/0) and opening no dialog
         for (how, route, id) in [
             ("key", "new", "file.new"),
@@ -4724,6 +4748,7 @@ mod unix {
         ];
         let m: Vec<_> = menus.iter().filter(|m| o[at..].contains(**m)).collect();
         assert!(m.is_empty(), "under the quit question, {m:?}: {o}");
+        unpressed(&t, &w, "menu-file");
         press(&t, &w, &["quit-cancel"]);
         w.said("x5desk: quit: answered cancel", 10.0);
         ask(&t);
@@ -5237,23 +5262,17 @@ mod unix {
     /// on the timeline (undo 1, redo 0) Cmd/Ctrl+Shift+Z runs nothing and leaves the history (no Undo for it); Cmd/
     /// Ctrl+Z undoes the editor's step and Cmd/Ctrl+Y redoes it, the table's Undo and Redo; Cmd/Ctrl+1 and +2 each run
     /// their place once; Cmd/Ctrl+E opens the Export sheet, under which Cmd/Ctrl+1 runs nothing, and once Escape closed
-    /// it the Library; on the Library the Edit place and Undo asked together (`menu=`, one file: one UI pass) both run,
-    /// Undo checked against the state Edit left (a state taken once, the Library's, has it off); in the Library's
-    /// search field (`press=search`) Cmd/Ctrl+Z undoes the typing, not the editor's step (timing-proof: TextEdit makes
-    /// an undo point once its text was the same for 1 s), and on Linux Ctrl+W deletes the word before the cursor, the
-    /// window kept. Nine commands run in all.
+    /// it the Library; Cmd/Ctrl+1 and Cmd/Ctrl+E typed together (one UI pass) on the Edit place: the Library shown,
+    /// then Export… checked against the state as it runs, the Library's with nothing open (a state taken once, Edit's
+    /// with its clip, opens the sheet); in the Library's search field (`press=search`) Cmd/Ctrl+Z undoes the typing,
+    /// not the editor's step (timing-proof: TextEdit makes an undo point once its text was the same for 1 s), and on
+    /// Linux Ctrl+W deletes the word before the cursor, the window kept. Eight commands run in all.
     fn menu_keys() {
         let t = Tmp::new("menukeys");
         let d = t.d.clone();
         let rec = short(&d);
         let ep = t.sock("e1");
-        let more = format!(
-            ",clip={},menu={}{}{}",
-            rec.display(),
-            t.t.join("menu").display(),
-            holds(&t),
-            presses(&t)
-        );
+        let more = format!(",clip={}{}{}", rec.display(), holds(&t), presses(&t));
         let mut w = t.window_with("menukeys", &ep, &d, &d, &more);
         w.said("x5desk editor: 1 clips", 60.0);
         w.said("x5desk editor: settled", 120.0);
@@ -5288,18 +5307,16 @@ mod unix {
             (2, 1),
             "{o}"
         );
-        // two items in one UI pass, each checked against the state as it runs: Undo on the Edit place the first showed
-        // (the clip's step undone), then the Library again for the search field
-        item(&t, "view.edit edit.undo");
-        let ok = until(10.0, || ran(&w.out(), "edit.undo") == 2);
-        assert!(ok, "Undo after the Edit place:\n{}", w.out());
-        let undone = |w: &Win| w.out().matches("x5desk: editor: history 0/1\n").count();
-        assert!(until(10.0, || undone(&w) == 2), "undone:\n{}", w.out());
-        let o = w.out();
-        assert!(!o.contains("x5desk: menu: edit.undo: disabled"), "{o}");
-        assert_eq!((ran(&o, "view.edit"), tab(&w, "editor")), (2, 3), "{o}");
-        keyed(&t, &w, "cmd+1");
+        // two keys in one UI pass, each command checked against the state as it runs: Export… on the Library, which the
+        // first showed, is off
+        keyed(&t, &w, "cmd+2");
+        assert!(until(10.0, || tab(&w, "editor") == 3), "{}", w.out());
+        let at = w.out().len();
+        keyed(&t, &w, "cmd+1 cmd+e");
+        let off = "x5desk: menu: file.export: disabled";
+        assert!(until(10.0, || w.out()[at..].contains(off)), "{}", w.out());
         assert!(until(10.0, || tab(&w, "library") == 3), "{}", w.out());
+        assert_eq!(ran(&w.out(), "file.export"), 1, "{}", w.out());
         // the search field's own undo
         press(&t, &w, &["search"]);
         keyed(&t, &w, "text:a b");
@@ -5318,8 +5335,231 @@ mod unix {
             assert!(w.alive(), "Ctrl+W in a field closes nothing:\n{}", w.out());
         }
         let o = w.out();
-        assert_eq!((ran(&o, ""), history(&w)), (9, 4), "{o}");
+        assert_eq!((ran(&o, ""), history(&w)), (8, 3), "{o}");
         assert!(w.close().success(), "{}", w.out());
+    }
+
+    /// The logo's popup (`menubar=off` on macOS, as on Linux; `keys=`, egui's layer). First in a window lower than the
+    /// rail's full height, whose logo is the small one (`zoom=2`: the app's 900 points are 450). Over the Viewer its
+    /// keys act in it alone ([`popup_viewer`]). The logo opens it (`press=logo`) and View's Edit runs through it once
+    /// (`menu=`, the item's press names; the logo's opens, never closes), showing the Edit place; a disabled item is
+    /// said so and runs nothing, macOS's own are not in it. By keyboard: F10, its own ↓ (`keys: down (f10)`), → and
+    /// Enter run File's New Project once; Cmd/Ctrl+2 typed while it is open shows its place once and closes it. In a
+    /// window with a clip on the timeline Cmd/Ctrl+Alt+S (AltGr) runs nothing, S splits nothing while it is open, its
+    /// Undo and Redo are the editor's; on the Library with a text field focused they are the field's ([`popup_field`]),
+    /// until Cmd/Ctrl+2 shows the Edit place: a Cmd/Ctrl+Z in the next pass is the editor's.
+    fn popup() {
+        let t = Tmp::new("popup");
+        let d = t.d.clone();
+        let rec = short(&d);
+        let ep = t.sock("e1");
+        let uopen = t.t.join("uopen");
+        let more = format!(
+            ",stab=off,zoom=2,uopen={},menu={}{}{}",
+            uopen.display(),
+            t.t.join("menu").display(),
+            holds(&t),
+            presses(&t)
+        );
+        let mut w = t.window_with("popup", &ep, &d, &d, &more);
+        assert!(until(60.0, || ep.exists()), "no socket:\n{}", w.out());
+        w.said("x5desk: tab: library\n", 30.0);
+        w.said("x5desk: window: zoom 2.0\n", 10.0);
+        // over the Viewer first, so its RAFT stitch is loaded long before the close
+        put(&uopen, rec.display().to_string().as_bytes());
+        popup_viewer(&t, &w);
+        println!("  over the Viewer");
+        let tab = |w: &Win, s: &str| w.out().matches(&format!("x5desk: tab: {s}\n")).count();
+        press(&t, &w, &["logo", "menu-view"]);
+        item(&t, "view.edit");
+        assert!(until(10.0, || tab(&w, "editor") == 1), "{}", w.out());
+        // with the Viewer's three
+        assert_eq!(ran(&w.out(), ""), 4, "{}", w.out());
+        unpressed(&t, &w, "menu-view");
+        item(&t, "edit.undo window.min");
+        w.said("x5desk: menu: edit.undo: disabled\n", 10.0);
+        w.said("x5desk: menu: window.min: not in the popup\n", 10.0);
+        // a disabled item leaves it open
+        press(&t, &w, &["menu-file"]);
+        keyed(&t, &w, "escape");
+        unpressed(&t, &w, "menu-file");
+        keyed(&t, &w, "cmd+1");
+        assert!(until(10.0, || tab(&w, "library") == 2), "{}", w.out());
+        assert_eq!(ran(&w.out(), "edit."), 0, "{}", w.out());
+        f10(&t, &w);
+        keyed(&t, &w, "right");
+        keyed(&t, &w, "enter");
+        assert!(until(10.0, || tab(&w, "editor") == 2), "{}", w.out());
+        assert_eq!(ran(&w.out(), "file."), 1, "{}", w.out());
+        assert_eq!(ran(&w.out(), "file.new"), 1, "{}", w.out());
+        keyed(&t, &w, "cmd+1");
+        assert!(until(10.0, || tab(&w, "library") == 3), "{}", w.out());
+        f10(&t, &w);
+        keyed(&t, &w, "cmd+2");
+        assert!(until(10.0, || tab(&w, "editor") == 3), "{}", w.out());
+        unpressed(&t, &w, "menu-file");
+        assert_eq!(ran(&w.out(), "view.edit"), 2, "{}", w.out());
+        println!("  clicks and keys");
+        assert!(w.close().success(), "{}", w.out());
+        drop(w);
+
+        let clip = format!(
+            ",clip={},at=1,menu={}{}{}",
+            rec.display(),
+            t.t.join("menu").display(),
+            holds(&t),
+            presses(&t)
+        );
+        let mut w = t.window_with("popup-c", &ep, &d, &d, &clip);
+        w.said("x5desk editor: 1 clips", 60.0);
+        w.said("x5desk editor: settled", 120.0);
+        w.said("x5desk: editor: history 1/0\n", 10.0);
+        let history = |w: &Win| w.out().matches("x5desk: editor: history ").count();
+        keyed(&t, &w, "cmd+alt+s");
+        f10(&t, &w);
+        keyed(&t, &w, "s");
+        std::thread::sleep(Duration::from_secs(1));
+        let o = w.out();
+        assert_eq!((ran(&o, ""), history(&w)), (0, 1), "{o}");
+        keyed(&t, &w, "escape");
+        item(&t, "edit.undo");
+        w.said("x5desk: editor: history 0/1\n", 10.0);
+        item(&t, "edit.redo");
+        let redone = |w: &Win| w.out().matches("x5desk: editor: history 1/0\n").count();
+        assert!(until(10.0, || redone(&w) == 2), "redone:\n{}", w.out());
+        let o = w.out();
+        let runs = (ran(&o, ""), ran(&o, "edit.undo"), ran(&o, "edit.redo"));
+        assert_eq!(runs, (2, 1, 1), "{o}");
+        println!("  the editor's Undo and Redo");
+        // (the Library lists no recording here, whose pictures the search would still read as the window closes)
+        keyed(&t, &w, "cmd+1");
+        w.said("x5desk: tab: library\n", 10.0);
+        popup_field(&t, &w);
+        assert_eq!(history(&w), 3, "the editor's steps kept: {}", w.out());
+        println!("  a text field's focus");
+        // Cmd/Ctrl+2 with the search field focused, and Cmd/Ctrl+Z in the very next pass: the field is gone with its
+        // place, so the key is the editor's
+        hand(&t.t.join("keys"), b"cmd+2\ncmd+z");
+        let undone = |w: &Win| w.out().matches("x5desk: editor: history 0/1\n").count();
+        assert!(until(10.0, || undone(&w) == 2), "undone:\n{}", w.out());
+        assert!(w.close().success(), "{}", w.out());
+    }
+
+    /// F10, the popup opened by it, its own ↓ delivered (egui keeps only the last arrow of a pass).
+    fn f10(t: &Tmp, w: &Win) {
+        f10_by(t, w, "f10")
+    }
+
+    /// [`f10`] by key spec `s`, which may have other keys in F10's pass.
+    fn f10_by(t: &Tmp, w: &Win, s: &str) {
+        let down = |w: &Win| w.out().matches("x5desk: keys: down (f10)\n").count();
+        let n = down(w);
+        keyed(t, w, s);
+        assert!(until(10.0, || down(w) == n + 1), "no ↓:\n{}", w.out());
+    }
+
+    /// [`popup`] with the Library's search field focused (`press=search`), emptied before each step: after F10 and
+    /// Escape typing goes on in it, over what was selected (egui drops a field's selection with its focus); Undo picked
+    /// by F10, ↓, → and Enter undoes the typing (timing-proof, as `menukeys`), the Enter ending nothing and the
+    /// editor's step untouched, and typing goes on; so does Cmd/Ctrl+Z typed while the popup is open, no command of the
+    /// menus'; Undo and Redo asked for in one `menu=` file undo and redo the typing, each once; Select All by its item
+    /// selects its text; on Linux Ctrl+W deletes the word before the cursor.
+    fn popup_field(t: &Tmp, w: &Win) {
+        let search = |s: &str| format!("x5desk: library: search: {s}\n");
+        // `what` typed as `keys` say, and the search's words then
+        let words = |keys: &[&str], s: &str| {
+            let at = w.out().len();
+            keys.iter().for_each(|k| keyed(t, w, k));
+            let ok = until(10.0, || w.out()[at..].contains(&search(s)));
+            assert!(ok, "{keys:?}: no {s:?}:\n{}", &w.out()[at..]);
+        };
+        let empty = || {
+            press(t, w, &["search"]);
+            keyed(t, w, "cmd+a");
+            keyed(t, w, "backspace");
+        };
+        empty();
+        words(&["text:a"], "a");
+        f10(t, w);
+        words(&["escape", "text:c"], "ac");
+        keyed(t, w, "cmd+a");
+        f10(t, w);
+        words(&["escape", "text:b"], "b");
+        // Undo picked, then its key typed with the popup open, which runs no command
+        let n = ran(&w.out(), "edit.undo") + 1;
+        for undo in [["down", "right", "enter"].as_slice(), &["cmd+z"]] {
+            empty();
+            words(&["text:a b"], "a b");
+            std::thread::sleep(Duration::from_millis(1200));
+            words(&["text:x"], "a bx");
+            std::thread::sleep(Duration::from_millis(1200));
+            f10(t, w);
+            words(undo, "a b");
+            assert_eq!(ran(&w.out(), "edit.undo"), n, "{undo:?}: {}", w.out());
+            unpressed(t, w, "menu-file");
+            words(&["text:c"], "a bc");
+        }
+        std::thread::sleep(Duration::from_millis(1200));
+        let redo = ran(&w.out(), "edit.redo") + 1;
+        let at = w.out().len();
+        item(t, "edit.undo edit.redo");
+        let back = |o: &str| {
+            o.find(&search("a b"))
+                .is_some_and(|i| o[i..].contains(&search("a bc")))
+        };
+        let ok = until(10.0, || back(&w.out()[at..]));
+        assert!(ok, "Undo, then Redo:\n{}", &w.out()[at..]);
+        let o = w.out();
+        let runs = (ran(&o, "edit.undo"), ran(&o, "edit.redo"));
+        assert_eq!(runs, (n + 1, redo), "{o}");
+        item(t, "edit.selectall");
+        let ok = until(10.0, || ran(&w.out(), "edit.selectall") == 1);
+        assert!(ok, "Select All:\n{}", w.out());
+        words(&["text:z"], "z");
+        #[cfg(not(target_os = "macos"))]
+        {
+            empty();
+            words(&["text:a b"], "a b");
+            words(&["ctrl+w"], "a ");
+        }
+    }
+
+    /// [`popup`] over the Viewer with a recording open, paused: F10, ↓, →, ← and Escape, and Space on nothing in a
+    /// popup the logo's press opened, neither step nor play it, nor does Space in the pass of the Escape that closes it
+    /// (an arrow in F10's pass left it open); its Next Frame and Play do, as → does once it is closed; Back to Browser
+    /// then. Each of the three ran once.
+    fn popup_viewer(t: &Tmp, w: &Win) {
+        w.said("x5desk: viewer: paused\n", 60.0);
+        w.said("x5desk: viewer: frame 0\n", 10.0);
+        let viewer = |w: &Win| w.out().matches("x5desk: viewer: ").count();
+        let n = viewer(w);
+        f10(t, w);
+        for k in ["down", "right", "left", "escape"] {
+            keyed(t, w, k);
+        }
+        press(t, w, &["logo"]);
+        for k in ["space", "right"] {
+            keyed(t, w, k);
+        }
+        keyed(t, w, "escape");
+        f10_by(t, w, "f10 down");
+        press(t, w, &["menu-file"]);
+        keyed(t, w, "escape space");
+        std::thread::sleep(Duration::from_secs(1));
+        assert_eq!(viewer(w), n, "{}", w.out());
+        unpressed(t, w, "menu-file");
+        keyed(t, w, "right");
+        w.said("x5desk: viewer: frame 1\n", 20.0);
+        item(t, "play.next");
+        w.said("x5desk: viewer: frame 2\n", 20.0);
+        item(t, "play.play");
+        w.said("x5desk: viewer: playing\n", 20.0);
+        item(t, "view.browser");
+        let ok = until(10.0, || ran(&w.out(), "view.browser") == 1);
+        assert!(ok, "Back to Browser:\n{}", w.out());
+        let o = w.out();
+        let runs = ["", "play.next", "play.play"].map(|i| ran(&o, i));
+        assert_eq!(runs, [3, 1, 1], "each once: {o}");
     }
 
     /// The photos on the simulated camera's shared card (`album.json`'s files, `.insp`).
@@ -5331,17 +5571,18 @@ mod unix {
             .count()
     }
 
-    /// The menus' shutter and Mark Highlight on the simulated camera (`msim=`): through the menus' own path (`menu=`
-    /// with no bar of the table's, `menubar=off`: the shutter's state from the last UI pass; on macOS through the bar's
-    /// items in case `menushutterbar`, [`menu_shutter_bar`]). On the Camera place in Photo mode the shutter takes one
-    /// photo (on the shared card); asked with the Library in one file, so the place changes in the pass the press waits
-    /// in, it is dropped at that pass's end (`not drawn`) and the shutter drawn again takes none; on another place it
-    /// is disabled and takes none. Recording in Video mode, the window minimised once that shows (`minfile=`: on macOS
-    /// as the user minimises it, AppKit's; elsewhere egui's), Mark Highlight runs within 2 s, the window left
-    /// minimised: it needs no window, `logic` runs it. Undo then is dropped, said (`menu: edit.undo: window hidden`;
-    /// the bar's item disabled, no key window: `… disabled`), and runs neither then nor once the window shows; the
-    /// Library brings the window back (`Minimized(false)`; the bar's `run:` shows it first, `… window shown first`),
-    /// focuses it once shown and runs once.
+    /// The menus' shutter and Mark Highlight on the simulated camera (`msim=`) through the logo's popup (`menu=` with
+    /// no bar of the table's, `menubar=off`: the item's press names, the shutter's state as its title showed it; on
+    /// macOS through the bar's items in case `menushutterbar`, [`menu_shutter_bar`]). On the Camera place in Photo mode
+    /// the shutter takes one photo (on the shared card); picked, then the rail's Library pressed in the pass the press
+    /// waits in (`press=`'s names, one a pass), it is dropped at that pass's end (`not drawn`) and the shutter drawn
+    /// again takes none; on another place it is disabled and takes none, the popup left open. Space typed with the
+    /// popup open over the drawn shutter, nothing focused in it, takes none (`keys=`). Recording in Video mode, Mark
+    /// Highlight runs once, the window shown: a popup shows in no minimised window. Through the bar the window is
+    /// minimised first (`minfile=`, as the user minimises it): Mark Highlight runs within 2 s of its item, the window
+    /// left so, as it needs none (`logic` runs it); Undo's item is disabled then (no key window) and runs neither then
+    /// nor once the window shows; the Library's shows the window first (`run:`, `… window shown first`), has it focused
+    /// once shown and runs once.
     fn menu_shutter() {
         menu_shutter_on(false)
     }
@@ -5360,21 +5601,22 @@ mod unix {
         println!("  macOS only");
     }
 
-    /// [`menu_shutter`] with macOS's bar (`bar`), else through the menus' own path (`menubar=off`).
+    /// [`menu_shutter`] with macOS's bar (`bar`), else through the popup (`menubar=off`).
     fn menu_shutter_on(bar: bool) {
         let name = ["menushutter", "menushutterbar"][bar as usize];
         let t = Tmp::new(name);
         let d = t.d.clone();
         let ep = t.sock("e1");
+        let off = format!(",keys={},menubar=off", t.t.join("keys").display());
         let hooks = format!(
             ",menu={},menudump={}{}{}",
             t.t.join("menu").display(),
             t.t.join("dump").display(),
             presses(&t),
-            if bar { "" } else { ",menubar=off" }
+            if bar { "" } else { &off }
         );
         shutter_photo(&t, name, &hooks, bar);
-        // minimised on demand once recording shows (AppKit's own minimise on macOS, egui's elsewhere)
+        // through the bar minimised on demand once recording shows (AppKit's own minimise)
         let min = t.t.join("min");
         let more = format!(
             ",capture,cmode=VIDEO_NORMAL,crec{hooks},minfile={}",
@@ -5384,12 +5626,18 @@ mod unix {
         assert!(until(60.0, || ep.exists()), "no socket:\n{}", w.out());
         let ok = until(90.0, || dumped(&t, &w, "camera.highlight").contains(" on "));
         assert!(ok, "recording in a mode that marks:\n{}", w.out());
+        if !bar {
+            item(&t, "camera.highlight");
+            let ok = until(10.0, || ran(&w.out(), "camera.highlight") == 1);
+            assert!(ok, "through the popup:\n{}", w.out());
+            assert!(w.close().success(), "{}", w.out());
+            assert_eq!(ran(&w.out(), "camera.highlight"), 1, "{}", w.out());
+            println!("  Mark Highlight, the window shown");
+            return;
+        }
         let at = w.out().len();
         put(&min, b"");
-        let m = match cfg!(target_os = "macos") {
-            true => "x5desk: minfile: windows miniaturized: 1",
-            false => "the window iconified through egui",
-        };
+        let m = "x5desk: minfile: windows miniaturized: 1";
         assert!(until(20.0, || w.out()[at..].contains(m)), "{}", w.out());
         w.said("x5desk: window: hidden after", 40.0);
         let at = w.out().len();
@@ -5399,25 +5647,20 @@ mod unix {
         assert!(ok, "run while minimised:\n{o}");
         assert!(!o[at..].contains("x5desk: window: shown again"), "{o}");
         println!("  Mark Highlight, minimised");
-        // a command on the window's content is dropped while it is hidden (the bar's item disabled: no key window), and
-        // none runs once it shows again
+        // a command on the window's content is disabled while it is hidden (no key window), and does not run once it
+        // shows again
         item(&t, "edit.undo");
-        match bar {
-            false => w.said("x5desk: menu: edit.undo: window hidden", 10.0),
-            true => w.said("x5desk: menu: edit.undo: disabled", 10.0),
-        };
-        // one that shows something brings it back (the bar's `run:` first, `finder::front`), focuses it once shown and
-        // runs there (AppKit restores and the window draws on a locked screen too)
+        w.said("x5desk: menu: edit.undo: disabled", 10.0);
+        // one that shows something brings it back (`run:` first, `finder::front`), focuses it once shown and runs there
+        // (AppKit restores and the window draws on a locked screen too)
         item(&t, "view.library");
         let o = w.said("x5desk: window: focused again once restored", 30.0);
-        assert!(o[at..].contains("x5desk: window: shown again"), "{o}");
-        if bar {
-            for l in [
-                "x5desk: menu: view.library: window shown first",
-                "x5desk: menu: view.library: refocus fronted",
-            ] {
-                assert!(o[at..].contains(l), "{l}: {o}");
-            }
+        for l in [
+            "x5desk: window: shown again",
+            "x5desk: menu: view.library: window shown first",
+            "x5desk: menu: view.library: refocus fronted",
+        ] {
+            assert!(o[at..].contains(l), "{l}: {o}");
         }
         assert!(
             until(10.0, || ran(&w.out(), "view.library") == 1),
@@ -5433,7 +5676,7 @@ mod unix {
             "{o}"
         );
         assert!(w.close().success(), "{}", w.out());
-        println!("  minimised: Undo dropped, the Library shown");
+        println!("  minimised: Undo disabled, the Library shown");
     }
 
     /// [`menu_shutter_on`]'s shutter in Photo mode (its window `name`, hooks `hooks`); through the bar (`bar`) the
@@ -5450,6 +5693,14 @@ mod unix {
         let ok = until(90.0, || dumped(&t, &w, "camera.shutter").starts_with(photo));
         assert!(ok, "the shutter drawn, in Photo mode:\n{}", w.out());
         let n = photos(&d);
+        // Space in the popup, nothing focused in it, is none of the shutter's
+        if !bar {
+            press(&t, &w, &["logo"]);
+            keyed(&t, &w, "space");
+            keyed(&t, &w, "escape");
+            let more = until(5.0, || photos(&d) != n);
+            assert!(!more, "Space in the popup took a photo:\n{}", w.out());
+        }
         let at = w.out().len();
         item(&t, "camera.shutter");
         let ok = until(10.0, || ran(&w.out()[at..], "camera.shutter") == 1);
@@ -5464,12 +5715,19 @@ mod unix {
             "one photo:\n{}",
             w.out()
         );
-        // a press no shutter takes, the place changed in its pass (one file's items run in one UI pass): dropped at the
-        // pass's end, so the shutter drawn again takes no photo
+        // a press no shutter takes, the place changed in its pass: dropped at the pass's end, so the shutter drawn
+        // again takes no photo. The bar's items of one file run in one UI pass; the popup's pick runs in the pass after
+        // it, in which the rail's Library is pressed (one name a pass)
         let ok = until(10.0, || dumped(&t, &w, "camera.shutter").starts_with(photo));
         assert!(ok, "the shutter usable again:\n{}", w.out());
         let at = w.out().len();
-        item(&t, "camera.shutter view.library");
+        match bar {
+            true => item(&t, "camera.shutter view.library"),
+            false => {
+                let p = b"logo menu-camera menu-camera.shutter rail-library";
+                hand(&t.t.join("press"), p)
+            }
+        }
         let ok = until(10.0, || {
             w.out()[at..].contains("x5desk: menu: camera.shutter: not drawn")
         });
@@ -5481,7 +5739,7 @@ mod unix {
         assert!(ok, "not drawn:\n{}", w.out());
         let o = w.out();
         let runs = (ran(&o, "camera.shutter"), ran(&o, "view.library"));
-        assert_eq!(runs, (2, 1), "{o}");
+        assert_eq!(runs, (2, bar as usize), "{o}");
         press(&t, &w, &["rail-camera"]);
         let ok = until(10.0, || dumped(&t, &w, "camera.shutter").starts_with(photo));
         assert!(ok, "the shutter drawn again:\n{}", w.out());
@@ -5612,14 +5870,15 @@ mod unix {
     /// in View or Window (Show Tab Bar, Merge All Windows: tabbing off); each menu with plain keys opened, as AppKit
     /// tells its delegate (the dump's `open <menu>`): those keys shown with their masks, no mismatch, and closed
     /// (`close <menu>`): keyless again; the Edit responder in its slot (winit's view's next responder, the window its
-    /// own), and taken out (the dump's `unchain`) back after the next pass (`rechain`); and no defaults file of
-    /// x5desk's in the home's Preferences afterwards (the registration domain only).
+    /// own), and taken out (the dump's `unchain`) back after the next pass (`rechain`); the logo the picture it is on
+    /// macOS, no button (`press=logo` finds none) and no popup of the menus under it; and no defaults file of x5desk's
+    /// in the home's Preferences afterwards (the registration domain only).
     #[cfg(target_os = "macos")]
     fn menu_bar() {
         let t = Tmp::new("menubar");
         let d = t.d.clone();
         let ep = t.sock("e1");
-        let more = format!(",menudump={}", t.t.join("dump").display());
+        let more = format!(",menudump={}{}", t.t.join("dump").display(), presses(&t));
         let mut w = t.window_with("menubar", &ep, &d, &d, &more);
         assert!(until(60.0, || ep.exists()), "no socket:\n{}", w.out());
         if !layout(&w) {
@@ -5785,6 +6044,9 @@ mod unix {
             bar_dump(&t, &w).contains("x5desk: menu: dump: responder ours\n")
         });
         assert!(ok, "the responder back in its slot:\n{}", w.out());
+        // the menus are the bar's alone: the logo takes no press, nothing of its popup is drawn
+        unpressed(&t, &w, "logo");
+        unpressed(&t, &w, "menu-file");
         assert!(w.close().success(), "{}", w.out());
         // nothing of x5desk's in the defaults: the extras' keys are registered, never written
         let prefs = t.t.join("home").join("Library").join("Preferences");

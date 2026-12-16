@@ -134,49 +134,52 @@
 //! `again` says what it would start instead of starting it), `lostfile=<file>` (`lost=`'s choice made only once that
 //! file exists, the alert shown until then).
 //! Window: `zoom=<factor>` (the interface's size, as Ctrl+Minus and Ctrl+Plus set it: a window lower than the rail's
-//! full height, e.g. on a host without a monitor, shows the rail's names at 0.75). Menus (`menu.rs`, macOS's bar
-//! `menu/mac.rs`): `menu=<file>` (each time that file appears, the menu items whose ids it names, one per word, in
-//! order, asked for together through the window's inbox as the menus ask, so one `logic` pass takes them all and the
-//! next UI pass runs them in order: Mark Highlight runs in that `logic` pass, also while the window is hidden; the
-//! shutter's for the state the last UI pass published; `x5desk: menu: ran <id>`, `… <id>: disabled`, `… <id>: window
-//! hidden` for one on the window's content while it is hidden, `… <id>: no such item`, `… <id>: AppKit's own`; `… <id>:
-//! refocus [fronted] [min]` as the inbox takes one that shows something, the window to be focused once shown (shown
-//! first by the bar's `run:`, minimised now); with macOS's bar up through the bar instead, from the main thread's run
-//! loop: the app activated as a click would, up to 2 s for the window to be key (none while it is minimised), `x5desk:
-//! menu: key yes|no (app active)|no (app inactive)` as the items are validated, each item's menu validated, `… <id>:
-//! enabled|disabled`, and the item performed as a click performs it, none when disabled, `… <id>: window shown first`
-//! when its `run:` restored or unhid the window first; the file then removed: write it whole, by a rename),
-//! `menudump=<file>` (each time that file appears, the table as it wants the menus in the state the last UI pass
-//! published: a line per menu, `x5desk: menu: <menu id> | want "<title>" menu`, and one per item and second key,
-//! `x5desk: menu: <id> | want "<title>" <action> "<key>" <mask> <on|off|appkit> <✓|-> <shown|hidden>`, titles and key
-//! characters quoted, `"-"` for a plain key the menus only show, `-` for none; off macOS without macOS's own items;
-//! with macOS's bar up, activated as `menu=` is, the file's steps first, one a line (`open <menu id>`, `close <menu
-//! id>`: its delegate told the menu opens or closed; `title <identifier> <title>`: the item retitled as a native
-//! panel's window does Undo's; `validate <identifier>`: the item validated by ours, `on`, `off` or `not ours`;
-//! `unchain`: winit's view's next responder the window again, then a UI pass asked for, whose `logic` puts the Edit
-//! responder back; each said, `x5desk: menu: dump: <step>: <what it did>`), then each line also ` | got <the same of
-//! the item as AppKit holds it>` (AppKit's own items `appkit-on` or `appkit-off`, not counted; a hidden item whose key
-//! AppKit still matches `hidden when-hidden`), ` MISMATCH` where they differ (AppKit's own rewrites said, not counted;
-//! a plain key wanted shown while its menu is open), then `x5desk: menu: dump: <n> mismatches`, `… dump: edit extras:
-//! <AppKit's additions to Edit>|none`, `… view extras: …`, `… window extras: …` (Window's list of windows left out), `…
-//! dump: window tabbing on|off`, `… dump: responder ours|not ours` (the Edit responder between winit's view and the
-//! window), `… dump: services ours|not ours, windows …, help …`, all in one write; the file then removed),
-//! `keys=<file>` (each time that file appears, its lines, one key spec a line, not trimmed, empty ones skipped
-//! (`menu::spec`: `cmd+shift+z`, `space`, `left`, `f10`, `text:a b` typing the rest of its line; `cmd` is Cmd on macOS
-//! and Ctrl elsewhere, `ctrl` Control on macOS and Ctrl elsewhere), pressed and released as egui events, one spec a UI
-//! pass, `x5desk: keys: <spec>` once delivered; with macOS's bar up a key spec is a real press instead, one after
-//! another (`menu::mac::keys`: the app activated as `menu=` does, `x5desk: keys: key yes|no (…)`, a CGEvent made in the
-//! process for the key's US ANSI position, never posted, through `NSApp.sendEvent:`, said once sent, two UI passes
-//! waited for), `text:` still egui's events; the file then removed), `menubar=off` (no menu bar of the table's, on
-//! macOS winit's kept: the keymap takes its keys, `menu=` and `keys=` as off macOS), `setlang=<file>` (each time that
-//! file appears, the text's locale switched to the tag it holds, as Settings' Language does: on macOS the end of the
-//! next UI pass retitles the bar; the file then removed); under the hook also macOS's keyboard layout once the bar is
-//! up (`x5desk: menu: layout <input source id>`), the keymap's F10 (`x5desk: menu: f10`, with no modal state), the
-//! menus' shutter press dropped (`x5desk: menu: camera.shutter: changed` when the shutter does something else now, `…
-//! not drawn` when no shutter showed), and as they change the editor's undo and redo depths (`x5desk: editor: history
-//! <undo>/<redo>`), the Library's search words (`x5desk: library: search: <words>`), the interface's size (`x5desk:
-//! window: zoom <factor>`), full screen (`x5desk: window: full screen on|off`) and Help's page (`x5desk: help: page
-//! <name>`, `help=`'s names).
+//! full height, e.g. on a host without a monitor, shows the rail's names at 0.75). Menus (`menu.rs`, the logo's popup
+//! `menu/popup.rs`, macOS's bar `menu/mac.rs`): `menu=<file>` (each time that file appears, the menu items whose ids it
+//! names, one per word, in order, clicked in the logo's popup by their press names (`logo`, `menu-<menu id>`,
+//! `menu-<item id>`, as `press=` below), one a UI pass, so none while the window is hidden; of Edit's Cut, Copy and
+//! Paste at most one, last: eframe's event for it closes the popup opened for a next item, as the key typed does;
+//! `x5desk: menu: ran <id>`, `… <id>: disabled` (the popup stays open), `… <id>: not in the popup` for macOS's own, `…
+//! <id>: no such item`; with macOS's bar up through the bar instead, from the main thread's run loop: the app activated
+//! as a click would, up to 2 s for the window to be key (none while it is minimised), `x5desk: menu: key yes|no (app
+//! active)|no (app inactive)` as the items are validated, each item's menu validated, `… <id>: enabled|disabled`, and
+//! the item performed as a click performs it, none when disabled, `… <id>: window shown first` when its `run:` restored
+//! or unhid the window first, `… <id>: refocus [fronted] [min]` as the inbox takes one that shows something, the window
+//! to be focused once shown (shown first by `run:`, minimised now), `… <id>: window hidden` for one on the window's
+//! content taken while it is hidden; the file then removed: write it whole, by a rename), `menudump=<file>` (each time
+//! that file appears, the table as it wants the menus in the state the last UI pass published: a line per menu,
+//! `x5desk: menu: <menu id> | want "<title>" menu`, and one per item and second key, `x5desk: menu: <id> | want
+//! "<title>" <action> "<key>" <mask> <on|off|appkit> <✓|-> <shown|hidden>`, titles and key characters quoted, `"-"` for
+//! a plain key the menus only show, `-` for none; off macOS without macOS's own items; with macOS's bar up, activated
+//! as `menu=` is, the file's steps first, one a line (`open <menu id>`, `close <menu id>`: its delegate told the menu
+//! opens or closed; `title <identifier> <title>`: the item retitled as a native panel's window does Undo's; `validate
+//! <identifier>`: the item validated by ours, `on`, `off` or `not ours`; `unchain`: winit's view's next responder the
+//! window again, then a UI pass asked for, whose `logic` puts the Edit responder back; each said, `x5desk: menu: dump:
+//! <step>: <what it did>`), then each line also ` | got <the same of the item as AppKit holds it>` (AppKit's own items
+//! `appkit-on` or `appkit-off`, not counted; a hidden item whose key AppKit still matches `hidden when-hidden`), `
+//! MISMATCH` where they differ (AppKit's own rewrites said, not counted; a plain key wanted shown while its menu is
+//! open), then `x5desk: menu: dump: <n> mismatches`, `… dump: edit extras: <AppKit's additions to Edit>|none`, `… view
+//! extras: …`, `… window extras: …` (Window's list of windows left out), `… dump: window tabbing on|off`, `… dump:
+//! responder ours|not ours` (the Edit responder between winit's view and the window), `… dump: services ours|not ours,
+//! windows …, help …`, all in one write; the file then removed), `keys=<file>` (each time that file appears, its lines,
+//! not trimmed, empty ones skipped (`menu::spec`: `cmd+shift+z`, `space`, `left`, `f10`, `cmd+1 cmd+e` typed in one
+//! pass, `text:a b` typing the rest of its line; `cmd` is Cmd on macOS and Ctrl elsewhere, `ctrl` Control on macOS and
+//! Ctrl elsewhere), pressed and released as egui events, one line a UI pass, `x5desk: keys: <line>` once delivered, the
+//! input saying from the first on that the window has the focus, as it has when a real key comes; the popup's own ↓
+//! after F10 in a pass of its own, `x5desk: keys: down (f10)`; with macOS's bar up a key spec is a real press instead,
+//! one after another (`menu::mac::keys`: the app activated as `menu=` does, `x5desk: keys: key yes|no (…)`, a CGEvent
+//! made in the process for the key's US ANSI position, never posted, through `NSApp.sendEvent:`, said once sent, two UI
+//! passes waited for), `text:` still egui's events; the file then removed), `menubar=off` (no menu bar of the table's,
+//! on macOS winit's kept: the keymap takes its keys, the logo opens the menus' popup, `menu=` and `keys=` as off
+//! macOS), `setlang=<file>` (each time that file appears, the text's locale switched to the tag it holds, as Settings'
+//! Language does: on macOS the end of the next UI pass retitles the bar; the file then removed); under the hook also
+//! macOS's keyboard layout once the bar is up (`x5desk: menu: layout <input source id>`), the keymap's F10 (`x5desk:
+//! menu: f10`, with no modal state), the menus' shutter press dropped (`x5desk: menu: camera.shutter: changed` when the
+//! shutter does something else now, `… not drawn` when no shutter showed), and as they change the editor's undo and
+//! redo depths (`x5desk: editor: history <undo>/<redo>`), the Library's search words (`x5desk: library: search:
+//! <words>`), the interface's size (`x5desk: window: zoom <factor>`), full screen (`x5desk: window: full screen
+//! on|off`), Help's page (`x5desk: help: page <name>`, `help=`'s names) and, while the Viewer shows a player or a
+//! movie, whether it plays (`x5desk: viewer: playing|paused`) and, paused, its frame (`x5desk: viewer: frame <n>`).
 //! Library: `lib=folder|exports|recent|
 //! album|new|card` (the browser's source at start; `album` and `new` follow no USB bus: with `replay=` the simulated
 //! camera's), `pick=<text>` (select the first tile with a file whose name holds this, once it shows; among the picture
@@ -249,25 +252,25 @@
 //! question's `quit-when-done`, `quit-now`, `quit-cancel`, the Edit place's Project popup `project` (it opens), its
 //! New `project-new` and its Open… `project-open`, the unsaved project's question's `unsaved-save`, `unsaved-dont`,
 //! `unsaved-cancel`, the Library's search field `search` (it gets the focus), the Camera place's Sync time…
-//! `sync-time`; `x5desk: press: <name>` once taken, `… <name>: not shown` when no button of that pass took it; the file
-//! then removed: write it whole, by a rename),
-//! `mslow=<code>/<ms>` (the window's simulated camera, `msim=`,
-//! answers that request code of `link::code`, e.g. 3 for a photo, so many ms later), `shotgate=<file>` (with
-//! `X5DESK_SHOT` the screenshot waits until that file exists); what they say on stderr when it changes: Activity's
-//! header as drawn while it shows (`x5desk: activity: head: <its texts and buttons in drawing order, joined by " | ">`,
-//! `Head::drew`), the Camera place's wait text and the Capture screen's agent's photo
-//! as drawn while the Camera place shows (`x5desk: camera: wait: <text>`, `x5desk: capture: agent: <text>`, `… none`
-//! once gone) and its live preview's pictures shown, in steps of 150 (`x5desk: capture: preview: <n> pictures shown`,
-//! `… none` once it stopped), the Library's note on an agent's card as drawn (`x5desk: library: note: <text>`) and the
-//! Viewer's label on a file an agent opened (`x5desk: library: agent: Opened by an agent`, `… none`), the place shown
-//! (`x5desk: tab: library|editor|camera|live|activity|settings|help`), the questions (`x5desk: activity: stop asked:
-//! <text> <lines joined by "; ">`, `… stop answered yes|no`, `… stop: agents paused` once its yes paused them, `…
-//! stopped agents' jobs: <n>; their recording: <what came of it>`; `x5desk: disconnect: asked: <text>`, `… answered
-//! yes|no`, `… agents paused` once its yes paused them, `… the agent's recording: <what came of it>; disconnecting`, `…
-//! withdrawn: <why>` when its camera is no longer connected or the recording ended, `… pressed again: the agent's
-//! recording is being stopped` for a Disconnect while its yes still stops it), the Camera place's chip on an agent's
-//! delete as drawn (`x5desk: camera: deleting: <text>`, `… none` once gone), and Show log's file, said instead of shown
-//! in a file manager (`x5desk: activity: show log: <path>`).
+//! `sync-time`, the logo `logo` (it opens the menus' popup, off macOS and under `menubar=off`, and leaves an open one
+//! open; none in a modal state), its submenus `menu-<menu id>`, its items `menu-<item id>`; `x5desk: press: <name>`
+//! once taken, `… <name>: not shown` when no button of that pass took it; the file then removed: write it whole, by a
+//! rename), `mslow=<code>/<ms>` (the window's simulated camera, `msim=`, answers that request code of `link::code`,
+//! e.g. 3 for a photo, so many ms later), `shotgate=<file>` (with `X5DESK_SHOT` the screenshot waits until that file
+//! exists); what they say on stderr when it changes: Activity's header as drawn while it shows (`x5desk: activity:
+//! head: <its texts and buttons in drawing order, joined by " | ">`, `Head::drew`), the Camera place's wait text and
+//! the Capture screen's agent's photo as drawn while the Camera place shows (`x5desk: camera: wait: <text>`, `x5desk:
+//! capture: agent: <text>`, `… none` once gone) and its live preview's pictures shown, in steps of 150 (`x5desk:
+//! capture: preview: <n> pictures shown`, `… none` once it stopped), the Library's note on an agent's card as drawn
+//! (`x5desk: library: note: <text>`) and the Viewer's label on a file an agent opened (`x5desk: library: agent: Opened
+//! by an agent`, `… none`), the place shown (`x5desk: tab: library|editor|camera|live|activity|settings|help`), the
+//! questions (`x5desk: activity: stop asked: <text> <lines joined by "; ">`, `… stop answered yes|no`, `… stop: agents
+//! paused` once its yes paused them, `… stopped agents' jobs: <n>; their recording: <what came of it>`; `x5desk:
+//! disconnect: asked: <text>`, `… answered yes|no`, `… agents paused` once its yes paused them, `… the agent's
+//! recording: <what came of it>; disconnecting`, `… withdrawn: <why>` when its camera is no longer connected or the
+//! recording ended, `… pressed again: the agent's recording is being stopped` for a Disconnect while its yes still
+//! stops it), the Camera place's chip on an agent's delete as drawn (`x5desk: camera: deleting: <text>`, `… none` once
+//! gone), and Show log's file, said instead of shown in a file manager (`x5desk: activity: show log: <path>`).
 // wgpu's types nest deeper than 128 when checked for Send / Sync (rust-lang/rust#159228)
 #![recursion_limit = "256"]
 
@@ -1180,6 +1183,30 @@ fn spot(ui: &mut egui::Ui, (name, d, _): Place, on: bool, full: bool, n: usize) 
     }
 }
 
+/// x5desk's logo at the rail's top, 32 tall in a window too low for the places' names (`full` false); `menu`: the
+/// menus' button (Linux, Windows; `menu::popup`), its popup open or not, else a picture with the app's name as tooltip.
+fn logo(ui: &mut egui::Ui, full: bool, menu: Option<bool>) -> egui::Response {
+    use theme::*;
+    let sense = match menu {
+        Some(_) => egui::Sense::click(),
+        None => egui::Sense::hover(),
+    };
+    let h = if full { 40.0 } else { 32.0 };
+    let (r, res) = ui.allocate_exact_size(egui::vec2(40.0, h), sense);
+    let lit = menu.is_some_and(|open| open || res.hovered() || res.has_focus());
+    let (fill, line) = if lit { (LINE, QUIET) } else { (RAISED, LINE) };
+    let p = ui.painter();
+    p.rect(r, 11.0, fill, (1.0, line), egui::StrokeKind::Inside);
+    p.circle_stroke(r.center(), 22.0 / 24.0 * 8.0, (22.0 / 24.0 * 2.0, AMBER));
+    p.circle_filled(r.center(), 22.0 / 24.0 * 3.0, AMBER);
+    if menu.is_none() {
+        return res.on_hover_text("x5desk");
+    }
+    res.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, t("Menu")));
+    res.on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(t("Menu (F10)"))
+}
+
 /// The camera on every screen: link and battery, the battery in the danger colour when low (the X5 shut down at 9 %
 /// with no word from the app, 2026-10-23). `b`: the capture worker's level first (it polls every 10 s).
 fn chip(ui: &mut egui::Ui, i: &camera::Info, b: Option<&link::pb::Battery>) {
@@ -1228,10 +1255,10 @@ fn chip(ui: &mut egui::Ui, i: &camera::Info, b: Option<&link::pb::Battery>) {
 }
 
 /// The test hook's menus (`menu=`, `menudump=`, `keys=`, `setlang=` in `t`): a thread each, looking for its file every
-/// 100 ms; each time it appears, read and removed: the items it names asked for through the inbox as the menus ask, all
-/// at once (the shutter's for the state published last), the table dumped (in one write), the key specs queued, one a
-/// line, the locale switched. With macOS's menu bar up (`menu::native`) the items are performed through the bar, the
-/// dump compares it, and the keys are sent as real presses, one after another (`menu::mac`).
+/// 100 ms; each time it appears, read and removed: the items it names clicked in the logo's popup by their press names
+/// (`menu::popup::names`, one a UI pass), the table dumped (in one write), the key specs queued, a line a UI pass, the
+/// locale switched. With macOS's menu bar up (`menu::native`) the items are performed through the bar, the dump
+/// compares it, and the keys are sent as real presses, one after another (`menu::mac`).
 fn menu_hooks(ctx: &egui::Context, t: &Test) {
     let on_file = |k: &'static str, p: Option<PathBuf>, f: Box<dyn Fn(String) + Send>| {
         if let Some(p) = p {
@@ -1248,38 +1275,24 @@ fn menu_hooks(ctx: &egui::Context, t: &Test) {
             });
         }
     };
+    let c = ctx.clone();
     on_file(
         "menu",
         t.menu.clone(),
-        Box::new(|s| {
+        Box::new(move |s| {
             #[cfg(target_os = "macos")]
             if menu::native() {
                 return menu::mac::menu(s.split_whitespace().map(String::from).collect());
             }
-            let mut asks = vec![];
             for id in s.split_whitespace() {
-                let cmd = match menu::find(id).map(menu::Item::cmd) {
-                    None => {
-                        eprintln!("x5desk: menu: {id}: no such item");
-                        continue;
+                match menu::popup::names(id) {
+                    Some(n) => press::push(&c, n),
+                    None if menu::find(id).is_some() => {
+                        eprintln!("x5desk: menu: {id}: not in the popup")
                     }
-                    Some(None) => {
-                        eprintln!("x5desk: menu: {id}: AppKit's own");
-                        continue;
-                    }
-                    Some(Some(menu::Cmd::Shutter(_))) => {
-                        let s = menu::state().shutter;
-                        menu::Cmd::Shutter(s.map_or(0, menu::Shutter::code))
-                    }
-                    Some(Some(c)) => c,
-                };
-                asks.push(inbox::Ask::Menu {
-                    cmd,
-                    fronted: false,
-                })
+                    None => eprintln!("x5desk: menu: {id}: no such item"),
+                }
             }
-            // together: one `logic` pass takes them, one `ui` pass runs them
-            inbox::push_all(asks)
         }),
     );
     #[cfg(target_os = "macos")]
@@ -1394,10 +1407,11 @@ struct App {
     modified: bool,
     /// the test hook's changes of the project asked for (`pedit=`), made by the next `ui` pass, as every edit is
     pedits: u32,
-    /// the menus' state as the last `ui` pass published it (`menu::State`), which the keymap reads; the commands
-    /// queued for the next `ui` pass (the keymap's, the inbox's asks)
+    /// the menus' state as the last `ui` pass published it (`menu::State`), which the keymap and the logo's popup read;
+    /// the commands queued for the next `ui` pass (the keymap's, the popup's picks, the inbox's asks); the popup
     menu: menu::State,
     due: Vec<menu::Due>,
+    popup: menu::popup::Popup,
     /// macOS: the text's locale the menu bar's titles are in (`l10n::on`), retitled at the end of a `ui` pass once it
     /// changed
     #[cfg(target_os = "macos")]
@@ -2024,8 +2038,8 @@ impl App {
                 }
             });
         }
-        // `menu=`, `menudump=`, `keys=`: each time the file appears, the items it names asked for (as the menus ask),
-        // the table dumped, its key specs queued (one a line); the file then removed
+        // `menu=`, `menudump=`, `keys=`: each time the file appears, the items it names clicked (in the logo's popup,
+        // or through macOS's bar), the table dumped, its key specs queued (one a line); the file then removed
         if let Some(t) = &test {
             menu_hooks(&cc.egui_ctx, t);
         }
@@ -2106,6 +2120,7 @@ impl App {
             pedits: 0,
             menu: menu::State::default(),
             due: vec![],
+            popup: Default::default(),
             #[cfg(target_os = "macos")]
             lang: l10n::on(),
             quitq,
@@ -2264,16 +2279,25 @@ impl App {
     }
 
     /// Under the hook: the editor's undo and redo depths and the Library's search words (none said before the search
-    /// was first used), the interface's size, full screen, Help's page, when they changed.
+    /// was first used), the interface's size, full screen, Help's page, whether the Viewer's player or movie plays and,
+    /// paused, its frame, when they changed.
     fn say_menus(&mut self, ctx: &egui::Context) {
         let (u, r) = self.ed.depths();
         let full = ctx.input(|i| i.viewport().fullscreen) == Some(true);
-        for (k, s) in [
+        let mut lines = vec![
             ("editor: history", format!("{u}/{r}")),
             ("window: zoom", format!("{:.1}", ctx.zoom_factor())),
             ("window: full screen", ["off", "on"][full as usize].into()),
             ("help: page", self.help.page.name().into()),
-        ] {
+        ];
+        if let Some((playing, k)) = self.lib.at() {
+            lines.push(("viewer:", ["paused", "playing"][playing as usize].into()));
+            // while it plays it moves by itself
+            if !playing {
+                lines.push(("viewer: frame", k.to_string()))
+            }
+        }
+        for (k, s) in lines {
             if self.said.get(k) != Some(&s) {
                 eprintln!("x5desk: {k} {s}");
                 self.said.insert(k, s);
@@ -2536,7 +2560,7 @@ impl App {
 
 impl eframe::App for App {
     /// Before each pass, logic-only ones too: the keys injected for egui (`menu::INJECT`: the menus' Undo, Redo and
-    /// Select All for a text field, the test hook's `keys=`) join its events.
+    /// Select All for a text field, the popup's ↓ after F10, the test hook's `keys=`) join its events.
     fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
         menu::drain(raw)
     }
@@ -2727,6 +2751,7 @@ impl eframe::App for App {
                     self.pedits += 1;
                     ctx.request_repaint()
                 }
+                #[cfg(target_os = "macos")]
                 inbox::Ask::Menu { cmd, fronted } => self.menu_ask(ctx, cmd, fronted, min),
             }
         }
@@ -2801,10 +2826,17 @@ impl eframe::App for App {
             ctx.request_repaint()
         }
         // the menus' keys, before anything reads the events (`menu::keymap`; those injected for egui left to it); their
-        // commands run after the ticks
-        let k = menu::keymap(&ctx, &self.menu, menu::native(), menu::OS, menu::fresh());
-        self.due
-            .extend(k.cmds.into_iter().map(|cmd| menu::Due { cmd }));
+        // commands run after the ticks. Before them the logo's popup: such a key closes it, and once it closed the
+        // focus it found goes back, the keymap's text state with it
+        let inj = menu::fresh();
+        self.popup.typed(&ctx, menu::OS, &inj);
+        if let Some(f) = self.popup.give_back(&ctx) {
+            self.menu = f.over(self.menu)
+        }
+        let k = menu::keymap(&ctx, &self.menu, menu::native(), menu::OS, inj);
+        let due = |cmd| menu::Due { cmd, found: None };
+        self.due.extend(k.cmds.into_iter().map(due));
+        self.popup.f10 = k.f10;
         if k.f10 && self.hook {
             eprintln!("x5desk: menu: f10")
         }
@@ -3058,24 +3090,15 @@ impl eframe::App for App {
                 ui.spacing_mut().item_spacing.y = 4.0;
                 let mut go = None;
                 ui.vertical_centered(|ui| {
+                    // the menus' popup where no menu bar of the table's is up (macOS's)
+                    if !menu::native() {
+                        let draw = |ui: &mut egui::Ui, open| logo(ui, full, Some(open));
+                        let d = (self.popup).show(ui, &self.menu, menu::OS, hook, draw);
+                        self.due.extend(d)
+                    } else if full {
+                        logo(ui, full, None);
+                    }
                     if full {
-                        let (r, res) =
-                            ui.allocate_exact_size(egui::vec2(40.0, 40.0), egui::Sense::hover());
-                        let p = ui.painter();
-                        p.rect(
-                            r,
-                            11.0,
-                            theme::RAISED,
-                            (1.0, theme::LINE),
-                            egui::StrokeKind::Inside,
-                        );
-                        p.circle_stroke(
-                            r.center(),
-                            22.0 / 24.0 * 8.0,
-                            (22.0 / 24.0 * 2.0, theme::AMBER),
-                        );
-                        p.circle_filled(r.center(), 22.0 / 24.0 * 3.0, theme::AMBER);
-                        res.on_hover_text("x5desk");
                         ui.add_space(10.0);
                     }
                     for (i, p) in PLACES.into_iter().enumerate().take(TOP) {
@@ -4175,6 +4198,147 @@ mod tests {
         assert_eq!(frame(Some(Enter)), [false, true, false]);
         frame(Some(Tab));
         assert_eq!(frame(Some(Space)), [false, false, true]);
+    }
+
+    /// The logo as the menus' button (Linux, Windows): the rail's first Tab stop, before the places; Enter opens its
+    /// popup, ↓ goes to the first entry, Escape closes it and the logo has the focus again in the next pass. For screen
+    /// readers: a button "Menu" with a popup menu, expanded while open; the entries are menu items, the places radio
+    /// items with the current one checked, each key in the shortcut property and not in the name. Where the bar is up
+    /// (macOS) the logo takes no Tab: the first is the first place.
+    #[test]
+    fn logo_keys() {
+        use super::{Tab, menu};
+        use eframe::egui::{self, Event, Key as K, Role, accesskit};
+        let _q = (super::press::TESTS.lock()).unwrap_or_else(std::sync::PoisonError::into_inner);
+        let s = menu::State {
+            tab: Tab::Editor,
+            ..Default::default()
+        };
+        // a pass of the rail as `App::ui` draws it, the popup's part with it unless the bar is up: the entries by name,
+        // the one with the focus
+        let rail = |ctx: &egui::Context, p: &mut menu::popup::Popup, bar: bool, k: Option<K>| {
+            let raw = egui::RawInput {
+                focused: true,
+                events: (k.into_iter())
+                    .map(|key| Event::Key {
+                        key,
+                        physical_key: None,
+                        pressed: true,
+                        repeat: false,
+                        modifiers: Default::default(),
+                    })
+                    .collect(),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(raw, |ui| {
+                p.give_back(ui.ctx());
+                if bar {
+                    super::logo(ui, true, None);
+                } else {
+                    p.show(ui, &s, menu::Os::Linux, false, |ui, o| {
+                        super::logo(ui, true, Some(o))
+                    });
+                }
+                for (i, p) in super::PLACES.into_iter().enumerate() {
+                    super::spot(ui, p, i == 1, true, 0);
+                }
+            });
+            out.textures_delta.clear();
+            let u = out
+                .platform_output
+                .accesskit_update
+                .expect("AccessKit is on");
+            let name = |id| {
+                let n = u.nodes.iter().find(|n| n.0 == id)?;
+                n.1.label().map(String::from)
+            };
+            let f = name(u.focus);
+            let nodes: Vec<(String, accesskit::Node)> = (u.nodes.into_iter())
+                .filter(|(_, n)| ![Role::Tab, Role::Menu].contains(&n.role()))
+                .filter_map(|(_, n)| Some((n.label()?.to_string(), n)))
+                .collect();
+            (nodes, f)
+        };
+        // the one entry of that name (View's Edit and the menu Edit both show then)
+        let of = |n: &[(String, accesskit::Node)], s: &str| {
+            let mut v = n.iter().filter(|x| x.0 == s);
+            let x = v.next().unwrap_or_else(|| panic!("no {s}")).1.clone();
+            assert!(v.next().is_none(), "{s} twice");
+            x
+        };
+        let new = || {
+            let ctx = egui::Context::default();
+            ctx.enable_accesskit();
+            (ctx, menu::popup::Popup::default())
+        };
+        let (ctx, mut p) = new();
+        let mut pass = |k: Option<K>| rail(&ctx, &mut p, false, k);
+        pass(None);
+        let (n, f) = pass(Some(K::Tab));
+        assert_eq!(f.as_deref(), Some("Menu"));
+        let logo = of(&n, "Menu");
+        assert_eq!(logo.role(), Role::Button);
+        assert_eq!(logo.has_popup(), Some(accesskit::HasPopup::Menu));
+        assert_eq!(logo.is_expanded(), Some(false));
+        // opened by Enter (its first pass only measures it)
+        pass(Some(K::Enter));
+        let (n, f) = pass(None);
+        assert_eq!(
+            (f.as_deref(), of(&n, "Menu").is_expanded()),
+            (Some("Menu"), Some(true))
+        );
+        assert_eq!(of(&n, "View").role(), Role::MenuItem);
+        assert_eq!(of(&n, "View").has_popup(), Some(accesskit::HasPopup::Menu));
+        assert_eq!(of(&n, "View").is_expanded(), Some(false));
+        assert_eq!(of(&n, "Settings…").role(), Role::MenuItem);
+        assert_eq!(of(&n, "Settings…").keyboard_shortcut(), Some("Ctrl+,"));
+        pass(Some(K::ArrowDown));
+        assert_eq!(pass(None).1.as_deref(), Some("File"));
+        // View's places
+        pass(Some(K::ArrowDown));
+        pass(Some(K::ArrowDown));
+        pass(None);
+        let (n, f) = pass(None);
+        assert_eq!(
+            (f.as_deref(), of(&n, "View").is_expanded()),
+            (Some("View"), Some(true))
+        );
+        for (name, on, key) in [("Library", false, "Ctrl+1"), ("Stream", false, "Ctrl+4")] {
+            let x = of(&n, name);
+            assert_eq!(x.role(), Role::MenuItemRadio, "{name}");
+            assert_eq!(x.toggled(), Some(accesskit::Toggled::from(on)), "{name}");
+            assert_eq!(x.keyboard_shortcut(), Some(key), "{name}");
+        }
+        let checked: Vec<&String> = (n.iter())
+            .filter(|x| x.1.toggled() == Some(accesskit::Toggled::True))
+            .map(|x| &x.0)
+            .collect();
+        assert_eq!(checked, ["Edit"]);
+        assert_eq!(of(&n, "Refresh").role(), Role::MenuItem);
+        assert!(of(&n, "Refresh").is_disabled() && of(&n, "Refresh").toggled().is_none());
+        assert!(
+            n.iter()
+                .all(|(k, _)| !k.contains("Ctrl") && !k.contains("F11")),
+            "{:?}",
+            n
+        );
+        pass(Some(K::Escape));
+        let (n, f) = pass(None);
+        assert_eq!(
+            (f.as_deref(), of(&n, "Menu").is_expanded()),
+            (Some("Menu"), Some(false))
+        );
+        assert_eq!(
+            pass(Some(K::Tab)).1.as_deref(),
+            Some("Library"),
+            "the places next"
+        );
+        // the bar up: no stop of the logo's
+        let (ctx, mut p) = new();
+        rail(&ctx, &mut p, true, None);
+        let (n, f) = rail(&ctx, &mut p, true, Some(K::Tab));
+        assert_eq!(f.as_deref(), Some("Library"));
+        assert!(n.iter().all(|x| x.0 != "Menu"));
     }
 
     /// The error wgpu 30 reports for `Surface::configure` when another thread submitted during its idle wait, and

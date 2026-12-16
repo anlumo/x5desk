@@ -3,20 +3,22 @@
 //! (`kind`). Keys have one owner each: on Linux and Windows the keymap (`keymap`, at the start of each UI pass) takes
 //! the table's Ctrl keys, matching their modifiers exactly, the digits by their position first; on macOS the menu bar
 //! built from the table (`mac.rs`) takes the Cmd keys, the keymap none (before the bar is up, or under the hook's
-//! `menubar=off`, winit's menu takes Cmd-Q, Cmd-H and Option-Cmd-H, and the keymap the rest with Cmd). Where the
-//! keymap runs, a focused text field keeps its own keys (`Key.field`: Undo, Redo, Ctrl+W off macOS) and Cut, Copy,
-//! Paste and Select All are egui's (`Key.egui`); macOS's bar takes those keys while its Edit items are enabled and
-//! hands them to egui (a field's Undo, Redo and Select All injected, Cut, Copy and Paste as egui's `Request…`
-//! commands), egui-winit getting the key itself only while the item is off. The plain keys (Space, S, K, Delete, the
-//! arrows) are the screens', which act only with no widget focused and no popup open (the macOS bar only shows them,
-//! while their menu is open). Every command runs in `App::ui`, before the screens draw (`run.rs`): the keymap's at
-//! once, the asks of other threads and of the bar's items through the inbox (`inbox::Ask::Menu`), Mark Highlight in
-//! `logic`, as it needs no window. Keys injected for egui (`INJECT`: Undo, Redo and Select All for a text field, the
-//! test hook's `keys=`) reach it in the next pass, through `App::raw_input_hook`; the keymap never takes those for a
-//! text field (`fresh`).
+//! `menubar=off`, winit's menu takes Cmd-Q, Cmd-H and Option-Cmd-H, and the keymap the rest with Cmd). Where no bar is
+//! up the rail's logo opens the table as a popup (`popup.rs`), F10 too. Where the keymap runs, a focused text field
+//! keeps its own keys (`Key.field`: Undo, Redo, Ctrl+W off macOS) and Cut, Copy, Paste and Select All are egui's
+//! (`Key.egui`); macOS's bar takes those keys while its Edit items are enabled and hands them to egui (a field's Undo,
+//! Redo and Select All injected, Cut, Copy and Paste as egui's `Request…` commands), egui-winit getting the key itself
+//! only while the item is off. The plain keys (Space, S, K, Delete, the arrows) are the screens', which act only with
+//! no widget focused and no popup open (the macOS bar only shows them, while their menu is open). Every command runs in
+//! `App::ui`, before the screens draw (`run.rs`): the keymap's at once, the popup's picks in the next pass, the asks of
+//! the bar's items through the inbox (`inbox::Ask::Menu`), their Mark Highlight in `logic`, as it needs no window. Keys
+//! injected for egui (`INJECT`: Undo, Redo and Select All for a text field, the popup's ↓ after F10, the test hook's
+//! `keys=`) reach it in the next pass, through `App::raw_input_hook`; the keymap never takes those for a text field
+//! (`fresh`).
 
 #[cfg(target_os = "macos")]
 pub mod mac;
+pub mod popup;
 pub mod run;
 #[cfg(test)]
 mod tests;
@@ -141,10 +143,38 @@ pub fn id(c: Cmd) -> &'static str {
     }
 }
 
-/// A queued command (`App.due`), run by the next `ui` pass.
+/// What the logo's popup found as it opened (`popup.rs`): the focused widget, which gets the focus back once it closed,
+/// and the text state, which its items and a pick of one follow (opening it takes the focus from a text field).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Found {
+    pub focus: Option<egui::Id>,
+    pub text: bool,
+    pub copy: bool,
+}
+
+impl Found {
+    /// `s` with the text state found.
+    pub fn over(&self, s: State) -> State {
+        State {
+            text: self.text,
+            copy: self.copy,
+            ..s
+        }
+    }
+}
+
+/// A queued command (`App.due`), run by the next `ui` pass; a popup's pick with what the popup had found.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Due {
     pub cmd: Cmd,
+    pub found: Option<Found>,
+}
+
+impl Due {
+    /// The state it runs against: `fresh`, a popup's pick's with the text state its item was shown with.
+    pub fn state(&self, fresh: State) -> State {
+        self.found.map_or(fresh, |f| f.over(fresh))
+    }
 }
 
 /// The OS whose keys apply.
@@ -856,7 +886,9 @@ pub fn find(id: &str) -> Option<&'static Item> {
     items().find(|i| i.id == id && i.run != Do::Sep)
 }
 
-/// What a command is to a window that is minimised or hidden.
+/// What a command is to a window that is minimised or hidden: macOS's bar's alone, as the keymap and the popup act only
+/// in a window that shows.
+#[cfg(any(target_os = "macos", test))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     /// it shows something: the window is brought back first
@@ -869,6 +901,7 @@ pub enum Kind {
     Always,
 }
 
+#[cfg(any(target_os = "macos", test))]
 pub fn kind(c: Cmd) -> Kind {
     match c {
         Cmd::About
@@ -887,6 +920,33 @@ pub fn kind(c: Cmd) -> Kind {
         Cmd::Highlight => Kind::Device,
         Cmd::Quit => Kind::Always,
         _ => Kind::Content,
+    }
+}
+
+/// What `logic` does with an ask for a command ([`taken`]).
+#[cfg(any(target_os = "macos", test))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Taken {
+    /// run at once, against the state the last UI pass published
+    Now,
+    /// dropped: on the content of a window that is hidden
+    Dropped,
+    /// for the next UI pass; a minimised window restored first, focused once it shows
+    Queued { restore: bool, focus: bool },
+}
+
+/// What `logic` does with an ask for a command of kind `k` through the inbox (macOS's bar), the window hidden (`hid`),
+/// minimised (`min`), shown for it already (`fronted`, the bar's `run:`).
+#[cfg(any(target_os = "macos", test))]
+pub fn taken(k: Kind, hid: bool, min: bool, fronted: bool) -> Taken {
+    let shows = k == Kind::Shows;
+    match k {
+        Kind::Device => Taken::Now,
+        Kind::Content if hid => Taken::Dropped,
+        _ => Taken::Queued {
+            restore: shows && min,
+            focus: shows && (min || fronted),
+        },
     }
 }
 
@@ -1024,6 +1084,12 @@ impl Default for State {
 /// open (a menu, a combo box), whose keys they are then.
 pub fn busy(ctx: &egui::Context) -> bool {
     ctx.memory(|m| m.focused().is_some()) || egui::Popup::is_any_open(ctx)
+}
+
+/// Whether text is selected in a label (a press anywhere else takes it away).
+pub fn selected(ctx: &egui::Context) -> bool {
+    use egui::text_selection::LabelSelectionState;
+    ctx.with_plugin(|s: &mut LabelSelectionState| s.has_selection()) == Some(true)
 }
 
 /// Whether plain key `k` was pressed in input `i` (repeats too) with no Cmd held (Ctrl off macOS; macOS's Control
@@ -1220,8 +1286,8 @@ pub struct Keymap {
 /// instead, `mac.rs`): the digit keys (the places, Actual Size) by their position first (not a
 /// keypad's with Num Lock off, whose logical key is an arrow or the like), then every key by its logical key
 /// ([`Key::matches`]). A field key is left to a focused text field (`s.text`), egui's own keys, plain keys and the
-/// keys injected for egui (`inj`, [`fresh`]) always. F10 alone (no modifier) is taken too. With a menu bar of ours up
-/// (`native`) it takes nothing.
+/// keys injected for egui (`inj`, [`fresh`]) always. F10 alone (no modifier) is taken too, its repeats with no effect.
+/// With a menu bar of ours up (`native`) it takes nothing.
 pub fn keymap(ctx: &egui::Context, s: &State, native: bool, os: Os, mut inj: Vec<Event>) -> Keymap {
     let mut k = Keymap::default();
     if native {
@@ -1240,13 +1306,15 @@ pub fn keymap(ctx: &egui::Context, s: &State, native: bool, os: Os, mut inj: Vec
                 key,
                 pressed: true,
                 modifiers,
+                repeat,
                 ..
             } = e
             else {
                 return true;
             };
             if *key == K::F10 && modifiers.is_none() {
-                k.f10 |= !s.modal;
+                // held, it opens the popup once
+                k.f10 |= !s.modal && !repeat;
                 return false;
             }
             // the digits by position only while the key is no other: Num Lock off, the keypad's 0 to 5 keep their
@@ -1299,10 +1367,19 @@ pub struct Row {
 /// the Help menu's search, AppKit then blanking the item's key; other layouts' Cmd-? runs x5desk Help (seen by hand).
 pub const HELP_MAC: &str = "x5desk Help; on a US layout the Help menu's search";
 
+/// Help's row of F10, which opens the logo's popup and is no item's key: its id (no item's), its title.
+pub const F10: (&str, &str) = ("f10", "Open the menu");
+
 /// Help's rows of the table on `os`: each item whose key there has Cmd, Ctrl, Control or Alt, or is a function key
 /// (Shift alone does not count), with its second keys; on macOS AppKit's own items of the bar too (Hide, Minimize),
-/// and x5desk Help's row says what Cmd-? does there ([`HELP_MAC`]).
+/// and x5desk Help's row says what Cmd-? does there ([`HELP_MAC`]); elsewhere F10's, the logo's popup ([`F10`]).
 pub fn help_rows(os: Os) -> Vec<Row> {
+    let f10 = (os != Os::Mac).then(|| Row {
+        id: F10.0,
+        tag: None,
+        keys: Key::plain(K::F10).text(os),
+        title: F10.1,
+    });
     items()
         .filter(|i| (!i.mac_only || os == Os::Mac) && i.run != Do::Sep)
         .filter_map(|i| {
@@ -1321,6 +1398,7 @@ pub fn help_rows(os: Os) -> Vec<Row> {
                 title,
             })
         })
+        .chain(f10)
         .collect()
 }
 
@@ -1485,20 +1563,28 @@ pub fn dump(s: &State, os: Os) -> Vec<String> {
 }
 
 /// Keys for egui (the next pass gets them, through `App::raw_input_hook`): Undo, Redo and Select All's for a text
-/// field (`run`), and the test hook's `keys=` specs, one a UI pass (`x5desk: keys: <spec>` once delivered).
+/// field (`run`), the popup's ↓ after F10 ([`down`]), and the test hook's `keys=` lines, one a UI pass (`x5desk: keys:
+/// <line>` once delivered).
 struct Inject {
     events: Vec<Event>,
+    /// ↓ for the popup F10 opened, said under the hook (true)
+    down: Option<bool>,
     specs: VecDeque<String>,
     /// a spec delivered that no UI pass has seen yet
     wait: bool,
+    /// a spec was delivered: the input says from then on that the window has the focus, as it has when a real key comes
+    /// (egui's menus and focus marks ask), whatever app is in front
+    typed: bool,
     /// `events` given to egui that no UI pass's keymap has seen yet ([`fresh`]): they are the widgets' alone
     fresh: Vec<Event>,
 }
 
 static INJECT: Mutex<Inject> = Mutex::new(Inject {
     events: Vec::new(),
+    down: None,
     specs: VecDeque::new(),
     wait: false,
+    typed: false,
     fresh: Vec::new(),
 });
 
@@ -1516,6 +1602,11 @@ pub fn pair(k: K, shift: bool, os: Os) -> [Event; 2] {
         ctrl: os != Os::Mac,
         ..Modifiers::COMMAND
     };
+    presses(k, m)
+}
+
+/// `k` with `m` pressed and released, at its own position.
+fn presses(k: K, m: Modifiers) -> [Event; 2] {
     [true, false].map(|pressed| Event::Key {
         key: k,
         physical_key: Some(k),
@@ -1531,6 +1622,14 @@ pub fn inject(ctx: &egui::Context, events: impl IntoIterator<Item = Event>) {
     ctx.request_repaint()
 }
 
+/// ↓ to egui in the next pass, in which no spec of the hook's goes (egui keeps a pass's last arrow alone): the popup
+/// F10 opened highlights its first entry, as GTK's and Windows' menus do (Enter on the logo would close it again). Said
+/// under the hook (`hook`) once delivered: `x5desk: keys: down (f10)`.
+pub fn down(ctx: &egui::Context, hook: bool) {
+    inj().down = Some(hook);
+    ctx.request_repaint()
+}
+
 /// The test hook's `keys=`: `specs` queued, delivered one a UI pass.
 pub fn keys(ctx: &egui::Context, specs: impl IntoIterator<Item = String>) {
     inj().specs.extend(specs);
@@ -1538,13 +1637,20 @@ pub fn keys(ctx: &egui::Context, specs: impl IntoIterator<Item = String>) {
 }
 
 /// Before each pass (`App::raw_input_hook`, logic-only passes too, whose input eframe keeps for the next UI pass): what
-/// was injected goes into `raw`'s events (and to [`fresh`]), and the next `keys=` spec once a UI pass saw the last one
-/// (said on stderr; one that reads as no key is said and dropped).
+/// was injected goes into `raw`'s events (and to [`fresh`]), then the popup's ↓ ([`down`]), else the next `keys=` spec
+/// once a UI pass saw the last one (said on stderr; one that reads as no key is said and dropped).
 pub fn drain(raw: &mut egui::RawInput) {
     let mut g = inj();
     let q = &mut *g;
+    raw.focused |= q.typed;
     q.fresh.extend(q.events.iter().cloned());
     raw.events.append(&mut q.events);
+    if let Some(hook) = q.down.take() {
+        if hook {
+            eprintln!("x5desk: keys: down (f10)")
+        }
+        return raw.events.extend(presses(K::ArrowDown, Modifiers::NONE));
+    }
     if q.wait {
         return;
     }
@@ -1553,7 +1659,7 @@ pub fn drain(raw: &mut egui::RawInput) {
             Some(e) => {
                 eprintln!("x5desk: keys: {s}");
                 raw.events.extend(e);
-                q.wait = true;
+                (q.wait, q.typed, raw.focused) = (true, true, true);
                 return;
             }
             None => eprintln!("x5desk: keys: {s}: no such key"),
@@ -1575,7 +1681,7 @@ pub fn seen() -> bool {
     PASSES.fetch_add(1, Relaxed);
     let mut q = inj();
     q.wait = false;
-    !q.specs.is_empty() || !q.events.is_empty()
+    !q.specs.is_empty() || !q.events.is_empty() || q.down.is_some()
 }
 
 /// The UI passes begun so far.
@@ -1594,30 +1700,29 @@ pub fn pending() -> bool {
 /// The test hook's key spec as egui-winit sends it on `os`: modifiers `cmd` (egui's COMMAND: Cmd on macOS, Ctrl
 /// elsewhere), `ctrl` (Control; off macOS the same key as `cmd`), `alt`, `shift`, joined with `+` before a key name
 /// (`space`, `enter`, `escape`, `backspace`, `delete`, `left`, `right`, `up`, `down`, `tab`, `f1`…, `plus`, `minus`,
-/// `equals`, `comma`, a letter or a digit), pressed and released; `text:<s>` types `s`, a character at a time (its
-/// key, when it has one, and its text).
+/// `equals`, `comma`, a letter or a digit), pressed and released, several in one pass separated by spaces (`cmd+1
+/// cmd+e`); `text:<s>` types `s`, a character at a time (its key, when it has one, and its text).
 pub fn spec(s: &str, os: Os) -> Option<Vec<Event>> {
-    let ev = |key: K, pressed, modifiers| Event::Key {
-        key,
-        physical_key: Some(key),
-        pressed,
-        repeat: false,
-        modifiers,
+    let Some(t) = s.strip_prefix("text:") else {
+        let v: Option<Vec<_>> = s.split(' ').map(|k| chord(k, os)).collect();
+        return Some(v?.concat());
     };
-    if let Some(t) = s.strip_prefix("text:") {
-        let mut v = vec![];
-        for c in t.chars() {
-            let k = name(&c.to_string());
-            let m = Modifiers {
-                shift: c.is_uppercase(),
-                ..Modifiers::NONE
-            };
-            v.extend(k.map(|k| ev(k, true, m)));
-            v.push(Event::Text(c.to_string()));
-            v.extend(k.map(|k| ev(k, false, m)));
-        }
-        return Some(v);
+    let mut v = vec![];
+    for c in t.chars() {
+        let m = Modifiers {
+            shift: c.is_uppercase(),
+            ..Modifiers::NONE
+        };
+        let k = name(&c.to_string()).map(|k| presses(k, m));
+        v.extend(k.iter().map(|k| k[0].clone()));
+        v.push(Event::Text(c.to_string()));
+        v.extend(k.iter().map(|k| k[1].clone()));
     }
+    Some(v)
+}
+
+/// One key of [`spec`]'s with its modifiers.
+fn chord(s: &str, os: Os) -> Option<[Event; 2]> {
     let mut parts: Vec<&str> = s.split('+').collect();
     let key = name(parts.pop()?)?;
     let mut m = Modifiers::NONE;
@@ -1631,7 +1736,7 @@ pub fn spec(s: &str, os: Os) -> Option<Vec<Event>> {
             _ => return None,
         }
     }
-    Some(vec![ev(key, true, m), ev(key, false, m)])
+    Some(presses(key, m))
 }
 
 /// A key by its spec name (`left`, `f10`, `a`, `1`, `space`).

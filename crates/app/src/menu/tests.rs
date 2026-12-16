@@ -1465,19 +1465,26 @@ fn key_specs() {
     assert_eq!(t, want);
     assert_eq!(spec("hyper+a", Os::Mac), None);
     assert_eq!(spec("cmd+nokey", Os::Mac), None);
+    // two keys in one pass
+    let two = [spec("cmd+1", Os::Linux), spec("cmd+e", Os::Linux)].map(Option::unwrap);
+    assert_eq!(spec("cmd+1 cmd+e", Os::Linux), Some(two.concat()));
+    assert_eq!(spec("cmd+1 nokey", Os::Linux), None);
 }
 
 /// What is injected reaches the next pass's input whole; the hook's specs one a UI pass: the next only once a UI pass
-/// saw the last (a logic-only pass's input waits in eframe for the next UI pass), each said.
+/// saw the last (a logic-only pass's input waits in eframe for the next UI pass), each said, the input saying from the
+/// first on that the window has the focus. The popup's ↓ comes in a pass of its own, before the next spec, and is no
+/// field's key.
 #[test]
 fn injected() {
+    let _q = (crate::press::TESTS.lock()).unwrap_or_else(std::sync::PoisonError::into_inner);
     let ctx = egui::Context::default();
     let raw = || {
         let mut r = RawInput::default();
         drain(&mut r);
         r.events
     };
-    while seen() || !raw().is_empty() {}
+    while !raw().is_empty() | seen() {}
     fresh();
     inject(&ctx, pair(K::A, false, Os::Mac));
     keys(&ctx, ["s", "nokey", "left"].map(String::from));
@@ -1497,4 +1504,73 @@ fn injected() {
     );
     assert!(!seen());
     assert!(raw().is_empty());
+    let mut r = RawInput {
+        focused: false,
+        ..Default::default()
+    };
+    drain(&mut r);
+    assert!(r.focused, "keys come to a window with the focus");
+    keys(&ctx, ["right".to_string()]);
+    down(&ctx, true);
+    assert!(seen(), "the ↓ waits for a pass");
+    assert_eq!(raw(), spec("down", OS).unwrap(), "alone in its pass");
+    assert!(fresh().is_empty());
+    assert!(seen());
+    assert_eq!(raw(), spec("right", OS).unwrap());
+    assert!(!seen());
+}
+
+/// The state a queued command runs against: the fresh one; a popup's pick's with the text state the popup found, the
+/// field's focus lost to it since, or come in another field.
+#[test]
+fn due() {
+    let fresh = State {
+        undo: true,
+        ..on(crate::Tab::Editor)
+    };
+    let due = |found| Due {
+        cmd: Cmd::Cut,
+        found,
+    };
+    assert_eq!(due(None).state(fresh), fresh);
+    let field = Found {
+        focus: Some(Id::unique("field")),
+        text: true,
+        copy: true,
+    };
+    let s = due(Some(field)).state(fresh);
+    let want = State {
+        text: true,
+        copy: true,
+        ..fresh
+    };
+    assert_eq!(s, want);
+    assert!(enabled(Cmd::Cut, &s) && !enabled(Cmd::Cut, &fresh));
+    let none = Found {
+        focus: None,
+        text: false,
+        copy: false,
+    };
+    assert_eq!(due(Some(none)).state(want), fresh);
+}
+
+/// What `logic` does with the bar's asks: Mark Highlight at once, whatever the window; a command on the content dropped
+/// while the window is hidden, queued while it shows; one that shows something restores a minimised window, and focuses
+/// it once shown then and when the bar's `run:` showed it already; Quit waits for no window.
+#[test]
+fn asks() {
+    let q = |restore, focus| Taken::Queued { restore, focus };
+    for hid in [false, true] {
+        for min in [false, true] {
+            for fronted in [false, true] {
+                let t = |k| taken(k, hid, min, fronted);
+                let at = (hid, min, fronted);
+                assert_eq!(t(Kind::Device), Taken::Now, "{at:?}");
+                let c = if hid { Taken::Dropped } else { q(false, false) };
+                assert_eq!(t(Kind::Content), c, "{at:?}");
+                assert_eq!(t(Kind::Shows), q(min, min || fronted), "{at:?}");
+                assert_eq!(t(Kind::Always), q(false, false), "{at:?}");
+            }
+        }
+    }
 }

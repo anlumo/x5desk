@@ -519,6 +519,19 @@ impl Library {
         }
     }
 
+    /// While the Viewer shows a player or a movie: whether it plays, its frame (the one sought while a seek runs).
+    pub fn at(&self) -> Option<(bool, usize)> {
+        match (&self.player, &self.movie) {
+            _ if !self.viewing => None,
+            (Some(p), _) => {
+                let p = p.lock().unwrap();
+                Some((p.playing(), p.at()))
+            }
+            (_, Some(m)) => Some((m.playing(), m.at())),
+            _ => None,
+        }
+    }
+
     /// Play or pause the Viewer's player or movie (the menus', as Space).
     pub fn play_pause(&mut self) {
         match (&self.player, &mut self.movie) {

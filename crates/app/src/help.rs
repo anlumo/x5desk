@@ -1752,14 +1752,24 @@ mod tests {
     /// The menus' commands on Help's cards (`menu::help_rows`), for each OS: exactly the table's items whose key there
     /// has Cmd, Ctrl, Control or Alt, or is a function key, with its second keys (Shift alone, as Shift+←, is none of
     /// them), on macOS AppKit's own items of the bar too (Hide, Hide Others, Minimize) and x5desk Help's row saying
-    /// what Cmd-? does there; no key of theirs on a card twice, nor on a card beside a row of its own (`KEYS`); Undo
-    /// and Redo on the Edit card, the rest on the Keys page's Menu commands card.
+    /// what Cmd-? does there, elsewhere F10's row, which opens the logo's menu; no key of theirs on a card twice, nor
+    /// on a card beside a row of its own (`KEYS`); Undo and Redo on the Edit card, the rest on the Keys page's Menu
+    /// commands card.
     #[test]
     fn menu_card() {
-        use crate::menu::{Cmd, HELP_MAC, Os, help_rows, items};
+        use crate::menu::{Cmd, F10, HELP_MAC, Os, help_rows, items};
         for os in [Os::Mac, Os::Linux, Os::Windows] {
-            let rows = help_rows(os);
+            let mut rows = help_rows(os);
             let mac = os == Os::Mac;
+            // off macOS F10's, the logo's menu, last: no item's
+            if !mac {
+                let r = rows.pop().unwrap();
+                assert_eq!(
+                    (r.keys.as_str(), r.title, r.tag),
+                    ("F10", "Open the menu", None)
+                );
+            }
+            assert!(rows.iter().all(|r| r.id != F10.0), "{os:?}");
             // the rows as a multiset: each such item's title once (macOS's Help row its own), with its key first
             let title = |i: &crate::menu::Item| match i.cmd() {
                 Some(Cmd::Help) if mac => HELP_MAC,

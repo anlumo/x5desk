@@ -1738,7 +1738,7 @@ format the SD card.
   Linux's checks by hand (Show log's `xdg-open`, the header and the questions, a minimised, obscured or hidden window
   and its player, a session's end), the first stitch on a slower GPU, the player's proxy switch while an agent plays,
   and a Mac with two GPUs (Host, below).
-- [ ] **Menus, stage 1** (branch `macos-menu`, the menus' design `target/menu/design.md` §6 stage 1: a close asks before
+- [ ] **Menus, stage 1** (branch `macos-menu`, design `.claude/notes/menu/design.md` §6 stage 1: a close asks before
   it ends a stream or drops an unsaved project). Settled: a running live output counts as work (`quit::Work::live`, Go
   live on): the quit question lists "Live outputs: they stop" and, with only those running, offers Quit now and Cancel
   (Quit when done never waits for them); the unsaved project's question (`unsaved.rs`, the user's decision "ask
@@ -1775,7 +1775,7 @@ format the SD card.
   handoff (the window case, Alt-F4) and Windows by hand; and whether their session's end reaches the window as an
   ordinary close, which would hold a logout up with the question, against the user's decision: that goes back to the
   user. Case `unsaved`'s key step (the screens' keys under the question, `keys=s`) came with stage 2's `keys=`.
-- [ ] **Menus, stage 2** (branch `macos-menu`, the menus' design `target/menu/design.md` §6 stage 2: one command table
+- [ ] **Menus, stage 2** (branch `macos-menu`, design `.claude/notes/menu/design.md` §6 stage 2: one command table
   for the shortcuts, on every OS). Settled: `menu.rs`'s table (`menu::BAR`: every menu and item, its keys per OS, its
   rules over the published `menu::State`, its kind) and the keymap, which takes the table's Ctrl keys on Linux and
   Windows and, while no menu bar of ours is up, its Cmd keys on macOS (winit's menu keeps Cmd-Q, Cmd-H and
@@ -1790,17 +1790,17 @@ format the SD card.
   and Ctrl+Q are the table's now. The Windows check reaches `cam`, `link`, `media` and `mcp` only: `app` stops at
   `turso_sdk_kit`'s build script (`rc.exe was not found in PATH and ProgramFiles(x86) is not set`), so Windows stays by
   hand (stage 4). Left by hand: the keys on real keyboards on Linux (the handoff: the window cases `menukeys`,
-  `menushutter` with `menushutter-h`'s minimise, dropped Undo and restore under egui's minimise, `unsaved`, `discmenu`,
-  and the `held` steps of `disc`, `headstop` and `lost`'s `lost0`) and Windows (stage 4), Ctrl+W in a Linux text field,
-  the digit rule on French AZERTY (Ctrl+4 reaching Stream) and Swiss German (Ctrl+Shift+1 zooming in) layouts, and the
-  keypad with Num Lock off (Ctrl+keypad-4 a word back in a text field, no place; Ctrl+keypad-5 is still Stream on Linux,
-  whose Begin key egui-winit gives as the digit, and none on Windows, whose Clear it names); on macOS before the bar,
-  what a real Cmd-? (Cmd-Shift-/) and Cmd-Plus give egui as their logical key (stage 3 checks them on the bar by hand).
-  Follow-ups the table leaves out (design §2.13): Start and Stop Live Preview, built as the shutter's press is, and
-  Webcam Mode (Linux, the popup's) as items; Loop Playback, Go to Beginning and Go to End, new keys no screen has; Undo
-  and Redo named by their step, which the editor's history does not name; Add x5desk to an Agent…, an app-menu item
-  after Settings… once Settings can scroll to AI agents once.
-- [ ] **Menus, stage 3** (branch `macos-menu`, the menus' design `target/menu/design.md` §6 stage 3: macOS's full menu
+  `menushutter`, `unsaved`, `discmenu`, and the `held` steps of `disc`, `headstop` and `lost`'s `lost0`, since stage 4
+  through the popup where they ask for items) and Windows (stage 4), Ctrl+W in a Linux text field, the digit rule on
+  French AZERTY (Ctrl+4 reaching Stream) and Swiss German (Ctrl+Shift+1 zooming in) layouts, and the keypad with Num
+  Lock off (Ctrl+keypad-4 a word back in a text field, no place; Ctrl+keypad-5 is still Stream on Linux, whose Begin key
+  egui-winit gives as the digit, and none on Windows, whose Clear it names); on macOS before the bar, what a real Cmd-?
+  (Cmd-Shift-/) and Cmd-Plus give egui as their logical key (stage 3 checks them on the bar by hand). Follow-ups the
+  table leaves out (design §2.13): Start and Stop Live Preview, built as the shutter's press is, and Webcam Mode (Linux,
+  the popup's) as items; Loop Playback, Go to Beginning and Go to End, new keys no screen has; Undo and Redo named by
+  their step, which the editor's history does not name; Add x5desk to an Agent…, an app-menu item after Settings… once
+  Settings can scroll to AI agents once.
+- [ ] **Menus, stage 3** (branch `macos-menu`, design `.claude/notes/menu/design.md` §6 stage 3: macOS's full menu
   bar). Settled: the table is the whole bar (`menu/mac.rs`: x5desk, File, Edit, View, Playback, Clip, Camera, Window,
   Help; Services; Quit rerouted as before), built once in the app creator; the Edit responder between winit's view and
   the window; the plain keys shown only while their menu is open; Window and Help registered (Help's search field);
@@ -1844,6 +1844,32 @@ format the SD card.
   layout; Control-Cmd-F (the window case's `X5_MENU_FULLSCREEN=1`, which moves the window to a Space of its own) and the
   clipboard steps (`X5_MENU_CLIPBOARD=1`, the general pasteboard); Ctrl-F2 and VoiceOver through the bar; Writing Tools
   where it is available.
+- [ ] **Menus, stage 4** (branch `macos-menu`, the menus' design §6 stage 4: the menus from the logo on Linux and
+  Windows). Settled: the logo is a button there and the rail's first Tab stop, and a click or F10 opens the table's
+  menus as a popup (`menu/popup.rs`: File, Edit, View, Playback, Clip, Camera and Help as submenus, About x5desk,
+  Settings… and Quit x5desk at the foot), with the keys, rules, titles and checkmark of the one table; the focus goes
+  back in the pass after it closes, Edit's items following the text field it was taken from, whose selection comes back
+  with it; a Ctrl key or a function key typed while it is open closes it and acts as without it (Ctrl alone closes
+  nothing), and so does the focus going elsewhere; its nodes for screen readers; Help's row "F10: Open the menu"; the
+  press names `logo`, `menu-<menu id>` and `menu-<item id>`, which `menu=` uses wherever no bar of the table's is up (so
+  off macOS no command goes through the inbox any more: `inbox::Ask::Menu` is macOS's bar's alone); window case `popup`,
+  and `menukeys`, `menushutter` and `unsaved` through it. On macOS all of it runs only under the hook's `menubar=off`;
+  there the cases pass, on a locked screen too. Owed by the Linux run: the cases `popup` (its Ctrl+W step runs there
+  only), `menukeys`, `menushutter`, `unsaved` and `discmenu` (whose Disconnect goes through the popup there), and the
+  unit tests. Left by hand on Linux (Wayland and X11): the logo clicked, the submenus by hovering and clicking, F10 and
+  the arrows; a pick with a text field focused (Undo, Cut, Copy and Paste with a word selected, Select All on the
+  Library's search); F10 held; Ctrl+W in a field and with none; Alt-F4 and Ctrl+Q through the questions; Orca reading
+  the logo, the entries, their keys and the checked place. On Windows, which no test here reaches: the same with
+  Narrator, Ctrl alone stopping its speech with the menu left open, the logo and a submenu opened and closed by
+  Narrator's own command (scan mode: AccessKit's Expand and Collapse there); that F10 reaches the window at all and
+  opens no system menu; Ctrl+4 on French AZERTY reaching Stream, Ctrl+Shift+1 on Swiss German zooming in, AltGr
+  (Ctrl+Alt) typing its character and running nothing; whether "Quit x5desk" should read "Exit" there (one title on
+  every OS for now). Known and left: text selected in a label loses its selection at a click anywhere else (egui), so
+  Edit › Copy has it only through F10 and the arrows; an arrow typed within two passes of the popup closing still moves
+  the focus on from the text field that has it again, as egui does within one of a click into it; F10 and Escape in one
+  pass (a slow frame) leave a text field without the focus, as Escape alone does; a screen reader's Collapse on a
+  submenu that has the focus goes to its first entry instead, and only a second one closes it (egui takes the click so);
+  under about 425 points of window height the rail's places overlap (under 390 before the small logo).
 - [ ] **`server::render::tests::polls` is flaky under load** (found in M4 stage 3's review, the same at its base
   7137e6c): with five mcp test processes at once, more than the test-only `TRIM` (1 s) can pass between the fake GPU
   turning Ready and the first export, so the poller trims once early and the count reads 2. Wait for the first trim

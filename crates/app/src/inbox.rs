@@ -24,10 +24,11 @@ pub enum Ask {
     /// are made, so no ask touches the project between a `ui` pass and the next `logic` (`finder::ASKS` takes the
     /// project as the end of the last `ui` pass saw it)
     Edit,
-    /// a menu command (`menu.rs`): macOS's bar (an item's `run:`, the Edit responder's actions, `menu/mac.rs`) and the
-    /// test hook's `menu=` without it; `fronted`, the bar's `run:` showed the window for it already (`finder::front`).
-    /// `logic` runs Mark Highlight at once, drops a command on the window's content while it is hidden, brings a
-    /// minimised window back for one that shows something, and queues the rest for the next `ui` pass
+    /// a menu command (`menu.rs`) of macOS's bar: an item's `run:`, the Edit responder's actions (`menu/mac.rs`);
+    /// `fronted`, the bar's `run:` showed the window for it already (`finder::front`). `logic` runs Mark Highlight at
+    /// once, drops a command on the window's content while it is hidden, brings a minimised window back for one that
+    /// shows something, and queues the rest for the next `ui` pass (`menu::taken`)
+    #[cfg(target_os = "macos")]
     Menu {
         cmd: crate::menu::Cmd,
         fronted: bool,
@@ -52,15 +53,9 @@ pub fn wake(ctx: &egui::Context) {
 
 /// Asks `a` and wakes the window (a repaint request, so a hidden window runs its `logic` pass).
 pub fn push(a: Ask) {
-    push_all([a])
-}
-
-/// Asks `asks` together, so one `logic` pass takes them all (the test hook's `menu=`: a file's items run in one `ui`
-/// pass), and wakes the window.
-pub fn push_all(asks: impl IntoIterator<Item = Ask>) {
     let ctx = {
         let mut g = q();
-        g.0.extend(asks);
+        g.0.push(a);
         g.1.clone()
     };
     if let Some(c) = ctx {
@@ -88,8 +83,8 @@ mod tests {
         ctx
     }
 
-    /// Asks wait for the window's context and wake it once it is there, then each push wakes it; each is taken once;
-    /// several pushed at once are taken together, in order.
+    /// Asks wait for the window's context and wake it once it is there, then each push wakes it; each is taken once,
+    /// several together, in order.
     #[test]
     fn asks() {
         let ctx = calm();
@@ -109,29 +104,20 @@ mod tests {
         assert!(ctx.has_requested_repaint(), "woken by a push");
         push(Ask::Close);
         assert_eq!(take().len(), 2);
-        // a menu command likewise, taken once
-        let m = Ask::Menu {
-            cmd: crate::menu::Cmd::Place(1),
-            fronted: false,
-        };
-        let ctx = calm();
-        wake(&ctx);
-        push(Ask::Menu {
-            cmd: crate::menu::Cmd::Place(1),
-            fronted: false,
-        });
-        assert!(ctx.has_requested_repaint(), "woken by a menu's ask");
-        assert_eq!(take(), [m]);
-        assert!(take().is_empty());
-        // several at once, taken together, in order
-        let ctx = calm();
-        wake(&ctx);
-        let menu = |p| Ask::Menu {
-            cmd: crate::menu::Cmd::Place(p),
-            fronted: false,
-        };
-        push_all([menu(2), menu(0)]);
-        assert!(ctx.has_requested_repaint(), "woken");
-        assert_eq!(take(), [menu(2), menu(0)]);
+        // a menu command of macOS's bar likewise
+        #[cfg(target_os = "macos")]
+        {
+            let menu = |p| Ask::Menu {
+                cmd: crate::menu::Cmd::Place(p),
+                fronted: false,
+            };
+            let ctx = calm();
+            wake(&ctx);
+            push(menu(2));
+            assert!(ctx.has_requested_repaint(), "woken by a menu's ask");
+            push(menu(0));
+            assert_eq!(take(), [menu(2), menu(0)]);
+            assert!(take().is_empty());
+        }
     }
 }

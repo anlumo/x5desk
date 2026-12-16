@@ -3,10 +3,11 @@
 //! and its question, its settings' Sync time…, `sync-time`, the Library's Back to the camera; the rail's places,
 //! `rail-<name>`; the quit question's answers, `quit-<answer>`; the Edit place's Project popup, `project`, its New,
 //! `project-new`, and its Open…, `project-open`; the unsaved project's question's answers, `unsaved-<answer>`; the
-//! Library's search field, `search`, which gets the focus). A thread queues the names; each UI pass takes the next one
-//! ([`begin`]), a button drawn in that pass takes it if it is its name ([`hit`]: `x5desk: press: <name>` on stderr),
-//! and one no button took is said and dropped at the pass's end ([`end`]: `x5desk: press: <name>: not shown`). With
-//! nothing queued (every run without the hook) [`hit`] is a lock and a compare.
+//! Library's search field, `search`, which gets the focus; the menus' popup, `logo`, `menu-<menu id>`, `menu-<item
+//! id>`, which the hook's `menu=` queues too, `menu/popup.rs`). A thread queues the names; each UI pass takes the next
+//! one ([`begin`]), a button drawn in that pass takes it if it is its name ([`hit`]: `x5desk: press: <name>` on
+//! stderr), and one no button took is said and dropped at the pass's end ([`end`]: `x5desk: press: <name>: not shown`).
+//! With nothing queued (every run without the hook) [`hit`] is a lock and a compare.
 
 use eframe::egui;
 use std::{collections::VecDeque, sync::Mutex};

@@ -1368,19 +1368,22 @@ impl Player {
         }
     }
 
+    /// The frame sought, else the one shown (0 before the first).
+    pub(crate) fn at(&self) -> usize {
+        self.want.or(self.held.map(|p| p.k)).unwrap_or(0)
+    }
+
     /// A frame back or on (`d`), paused.
     pub(crate) fn step(&mut self, d: isize) {
         if self.playing {
             self.pause();
         }
-        let k = self.want.or(self.held.map(|p| p.k)).unwrap_or(0);
-        self.seek(k.saturating_add_signed(d));
+        self.seek(self.at().saturating_add_signed(d));
     }
 
     /// A second back or on (`dt`) from the frame shown, as the editor's Shift+arrows; playing goes on.
     pub(crate) fn hop(&mut self, dt: f64) {
-        let k = self.want.or(self.held.map(|p| p.k)).unwrap_or(0);
-        let j = hop(&self.s().v.times, k, dt);
+        let j = hop(&self.s().v.times, self.at(), dt);
         self.seek(j);
     }
 
