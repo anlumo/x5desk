@@ -1778,8 +1778,11 @@ format the SD card.
   fake's run is stopped; it failed before the fix.
 - [x] **Activity listed jobs of one ms in record order** (M4 stage 4b's fix round 2; fixed in stage 5b):
   `activity::host::read` sorts by `(at, job::seq)` as `job_list` does (`activity::tests::read_order`).
-- [ ] **Link idle timeout 30 s against the app's 10 s USB watchdog:** a camera that takes data but sends nothing is
-  given up after 30 s (`IDLE`).
+- [x] **Link idle timeout 30 s against the app's 10 s USB watchdog:** a camera that takes data but sends nothing was
+  given up after 30 s (`IDLE`). 10 s since 2026-12-16 (the user's choice), for the link (no inbound byte; the camera
+  heartbeats about once a second) and for a transfer that gets nothing (`link::io`). The simulated camera
+  (`link::sim`) now answers each of the link's heartbeats with one, as the X5 heartbeats too: without it cam's
+  `silent_time`, whose muted clock write leaves the link with nothing inbound, lost its link at 10 s.
 - [x] **The header said Wi-Fi** between the bus reporting the camera gone and its session's end (2026-12-06). The
   header's line, the rail's chip and Activity's download rows took the link from the bus (app mode: USB, else Wi-Fi);
   the camera worker now keeps the session's own link (`Info::net`, set when a connection starts) and the three read it
