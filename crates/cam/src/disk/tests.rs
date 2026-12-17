@@ -514,7 +514,7 @@ fn escapes() {
 }
 
 #[test]
-fn x6_auto_show() {
+fn auto_show() {
     let root = dir("x6-storage");
     let vol = |name: &str| {
         let root = root.join(name);
@@ -535,10 +535,14 @@ fn x6_auto_show() {
     assert!(!volumes[0].auto_show());
     let mut x5 = volumes[0].clone();
     x5.cam = Some("Insta360 X5".into());
-    assert!(x5.auto_show());
+    assert!(!x5.auto_show());
+    let mut unknown = x5.clone();
+    unknown.cam = None;
+    assert!(!unknown.auto_show());
     fs::write(file(1), b"recording").unwrap();
     assert_eq!(volumes.iter().find(|v| v.auto_show()), Some(&volumes[1]));
     fs::write(file(0), b"recording").unwrap();
     assert!(volumes[0].auto_show());
+    assert!(x5.auto_show() && unknown.auto_show());
     fs::remove_dir_all(root).unwrap();
 }
