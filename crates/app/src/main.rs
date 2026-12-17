@@ -9,7 +9,7 @@
 //! adapter whose device doesn't open or that fails the GPU check in a child (the window's at every start,
 //! `export::agent::Check`) is passed over for the next (`video::Gpu::first`). The window remembers an adapter whose
 //! device it lost beside the settings file (`gpu::Lost`): a start without `--gpu` that would take it comes up on
-//! another adapter and asks (`settings::Settings::alert`).
+//! another adapter and asks (`settings::Settings::alert`); a GPU check that failed is said there too.
 //!
 //! Test hooks: `X5DESK_SHOT=<file.png>` (with `X5DESK_SHOT_AFTER=<s>`, default 1) saves a screenshot once that time has
 //! passed and the player has nothing pending, then exits. `X5DESK_TEST=<tokens>` (comma separated) sets up the first
@@ -134,7 +134,8 @@
 //! `gpu-lose[=<s>]` (the window's device destroyed after s seconds, default 3: `Device::destroy`, lost as a real loss
 //! is, remembered beside `prefs=`'s file), `lost=keep|always|again` (the lost GPU alert's choice, made once it shows;
 //! `again` says what it would start instead of starting it), `lostfile=<file>` (`lost=`'s choice made only once that
-//! file exists, the alert shown until then).
+//! file exists, the alert shown until then), `check=keep|always` (the GPU check alert's choice, made once it shows;
+//! with no GPU passed either answers its OK).
 //! Window: `zoom=<factor>` (the interface's size, as Ctrl+Minus and Ctrl+Plus set it: a window lower than the rail's
 //! full height, e.g. on a host without a monitor, shows the rail's names at 0.75). Library: `lib=folder|exports|recent|
 //! album|new|card` (the browser's source at start; `album` and `new` follow no USB bus: with `replay=` the simulated
@@ -356,9 +357,11 @@ pub struct Test {
     pub agate: Option<PathBuf>,
     /// Show in folder on this file at the start (`reveal=`)
     pub reveal: Option<PathBuf>,
-    /// the window's device destroyed after this many seconds (`gpu-lose`); the lost GPU alert's choice (`lost=`)
+    /// the window's device destroyed after this many seconds (`gpu-lose`); the lost GPU alert's choice (`lost=`), the
+    /// GPU check alert's (`check=`)
     pub lose: Option<f64>,
     pub lost: Option<settings::Choice>,
+    pub check: Option<settings::Choice>,
     /// the window's camera is mcp's simulated one in this dir (`msim=`)
     pub msim: Option<PathBuf>,
     /// the window closes once this file exists (`close=`)
@@ -585,6 +588,9 @@ impl Test {
                 "reveal" => t.reveal = Some(v.into()),
                 "gpu-lose" => t.lose = Some(v.parse().unwrap_or(3.0)),
                 "lost" => t.lost = settings::Choice::parse(v),
+                "check" => {
+                    t.check = settings::Choice::parse(v).filter(|c| *c != settings::Choice::Again)
+                }
                 "msim" => t.msim = Some(v.into()),
                 "close" => t.close = Some(v.into()),
                 "takenow" => t.takenow = Some(v.into()),
@@ -1555,6 +1561,9 @@ impl App {
             auto: (test.as_ref().and_then(|t| t.lost)).filter(|_| lostfile.is_none()),
             ..l
         });
+        if let Some(k) = &mut set.check {
+            k.auto = test.as_ref().and_then(|t| t.check)
+        }
         let shown = Arc::new(AtomicBool::new(false));
         let visible = Arc::new(AtomicBool::new(false));
         #[cfg(unix)]
@@ -3412,6 +3421,10 @@ mod tests {
         assert_eq!(super::Test::parse("gpu-lose").lose, Some(3.0));
         let t = super::Test::parse("lost=again,lostfile=/t/go");
         assert_eq!(t.lostfile.as_deref(), Some(std::path::Path::new("/t/go")));
+        // the GPU check alert's: no Try again
+        let c = |s| super::Test::parse(s).check;
+        let k = super::settings::Choice::Keep;
+        assert_eq!((c("check=keep"), c("check=again")), (Some(k), None));
         let t = super::Test::parse("export=flat1080,exportfile=/t/x");
         assert_eq!(t.exportfile.as_deref(), Some(std::path::Path::new("/t/x")));
         assert_eq!(t.export, ["flat1080"]);

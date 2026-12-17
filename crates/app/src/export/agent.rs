@@ -798,6 +798,20 @@ impl Checked {
         };
         (!v.is_empty()).then(|| v.join("; "))
     }
+
+    /// What the window says of it ([`gpu::CHECK`]): the first adapter passed over and its why: the one this start would
+    /// have taken (the crashes lead the passing over, so after an error on it and a crash on the next in the same
+    /// child, the crashed one); none passing, why, and `--gpu`'s value (`flag`) when it chose the one.
+    fn failed(&self, flag: Option<&str>) -> Option<gpu::Failed> {
+        match &self.got {
+            Ok(i) => {
+                let e = i.passed_over.as_ref()?.split("; ").next()?;
+                let (n, w) = e.split_once(": ")?;
+                Some(gpu::Failed::Over(n.into(), w.into()))
+            }
+            Err(w) => Some(gpu::Failed::Anyway(w.clone(), flag.map(Into::into))),
+        }
+    }
 }
 
 /// The window's start check (the user, 2026-12-16: "Do the test on every start."): the host's child and skip list
@@ -936,14 +950,15 @@ impl Check {
         self.get().take(a)
     }
 
-    /// The window's device `g` opened: the check's passing over leads its own; none passing, why, for Settings'
-    /// Graphics (`gpu::CHECK`).
+    /// The window's device `g` opened: the check's passing over leads its own; what it failed on, for Settings'
+    /// Graphics and alert (`gpu::CHECK`).
     pub fn seal(&self, g: &mut Gpu) {
         let c = self.get();
         let w: Vec<_> = c.over().into_iter().chain(g.passed_over.take()).collect();
         g.passed_over = (!w.is_empty()).then(|| w.join("; "));
-        if let Err(w) = &c.got {
-            _ = gpu::CHECK.set(w.clone())
+        let flag = video::PICK.get().filter(|_| !video::PREFER.load(Relaxed));
+        if let Some(f) = c.failed(flag.map(String::as_str)) {
+            _ = gpu::CHECK.set(f)
         }
     }
 }

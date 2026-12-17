@@ -1885,7 +1885,15 @@ format the SD card.
   process as on the host (Settings' Passed over, stderr). With none passing (one adapter alone too), the window starts
   anyway on what it would have taken, less adapters a child crashed or hung on while another is left, and Graphics
   says "GPU check failed" (`gpu::CHECK`). `--gpu`'s failure is said, never switched. No marker: the next start's check
-  finds it again. Hooks `gpu-check-*` drive it (`agent::tests::window_check`, fake children; `target/startcheck-scratch`).
+  finds it again. Since 2026-12-17 a failed start check also shows an alert, the lost GPU's in its place and style
+  (`settings::alerts`, `ask`; the user: "yes to the alert"). When the check passed over the GPU the start would have
+  taken, the alert names it and the check's words, says which GPU runs now, and offers Keep using this one for now (it
+  checks again at the next start) or Always use this one (the Settings pick). With none passing, or `--gpu`'s failing,
+  it says x5desk runs on that GPU anyway and video may not decode or show right, with OK alone. No Try again: no marker
+  keeps the failed GPU out, so the next start tries it first anyway. Once per start (`settings::Check::chose`); a lost
+  GPU's alert first, the check's once that is answered, none after Try the lost one again. Hook `check=keep|always`
+  (`settings::tests::check_alert`, no GPU; `agent::tests::window_failed`). Not run: a window (no display), the app's
+  GPU tests (the Radeon in a stuck reset on 2026-12-17). Hooks `gpu-check-*` drive it (`agent::tests::window_check`, fake children; `target/startcheck-scratch`).
   On the Radeon +57 ms a start (median; check 67 ms, about 10 ms hidden; the child's 50 ms poll made it 101 ms, now
   5 ms). A child that hangs holds the window's start up to `CHILD` (20 s) before the next adapter is tried. Not run: a
   window (no display), the 4090, macOS. On macOS (2026-12-04) wgpu's Metal backend reports vendor 0,

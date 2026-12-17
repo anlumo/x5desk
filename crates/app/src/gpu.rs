@@ -20,9 +20,19 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
-/// Why no GPU passed the window's start check (`export::agent::Check`), the window running anyway: Settings'
-/// Graphics says so.
-pub static CHECK: OnceLock<String> = OnceLock::new();
+/// What the window's start check (`export::agent::Check`) failed on: Settings' Graphics says so, its alert once
+/// (`settings::Settings::alert`).
+pub static CHECK: OnceLock<Failed> = OnceLock::new();
+
+/// [`CHECK`]'s.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Failed {
+    /// it passed over the GPU this start would have taken (name, why up to the passing over's next `; `): the window
+    /// runs on another
+    Over(String, String),
+    /// no GPU passed (why): the window runs on what it would have taken anyway; `--gpu`'s value when it chose that one
+    Anyway(String, Option<String>),
+}
 
 /// What `open(.., attach: false)` says instead of attaching.
 pub const NOATTACH: &str = "attach turned off (X5DESK_TEST=mcp-noattach)";

@@ -1107,6 +1107,47 @@ fn window_check() {
     }
 }
 
+/// What the window says of its start check (`Checked::failed`, `gpu::CHECK`): nothing passed over, nothing; else the
+/// first one passed over, its name and why up to the passing over's next `; `; none passing, the why whole, and
+/// `--gpu`'s value when it chose the one. No GPU.
+#[test]
+fn window_failed() {
+    let ok = |over: Option<&str>| Checked {
+        got: Ok(GpuInfo {
+            adapter: "Radeon B".into(),
+            passed_over: over.map(|w| Box::new(w.into())),
+            ..Default::default()
+        }),
+        no: vec![],
+    };
+    assert_eq!(ok(None).failed(None), None);
+    let cr = "the GPU check crashed (signal: 11 (SIGSEGV))";
+    let o = ok(Some(&format!("RTX A: {cr}; Arc C: this GPU cannot decode")));
+    assert_eq!(
+        o.failed(None),
+        Some(gpu::Failed::Over("RTX A".into(), cr.into()))
+    );
+    let w = "this GPU cannot decode the X5's 2880 × 2880 H.265: test";
+    let o = ok(Some(&format!("RTX A: {w}")));
+    assert_eq!(
+        o.failed(None),
+        Some(gpu::Failed::Over("RTX A".into(), w.into()))
+    );
+    let w = format!("this GPU cannot decode; passed over RTX A: {cr}");
+    let none = Checked {
+        got: Err(w.clone()),
+        no: vec![],
+    };
+    assert_eq!(
+        none.failed(None),
+        Some(gpu::Failed::Anyway(w.clone(), None))
+    );
+    assert_eq!(
+        none.failed(Some("1")),
+        Some(gpu::Failed::Anyway(w, Some("1".into())))
+    );
+}
+
 /// Adapters told apart by name too: Metal reports vendor 0, device 0 and no driver for every one, so a skip of one
 /// Mac GPU passes over that one alone, and the host takes only the adapter its child named.
 #[test]

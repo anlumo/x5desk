@@ -830,7 +830,9 @@ code uses them.
   it) while it comes up; when its device doesn't open, or it fails the self-test in a child (a step with an error, or
   the child crashes, hangs or ends without an answer on it; an MCP host's before its first job, the window's at every
   start before its device opens: `export::agent::Check`, none passing: the window starts anyway, Settings' Graphics
-  says "GPU check failed"), the next adapter in wgpu's rank, said on the window's
+  says "GPU check failed"; either way `gpu::CHECK` (`gpu::Failed`) has an alert say it once (`Settings::alert` →
+  `settings::alerts`, after a lost GPU's: the GPU passed over and why, Keep using this one or Always use this one;
+  none passing or `--gpu`'s, OK)), the next adapter in wgpu's rank, said on the window's
   stderr and in Settings' "Passed over" row, and in an MCP host's GPU-up log line and `status`' `gpu.passed_over`. A
   `--gpu` choice is never replaced; with `--gpu`, a crashed, hung or exited self-test child is retried on the schedule,
   as before. Without the flag the window takes the GPU picked in Settings (`settings::pick`: the settings file's `gpu`
@@ -1040,6 +1042,7 @@ code uses them.
     on its Card source; the mount table is read too only with `realcam`, `main::disks`: else `disk::Watch::hook`),
     `gpu-lose[=<s>]` (destroy the device and poll on the UI thread after s seconds, 3 by default: a simulated loss),
     `lost=keep|always|again` (the alert's choice once it shows; with `lostfile=<file>` once that file exists),
+    `check=keep|always` (the GPU check alert's choice once it shows; OK when none passed),
     `import`, `ble=sim`, `ble=sta` (the simulated X5 on
     HomeNet from an earlier session: connect, pair, read its station connection; no join), `battery=<%>` (the `replay=`
     camera's level);
