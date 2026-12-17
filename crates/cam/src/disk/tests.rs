@@ -512,3 +512,37 @@ fn escapes() {
     );
     assert!(!media("VID_20260117.insv") && !media("VID__1_2_3.insv") && !media("DSC_1_2_3.jpg"));
 }
+
+#[test]
+fn auto_show() {
+    let root = dir("x6-storage");
+    let vol = |name: &str| {
+        let root = root.join(name);
+        fs::create_dir_all(root.join("DCIM/Camera01")).unwrap();
+        Vol {
+            root,
+            dev: name.into(),
+            cam: Some("Insta360 X6".into()),
+        }
+    };
+    let volumes = [vol("Internal"), vol("SD Card")];
+    let file = |i: usize| {
+        volumes[i]
+            .root
+            .join("DCIM/Camera01/VID_20261211_195502_00_065.insv")
+    };
+    fs::write(file(0), []).unwrap();
+    assert!(!volumes[0].auto_show());
+    let mut x5 = volumes[0].clone();
+    x5.cam = Some("Insta360 X5".into());
+    assert!(!x5.auto_show());
+    let mut unknown = x5.clone();
+    unknown.cam = None;
+    assert!(!unknown.auto_show());
+    fs::write(file(1), b"recording").unwrap();
+    assert_eq!(volumes.iter().find(|v| v.auto_show()), Some(&volumes[1]));
+    fs::write(file(0), b"recording").unwrap();
+    assert!(volumes[0].auto_show());
+    assert!(x5.auto_show() && unknown.auto_show());
+    fs::remove_dir_all(root).unwrap();
+}
