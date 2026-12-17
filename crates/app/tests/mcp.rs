@@ -1043,7 +1043,13 @@ fn no_video(d: &Path) {
 
 /// A long export of `src`: 360 at 5760 × 2880 in H.265 Main 10 (`pano57`) without RAFT, the whole clip.
 fn long(src: &Path) -> Value {
-    json!({ "path": src.to_str().unwrap(), "preset": "pano57", "raft": false, "stabilisation": "off" })
+    let mut a = json!({ "path": src.to_str().unwrap(), "preset": "pano57", "raft": false, "stabilisation": "off" });
+    // For GPUs reporting H.265 Main but no Main 10. Keep the same
+    // resolution, duration and job lifecycle assertions.
+    if std::env::var("X5_TEST_H265_8BIT").as_deref() == Ok("1") {
+        a["ten_bit"] = json!(false);
+    }
+    a
 }
 
 /// A string as it is, anything else as JSON (for what the tests print).
@@ -1300,6 +1306,8 @@ fn gpu_synthetic() {
         assert!(n.iter().all(|n| n["params"]["total"] == 301.0), "{n:?}");
         assert!(x.windows(2).all(|w| w[0] < w[1]), "{x:?}");
         if qp.is_null() {
+            let ten_bit = std::env::var("X5_TEST_H265_8BIT").as_deref() != Ok("1");
+            assert_eq!(s["ten_bit"], json!(ten_bit), "{v}");
             assert!(x.len() >= 2, "{n:?}");
         }
     }
@@ -1522,7 +1530,19 @@ fn gpu_blur_synth() {
         "path": p, "output": 360, "width": 3840, "raft": false, "time_s": 2, "blur": ["faces", "plates"],
     });
     let t0 = Instant::now();
-    let (v, r) = k.render("render_still", a, 120);
+    let (mut v, mut r) = k.render("render_still", a, 120);
+    // The API may return an unfinished job after 50 s on a cold GPU.
+    // job_wait returns the same preview when the still is ready.
+    while v["finished"] == false {
+        let remaining = 120u64.saturating_sub(t0.elapsed().as_secs());
+        assert!(remaining > 0, "blurred still did not finish: {v}");
+        let wait = remaining.min(50);
+        (v, r) = k.render(
+            "job_wait",
+            json!({ "job": job(&v), "wait_s": wait }),
+            wait + 20,
+        );
+    }
     println!(
         "blurred still: {:.1} s, its pass {} s",
         t0.elapsed().as_secs_f64(),
