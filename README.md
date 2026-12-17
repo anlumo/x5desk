@@ -381,6 +381,12 @@ signs it with a certificate it creates and trusts on this computer only, and ins
 Windows' own WinUSB. To undo it, uninstall the camera in Device Manager (while it is in app mode) with the option to
 remove its driver ticked.
 
+## Contributors
+
+Thanks to everyone who has helped build x5desk:
+
+- [Joey Babcock](https://github.com/joeybab3) started the Windows port ([#2](https://github.com/anlumo/x5desk/pull/2)).
+
 ## License
 
 x5desk is licensed under the [PolyForm Noncommercial License 1.0.0](LICENSE): you may use, change and share it for any
