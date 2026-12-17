@@ -1592,9 +1592,37 @@ impl Live {
         }
     }
 
-    /// Stop: every output, and following.
-    fn stop(&mut self) {
+    /// Go live, as its button: the outputs switched on start (the menus' Go Live too, [`Live::can_go`]).
+    pub fn go_live(&mut self) {
+        (self.live, self.since) = (true, mono());
+        self.hand_live()
+    }
+
+    /// Stop: every output, and following (its button, the menus' Stop Streaming).
+    pub(crate) fn stop(&mut self) {
         (self.live, self.fol) = (false, None);
+        self.hand_live()
+    }
+
+    /// Go live or Stop handed to the output thread at once, woken: the menus' run while the Stream place may not draw,
+    /// whose pass hands the rest over ([`Live::ui`]).
+    fn hand_live(&self) {
+        self.sh.lock().unwrap().live = self.live;
+        if let Some(t) = &self.th {
+            t.thread().unpark();
+        }
+    }
+
+    /// Whether Go live may be pressed: not live, and an output switched on ready for it (its button's condition, the
+    /// outputs' states as the thread handed them over last). The menus read it each UI pass: while live it takes no
+    /// lock, and not live the states make no text.
+    pub fn can_go(&self) -> bool {
+        if self.live {
+            return false;
+        }
+        let (sock, no, syno) = self.kind();
+        let s = self.sh.lock().unwrap();
+        states(&self.set, false, &s.st, sock, no, syno, LINUX).contains(&On::Ready)
     }
 
     /// The Stream place: the header (what is live, Go live or Stop), the source (its cards; the preview as sent, with
@@ -1620,7 +1648,7 @@ impl Live {
                 );
                 match n {
                     1 => self.stop(),
-                    2 => (self.live, self.since) = (true, mono()),
+                    2 => self.go_live(),
                     _ => (self.set.obs, self.set.sy) = (false, false),
                 }
             }
@@ -1736,7 +1764,7 @@ impl Live {
                     }))
                     .clicked()
                 {
-                    (self.live, self.since) = (true, mono());
+                    self.go_live();
                 }
             });
         });
@@ -6599,8 +6627,9 @@ mod tests {
     }
 
     /// macOS: the OBS source and Syphon on the view at once, as the plugin and an in-process Syphon client take them:
-    /// the source draws the view once per tick for both (one scratch); every Syphon frame is one of the plugin's
-    /// (but those the plugin skipped or missed); the tone's sound through the plugin, 48000 × 2, of the view only;
+    /// the source draws the view once per tick for both (one scratch); every Syphon frame is one of the plugin's (but
+    /// those the plugin skipped or missed; the plugin's last few, still on their way as the run ends, received before
+    /// they are compared); the tone's sound through the plugin, 48000 × 2, of the view only;
     /// both watched. With Transparent, alpha 0 at the top left on both.
     #[cfg(target_os = "macos")]
     #[test]
@@ -6631,38 +6660,42 @@ mod tests {
             (0..drawn).find(|&j| err(px[..3].try_into().unwrap(), col(j)) <= 2)
         };
         type Seen = Vec<(Option<u32>, u8)>;
-        let mut take = |pf: &mut Seen, sf: &mut Seen, pcm: &mut (usize, u32, u32, usize)| {
-            let drawn = p.lock().unwrap().n;
-            while let Ok(m) = c.recv(Some(Duration::ZERO)) {
-                match m {
-                    obs::Msg::Frame { src, f, planes, .. } => {
-                        assert_eq!(src, 2);
-                        let px = surf_px(&planes, &[(0, 0)])[0];
-                        pf.push((at(px, drawn + 1), px[3]));
-                        c.done(src, f.buf).unwrap();
+        // `sy`: Syphon's new frame read too
+        let mut take =
+            |pf: &mut Seen, sf: &mut Seen, pcm: &mut (usize, u32, u32, usize), sy: bool| {
+                let drawn = p.lock().unwrap().n;
+                while let Ok(m) = c.recv(Some(Duration::ZERO)) {
+                    match m {
+                        obs::Msg::Frame { src, f, planes, .. } => {
+                            assert_eq!(src, 2);
+                            let px = surf_px(&planes, &[(0, 0)])[0];
+                            pf.push((at(px, drawn + 1), px[3]));
+                            c.done(src, f.buf).unwrap();
+                        }
+                        obs::Msg::Audio {
+                            src,
+                            rate,
+                            ch,
+                            pcm: x,
+                            ..
+                        } => *pcm = (pcm.0 + x.len(), rate, ch, pcm.3 + (src != 2) as usize),
+                        _ => {}
                     }
-                    obs::Msg::Audio {
-                        src,
-                        rate,
-                        ch,
-                        pcm: x,
-                        ..
-                    } => *pcm = (pcm.0 + x.len(), rate, ch, pcm.3 + (src != 2) as usize),
-                    _ => {}
                 }
-            }
-            let n = sc.frames();
-            if n > read {
-                read = n;
-                let px = rgba(&syphon::read(&g, &sc.image().unwrap()).unwrap().0, w, 0, 0);
-                sf.push((at(px, drawn + 1), px[3]));
-            }
-        };
+                let n = sc.frames();
+                if sy && n > read {
+                    read = n;
+                    let px = rgba(&syphon::read(&g, &sc.image().unwrap()).unwrap().0, w, 0, 0);
+                    sf.push((at(px, drawn + 1), px[3]));
+                }
+            };
         // past the first tick, which has no target yet
-        run(&mut l, &p, 0.5, |_| take(&mut pf, &mut sf, &mut pcm));
+        run(&mut l, &p, 0.5, |_| take(&mut pf, &mut sf, &mut pcm, true));
         let (n0, m0) = (p.lock().unwrap().n, last(&l).made.0);
-        run(&mut l, &p, 2.5, |_| take(&mut pf, &mut sf, &mut pcm));
+        run(&mut l, &p, 2.5, |_| take(&mut pf, &mut sf, &mut pcm, true));
         let (n1, s) = (p.lock().unwrap().n, last(&l));
+        // the plugin's frames still on their way (three or so): Syphon's last read may be one of them
+        run(&mut l, &p, 0.3, |_| take(&mut pf, &mut sf, &mut pcm, false));
         let (o, y) = (&s.obs.as_ref().unwrap()[1], &s.sy.as_ref().unwrap()[1]);
         println!(
             "both: {} draws in {} ticks; plugin {} frames (sent {}, skipped {}, missed {}), Syphon {} read of {} \
@@ -6713,7 +6746,7 @@ mod tests {
         while !(po && so) {
             pf.clear();
             sf.clear();
-            take(&mut pf, &mut sf, &mut pcm);
+            take(&mut pf, &mut sf, &mut pcm, true);
             po |= pf.iter().any(|f| f.1 == 0 && f.0.is_some());
             so |= po && sf.iter().any(|f| f.1 == 0 && f.0.is_some());
             assert!(
@@ -6756,6 +6789,73 @@ mod tests {
         assert_eq!(sylock(Some(&sfx.0)).err().as_deref(), Some(e));
         drop(a);
         assert!(!sfx.lock().exists());
+    }
+
+    /// The menus' Go Live and Stop Streaming (`Live::go_live`, `Live::stop`, `Live::can_go`): Go Live may be pressed
+    /// exactly while the Stream place's Go live button is enabled (not live, an output ready; none ready with every
+    /// output off); each hands live over to the output thread at once, with no pass of the Stream place (the menus
+    /// run while another place shows); the button runs the same (live after its click).
+    #[test]
+    fn menus_go() {
+        let g = Arc::new(Gpu::new().unwrap());
+        let cx = stitch::Ctx::new(&g.device, &g.queue);
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let rs = crate::capture::tests::render(&g);
+        let mut cap = Capture::new(&g, &cx, &ctx, Default::default(), None);
+        let mut t = 0.0;
+        // the Go live button's state as drawn: none while live (Stop shows), else whether it is enabled; its middle
+        let mut button = |l: &mut Live, ev| {
+            let u = screen(&ctx, &rs, &mut cap, l, &mut t, ev);
+            let n = u.nodes.iter().find(|(_, n)| n.label() == Some("Go live"));
+            n.map(|(_, n)| {
+                let b = n.bounds().unwrap();
+                let m = egui::pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32);
+                (!n.is_disabled(), m)
+            })
+        };
+        let handed = |l: &Live| l.sh.lock().unwrap().live;
+        // every output off: nothing ready
+        let hook = Hook {
+            wait: true,
+            ..Default::default()
+        };
+        let mut l = Live::new(&g, &cx, &egui::Context::default(), Some(hook));
+        assert_eq!(
+            (l.can_go(), button(&mut l, vec![]).map(|b| b.0)),
+            (false, Some(false))
+        );
+        // RTMP on, waiting for Go live (its stream waits for a source too: none here, nothing is sent)
+        let hook = Hook {
+            rtmp: Some("rtmp://127.0.0.1:9/live/k".into()),
+            wait: true,
+            ..Default::default()
+        };
+        let mut l = Live::new(&g, &cx, &egui::Context::default(), Some(hook));
+        let (on, at) = button(&mut l, vec![]).unwrap();
+        assert!(l.can_go() && on && !l.is_live() && !handed(&l));
+        l.go_live();
+        assert!(
+            l.is_live() && handed(&l) && !l.can_go(),
+            "handed over at once"
+        );
+        assert_eq!(button(&mut l, vec![]), None, "Stop shows");
+        l.stop();
+        assert!(
+            !l.is_live() && !handed(&l) && l.can_go(),
+            "handed over at once"
+        );
+        // the button: the same Go live
+        button(&mut l, vec![egui::Event::PointerMoved(at)]);
+        let b = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        button(&mut l, vec![b(true)]);
+        button(&mut l, vec![b(false)]);
+        assert!(l.is_live() && handed(&l) && !l.can_go(), "the button");
     }
 
     /// Go live starts the outputs switched on, and nothing while not live.

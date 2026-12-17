@@ -83,6 +83,17 @@ impl Recent {
         self.list.retain(|q| q != p);
         self.list.insert(0, p.to_path_buf());
         self.list.truncate(RECENT);
+        self.save()
+    }
+
+    /// The list emptied (the menus' Clear Menu), kept so.
+    pub fn clear(&mut self) {
+        self.list.clear();
+        self.save()
+    }
+
+    /// The list into its file, if it has one.
+    fn save(&self) {
         let Some(f) = &self.file else { return };
         let mut s = String::new();
         for p in &self.list {
@@ -361,6 +372,52 @@ impl Library {
         &self.recent.list
     }
 
+    /// The recent list's files, each with whether it is there, as the browser greys one that is not (the lists' last
+    /// look): File › Open Recent's entries.
+    pub fn recent_files(&self) -> impl Iterator<Item = (&Path, bool)> {
+        (self.recent.list.iter()).map(|p| (p.as_path(), !self.gone.contains(p)))
+    }
+
+    /// The menus' Open Recent item that showed the file of `mark` (`menu::mark`): that file opened as the user opens
+    /// it, wherever the list has it now, never another. Err: why nothing opened, `changed` once it left the list,
+    /// `gone` while the last look finds it not there (the menu was drawn before that look: its stat could hang on a
+    /// pulled card, as the browser's greyed tile takes no click either).
+    pub fn open_recent(&mut self, mark: u64) -> Result<PathBuf, &'static str> {
+        let p = (crate::menu::pick(&self.recent.list, mark).ok_or("changed")?).clone();
+        if self.gone.contains(&p) {
+            return Err("gone");
+        }
+        self.open(&p);
+        Ok(p)
+    }
+
+    /// The menus' Clear Menu: the recent list emptied, its file too (the browser's Recent source and the editor's
+    /// media lose those files with it, the timeline's clips and the downloads kept).
+    pub fn clear_recents(&mut self) {
+        self.recent.clear()
+    }
+
+    /// The menus' Find…: the browser shows, its search field focused as it draws in this pass (in no later one: a
+    /// command after it in the pass may show another place), which starts no search yet (the first word typed does).
+    pub fn find(&mut self) {
+        (self.viewing, self.br.focus) = (false, Some(self.ctx.cumulative_pass_nr()))
+    }
+
+    /// The open item's file while the Viewer shows it (a recording's first main file, else its proxy; the photo's, the
+    /// movie's), as an open adds it to the recents; none while the browser shows (the test hook says it as it changes).
+    pub fn showing(&self) -> Option<PathBuf> {
+        match (&self.player, &self.photo, &self.movie) {
+            _ if !self.viewing => None,
+            (Some(p), ..) => {
+                let w = &p.lock().unwrap().work;
+                w.main.first().or(w.lrv.as_ref()).cloned()
+            }
+            (_, Some(p), _) => Some(p.path.clone()),
+            (.., Some(m)) => Some(m.path.clone()),
+            _ => None,
+        }
+    }
+
     /// The Viewer's label on a file an agent opened, as drawn in the last frame (the test hook says it).
     pub fn label(&self) -> Option<&'static str> {
         self.drew.then(|| t(AGENT))
@@ -595,6 +652,13 @@ impl Library {
         &self.query
     }
 
+    /// Once the picture search is made (the search field or the tag filter used): whether it has done what it was
+    /// asked, its tags and the words (the test hook says it as it changes: a window closed while it works waits for
+    /// it).
+    pub fn searched(&self) -> Option<bool> {
+        self.find.as_ref().map(|f| f.done())
+    }
+
     /// The open player, for the live outputs.
     pub fn source(&self) -> Option<crate::live::Src> {
         self.player.clone().map(|p| p as _)
@@ -801,6 +865,11 @@ mod tests {
         assert_eq!(r2.list[0], Path::new("/v/10.insv"));
         assert_eq!(r2.list[1], Path::new("/v/24.insv"));
         assert_eq!(r2.list.iter().filter(|p| p.ends_with("10.insv")).count(), 1);
+        // the menus' Clear Menu: kept so
+        r.clear();
+        assert!(r.list.is_empty() && Recent::at(Some(f.clone())).list.is_empty());
+        r.add(Path::new("/v/1.insv"));
+        assert_eq!(Recent::at(Some(f)).list, [Path::new("/v/1.insv")]);
         std::fs::remove_dir_all(&d).unwrap();
     }
 
@@ -898,6 +967,48 @@ mod tests {
             vec![b(false)],
             vec![],
         ]
+    }
+
+    /// The menus' Open Recent item (`Library::open_recent`): the file it showed, by its mark, opened as the user opens
+    /// it wherever the list has it as the item runs (another file opened since); nothing once it left the list, nor
+    /// while the Library's last look finds it gone (the menu drawn before: no stat of it), the list and the Viewer as
+    /// they were: never another file.
+    #[test]
+    fn open_recent() {
+        let _e = crate::gpu::Engine::busy();
+        let (_g, _rs, mut l, _c, _up) = rig();
+        let d = std::env::var_os("X5_FIXTURES")
+            .map_or_else(std::env::temp_dir, PathBuf::from)
+            .join(format!("x5desk-open-recent-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let d = std::fs::canonicalize(&d).unwrap();
+        let [a, b, c] = ["a", "b", "c"].map(|n| d.join(format!("IMG_{n}.jpg")));
+        for p in [&a, &b, &c] {
+            std::fs::write(p, b"not decoded here").unwrap();
+        }
+        // the menu showed [a, b]; c opened since
+        l.open(&b);
+        l.open(&a);
+        let m = crate::menu::mark;
+        l.open(&c);
+        assert_eq!(l.recents(), [c.clone(), a.clone(), b.clone()]);
+        assert_eq!(l.open_recent(m(&b)), Ok(b.clone()), "its second item's");
+        assert_eq!(l.showing(), Some(b.clone()));
+        assert_eq!(l.recents(), [b.clone(), c.clone(), a.clone()]);
+        // a out of the list since
+        l.recent.list.retain(|p| p != &a);
+        assert_eq!(l.open_recent(m(&a)), Err("changed"));
+        assert_eq!(l.showing(), Some(b.clone()));
+        assert_eq!(l.recents(), [b.clone(), c.clone()]);
+        // c found gone by the last look (its card pulled) since the menu was drawn; its file still here, so only that
+        // look keeps it shut
+        l.gone.insert(c.clone());
+        assert_eq!(l.open_recent(m(&c)), Err("gone"));
+        assert_eq!(l.showing(), Some(b.clone()));
+        assert_eq!(l.recents(), [b.clone(), c.clone()]);
+        drop(l);
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     /// A recent entry whose file went away (its card unmounted) is greyed out within a look or two and does not open
@@ -1102,6 +1213,21 @@ mod tests {
                 assert_eq!(&v, f, "{w} {q:?} {tag:?} {sort} {best}");
             }
         }
+        // the menus' Find… (`Library::find`): the field focused, nothing moved, no search made (the first word typed
+        // makes it); in its pass alone: one whose pass leaves the browser undrawn focuses nothing at a later visit
+        (l.query, l.tag) = (String::new(), None);
+        browse::sort(&mut l.br, 0, true);
+        let v = head(&mut l, 1600.0, 3);
+        assert!(!l.ctx.text_edit_focused());
+        l.find();
+        assert_eq!(head(&mut l, 1600.0, 3), v, "Find…'s focus");
+        assert!(l.ctx.text_edit_focused(), "Find…'s focus");
+        assert!(l.searched().is_none(), "no search made");
+        l.find();
+        // a pass of another place's
+        let _ = l.ctx.clone().run_ui(Default::default(), |_| {});
+        assert_eq!(head(&mut l, 1600.0, 3), v);
+        assert!(!l.ctx.text_edit_focused(), "a later visit");
         // nor for a frame while it is typed in: the controls' width, which places them, in each (the row alone: the
         // header would start the search, its model with it). The field's text stands at the tag's height, its hint too,
         // and nothing is drawn where the kinds were

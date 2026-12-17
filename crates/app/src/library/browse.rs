@@ -799,6 +799,9 @@ pub struct Browse {
     cw: f32,
     /// the note on a card an agent opened (`card_open`), as drawn in the last frame
     pub note: Option<String>,
+    /// the menus' Find…: the pass that gives the search field the focus as it draws (`Library::find`; that pass's
+    /// alone: one that leaves the browser undrawn, another place shown after it, drops it)
+    pub focus: Option<u64>,
     /// the search's scope (bits of [`Src::bit`]); best match first, else the view's order; its matches per source,
     /// then all, this computer's and the camera's (or card's)
     scope: u8,
@@ -828,6 +831,7 @@ impl Browse {
             shown: false,
             cw: CW,
             note: None,
+            focus: None,
             scope: ALL,
             best: true,
             n: [0; 9],
@@ -1125,11 +1129,14 @@ impl Library {
                                thumbnails; the first search looks at each once); file names holding the words come \
                                first";
                     let r = ui.add(te).on_hover_text(t(tip));
-                    // the test hook's `press=search` focuses it, as a click does
-                    if crate::press::hit("search") {
+                    // the menus' Find… focuses it in its pass, no use (the first word typed starts the search); the
+                    // test hook's `press=search` as a click does, a use
+                    let find = self.br.focus.take() == Some(ui.ctx().cumulative_pass_nr());
+                    let hit = crate::press::hit("search");
+                    if find || hit {
                         r.request_focus()
                     }
-                    used = r.changed() || r.gained_focus();
+                    used = r.changed() || r.gained_focus() && (hit || !find);
                     if clear {
                         let (r, res) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::click());
                         let c = if res.hovered() { TEXT } else { SECOND };

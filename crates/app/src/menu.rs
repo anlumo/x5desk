@@ -27,8 +27,10 @@ use crate::Tab;
 use crate::camera::Conn;
 use eframe::egui::{self, Event, Key as K, Modifiers};
 use std::{
+    borrow::Cow,
     collections::VecDeque,
     ffi::CStr,
+    path::{Path, PathBuf},
     sync::{
         Mutex, OnceLock,
         atomic::{AtomicBool, AtomicU64, Ordering::Relaxed},
@@ -86,11 +88,20 @@ pub enum Cmd {
     Highlight,
     Help,
     Keys,
+    /// the Library's search field focused
+    Find,
+    /// Open Recent's n-th item, with the [`mark`] of the file it showed: it opens that file, wherever the list has it
+    /// now, or nothing (the table holds no such item: the submenu is built from the recent list)
+    Recent(u8, u64),
+    ClearRecents,
+    GoLive,
+    StopLive,
 }
 
-/// The command's item id (the test hook's `menu=` names, the hook's lines).
-pub fn id(c: Cmd) -> &'static str {
-    match c {
+/// The command's item id (the test hook's `menu=` names, the hook's lines): Open Recent's items are formatted
+/// (`file.recent.<n>`), every other id static.
+pub fn id(c: Cmd) -> Cow<'static, str> {
+    let s = match c {
         Cmd::About => "app.about",
         Cmd::Settings => "app.settings",
         Cmd::Quit => "app.quit",
@@ -140,7 +151,83 @@ pub fn id(c: Cmd) -> &'static str {
         Cmd::Highlight => "camera.highlight",
         Cmd::Help => "help.help",
         Cmd::Keys => "help.keys",
-    }
+        Cmd::Find => "edit.find",
+        Cmd::Recent(n, _) => return format!("{RECENT}.{n}").into(),
+        Cmd::ClearRecents => "file.recent.clear",
+        Cmd::GoLive => "stream.go",
+        Cmd::StopLive => "stream.stop",
+    };
+    s.into()
+}
+
+/// File › Open Recent's id; its items' are `file.recent.<n>` and `file.recent.clear`.
+pub const RECENT: &str = "file.recent";
+
+/// An entry of File › Open Recent: a file of the Library's recent list (the user's opens, never an agent's), and
+/// whether it is there (the Library greys one that is not, a card's while it is not mounted: its item is disabled).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Recent {
+    pub path: PathBuf,
+    pub there: bool,
+}
+
+/// What an Open Recent item carries of its file ([`Cmd::Recent`]): its path's hash, so the file the item showed is the
+/// one it opens, the list changed since or not ([`pick`]).
+pub fn mark(p: &Path) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::hash::DefaultHasher::new();
+    p.hash(&mut h);
+    h.finish()
+}
+
+/// The file of `list` (the recent list as it is when the command runs) that an Open Recent item showed, by its mark
+/// ([`mark`]): none once it left the list (Clear Menu, or pushed out), never another.
+pub fn pick(list: &[PathBuf], mark: u64) -> Option<&PathBuf> {
+    list.iter().find(|p| self::mark(p) == mark)
+}
+
+/// Open Recent's titles for `list`: each file's name, as macOS's apps show it; where two have the same name, " — " and
+/// its folder's name, and where those are the same too, the folder's whole path.
+pub fn recent_titles(list: &[Recent]) -> Vec<String> {
+    let name = |p: &Path| p.file_name().map(|n| n.to_string_lossy().into_owned());
+    let name = |p: &Path| name(p).unwrap_or_else(|| p.display().to_string());
+    let dir = |p: &Path| p.parent().map(|d| d.to_path_buf()).unwrap_or_default();
+    let short = |p: &Path| name(&dir(p));
+    (list.iter())
+        .map(|r| {
+            let n = name(&r.path);
+            let same: Vec<&Recent> = list.iter().filter(|x| name(&x.path) == n).collect();
+            if same.len() < 2 {
+                return n;
+            }
+            let d = short(&r.path);
+            match same.iter().filter(|x| short(&x.path) == d).count() {
+                1 => format!("{n} — {d}"),
+                _ => format!("{n} — {}", dir(&r.path).display()),
+            }
+        })
+        .collect()
+}
+
+/// Open Recent's entries as the last UI pass published them, when they changed ([`publish_recents`]): macOS's bar
+/// builds its submenu from them as it opens (`menuNeedsUpdate:`), the test hook's dump reads them. The main thread
+/// writes them, and reads them for the bar: the lock never waits there.
+static RECENTS: Mutex<Vec<Recent>> = Mutex::new(Vec::new());
+
+fn recents_lock() -> std::sync::MutexGuard<'static, Vec<Recent>> {
+    RECENTS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Open Recent's entries now (`App::ui`, once they changed).
+pub fn publish_recents(v: &[Recent]) {
+    *recents_lock() = v.to_vec()
+}
+
+/// Open Recent's entries as published last.
+pub fn recents() -> Vec<Recent> {
+    recents_lock().clone()
 }
 
 /// What the logo's popup found as it opened (`popup.rs`): the focused widget, which gets the focus back once it closed,
@@ -433,6 +520,10 @@ pub enum Do {
     Quit,
     /// macOS: the Services submenu
     Services,
+    /// File › Open Recent: a submenu of the recent list's files ([`Cmd::Recent`]) and Clear Menu
+    /// ([`Cmd::ClearRecents`]), built as it opens (macOS's `menuNeedsUpdate:`; the popup as it draws) from the entries
+    /// published last
+    Recent,
     Sep,
 }
 
@@ -524,8 +615,8 @@ const fn os(m: Key, o: Key) -> Keys {
     }
 }
 
-/// The bar, in order: x5desk, File, Edit, View, Playback, Clip, Camera, Window, Help.
-pub static BAR: [Menu; 9] = [
+/// The bar, in order: x5desk, File, Edit, View, Playback, Clip, Camera, Stream, Window, Help.
+pub static BAR: [Menu; 10] = [
     Menu {
         id: "app",
         title: "x5desk",
@@ -595,6 +686,14 @@ pub static BAR: [Menu; 9] = [
                 Cmd::AddRecording,
                 Keys::None,
             ),
+            Item {
+                id: RECENT,
+                title: "Open Recent",
+                run: Do::Recent,
+                keys: Keys::None,
+                also: &[],
+                mac_only: false,
+            },
             SEP,
             // Ctrl+W deletes a word in a focused text field off macOS
             item(
@@ -671,6 +770,8 @@ pub static BAR: [Menu; 9] = [
                 Cmd::SelectAll,
                 all(Key::cmd(K::A).egui()),
             ),
+            SEP,
+            item("edit.find", "Find…", Cmd::Find, all(Key::cmd(K::F))),
         ],
     },
     Menu {
@@ -842,6 +943,14 @@ pub static BAR: [Menu; 9] = [
         ],
     },
     Menu {
+        id: "stream",
+        title: "Stream",
+        items: &[
+            item("stream.go", "Go Live", Cmd::GoLive, Keys::None),
+            item("stream.stop", "Stop Streaming", Cmd::StopLive, Keys::None),
+        ],
+    },
+    Menu {
         id: "window",
         title: "Window",
         items: &[
@@ -915,8 +1024,13 @@ pub fn kind(c: Cmd) -> Kind {
         | Cmd::AddRecording
         | Cmd::Save
         | Cmd::SaveAs
+        | Cmd::Find
+        | Cmd::Recent(..)
+        | Cmd::ClearRecents
         | Cmd::Connect
-        | Cmd::Disconnect => Kind::Shows,
+        | Cmd::Disconnect
+        | Cmd::GoLive
+        | Cmd::StopLive => Kind::Shows,
         Cmd::Highlight => Kind::Device,
         Cmd::Quit => Kind::Always,
         _ => Kind::Content,
@@ -1050,6 +1164,11 @@ pub struct State {
     /// the shutter as drawn in the last pass, usable; recording in a mode that marks highlights
     pub shutter: Option<Shutter>,
     pub rec: bool,
+    /// the Library's recent list has a file (Open Recent's Clear Menu)
+    pub recent: bool,
+    /// the Stream place: live (Go live on), an output ready for Go live (its button's condition)
+    pub live: bool,
+    pub can_live: bool,
 }
 
 impl Default for State {
@@ -1076,6 +1195,9 @@ impl Default for State {
             card: false,
             shutter: None,
             rec: false,
+            recent: false,
+            live: false,
+            can_live: false,
         }
     }
 }
@@ -1139,13 +1261,16 @@ impl State {
             self.plug,
             self.card,
             self.rec,
+            self.recent,
+            self.live,
+            self.can_live,
         ];
         let tab = TABS.iter().position(|t| *t == self.tab).unwrap_or(0) as u64;
         let view = VIEWS.iter().position(|v| *v == self.view).unwrap_or(0) as u64;
         let conn = CONNS.iter().position(|c| *c == self.conn).unwrap_or(0) as u64;
         let shutter = self.shutter.map_or(0, Shutter::code) as u64;
         let flags = (f.iter().enumerate()).fold(0, |a, (i, b)| a | (*b as u64) << i);
-        flags | tab << 17 | view << 20 | conn << 22 | shutter << 24
+        flags | tab << 20 | view << 23 | conn << 25 | shutter << 27
     }
 
     pub fn unpack(b: u64) -> State {
@@ -1168,10 +1293,13 @@ impl State {
             plug: f(14),
             card: f(15),
             rec: f(16),
-            tab: TABS[(b >> 17 & 7) as usize % TABS.len()],
-            view: VIEWS[(b >> 20 & 3) as usize],
-            conn: CONNS[(b >> 22 & 3) as usize % CONNS.len()],
-            shutter: Shutter::of((b >> 24 & 15) as u8),
+            recent: f(17),
+            live: f(18),
+            can_live: f(19),
+            tab: TABS[(b >> 20 & 7) as usize % TABS.len()],
+            view: VIEWS[(b >> 23 & 3) as usize],
+            conn: CONNS[(b >> 25 & 3) as usize % CONNS.len()],
+            shutter: Shutter::of((b >> 27 & 15) as u8),
         }
     }
 }
@@ -1227,6 +1355,11 @@ pub fn enabled(c: Cmd, s: &State) -> bool {
         Cmd::Disconnect => s.conn != Conn::Off,
         Cmd::Shutter(_) => s.tab == Tab::Camera && s.shutter.is_some(),
         Cmd::Highlight => s.rec,
+        // the item of a file gone is off too: its entry says so (`Recent::there`), which the menus read
+        Cmd::Recent(..) => true,
+        Cmd::ClearRecents => s.recent,
+        Cmd::GoLive => !s.live && s.can_live,
+        Cmd::StopLive => s.live,
         _ => true,
     }
 }
@@ -1457,10 +1590,12 @@ pub fn relabel_keys(held: &[Option<Held>], keys: &str) -> Option<String> {
 
 /// A line of the test hook's `menudump=` ([`wants`]), as the table wants it: a menu (`k` None) or one of item `id`'s
 /// keys (`k`: 0 its own, n its `also[n - 1]`, a hidden item), its title through l10n, its action (`run:` for ours,
-/// AppKit's selector, `terminate:` for Quit), its key equivalent and mask (`key` None: none; empty: a plain key, which
-/// the menus only show), enabled (None: an item with no command of ours), its checkmark.
+/// AppKit's selector, `terminate:` for Quit, `services` and `recent` for those submenus), its key equivalent and mask
+/// (`key` None: none; empty: a plain key, which the menus only show), enabled (None: an item with no command of ours;
+/// Open Recent's submenu always), its checkmark. Open Recent's items follow its line (`file.recent.<n>`,
+/// `file.recent.clear`).
 pub struct Want {
-    pub id: &'static str,
+    pub id: Cow<'static, str>,
     pub k: Option<usize>,
     pub title: String,
     pub act: String,
@@ -1495,12 +1630,13 @@ impl Want {
 }
 
 /// The table's side of the test hook's `menudump=`, as the table wants the menus in state `s` on `os`: a line per menu
-/// and per item and second key ([`Want`]); off macOS without macOS's own items.
-pub fn wants(s: &State, os: Os) -> Vec<Want> {
+/// and per item and second key ([`Want`]), Open Recent's items for its entries `recents` ([`recent_wants`]); off macOS
+/// without macOS's own items.
+pub fn wants(s: &State, os: Os, recents: &[Recent]) -> Vec<Want> {
     let mut v = vec![];
     for m in &BAR {
         v.push(Want {
-            id: m.id,
+            id: m.id.into(),
             k: None,
             title: crate::l10n::t(m.title).to_string(),
             act: "menu".into(),
@@ -1519,6 +1655,7 @@ pub fn wants(s: &State, os: Os) -> Vec<Want> {
                 Do::Nil(sel, _) => sel.to_string_lossy().into_owned(),
                 Do::Quit => "terminate:".into(),
                 Do::Services => "services".into(),
+                Do::Recent => "recent".into(),
                 Do::Sep => continue,
             };
             let keys = std::iter::once(&i.keys).chain(i.also);
@@ -1537,26 +1674,54 @@ pub fn wants(s: &State, os: Os) -> Vec<Want> {
                         (Some(c), mask)
                     }
                 };
+                let on = match i.run {
+                    Do::Recent => Some(true),
+                    _ => i.cmd().map(|c| enabled(c, s)),
+                };
                 v.push(Want {
-                    id: i.id,
+                    id: i.id.into(),
                     k: Some(k),
                     title: crate::l10n::t(title(i, s)).to_string(),
                     act: act.clone(),
                     key,
                     mask,
-                    on: i.cmd().map(|c| enabled(c, s)),
+                    on,
                     check: checked(i, s),
                 });
+            }
+            if i.run == Do::Recent {
+                v.extend(recent_wants(s, recents))
             }
         }
     }
     v
 }
 
+/// Open Recent's items as the table wants them in state `s` for entries `recents`: one per file (`file.recent.<n>`,
+/// titled by [`recent_titles`], ours, no key, off where the file is gone), then Clear Menu (`file.recent.clear`, off
+/// with no file).
+pub fn recent_wants(s: &State, recents: &[Recent]) -> Vec<Want> {
+    let titles = recent_titles(recents);
+    let item = |c: Cmd, title: String, on: bool| Want {
+        id: id(c),
+        k: Some(0),
+        title,
+        act: "run:".into(),
+        key: None,
+        mask: 0,
+        on: Some(enabled(c, s) && on),
+        check: false,
+    };
+    let files = (recents.iter().zip(titles).enumerate())
+        .map(|(n, (r, t))| item(Cmd::Recent(n as u8, mark(&r.path)), t, r.there));
+    let clear = item(Cmd::ClearRecents, crate::l10n::t("Clear Menu").into(), true);
+    files.chain([clear]).collect()
+}
+
 /// The test hook's `menudump=` without a bar of ours (off macOS, or under `menubar=off`): the table's side alone
-/// ([`wants`]), a line each, `menu: <id> | want <…>`.
-pub fn dump(s: &State, os: Os) -> Vec<String> {
-    (wants(s, os).into_iter())
+/// ([`wants`]) for Open Recent's entries `recents`, a line each, `menu: <id> | want <…>`.
+pub fn dump(s: &State, os: Os, recents: &[Recent]) -> Vec<String> {
+    (wants(s, os, recents).into_iter())
         .map(|w| format!("menu: {} | want {}", w.id, w.text()))
         .collect()
 }

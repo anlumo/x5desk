@@ -37,6 +37,8 @@ struct Rig {
     nodes: Vec<(accesskit::NodeId, accesskit::Node)>,
     /// the last pass's labels (a tooltip's text is one)
     texts: Vec<String>,
+    /// File › Open Recent's entries as published
+    recents: Vec<Recent>,
 }
 
 /// Whether `ctx` has text to copy, as `App::menu_state` asks.
@@ -99,6 +101,7 @@ impl Rig {
             copied: String::new(),
             nodes: vec![],
             texts: vec![],
+            recents: vec![],
         };
         // what another test left queued (a ↓ waits for a pass's input, whatever the rest says)
         while !r.raw(vec![]).events.is_empty() | menu::seen() {}
@@ -168,9 +171,11 @@ impl Rig {
             }
             let s = self.menu;
             let full = self.high >= crate::FULL;
-            let d = self.popup.show(ui, &s, self.os, true, |ui, open| {
-                crate::logo(ui, full, Some(open))
-            });
+            let d = self
+                .popup
+                .show(ui, &s, self.os, true, &self.recents, |ui, open| {
+                    crate::logo(ui, full, Some(open))
+                });
             self.due.extend(d);
             got = got.or(d);
             let at = egui::Rect::from_center_size(PLACE, vec2(60.0, 56.0));
@@ -418,6 +423,7 @@ fn content() {
                 "Playback",
                 "Clip",
                 "Camera",
+                "Stream",
                 "Help",
                 "About x5desk",
                 "Settings…",
@@ -456,6 +462,7 @@ fn content() {
                         )
                     })
                     .collect();
+                // Open Recent a submenu of its own, always openable (its entries are `recent`'s)
                 let want: Vec<_> = (m.items.iter())
                     .filter(|i| i.run != Do::Sep && !i.mac_only)
                     .map(|i| {
@@ -468,7 +475,7 @@ fn content() {
                             },
                             title(i, &s).to_string(),
                             i.keys.on(os).map(|k| k.text(os)),
-                            enabled(i.cmd().unwrap(), &s),
+                            i.cmd().is_none_or(|c| enabled(c, &s)),
                             place.then(|| checked(i, &s)),
                         )
                     })
@@ -553,6 +560,27 @@ fn presses() {
     }
     assert_eq!(names("-"), None);
     assert_eq!(names("nope"), None);
+    // Open Recent's items one level deeper, after its submenu's
+    let deep = |i: &str| {
+        [
+            "logo",
+            "menu-file",
+            "menu-file.recent",
+            &format!("menu-{i}"),
+        ]
+        .map(String::from)
+    };
+    for i in ["file.recent.0", "file.recent.19", "file.recent.clear"] {
+        assert_eq!(names(i), Some(deep(i).to_vec()), "{i}");
+    }
+    for i in [
+        "file.recent.",
+        "file.recent.x",
+        "file.recent.300",
+        "file.recentx",
+    ] {
+        assert_eq!(names(i), None, "{i}");
+    }
     let s = State {
         modified: true,
         ..on(Tab::Editor)
@@ -986,7 +1014,7 @@ fn picks() {
         let n = items.map(|i| names(i).unwrap()).concat();
         r.names(&n.iter().map(|n| n.as_str()).collect::<Vec<_>>());
         r.idle(0.1);
-        let ran: Vec<&str> = r.ran.iter().map(|r| id(r.0)).collect();
+        let ran: Vec<_> = r.ran.iter().map(|r| id(r.0)).collect();
         assert_eq!(ran, items);
         assert_eq!((r.fields[0].as_str(), r.copied.as_str()), (text, copied));
         assert_eq!((r.open(), r.focused()), (false, Some(field(0))));
@@ -1329,4 +1357,146 @@ fn still() {
             }
         }
     }
+}
+
+/// File › Open Recent: a submenu of File's with the recent files, newest first, by their names (two of one name by
+/// their folders'), a gone one disabled, then a separator and Clear Menu; no key, a line each. Opened by its press
+/// name, by the pointer and by the keys (→ from it enters it); an entry picked by its name, a click or Enter carries
+/// the file it showed; a gone one's runs nothing and leaves the popup open; Clear Menu. With no file, Clear Menu alone
+/// (no separator: in the first row's place), disabled.
+#[test]
+fn recent() {
+    let _q = alone();
+    let file = |p: &str, there| Recent {
+        path: std::path::PathBuf::from(p),
+        there,
+    };
+    let files = vec![
+        file("/v/a/VID_1.insv", true),
+        file("/v/b/VID_1.insv", true),
+        file("/card/DCIM/photo.jpg", false),
+    ];
+    let mark = |n: usize| crate::menu::mark(&files[n].path);
+    let s = State {
+        recent: true,
+        ..on(Tab::Editor)
+    };
+    let new = |files: Vec<Recent>, s| {
+        let mut r = Rig::new(Os::Linux, s);
+        r.recents = files;
+        r
+    };
+    // the entries opening Open Recent adds, in order
+    let entries = |r: &mut Rig| {
+        r.names(&["logo", "menu-file"]);
+        r.idle(0.1);
+        let before = r.nodes.clone();
+        r.names(&["menu-file.recent"]);
+        r.idle(0.1);
+        let added: Vec<accesskit::Node> = (r.nodes.iter())
+            .filter(|n| before.iter().all(|b| b.0 != n.0))
+            .map(|n| n.1.clone())
+            .collect();
+        added
+    };
+    let mut r = new(files.clone(), s);
+    let added = entries(&mut r);
+    let titles = [
+        "VID_1.insv — a",
+        "VID_1.insv — b",
+        "photo.jpg",
+        "Clear Menu",
+    ];
+    let got: Vec<&str> = added.iter().filter_map(|n| n.label()).collect();
+    assert_eq!(got, titles);
+    let open = r.node("Open Recent");
+    assert_eq!(open.has_popup(), Some(accesskit::HasPopup::Menu));
+    assert_eq!(open.is_expanded(), Some(true));
+    for (t, on) in titles.iter().zip([true, true, false, true]) {
+        let n = r.node(t);
+        assert_eq!(
+            (n.role(), !n.is_disabled(), n.keyboard_shortcut()),
+            (Role::MenuItem, on, None),
+            "{t}"
+        );
+        assert_eq!(r.size(t).y.round(), 26.0, "{t}");
+    }
+    // a separator between the files and Clear Menu: a wider gap there than between two files; the first row's top
+    // against Open Recent's, for Clear Menu's with no file
+    let b = |r: &Rig, t: &str| r.node(t).bounds().expect("its bounds");
+    let row = b(&r, titles[1]).y0 - b(&r, titles[0]).y1;
+    let sep = b(&r, titles[3]).y0 - b(&r, titles[2]).y1;
+    assert!(sep > row + 4.0, "{sep} against {row}");
+    let top = b(&r, titles[0]).y0 - b(&r, "Open Recent").y0;
+    // by its press name, its file's mark with it
+    let d = r.names(&["menu-file.recent.1"]).map(|d| d.cmd);
+    assert_eq!(d, Some(Cmd::Recent(1, mark(1))));
+    assert!(!r.open());
+    r.idle(0.1);
+    assert_eq!(
+        r.ran.last().map(|x| x.0),
+        Some(Cmd::Recent(1, mark(1))),
+        "run once"
+    );
+    // a gone file's: nothing, the popup open
+    let p = [
+        "logo",
+        "menu-file",
+        "menu-file.recent",
+        "menu-file.recent.2",
+    ];
+    assert_eq!(r.names(&p), None);
+    assert!(r.open());
+    // Clear Menu
+    assert_eq!(
+        r.names(&["menu-file.recent.clear"]).map(|d| d.cmd),
+        Some(Cmd::ClearRecents)
+    );
+    // by the pointer: File, Open Recent, the first file clicked
+    r.idle(0.1);
+    r.names(&["logo"]);
+    r.idle(0.1);
+    r.click(r.at("File"));
+    r.idle(0.2);
+    r.pass(vec![Event::PointerMoved(r.at("Open Recent"))]);
+    r.idle(0.5);
+    assert!(r.labels().contains(&titles[0]), "{:?}", r.labels());
+    assert_eq!(
+        r.click(r.at(titles[0])).map(|d| d.cmd),
+        Some(Cmd::Recent(0, mark(0)))
+    );
+    assert!(!r.open());
+    // by the keys: F10 (File), →, ↓ to Open Recent, → into it, Enter on its first file
+    r.idle(0.1);
+    r.plain(K::F10);
+    r.plain(K::ArrowRight);
+    // at most File's rows down (a wrap past it fails, never loops)
+    let rows = BAR.iter().find(|m| m.id == "file").unwrap().items.len();
+    for _ in 0..rows {
+        if r.on() == Some("Open Recent") {
+            break;
+        }
+        r.plain(K::ArrowDown);
+    }
+    assert_eq!(r.on(), Some("Open Recent"), "{:?}", r.labels());
+    r.plain(K::ArrowRight);
+    assert_eq!(r.on(), Some(titles[0]));
+    assert_eq!(
+        r.plain(K::Enter).map(|d| d.cmd),
+        Some(Cmd::Recent(0, mark(0)))
+    );
+    // no file: Clear Menu alone, disabled
+    let mut r = new(vec![], on(Tab::Library));
+    let added = entries(&mut r);
+    assert_eq!(added.len(), 1, "{:?}", r.labels());
+    assert_eq!(
+        (added[0].label(), added[0].is_disabled()),
+        (Some("Clear Menu"), true)
+    );
+    // no separator above it: in the first row's place
+    let at = b(&r, "Clear Menu").y0 - b(&r, "Open Recent").y0;
+    assert!((at - top).abs() < 0.5, "{at} against {top}");
+    assert_eq!(r.names(&["menu-file.recent.clear"]), None, "disabled");
+    assert!(r.open());
+    r.plain(K::Escape);
 }

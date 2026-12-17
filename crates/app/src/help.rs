@@ -1812,6 +1812,9 @@ mod tests {
             assert_eq!(row(if mac { HELP_MAC } else { "x5desk Help" }).keys, help);
             let refresh = if mac { "Cmd+R" } else { "Ctrl+R, F5" };
             assert_eq!(row("Refresh").keys, refresh);
+            // Find… on the Menu commands card
+            let find = if mac { "Cmd+F" } else { "Ctrl+F" };
+            assert_eq!((row("Find…").keys.as_str(), row("Find…").tag), (find, None));
             assert_eq!(
                 row("Zoom In").keys,
                 if mac {

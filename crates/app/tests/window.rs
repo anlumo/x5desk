@@ -178,20 +178,36 @@
 //!   shows the window first and focuses it for that), `unsavedbar` (`unsaved`'s New Project's, Open Project…'s and
 //!   Close Window's items, Cmd-N and Cmd-W ask first, Cancel keeping the project); `reroute` also performs the bar's
 //!   Quit.
+//! - `menuextras` (the menus' stage 5): File › Open Recent, Edit › Find… and the Stream menu, on macOS through the bar
+//!   (`menu=` performs the bar's items, Open Recent's once its `menuNeedsUpdate:` built them, `menu=` building them
+//!   first; `keys=` real presses), then with `menubar=off` through the popup, as off macOS: two synthetic recordings of
+//!   one name in two folders opened as the user opens them (`uopen=`); the older one's item, before any dump, picked on
+//!   the Edit place, opens it (`menu: file.recent.1: opens <it>`, the Library shown, `library: shows: <it>`), through
+//!   the bar on the window minimised as by its yellow button (`minfile=`), shown first and focused for that (`refocus
+//!   fronted`); Open Recent's items newest first, told apart by their folders, before Clear Menu, as the dump has them
+//!   (the bar's side too, no mismatch, and in that order, `menu: dump: file.recent items: …`); Go Live with RTMP
+//!   switched on and waiting for it (`notlive`, to a local port nothing listens on: no network) puts the stream live
+//!   (Go Live off, Stop Streaming on) and the output thread runs it (its line with RTMP), Stop Streaming stops it (a
+//!   line without); a file renamed away is off (the bar's item too) and its item runs nothing (`menu: file.recent.1:
+//!   disabled`); Clear Menu leaves Clear Menu alone, off (the bar holds nothing else), no first file's item to pick,
+//!   and the recents none at the end; Cmd/Ctrl+F on the Stream place shows the Library's browser with its search field
+//!   focused, no picture search made by it, typing going there, and through the popup (Escape, Tab to the logo, F10,
+//!   Edit › Find… by the keys, run once) it ends there too, not on the logo the popup found and gives back; the close
+//!   waits for the picture search the word typed started (`library: picture search: done`).
 //!
-//! The menu cases on egui's layer (`menukeys`, `popup`, `menushutter`, `unsaved`'s key step, the key steps of `disc`,
-//! `headstop` and `lost`: `menubar=off`, egui's events and the logo's popup; `discmenu` off macOS) need no check of
-//! theirs the app active, so they run on a locked screen too. They take the focus where a step closes the window
-//! (`unsaved`'s Cmd/Ctrl+W, and Ctrl+Q off macOS: the quit trigger activates the app and focuses the window, as
-//! `askclose=` does). The cases through macOS's bar (the stage-3 cases above and on macOS `discmenu`, whose `menu=`
-//! performs the bar's Disconnect: it shows something, so it needs no key window and runs on a locked screen too) take
-//! the focus at each `menu=`, `menudump=` and `keys=` (the hook activates the app as a click would, and says whether
-//! the window is key, else whether the app is active); a check that needs the window key (an item on the window's
-//! content, a key its view gets) is not reached when the screen shows nothing or the app was not activated (another app
-//! stays in front: macOS's cooperative activation), the case saying why and stopping there; the app active without the
-//! window key fails. Their keys are a US layout's (`menu::mac::cg_key`'s codes, and the dump's keys as the table writes
-//! them): with another keyboard layout (the window says its id, `x5desk: menu: layout <id>`; US and ABC are taken) they
-//! are not reached either.
+//! The menu cases on egui's layer (`menukeys`, `popup`, `menushutter`, `menuextras`'s popup window, `unsaved`'s key
+//! step, the key steps of `disc`, `headstop` and `lost`: `menubar=off`, egui's events and the logo's popup; `discmenu`
+//! off macOS) need no check of theirs the app active, so they run on a locked screen too. They take the focus where a
+//! step closes the window (`unsaved`'s Cmd/Ctrl+W, and Ctrl+Q off macOS: the quit trigger activates the app and focuses
+//! the window, as `askclose=` does). The cases through macOS's bar (the stage-3 cases above, `menuextras`'s bar window,
+//! whose items all show something, and on macOS `discmenu`, whose `menu=` performs the bar's Disconnect: it shows
+//! something, so it needs no key window and runs on a locked screen too) take the focus at each `menu=`, `menudump=`
+//! and `keys=` (the hook activates the app as a click would, and says whether the window is key, else whether the app
+//! is active); a check that needs the window key (an item on the window's content, a key its view gets) is not reached
+//! when the screen shows nothing or the app was not activated (another app stays in front: macOS's cooperative
+//! activation), the case saying why and stopping there; the app active without the window key fails. Their keys are a
+//! US layout's (`menu::mac::cg_key`'s codes, and the dump's keys as the table writes them): with another keyboard
+//! layout (the window says its id, `x5desk: menu: layout <id>`; US and ABC are taken) they are not reached either.
 //!
 //! Stage 7b's cases press the window's buttons by name (the hook's `press=`) and read what its agents' parts say on
 //! stderr, as drawn (`x5desk: activity: head: …`, `camera: wait: …`, `capture: agent: …`, `library: note: …`):
@@ -431,6 +447,7 @@ mod unix {
             ("menumin", menu_min),
             ("menumodal", menu_modal),
             ("menugb", menu_gb),
+            ("menuextras", menu_extras),
             ("head", head),
             ("headstop", head_stop),
             ("headtake", head_take),
@@ -5866,6 +5883,14 @@ mod unix {
         o[at..whole(&o).unwrap()].to_string()
     }
 
+    /// How many of [`bar_dump_with`]'s `title` steps said `done`, by the steps' own lines: the window's other lines
+    /// land among them too, and some end so (the Library's `picture search: done`).
+    #[cfg(target_os = "macos")]
+    fn titled(o: &str) -> usize {
+        let step = |l: &&str| l.starts_with("x5desk: menu: dump: title ") && l.ends_with(": done");
+        o.lines().filter(step).count()
+    }
+
     /// macOS's menu bar as built from the table (`menudump=`: the table's side and AppKit's, `menu::mac::dump`): no
     /// mismatch (the keys' case exact); Quit last in the app menu, built as `terminate:` and rerouted to the handler's
     /// `quit:`, the only item with either; Close Window ours (`run:`); Redo's Cmd-Y and Zoom In's Cmd-= hidden items
@@ -5989,7 +6014,7 @@ mod unix {
             .collect::<Vec<_>>()
             .join("\n");
         let o = bar_dump_with(&t, &w, &steps);
-        assert_eq!(o.matches(": done\n").count(), 3, "{o}");
+        assert_eq!(titled(&o), 3, "{o}");
         assert!(
             o.contains("x5desk: menu: dump: 0 mismatches\n"),
             "titles: {o}"
@@ -6319,7 +6344,7 @@ mod unix {
             assert!(w.close().success(), "{}", w.out());
             return;
         }
-        assert_eq!(o.matches(": done\n").count(), 3, "{o}");
+        assert_eq!(titled(&o), 3, "{o}");
         // Playback opened and closed again (← reaches the field whatever: Previous Frame is off here)
         for s in ["open play", "close play"] {
             bar_dump_with(&t, &w, s);
@@ -6712,6 +6737,266 @@ mod unix {
     #[cfg(not(target_os = "macos"))]
     fn menu_gb() {
         println!("  macOS only");
+    }
+
+    /// The menus' stage-5 items: on macOS through the bar (`menuextras`), then everywhere through the logo's popup
+    /// (`menuextras-p`, `menubar=off` on macOS) ([`extras`]).
+    fn menu_extras() {
+        #[cfg(target_os = "macos")]
+        extras(true);
+        extras(false);
+    }
+
+    /// File › Open Recent, Edit › Find… and the Stream menu, through macOS's bar (`bar`: `menu=` performs the bar's
+    /// items, Open Recent's built first as AppKit builds it, `keys=` real presses) or the logo's popup (its press
+    /// names, Open Recent's a submenu of File's; `keys=` egui's). Two synthetic recordings of one name in two folders
+    /// opened as the user opens them (`uopen=`); the older one's item, picked on the Edit place before anything built
+    /// the bar's Open Recent (no dump yet: `menu=` builds it), opens it (`menu: file.recent.1: opens <it>`), the
+    /// Library shown with it (`library: shows: <it>`), through the bar on the window minimised as by its yellow button
+    /// (`minfile=`), shown first and focused for that (`refocus fronted`). Open Recent lists them newest first, told
+    /// apart by their folders, then Clear Menu, as the dump has them (the bar's side too, no mismatch, its items in
+    /// that order). Go Live with RTMP switched on and waiting for it (`notlive`, to a local port nothing listens on: no
+    /// network) puts the stream live, Go Live off and Stop Streaming on, and the output thread runs it (its line with
+    /// RTMP); Stop Streaming stops it (a line without). A file renamed away is off once the Library's look finds it
+    /// gone (the bar's item too) and its item runs nothing (`… disabled`). Clear Menu empties the list: Open Recent
+    /// holds Clear Menu alone, off (the bar nothing else), `menu=file.recent.0` finds no item, and the recents are none
+    /// at the end. Then Cmd/Ctrl+F on the Stream place shows the Library's browser with its search field focused, no
+    /// picture search made by it, typing goes there; through the popup (Escape, Tab to the logo, F10, Edit › Find… by
+    /// the keys, run once) it ends there too, not on the logo the popup had found and gives back. The close waits for
+    /// the picture search the first word typed started (`library: picture search: done`), which it would wait for
+    /// itself, past the exit's bound.
+    fn extras(bar: bool) {
+        let name = ["menuextras-p", "menuextras"][bar as usize];
+        let t = Tmp::new(name);
+        let d = t.d.clone();
+        let ep = t.sock("e1");
+        let a = short(&d);
+        let b = d.join("other").join("synth72.insv");
+        std::fs::create_dir_all(b.parent().unwrap()).unwrap();
+        export::synth::insv(&b, 72, 256).unwrap();
+        let port = (std::net::TcpListener::bind("127.0.0.1:0").unwrap())
+            .local_addr()
+            .unwrap()
+            .port();
+        let (uopen, min) = (t.t.join("uopen"), t.t.join("min"));
+        let more = format!(
+            ",stab=off,rtmp=rtmp://127.0.0.1:{port}/live/k,notlive,uopen={},menu={},menudump={},keys={}{}{}",
+            uopen.display(),
+            t.t.join("menu").display(),
+            t.t.join("dump").display(),
+            t.t.join("keys").display(),
+            presses(&t),
+            match bar {
+                true => format!(",minfile={}", min.display()),
+                false => ",menubar=off".into(),
+            }
+        );
+        let mut w = t.window_with(name, &ep, &d, &d, &more);
+        w.said("x5desk: tab: library\n", 60.0);
+        let canon = |p: &Path| std::fs::canonicalize(p).unwrap().display().to_string();
+        let shows = |p: &Path| format!("x5desk: library: shows: {}\n", canon(p));
+        let since = |w: &Win, at: usize, l: &str, secs: f64| {
+            let ok = until(secs, || w.out()[at..].contains(l));
+            assert!(ok, "no {l:?}:\n{}", &w.out()[at..]);
+        };
+        // the user's opens: Open Recent's items, newest first
+        for p in [&a, &b] {
+            let at = w.out().len();
+            hand(&uopen, p.display().to_string().as_bytes());
+            since(&w, at, &shows(p), 60.0);
+        }
+        // the older file, before any dump built the bar's Open Recent, from another place (the Library shown for it):
+        // through the bar on the window minimised as the user minimises it, shown first
+        let at = w.out().len();
+        item(&t, "view.edit");
+        since(&w, at, "x5desk: tab: editor\n", 20.0);
+        #[cfg(target_os = "macos")]
+        if bar {
+            let at = w.out().len();
+            put(&min, b"");
+            since(&w, at, "x5desk: minfile: windows miniaturized: 1", 20.0);
+            since(&w, at, "x5desk: window: hidden after", 40.0);
+        }
+        let at = w.out().len();
+        item(&t, "file.recent.1");
+        since(&w, at, "x5desk: tab: library\n", 30.0);
+        since(&w, at, &shows(&a), 30.0);
+        let o = w.out();
+        let opens = format!("x5desk: menu: file.recent.1: opens {}\n", canon(&a));
+        assert_eq!(ran(&o[at..], "file.recent.1"), 1, "{o}");
+        assert!(o[at..].contains(&opens), "{o}");
+        if bar {
+            since(&w, at, "x5desk: window: focused again once restored", 30.0);
+            let o = w.out();
+            for l in [
+                "x5desk: menu: file.recent.1: enabled",
+                "x5desk: window: shown again",
+                "x5desk: menu: file.recent.1: window shown first",
+                "x5desk: menu: file.recent.1: refocus fronted",
+            ] {
+                assert!(o[at..].contains(l), "{l}: {o}");
+            }
+        }
+        println!("  a recent file opened");
+        // Open Recent newest first, the file opened now first, by name and folder, then Clear Menu
+        let entry =
+            |dir: &str, on: &str| format!("\"synth72.insv — {dir}\" run: - 0x0 {on} - shown");
+        let clear = |on: &str| format!("\"Clear Menu\" run: - 0x0 {on} - shown");
+        let ok = until(10.0, || {
+            dumped(&t, &w, "file.recent.0") == entry("agent", "on")
+        });
+        assert!(ok, "the file opened newest: {}", w.out());
+        assert_eq!(dumped(&t, &w, "file.recent.1"), entry("other", "on"));
+        assert_eq!(dumped(&t, &w, "file.recent.clear"), clear("on"));
+        assert_eq!(
+            dumped(&t, &w, "file.recent"),
+            "\"Open Recent\" recent - 0x0 on - shown"
+        );
+        #[cfg(target_os = "macos")]
+        if bar {
+            let o = bar_dump(&t, &w);
+            assert!(o.contains("x5desk: menu: dump: 0 mismatches\n"), "{o}");
+            let held = "x5desk: menu: dump: file.recent items: file.recent.0, file.recent.1, separator, \
+                        file.recent.clear\n";
+            assert!(o.contains(held), "{o}");
+            let g = got(&t, &w, "file.recent.0");
+            assert!(g.starts_with(&entry("agent", "on")), "the bar's: {g}");
+            assert!(got(&t, &w, "file.recent.clear").starts_with(&clear("on")));
+        }
+        println!("  Open Recent listed");
+        // Go Live, then Stop Streaming: the output thread's lines with RTMP, then without
+        assert_eq!(
+            dumped(&t, &w, "stream.go"),
+            "\"Go Live\" run: - 0x0 on - shown"
+        );
+        assert!(dumped(&t, &w, "stream.stop").contains(" off "));
+        let lines = |w: &Win, at: usize| -> Vec<String> {
+            (w.out()[at..].lines())
+                .filter(|l| l.starts_with("x5desk live: "))
+                .map(String::from)
+                .collect()
+        };
+        let at = w.out().len();
+        item(&t, "stream.go");
+        let ok = until(10.0, || ran(&w.out()[at..], "stream.go") == 1);
+        assert!(ok, "Go Live:\n{}", w.out());
+        let ok = until(10.0, || {
+            dumped(&t, &w, "stream.go").contains(" off ")
+                && dumped(&t, &w, "stream.stop").contains(" on ")
+        });
+        assert!(ok, "live:\n{}", w.out());
+        let ok = until(20.0, || lines(&w, at).iter().any(|l| l.contains("; RTMP ")));
+        assert!(ok, "the stream runs:\n{}", w.out());
+        let at = w.out().len();
+        item(&t, "stream.stop");
+        let ok = until(10.0, || ran(&w.out()[at..], "stream.stop") == 1);
+        assert!(ok, "Stop Streaming:\n{}", w.out());
+        let ok = until(10.0, || dumped(&t, &w, "stream.go").contains(" on "));
+        assert!(ok, "not live:\n{}", w.out());
+        let ok = until(20.0, || {
+            lines(&w, at).iter().any(|l| !l.contains("; RTMP "))
+        });
+        assert!(ok, "the stream stopped:\n{}", w.out());
+        println!("  Go Live, Stop Streaming");
+        // the other file gone (renamed away): its item off once the Library's look found it so, the bar's too, and
+        // runs nothing
+        std::fs::rename(&b, b.with_extension("away")).unwrap();
+        let ok = until(20.0, || {
+            dumped(&t, &w, "file.recent.1") == entry("other", "off")
+        });
+        assert!(ok, "{}", dump_of(&t, &w, "file.recent.1"));
+        #[cfg(target_os = "macos")]
+        if bar {
+            let o = bar_dump(&t, &w);
+            assert!(o.contains("x5desk: menu: dump: 0 mismatches\n"), "{o}");
+            let g = got(&t, &w, "file.recent.1");
+            assert!(g.starts_with(&entry("other", "off")), "the bar's: {g}");
+        }
+        let at = w.out().len();
+        item(&t, "file.recent.1");
+        since(&w, at, "x5desk: menu: file.recent.1: disabled\n", 10.0);
+        std::thread::sleep(Duration::from_millis(500));
+        assert_eq!(ran(&w.out()[at..], "file.recent.1"), 0, "{}", w.out());
+        println!("  a gone file's item off");
+        // Clear Menu: Clear Menu alone, off (before Find…: the picture search the word typed starts reads the recents'
+        // recordings, which would still run as the window closes)
+        let at = w.out().len();
+        item(&t, "file.recent.clear");
+        let ok = until(10.0, || ran(&w.out()[at..], "file.recent.clear") == 1);
+        assert!(ok, "Clear Menu:\n{}", w.out());
+        let ok = until(10.0, || dumped(&t, &w, "file.recent.clear") == clear("off"));
+        assert!(ok, "{}", w.out());
+        let o = dump_of(&t, &w, "file.recent.clear");
+        let at = w.out().rfind("x5desk: menu: file.recent |").unwrap();
+        assert!(
+            !w.out()[at..].contains("x5desk: menu: file.recent.0"),
+            "{o}"
+        );
+        // the bar holds Clear Menu alone too, no item of the old list nor a separator
+        #[cfg(target_os = "macos")]
+        if bar {
+            let o = bar_dump(&t, &w);
+            assert!(o.contains("x5desk: menu: dump: 0 mismatches\n"), "{o}");
+            assert!(!o.contains("x5desk: menu: file.recent.0"), "{o}");
+            let held = "x5desk: menu: dump: file.recent items: file.recent.clear\n";
+            assert!(o.contains(held), "{o}");
+        }
+        // and no first file's item to pick
+        let at = w.out().len();
+        item(&t, "file.recent.0");
+        let none = match bar {
+            true => "x5desk: menu: file.recent.0: no such item\n",
+            false => "x5desk: press: menu-file.recent.0: not shown\n",
+        };
+        since(&w, at, none, 10.0);
+        assert_eq!(ran(&w.out()[at..], "file.recent.0"), 0, "{}", w.out());
+        println!("  Clear Menu");
+        // Find…: the browser, from another place, typing into its search field
+        #[cfg(target_os = "macos")]
+        if bar && !layout(&w) {
+            assert!(w.close().success(), "{}", w.out());
+            return;
+        }
+        let at = w.out().len();
+        item(&t, "view.stream");
+        since(&w, at, "x5desk: tab: live\n", 20.0);
+        let at = w.out().len();
+        keyed(&t, &w, "cmd+f");
+        since(&w, at, "x5desk: tab: library\n", 10.0);
+        since(&w, at, "x5desk: library: shows: none\n", 10.0);
+        keyed(&t, &w, "text:z");
+        since(&w, at, "x5desk: library: search: z\n", 10.0);
+        let o = w.out();
+        assert_eq!(ran(&o[at..], "edit.find"), 1, "{o}");
+        // the picture search made by the word typed, not by Find…'s focus (said in Find…'s pass, before the key)
+        let z = at + o[at..].find("x5desk: keys: text:z\n").unwrap();
+        let p = "x5desk: library: picture search: ";
+        assert!(!o[at..z].contains(p) && o[z..].contains(p), "{o}");
+        // through the popup, the logo focused when it opened (it gives the focus back to it): the field has it
+        if !bar {
+            let at = w.out().len();
+            keyed(&t, &w, "escape");
+            keyed(&t, &w, "tab");
+            f10(&t, &w);
+            for k in ["down", "right", "enter"] {
+                keyed(&t, &w, k)
+            }
+            since(&w, at, "x5desk: menu: ran edit.find", 10.0);
+            keyed(&t, &w, "text:y");
+            since(&w, at, "x5desk: library: search: zy\n", 10.0);
+            assert_eq!(ran(&w.out()[at..], "edit.find"), 1, "{}", w.out());
+        }
+        // the picture search the word typed started done (its last word so) before the close, which would wait for it
+        let done = |o: &str| {
+            o.rfind(p)
+                .is_some_and(|i| o[i + p.len()..].starts_with("done\n"))
+        };
+        assert!(until(120.0, || done(&w.out())), "{}", w.out());
+        println!("  Find…");
+        assert!(w.close().success(), "{}", w.out());
+        let o = w.out();
+        let rec = (o.lines()).find_map(|l| l.strip_prefix("x5desk: library: recent "));
+        assert_eq!(rec, Some("[]"), "{o}");
     }
 
     /// What Pause, Resume and Stop agents' jobs must leave as it was (they hold in memory only): the agents' tiers

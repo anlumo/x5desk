@@ -4,9 +4,9 @@
 use super::*;
 use eframe::egui::{Event, Id, Key as K, Modifiers, RawInput};
 
-/// Every command, as (variant, static payload): the places, the frames and seconds each, the shutter once; every
-/// variant `Cmd` declares ([`table`] reads the declaration).
-const ALL: [Cmd; 49] = [
+/// Every command, as (variant, static payload): the places, the frames and seconds each, the shutter once, Open
+/// Recent's items once; every variant `Cmd` declares ([`table`] reads the declaration).
+const ALL: [Cmd; 54] = [
     Cmd::About,
     Cmd::Settings,
     Cmd::Quit,
@@ -56,14 +56,20 @@ const ALL: [Cmd; 49] = [
     Cmd::Highlight,
     Cmd::Help,
     Cmd::Keys,
+    Cmd::Find,
+    Cmd::Recent(0, 0),
+    Cmd::ClearRecents,
+    Cmd::GoLive,
+    Cmd::StopLive,
 ];
 
 const OSES: [Os; 3] = [Os::Mac, Os::Linux, Os::Windows];
 
-/// The command an item runs, the shutter's payload as the table holds it.
+/// The command an item runs, the shutter's payload as the table holds it, Open Recent's items' none.
 fn norm(c: Cmd) -> Cmd {
     match c {
         Cmd::Shutter(_) => Cmd::Shutter(0),
+        Cmd::Recent(..) => Cmd::Recent(0, 0),
         c => c,
     }
 }
@@ -126,7 +132,15 @@ fn table() {
     let mut listed: Vec<String> = ALL.iter().map(named).collect();
     listed.dedup();
     assert_eq!(listed, declared, "ALL against `Cmd`'s variants, in order");
+    // Open Recent's items and Clear Menu are its submenu's, built from the recent list, under its id
+    let recent: Vec<&&Item> = real.iter().filter(|i| i.run == Do::Recent).collect();
+    assert_eq!(recent.len(), 1);
+    assert_eq!((recent[0].id, recent[0].cmd()), (RECENT, None));
     for c in ALL {
+        if matches!(c, Cmd::Recent(..) | Cmd::ClearRecents) {
+            assert!(id(c).starts_with("file.recent."), "{c:?}");
+            continue;
+        }
         let n: Vec<&&Item> = real
             .iter()
             .filter(|i| i.cmd().map(norm) == Some(c))
@@ -156,9 +170,22 @@ fn table() {
     assert_eq!(
         ids,
         [
-            "app", "file", "edit", "view", "play", "clip", "camera", "window", "help"
+            "app", "file", "edit", "view", "play", "clip", "camera", "stream", "window", "help"
         ]
     );
+    // File: Open Recent after the editor's dialogs, before Close Window; Edit: Find… last; Stream: Go Live, Stop
+    let ids = |m: usize| -> Vec<&str> {
+        (BAR[m].items.iter())
+            .filter(|i| i.run != Do::Sep)
+            .map(|i| i.id)
+            .collect()
+    };
+    assert_eq!(
+        &ids(1)[2..6],
+        ["file.openproject", "file.addrec", RECENT, "file.close"]
+    );
+    assert_eq!(ids(2).last(), Some(&"edit.find"));
+    assert_eq!(ids(7), ["stream.go", "stream.stop"]);
     // one Quit, AppKit's terminate: rerouted; no other item quits; full screen no item of AppKit's, which shows Fn-F
     assert_eq!(real.iter().filter(|i| i.run == Do::Quit).count(), 1);
     for i in &real {
@@ -191,7 +218,8 @@ fn table() {
             "Open Project…",
             "Add Recording…",
             "Save Project As…",
-            "Export…"
+            "Export…",
+            "Find…"
         ]
     );
     // every key with Cmd, Ctrl, Control or Alt or a function key, second keys too, once per OS as `Key::matches` tells
@@ -962,6 +990,46 @@ fn rules() {
         }
     ));
     assert!(!enabled(Cmd::Highlight, &on(Tab::Camera)));
+    // Find… and Open Recent's items on every place (a gone file's item is off by its entry, which the menus read);
+    // Clear Menu with a file in the list; Go Live while not live with an output ready, Stop Streaming while live
+    let any = [Cmd::Find, Cmd::Recent(3, 9), Cmd::ClearRecents];
+    for tab in TABS {
+        assert_eq!(ons(&on(tab), &any), [true, true, false], "{tab:?}");
+        let s = State {
+            recent: true,
+            ..on(tab)
+        };
+        assert_eq!(ons(&s, &any), [true; 3], "{tab:?}");
+    }
+    let st = [Cmd::GoLive, Cmd::StopLive];
+    assert_eq!(ons(&on(Tab::Live), &st), [false, false], "no output ready");
+    let ready = State {
+        can_live: true,
+        ..on(Tab::Help)
+    };
+    assert_eq!(ons(&ready, &st), [true, false]);
+    let live = State {
+        live: true,
+        ..on(Tab::Library)
+    };
+    assert_eq!(ons(&live, &st), [false, true]);
+    let both = State {
+        can_live: true,
+        ..live
+    };
+    assert_eq!(ons(&both, &st), [false, true], "live: no Go Live");
+    // all of them off in a modal state
+    for s in [
+        State {
+            recent: true,
+            ..ready
+        },
+        live,
+    ] {
+        let m = State { modal: true, ..s };
+        let all = [any.as_slice(), &st].concat();
+        assert_eq!(ons(&m, &all), [false; 5], "{s:?}");
+    }
     // the titles that follow the state, the place's checkmark
     let it = |id| find(id).unwrap();
     assert_eq!(title(it("play.play"), &State::default()), "Play");
@@ -1016,11 +1084,16 @@ fn kinds() {
         Cmd::SaveAs,
         Cmd::Connect,
         Cmd::Disconnect,
+        Cmd::Find,
+        Cmd::Recent(0, 0),
+        Cmd::ClearRecents,
+        Cmd::GoLive,
+        Cmd::StopLive,
     ];
     for c in ALL {
         let k = match c {
             _ if shows.contains(&c) => Kind::Shows,
-            Cmd::Place(_) => Kind::Shows,
+            Cmd::Place(_) | Cmd::Recent(..) => Kind::Shows,
             Cmd::Highlight => Kind::Device,
             Cmd::Quit => Kind::Always,
             _ => Kind::Content,
@@ -1039,6 +1112,8 @@ fn kinds() {
     ] {
         assert_eq!(kind(c), Kind::Content, "{c:?}");
     }
+    // an Open Recent item whatever its file
+    assert_eq!(kind(Cmd::Recent(7, 1234)), Kind::Shows);
 }
 
 /// The published state reads back as it was, every value of every field.
@@ -1067,7 +1142,7 @@ fn state_bits() {
             ..Default::default()
         })
     }
-    let flags: [fn(&mut State) -> &mut bool; 17] = [
+    let flags: [fn(&mut State) -> &mut bool; 20] = [
         |s| &mut s.modal,
         |s| &mut s.text,
         |s| &mut s.copy,
@@ -1085,6 +1160,9 @@ fn state_bits() {
         |s| &mut s.plug,
         |s| &mut s.card,
         |s| &mut s.rec,
+        |s| &mut s.recent,
+        |s| &mut s.live,
+        |s| &mut s.can_live,
     ];
     let mut all = State {
         tab: Tab::Help,
@@ -1235,6 +1313,19 @@ fn keymap() {
     assert_eq!(took(m, &ed, us(K::Num2, mc)), [Cmd::Place(1)]);
     // Close Window: Ctrl+W a field's off macOS (it deletes a word), ⌘W the window's even in a field
     let typing = State { text: true, ..ed };
+    // Find…: Cmd/Ctrl+F, in a text field too (none of TextEdit's off macOS); macOS's Control+F stays TextEdit's
+    // (a character on), Control-Cmd-F full screen's
+    for s in [ed, typing] {
+        assert_eq!(took(l, &s, us(K::F, c)), [Cmd::Find]);
+        assert_eq!(took(m, &s, us(K::F, mc)), [Cmd::Find]);
+        assert_eq!(left(m, &s, us(K::F, Modifiers::CTRL)), Keymap::default());
+        assert_eq!(left(l, &s, us(K::F, c | sh)), Keymap::default());
+    }
+    assert_eq!(
+        took(m, &typing, us(K::F, mc | Modifiers::CTRL)),
+        [Cmd::FullScreen]
+    );
+    assert_eq!(took(l, &State { modal: true, ..ed }, us(K::F, c)), []);
     assert_eq!(left(l, &typing, us(K::W, c)), Keymap::default());
     assert_eq!(took(l, &ed, us(K::W, c)), [Cmd::Close]);
     assert_eq!(took(m, &typing, us(K::W, mc)), [Cmd::Close]);
@@ -1574,4 +1665,137 @@ fn asks() {
             }
         }
     }
+}
+
+/// Open Recent's ids and Find's, Go Live's and Stop Streaming's: formatted for the files' items, static for the rest.
+#[test]
+fn ids() {
+    assert_eq!(id(Cmd::Recent(0, 5)), "file.recent.0");
+    assert_eq!(id(Cmd::Recent(19, 0)), "file.recent.19");
+    assert!(matches!(id(Cmd::Recent(3, 0)), Cow::Owned(_)));
+    assert!(matches!(id(Cmd::Find), Cow::Borrowed("edit.find")));
+    let s = [Cmd::ClearRecents, Cmd::GoLive, Cmd::StopLive].map(id);
+    assert_eq!(s, ["file.recent.clear", "stream.go", "stream.stop"]);
+    for c in ALL {
+        assert!(
+            find(&id(c)).is_some() || id(c).starts_with("file.recent."),
+            "{c:?}"
+        );
+    }
+}
+
+/// Open Recent's entries: each file by its name, two of one name told apart by their folders' (and by the folders'
+/// paths where those are one name too); an item opens the file it showed, wherever the list has it when it runs, and
+/// none once it left the list (never another); the entries published once are what is read back.
+#[test]
+fn recent() {
+    let e = |p: &str| Recent {
+        path: PathBuf::from(p),
+        there: true,
+    };
+    let list = [
+        e("/v/a/VID_1.insv"),
+        e("/v/b/VID_1.insv"),
+        e("/v/c/photo.jpg"),
+        e("/w/a/VID_1.insv"),
+        e("/v/d/clip.mp4"),
+    ];
+    assert_eq!(
+        recent_titles(&list),
+        [
+            "VID_1.insv — /v/a",
+            "VID_1.insv — b",
+            "photo.jpg",
+            "VID_1.insv — /w/a",
+            "clip.mp4"
+        ]
+    );
+    assert_eq!(
+        recent_titles(&list[..2]),
+        ["VID_1.insv — a", "VID_1.insv — b"]
+    );
+    assert!(recent_titles(&[]).is_empty());
+    // a pick by the file shown: the list grew at its head, lost the file, or was cleared since
+    let paths: Vec<PathBuf> = list.iter().map(|r| r.path.clone()).collect();
+    let m = mark(&paths[1]);
+    assert_ne!(m, mark(&paths[0]));
+    assert_eq!(pick(&paths, m), Some(&paths[1]));
+    let mut moved = paths.clone();
+    moved.insert(0, PathBuf::from("/v/new.insv"));
+    assert_eq!(
+        pick(&moved, m),
+        Some(&paths[1]),
+        "the list changed: the file shown"
+    );
+    moved.retain(|p| *p != paths[1]);
+    assert_eq!(moved[1], paths[0]);
+    assert_eq!(
+        pick(&moved, m),
+        None,
+        "gone from the list: none, not the next"
+    );
+    assert_eq!(pick(&[], m), None);
+    // published, read back as they were
+    let _q = (crate::press::TESTS.lock()).unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut gone = list.to_vec();
+    gone[2].there = false;
+    publish_recents(&gone);
+    assert_eq!(recents(), gone);
+    publish_recents(&[]);
+    assert!(recents().is_empty());
+}
+
+/// The dump's side of Open Recent: its line (a submenu, always on), then a line per file (ours, no key, titled as the
+/// menus title it, off while the file is gone), then Clear Menu (off with no file); with no file Clear Menu alone,
+/// off; the files' lines between Add Recording… and Close Window.
+#[test]
+fn recent_dump() {
+    let files = [
+        Recent {
+            path: PathBuf::from("/v/a/one.insv"),
+            there: true,
+        },
+        Recent {
+            path: PathBuf::from("/v/b/one.insv"),
+            there: false,
+        },
+    ];
+    let s = State {
+        recent: true,
+        ..Default::default()
+    };
+    let lines = dump(&s, Os::Linux, &files);
+    let at = lines
+        .iter()
+        .position(|l| l.starts_with("menu: file.recent |"))
+        .unwrap();
+    assert!(lines[at - 1].starts_with("menu: file.addrec |"));
+    assert_eq!(
+        &lines[at..at + 5],
+        [
+            "menu: file.recent | want \"Open Recent\" recent - 0x0 on - shown",
+            "menu: file.recent.0 | want \"one.insv — a\" run: - 0x0 on - shown",
+            "menu: file.recent.1 | want \"one.insv — b\" run: - 0x0 off - shown",
+            "menu: file.recent.clear | want \"Clear Menu\" run: - 0x0 on - shown",
+            "menu: file.close | want \"Close Window\" run: \"w\" 0x100000 on - shown",
+        ]
+    );
+    let lines = dump(&State::default(), Os::Mac, &[]);
+    let r: Vec<&String> = lines.iter().filter(|l| l.contains("file.recent")).collect();
+    assert_eq!(
+        r,
+        [
+            "menu: file.recent | want \"Open Recent\" recent - 0x0 on - shown",
+            "menu: file.recent.clear | want \"Clear Menu\" run: - 0x0 off - shown",
+        ]
+    );
+    // a modal state: the files and Clear Menu off, the submenu still opens
+    let m = State { modal: true, ..s };
+    let lines = dump(&m, Os::Linux, &files[..1]);
+    let off = |id: &str| {
+        lines
+            .iter()
+            .any(|l| l.starts_with(&format!("menu: {id} |")) && l.contains(" off "))
+    };
+    assert!(off("file.recent.0") && off("file.recent.clear") && !off("file.recent"));
 }

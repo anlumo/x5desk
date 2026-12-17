@@ -1,7 +1,8 @@
 //! The menus' commands carried out: `App::run` does what a command's item says, in a `ui` pass before the screens
 //! draw (the keymap's commands, the popup's picks and the asks `logic` queued, all in `App.due`), checked against the
-//! state as it is then (a popup's pick with the text state its item was shown with); `App::menu_ask` takes an ask of
-//! macOS's bar in `logic`; `App::menu_state` reads the state the rules read.
+//! state as it is then (a popup's pick with the text state its item was shown with; an Open Recent item with the file
+//! it showed); `App::menu_ask` takes an ask of macOS's bar in `logic`; `App::menu_state` reads the state the rules
+//! read.
 
 use super::{Cmd, OS, State, enabled, id, pair, selected};
 #[cfg(target_os = "macos")]
@@ -64,6 +65,9 @@ impl crate::App {
             card: self.cam.card().is_some(),
             shutter: self.cap.drew_shutter.and_then(super::Shutter::of),
             rec: self.cap.marking(),
+            recent: !self.lib.recents().is_empty(),
+            live: self.live.is_live(),
+            can_live: self.live.can_go(),
         }
     }
 
@@ -224,6 +228,26 @@ impl crate::App {
             Cmd::Disconnect => self.cam.disconnect(),
             Cmd::Shutter(want) => self.cap.menu_shutter(want),
             Cmd::Highlight => self.cap.mark(),
+            // the browser, its search field focused as it draws in this pass (after this), not in a later one
+            Cmd::Find => {
+                self.tab = Tab::Library;
+                self.lib.find()
+            }
+            // the file the item showed, as the user opens one; none once it left the list since, or while the Library's
+            // last look finds it gone (said under the hook)
+            Cmd::Recent(_, m) => match self.lib.open_recent(m) {
+                Ok(p) => {
+                    if self.hook {
+                        eprintln!("x5desk: menu: {}: opens {}", id(c), p.display())
+                    }
+                    self.tab = Tab::Library
+                }
+                Err(why) if self.hook => eprintln!("x5desk: menu: {}: {why}", id(c)),
+                Err(_) => {}
+            },
+            Cmd::ClearRecents => self.lib.clear_recents(),
+            Cmd::GoLive => self.live.go_live(),
+            Cmd::StopLive => self.live.stop(),
         }
     }
 }

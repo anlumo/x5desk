@@ -1,8 +1,9 @@
 //! The menus as a popup of the rail's logo, on Linux and Windows (and on macOS without a bar of the table's, the test
 //! hook's `menubar=off`; never with it, `menu::native`): the table's menus ([`BAR`]) as submenus but the app menu and
-//! Window, then the app menu's About, Settings… and Quit, without macOS's own items. Titles, keys (as Help writes
-//! them, an item's first), enabled rules and the place's checkmark are the table's over `menu::State`, as the bar's
-//! validation reads them, the text state the one found when the popup opened.
+//! Window (File, Edit, View, Playback, Clip, Camera, Stream, Help), then the app menu's About, Settings… and Quit,
+//! without macOS's own items. Titles, keys (as Help writes them, an item's first), enabled rules and the place's
+//! checkmark are the table's over `menu::State`, as the bar's validation reads them, the text state the one found when
+//! the popup opened.
 //!
 //! A click on the logo opens or closes it, F10 too (the keymap's; ↓ injected then, `menu::down`, so its first entry is
 //! highlighted); never in a modal state, which closes it, as the focus going to a widget outside does. Opening it takes
@@ -13,13 +14,17 @@
 //! reaches the field a pass after the focus did. The screens' plain keys wait meanwhile (`menu::busy`: the popup is
 //! open, or the item picked, or the logo once Escape closed it, has the focus).
 //!
-//! The test hook's press names (`press.rs`): `logo` opens it (never closes it), `menu-<menu id>` a submenu,
-//! `menu-<item id>` clicks an item (a disabled one is said, `x5desk: menu: <id>: disabled`); `menu=` queues an item's
-//! names ([`names`]).
+//! File › Open Recent is a submenu of File's, built from the Library's recent list as published (`menu::Recent`), the
+//! files, then Clear Menu.
+//!
+//! The test hook's press names (`press.rs`): `logo` opens it (never closes it), `menu-<menu id>` a submenu (Open
+//! Recent's `menu-file.recent`), `menu-<item id>` clicks an item (a disabled one is said, `x5desk: menu: <id>:
+//! disabled`; Open Recent's `menu-file.recent.<n>`, `menu-file.recent.clear`); `menu=` queues an item's names
+//! ([`names`]).
 
 use super::{
-    BAR, By, Cmd, Do, Due, Found, Item, Os, Shutter, State, checked, enabled, owned, selected,
-    title,
+    BAR, By, Cmd, Do, Due, Found, Item, Os, RECENT, Recent, Shutter, State, checked, enabled,
+    id as cmd_id, owned, selected, title,
 };
 use crate::{
     l10n::t,
@@ -104,11 +109,19 @@ fn sub(m: &super::Menu) -> bool {
 }
 
 /// The press names that click item `id` (the hook's `menu=`), one a pass: the logo, its menu's submenu (none for the
-/// foot's items), the item; none for an item that is not in the popup (macOS's own).
+/// foot's items), the item; File › Open Recent's (`file.recent`) opens that submenu, its items (`file.recent.<n>`,
+/// `file.recent.clear`) are one level deeper, after it; none for an item that is not in the popup (macOS's own).
 pub fn names(id: &str) -> Option<Vec<String>> {
+    if let Some(rest) = id.strip_prefix(RECENT).and_then(|r| r.strip_prefix('.')) {
+        let ok = rest == "clear" || rest.parse::<u8>().is_ok();
+        let mut v = names(RECENT).filter(|_| ok)?;
+        v.push(format!("menu-{id}"));
+        return Some(v);
+    }
+    let ours = |i: &Item| i.cmd().is_some() || i.run == Do::Recent;
     let m = BAR
         .iter()
-        .find(|m| m.items.iter().any(|i| i.id == id && i.cmd().is_some()))?;
+        .find(|m| m.items.iter().any(|i| i.id == id && ours(i)))?;
     let sub = sub(m).then(|| format!("menu-{}", m.id));
     let (logo, item) = ("logo".to_string(), format!("menu-{id}"));
     Some(
@@ -198,14 +211,15 @@ impl Popup {
     }
 
     /// Draws the logo (`logo`, given whether the popup is open) and the popup while it is open, the menus in state `s`
-    /// (as the last pass published it) on `os`; the item picked. `hook`: the test hook's press names are looked for,
-    /// its lines said.
+    /// (as the last pass published it) on `os`, Open Recent's entries `recents` (as published with it); the item
+    /// picked. `hook`: the test hook's press names are looked for, its lines said.
     pub fn show(
         &mut self,
         ui: &mut egui::Ui,
         s: &State,
         os: Os,
         hook: bool,
+        recents: &[Recent],
         logo: impl FnOnce(&mut egui::Ui, bool) -> egui::Response,
     ) -> Option<Due> {
         let ctx = ui.ctx().clone();
@@ -255,7 +269,7 @@ impl Popup {
             .accessible_name(t("Menu"))
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .style(style)
-            .show(|ui| scroll(ui, |ui| menus(ui, &s, os, hook)))
+            .show(|ui| scroll(ui, |ui| menus(ui, &s, os, hook, recents)))
             .and_then(|r| r.inner);
         let open = egui::Popup::is_id_open(&ctx, id());
         if !open && self.found.is_some() {
@@ -287,30 +301,19 @@ fn scroll<R>(ui: &mut egui::Ui, f: impl FnOnce(&mut egui::Ui) -> R) -> R {
 }
 
 /// The popup's content: a submenu per menu, the app menu's items at the foot; the command picked.
-fn menus(ui: &mut egui::Ui, s: &State, os: Os, hook: bool) -> Option<Cmd> {
+fn menus(ui: &mut egui::Ui, s: &State, os: Os, hook: bool, recents: &[Recent]) -> Option<Cmd> {
     let mut got = None;
     for m in BAR.iter().filter(|m| sub(m)) {
         // a column for the place's checkmark
         let marks = (m.items.iter()).any(|i| place(i));
         let rows = |ui: &mut egui::Ui| {
-            (m.items.iter()).fold(None, |got, i| got.or(row(ui, i, s, os, marks, hook)))
+            let draw = |ui: &mut egui::Ui, i: &Item| match i.run {
+                Do::Recent => recent(ui, i, s, hook, recents),
+                _ => row(ui, i, s, os, marks, hook),
+            };
+            (m.items.iter()).fold(None, |got, i| got.or(draw(ui, i)))
         };
-        let (res, r) = SubMenuButton::new(t(m.title)).ui(ui, |ui| scroll(ui, rows));
-        let id = SubMenu::id_from_widget_id(res.id);
-        // the hook's press: open as on a click, but whatever the pointer is over
-        if hook && press::hit(&format!("menu-{}", m.id)) {
-            MenuState::mark_shown(ui.ctx(), id);
-            MenuState::from_ui(ui, |x, _| x.open_item = Some(id))
-        }
-        if res.gained_focus() {
-            res.scroll_to_me(None)
-        }
-        ui.ctx().accesskit_node_builder(res.id, |n| {
-            n.set_role(Role::MenuItem);
-            n.set_has_popup(HasPopup::Menu);
-            n.set_expanded(r.is_some())
-        });
-        got = got.or(r.and_then(|r| r.inner))
+        got = got.or(submenu(ui, t(m.title), m.id, hook, rows))
     }
     ui.separator();
     for i in BAR[0].items.iter().filter(|i| i.cmd().is_some()) {
@@ -320,6 +323,82 @@ fn menus(ui: &mut egui::Ui, s: &State, os: Os, hook: bool) -> Option<Cmd> {
         got = got.or(row(ui, i, s, os, false, hook))
     }
     got
+}
+
+/// A submenu titled `title`, the test hook's press name `menu-<id>` opening it, its content `rows` (scrolling in a
+/// window lower than it); the command picked in it.
+fn submenu(
+    ui: &mut egui::Ui,
+    title: &str,
+    id: &str,
+    hook: bool,
+    rows: impl FnOnce(&mut egui::Ui) -> Option<Cmd>,
+) -> Option<Cmd> {
+    let (res, r) = SubMenuButton::new(title).ui(ui, |ui| scroll(ui, rows));
+    let sub = SubMenu::id_from_widget_id(res.id);
+    // the hook's press: open as on a click, but whatever the pointer is over
+    if hook && press::hit(&format!("menu-{id}")) {
+        MenuState::mark_shown(ui.ctx(), sub);
+        MenuState::from_ui(ui, |x, _| x.open_item = Some(sub))
+    }
+    if res.gained_focus() {
+        res.scroll_to_me(None)
+    }
+    ui.ctx().accesskit_node_builder(res.id, |n| {
+        n.set_role(Role::MenuItem);
+        n.set_has_popup(HasPopup::Menu);
+        n.set_expanded(r.is_some())
+    });
+    r.and_then(|r| r.inner)
+}
+
+/// File › Open Recent (`i`) as a submenu of its own: the recent files `recents`, newest first, each titled by its name
+/// ([`super::recent_titles`]; off while it is gone), a separator, then Clear Menu (off with no file); the item picked,
+/// a file's with the mark of the file it showed. Press names `menu-file.recent`, `menu-file.recent.<n>` and
+/// `menu-file.recent.clear`.
+fn recent(ui: &mut egui::Ui, i: &Item, s: &State, hook: bool, recents: &[Recent]) -> Option<Cmd> {
+    let rows = |ui: &mut egui::Ui| {
+        let titles = super::recent_titles(recents);
+        let files = (recents.iter().zip(titles).enumerate())
+            .map(|(n, (r, t))| (Cmd::Recent(n as u8, super::mark(&r.path)), t, r.there));
+        let mut got = None;
+        for (c, title, there) in files {
+            got = got.or(entry(ui, c, &title, enabled(c, s) && there, hook))
+        }
+        if !recents.is_empty() {
+            ui.separator();
+        }
+        let clear = Cmd::ClearRecents;
+        got.or(entry(ui, clear, t("Clear Menu"), enabled(clear, s), hook))
+    };
+    submenu(ui, t(i.title), i.id, hook, rows)
+}
+
+/// An Open Recent entry: command `c` titled `title`, enabled (`on`) or not, no key; `c` once picked.
+fn entry(ui: &mut egui::Ui, c: Cmd, title: &str, on: bool, hook: bool) -> Option<Cmd> {
+    let res = ui.add_enabled(on, egui::Button::new(title));
+    ui.ctx().accesskit_node_builder(res.id, |n| {
+        n.set_role(Role::MenuItem);
+        n.set_label(title)
+    });
+    if res.gained_focus() {
+        res.scroll_to_me(None)
+    }
+    picked(ui, &res, &cmd_id(c), on, hook).then_some(c)
+}
+
+/// Whether item `id` drawn as `res`, enabled (`on`) or not, was picked: clicked, or the test hook's press name
+/// `menu-<id>` (a disabled one's said, `x5desk: menu: <id>: disabled`, the popup left open); the popup closed then.
+fn picked(ui: &egui::Ui, res: &egui::Response, id: &str, on: bool, hook: bool) -> bool {
+    let hit = hook && press::hit(&format!("menu-{id}"));
+    if hit && !on {
+        eprintln!("x5desk: menu: {id}: disabled")
+    }
+    let p = on && (hit || res.clicked());
+    if p {
+        ui.close()
+    }
+    p
 }
 
 /// Whether item `i` is a place of the rail's.
@@ -404,14 +483,7 @@ fn row(ui: &mut egui::Ui, i: &Item, s: &State, os: Os, marks: bool, hook: bool) 
         Cmd::Shutter(now) => Cmd::Shutter(seen(ui, &res, now)),
         c => c,
     };
-    let hit = hook && press::hit(&format!("menu-{}", i.id));
-    if hit && !on {
-        eprintln!("x5desk: menu: {}: disabled", i.id)
-    }
-    (on && (hit || res.clicked())).then(|| {
-        ui.close();
-        cmd
-    })
+    picked(ui, &res, i.id, on, hook).then_some(cmd)
 }
 
 const TICK: &str = "M5 12.5l4.5 4.5L19 7.5";

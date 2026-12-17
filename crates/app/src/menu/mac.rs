@@ -1,21 +1,23 @@
 //! The macOS menu bar, built from the table (`BAR`) in the app creator in place of winit's one-menu bar ([`install`]):
-//! x5desk, File, Edit, View, Playback, Clip, Camera, Window (`NSApp.windowsMenu`), Help (`NSApp.helpMenu`, which gets
-//! AppKit's search field); the app menu's Services (`NSApp.servicesMenu`). Our items target one `X5deskMenu` (`run:`,
-//! the tag the item's place among the table's items, [`real`]), which asks for the command through the window's inbox
-//! (`inbox::Ask::Menu`; a command that shows something brings a minimised or hidden window back first, `finder::front`,
-//! and says so: `fronted`); its `validateMenuItem:` reads the state the last UI pass published (`menu::state`), a
-//! command on the window's content only while the egui window is key. Undo, Redo, Cut, Copy, Paste and Select All are
-//! nil-target (`undo:` …): a native panel keeps its own, and our `X5deskEdit` responder takes them for egui, between
-//! winit's view and the window (NSWindow answers `undo:` from its own undo manager, so after the window it would never
-//! get it; the slot re-asserted each pass, [`rechain`]). The second keys (Cmd-Y, Cmd-=) are hidden items AppKit still
-//! matches. Plain keys (Space, S, K, ⌫, the arrows) show only while their menu is open (`menuWillOpen:`, cleared in
-//! `menuDidClose:`; not `menuNeedsUpdate:`, which AppKit's key-equivalent search calls too), so AppKit never matches
-//! them and they stay the screens'. A disabled item does not take its key (real presses, macOS 27): winit's view, so
-//! egui, gets it, where no table command runs (the keymap is off with the bar). Quit is built as `terminate:`, which
-//! `finder::reroute` retargets. Key-equivalent localisation stays AppKit's (a French layout shows Cmd-& for Cmd-1 and
-//! takes the digit row unshifted; Help's cards read the installed keys, [`relabel`]). Everything here runs on the main
-//! thread: AppKit's calls between winit's callbacks; the test hooks' through the main thread's run loop ([`on_main`]),
-//! never inside a pass; at a pass's end the retitle (`setTitle:` only) and the unsaved dot (`setDocumentEdited:`).
+//! x5desk, File, Edit, View, Playback, Clip, Camera, Stream, Window (`NSApp.windowsMenu`), Help (`NSApp.helpMenu`,
+//! which gets AppKit's search field); the app menu's Services (`NSApp.servicesMenu`). Our items target one `X5deskMenu`
+//! (`run:`, the tag the item's place among the table's items, [`real`]), which asks for the command through the
+//! window's inbox (`inbox::Ask::Menu`; a command that shows something brings a minimised or hidden window back first,
+//! `finder::front`, and says so: `fronted`); its `validateMenuItem:` reads the state the last UI pass published
+//! (`menu::state`), a command on the window's content only while the egui window is key. Undo, Redo, Cut, Copy, Paste
+//! and Select All are nil-target (`undo:` …): a native panel keeps its own, and our `X5deskEdit` responder takes them
+//! for egui, between winit's view and the window (NSWindow answers `undo:` from its own undo manager, so after the
+//! window it would never get it; the slot re-asserted each pass, [`rechain`]). The second keys (Cmd-Y, Cmd-=) are
+//! hidden items AppKit still matches. Plain keys (Space, S, K, ⌫, the arrows) show only while their menu is open
+//! (`menuWillOpen:`, cleared in `menuDidClose:`; not `menuNeedsUpdate:`, which AppKit's key-equivalent search calls
+//! too), so AppKit never matches them and they stay the screens'. A disabled item does not take its key (real presses,
+//! macOS 27): winit's view, so egui, gets it, where no table command runs (the keymap is off with the bar). Quit is
+//! built as `terminate:`, which `finder::reroute` retargets. File › Open Recent is built as it opens
+//! (`menuNeedsUpdate:`, [`recent`]) from the entries the last UI pass published (`menu::recents`), its items' tags
+//! above the table's. Key-equivalent localisation stays AppKit's (a French layout shows Cmd-& for Cmd-1 and takes the
+//! digit row unshifted; Help's cards read the installed keys, [`relabel`]). Everything here runs on the main thread:
+//! AppKit's calls between winit's callbacks; the test hooks' through the main thread's run loop ([`on_main`]), never
+//! inside a pass; at a pass's end the retitle (`setTitle:` only) and the unsaved dot (`setDocumentEdited:`).
 
 use super::{BAR, Cmd, Do, Item, Kind, Menu, Os, State, enabled, id, kind};
 use crate::{
@@ -38,7 +40,7 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{NSDictionary, NSNumber, NSString, NSUserDefaults};
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     collections::VecDeque,
     ffi::c_void,
     sync::{
@@ -58,6 +60,12 @@ fn real() -> impl Iterator<Item = &'static Item> {
     super::items().filter(|i| i.run != Do::Sep)
 }
 
+/// The tags of File › Open Recent's items, which its `menuNeedsUpdate:` builds ([`recent`]), above every table item's
+/// ([`real`]): the n-th file's `RECENT_TAG + n`, Clear Menu's `CLEAR_TAG`. `run:` and `validateMenuItem:` read them
+/// first.
+const RECENT_TAG: isize = 1000;
+const CLEAR_TAG: isize = 999;
+
 /// The bar as installed, on the main thread: leaked ([`install`]), as finder.rs leaks its handler. AppKit holds none of
 /// `target` (each item's target, the menus' delegate) nor `edit` (winit's view's next responder), and a thread-local's
 /// value would drop at `exit`, inside AppKit's `terminate:`, while AppKit still points at them.
@@ -73,6 +81,11 @@ struct Bar {
     /// `menus`, the item installed
     items: Vec<(&'static Item, usize, usize, Retained<NSMenuItem>)>,
     services: Retained<NSMenu>,
+    /// File › Open Recent's submenu, the entries its items were built from ([`recent`]), and whether to build them
+    /// again all the same (the language changed: Clear Menu's title)
+    recent: Retained<NSMenu>,
+    built: RefCell<Vec<super::Recent>>,
+    stale: Cell<bool>,
     /// the menus open now, a bit each by its place in `menus` (their plain keys shown, [`plain`])
     open: Cell<u16>,
 }
@@ -105,7 +118,7 @@ define_class!(
         /// its title showed.
         #[unsafe(method(run:))]
         fn run(&self, sender: Option<&NSMenuItem>) {
-            let Some(c) = sender.and_then(|i| real().nth(i.tag() as usize)).and_then(Item::cmd) else {
+            let Some(c) = sender.and_then(|i| cmd(i.tag())) else {
                 return;
             };
             let c = match c {
@@ -180,6 +193,13 @@ define_class!(
         fn did_close(&self, menu: &NSMenu) {
             plain(menu, false)
         }
+
+        /// A menu is about to show, or AppKit searches its keys: File › Open Recent's items built from the entries the
+        /// last UI pass published, when they changed ([`recent`]); nothing for the others.
+        #[unsafe(method(menuNeedsUpdate:))]
+        fn needs_update(&self, menu: &NSMenu) {
+            recent(menu, MainThreadMarker::from(self))
+        }
     }
 );
 
@@ -233,11 +253,19 @@ define_class!(
 /// a command on the window's content only while the egui window is key; its title and checkmark set, the shutter's
 /// state as titled kept for `run:`.
 fn validate(i: &NSMenuItem, mtm: MainThreadMarker) -> bool {
+    let s = super::state();
+    // Open Recent's: a file's item off while the file is gone
+    if let Some(c @ (Cmd::Recent(..) | Cmd::ClearRecents)) = cmd(i.tag()) {
+        let there = match i.tag() - RECENT_TAG {
+            n @ 0.. => with(|b| entry(b, n as usize).is_some_and(|r| r.there)) == Some(true),
+            _ => true,
+        };
+        return there && allowed(c, &s, mtm);
+    }
     let Some(item) = real().nth(i.tag() as usize) else {
         return false;
     };
     let Some(c) = item.cmd() else { return true };
-    let s = super::state();
     let title = t(super::title(item, &s));
     if i.title().to_string() != title {
         i.setTitle(&NSString::from_str(title))
@@ -275,6 +303,62 @@ fn edit_item(s: Sel) -> Option<&'static Item> {
         ) => Sel::register(n) == s,
         _ => false,
     })
+}
+
+/// The command of our item of tag `tag`: a table item's (its place among them, [`real`]), Open Recent's file's with the
+/// mark of the file its item was built for (`Cmd::Recent`), or Clear Menu.
+fn cmd(tag: isize) -> Option<Cmd> {
+    match tag {
+        CLEAR_TAG => Some(Cmd::ClearRecents),
+        t if t >= RECENT_TAG => {
+            let n = (t - RECENT_TAG) as usize;
+            with(|b| Some(Cmd::Recent(n as u8, super::mark(&entry(b, n)?.path)))).flatten()
+        }
+        t => real().nth(t as usize).and_then(Item::cmd),
+    }
+}
+
+/// Open Recent's n-th entry as its items were built.
+fn entry(b: &Bar, n: usize) -> Option<super::Recent> {
+    b.built.borrow().get(n).cloned()
+}
+
+/// File › Open Recent (`menu`, else nothing) built from the entries the last UI pass published, unless its items are
+/// those already: a file's item each (its title [`super::recent_titles`], ours, `run:`, tag `RECENT_TAG + n`,
+/// identifier `x5.file.recent.<n>`), a separator, then Clear Menu (`CLEAR_TAG`, `x5.file.recent.clear`); with no file
+/// Clear Menu alone. Help's search and VoiceOver find them as any item.
+fn recent(menu: &NSMenu, mtm: MainThreadMarker) {
+    with(|b| {
+        if !std::ptr::eq(&*b.recent, menu) {
+            return;
+        }
+        let now = super::recents();
+        if !b.stale.replace(false) && *b.built.borrow() == now {
+            return;
+        }
+        menu.removeAllItems();
+        let add = |title: &str, tag: isize, c: Cmd| {
+            let i = new_item(mtm, title, Some(sel!(run:)));
+            i.setIdentifier(Some(&NSString::from_str(&format!("x5.{}", id(c)))));
+            i.setTag(tag);
+            // SAFETY: the target implements `run:` (a menu item's action, taking the sender); it lives for good
+            unsafe { i.setTarget(Some(&b.target)) }
+            menu.addItem(&i)
+        };
+        let titles = super::recent_titles(&now);
+        for (n, (r, t)) in now.iter().zip(titles).enumerate() {
+            add(
+                &t,
+                RECENT_TAG + n as isize,
+                Cmd::Recent(n as u8, super::mark(&r.path)),
+            )
+        }
+        if !now.is_empty() {
+            menu.addItem(&NSMenuItem::separatorItem(mtm))
+        }
+        add(t("Clear Menu"), CLEAR_TAG, Cmd::ClearRecents);
+        *b.built.borrow_mut() = now;
+    });
 }
 
 /// The responder's command asked for (the egui window is key: no window to bring back).
@@ -411,6 +495,9 @@ pub fn install(cc: &eframe::CreationContext) {
             i.setSubmenu(None)
         }
     }
+    // File › Open Recent, built as it opens
+    let recent = NSMenu::initWithTitle(NSMenu::alloc(mtm), &NSString::from_str(t("Open Recent")));
+    recent.setDelegate(Some(ProtocolObject::from_ref(&*target)));
     let (mut menus, mut items, mut tag) = (vec![], vec![], 0isize);
     for (mi, m) in BAR.iter().enumerate() {
         let menu = NSMenu::initWithTitle(NSMenu::alloc(mtm), &NSString::from_str(t(m.title)));
@@ -427,7 +514,7 @@ pub fn install(cc: &eframe::CreationContext) {
                 Do::App(_) => (Some(sel!(run:)), true),
                 Do::Nil(s, _) => (Some(Sel::register(s)), false),
                 Do::Quit => (Some(sel!(terminate:)), false),
-                Do::Services => (None, false),
+                Do::Services | Do::Recent => (None, false),
             };
             if i.cmd() == Some(Cmd::FullScreen) {
                 menu.addItem(&fn_f(mtm))
@@ -451,8 +538,10 @@ pub fn install(cc: &eframe::CreationContext) {
                     // SAFETY: the target implements `run:` (a menu item's action, taking the sender); it lives for good
                     unsafe { ns.setTarget(Some(&target)) }
                 }
-                if let Do::Services = i.run {
-                    ns.setSubmenu(Some(&services))
+                match i.run {
+                    Do::Services => ns.setSubmenu(Some(&services)),
+                    Do::Recent => ns.setSubmenu(Some(&recent)),
+                    _ => {}
                 }
                 match key {
                     // a plain key shows only while its menu is open
@@ -497,6 +586,10 @@ pub fn install(cc: &eframe::CreationContext) {
         menus,
         items,
         services,
+        recent,
+        built: RefCell::default(),
+        // its Clear Menu not built yet
+        stale: Cell::new(true),
         open: Cell::new(0),
     }));
     chain(b);
@@ -580,7 +673,7 @@ pub fn rechain() {
 
 /// The bar's titles in the language now (at the end of a UI pass once it changed: Settings, the hook's `setlang=`):
 /// the menus' and the table's items', not AppKit's own additions (the bundle's language); the titles that follow the
-/// state come with the next validation.
+/// state come with the next validation, Open Recent's items as it next opens.
 pub fn retitle() {
     with(|b| {
         for (m, top, menu) in &b.menus {
@@ -592,6 +685,9 @@ pub fn retitle() {
             ns.setTitle(&NSString::from_str(t(i.title)))
         }
         b.services.setTitle(&NSString::from_str(t("Services")));
+        // Open Recent's Clear Menu as the submenu next opens
+        b.recent.setTitle(&NSString::from_str(t("Open Recent")));
+        b.stale.set(true);
     });
 }
 
@@ -712,24 +808,21 @@ fn activate() {
 
 /// The test hook's `menu=` with the bar up (a hook's thread): the app activated as a click would ([`activate`];
 /// `x5desk: menu: key yes|no (app active)|no (app inactive)`, whether the egui window is key as the items are
-/// validated, and if not the app active), then each item named, found by its identifier, its menu validated (`update`,
-/// as opening it would) and its state said (`x5desk: menu: <id>: enabled|disabled`), then performed as a click
-/// performs it (`performActionForItemAtIndex:`, its `run:` action or AppKit's; none when disabled).
+/// validated, and if not the app active), then each item named, found by its identifier (Open Recent's once its submenu
+/// was built, [`item`]; a submenu's refused), its menu validated (`update`, as opening it would) and its state said
+/// (`x5desk: menu: <id>: enabled|disabled`), then performed as a click performs it (`performActionForItemAtIndex:`, its
+/// `run:` action or AppKit's; none when disabled).
 pub fn menu(ids: Vec<String>) {
     activate();
     on_main(move |m| {
         eprintln!("x5desk: menu: key {}", Focus::now(m).said());
         for id in ids {
-            let i = with(|b| {
-                let x = b.items.iter().find(|x| x.0.id == id && x.1 == 0)?;
-                Some((x.3.clone(), b.menus[x.2].2.clone(), x.0.run))
-            });
-            let Some((i, m, run)) = i.flatten() else {
+            let Some((i, m, run)) = with(|b| item(b, &id)).flatten() else {
                 eprintln!("x5desk: menu: {id}: no such item");
                 continue;
             };
             // a submenu's item opens it: menu tracking, which would hold the run loop
-            if run == Do::Services {
+            if matches!(run, Some(Do::Services | Do::Recent)) {
                 eprintln!("x5desk: menu: {id}: a submenu");
                 continue;
             }
@@ -746,18 +839,47 @@ pub fn menu(ids: Vec<String>) {
     });
 }
 
+/// The bar's item of id `id` (a table item's own key's, or one of File › Open Recent's, the submenu built first as
+/// AppKit builds it as it opens, through its delegate's `menuNeedsUpdate:`), its menu, what it does (none: Open
+/// Recent's).
+fn item(b: &Bar, id: &str) -> Option<(Retained<NSMenuItem>, Retained<NSMenu>, Option<Do>)> {
+    if let Some(x) = b.items.iter().find(|x| x.0.id == id && x.1 == 0) {
+        return Some((x.3.clone(), b.menus[x.2].2.clone(), Some(x.0.run)));
+    }
+    id.strip_prefix(super::RECENT)?.strip_prefix('.')?;
+    needs_update(&b.recent);
+    let name = format!("x5.{id}");
+    let i = b
+        .recent
+        .itemArray()
+        .iter()
+        .find(|i| i.identifier().is_some_and(|n| n.to_string() == name))?;
+    Some((i, b.recent.clone(), None))
+}
+
+/// `menu`'s delegate told it is about to show (`menuNeedsUpdate:`), as AppKit tells it.
+fn needs_update(menu: &NSMenu) {
+    if let Some(d) = menu.delegate() {
+        // SAFETY: the delegate's NSMenuDelegate method (ours implements it), with its menu
+        unsafe {
+            let _: () = msg_send![&*d, menuNeedsUpdate: menu];
+        }
+    }
+}
+
 /// The test hook's `menudump=` with the bar up (a hook's thread): activated as `menu=` is (`x5desk: menu: key …` as the
-/// dump validates), the file's steps taken, one a line ([`step`]: a menu opened or closed for its delegate, an item
-/// retitled as another window's validation does, the responder taken out of its slot), each menu validated, then the
-/// table's lines with what AppKit holds (`… | want <…> | got "<title>" <action> "<key>" <mask>
-/// <on|off|appkit-on|appkit-off> <✓|-> <shown|hidden|hidden when-hidden>`: AppKit's own items as AppKit validated
-/// them, not counted; a hidden item whose key AppKit still matches; AppKit's own rewrite said, not counted: x5desk
-/// Help's key blanked; the plain keys wanted shown while their menu is open), `x5desk: menu: dump: <n> mismatches`,
-/// Fn-F on AppKit's hidden full-screen item ([`fn_f`], `… dump: fn-f on|off`), AppKit's additions to Edit, View and
-/// Window (`… dump: <menu id> extras: <titles>|none`, Window's list of windows left out), automatic window tabbing (`…
-/// dump: window tabbing on|off`), the Edit responder in its slot (`… dump: responder ours|not ours`) and whether
-/// NSApp's Services, Windows and Help menus are ours; written in one piece. After `unchain` a UI pass is asked for,
-/// whose `logic` puts the responder back ([`rechain`]).
+/// dump validates), Open Recent built as opening it would, the file's steps taken, one a line ([`step`]: a menu opened
+/// or closed for its delegate, an item retitled as another window's validation does, the responder taken out of its
+/// slot), each menu validated, then the table's lines with what AppKit holds (`… | want <…> | got "<title>" <action>
+/// "<key>" <mask> <on|off|appkit-on|appkit-off> <✓|-> <shown|hidden|hidden when-hidden>`: AppKit's own items as AppKit
+/// validated them, not counted; a hidden item whose key AppKit still matches; AppKit's own rewrite said, not counted:
+/// x5desk Help's key blanked; the plain keys wanted shown while their menu is open), Open Recent's items in order as
+/// AppKit holds them (`… dump: file.recent items: <ids, separator>`, ` | want <…> MISMATCH`, counted, where it holds
+/// anything else), `x5desk: menu: dump: <n> mismatches`, Fn-F on AppKit's hidden full-screen item ([`fn_f`], `… dump:
+/// fn-f on|off`), AppKit's additions to Edit, View and Window (`… dump: <menu id> extras: <titles>|none`, Window's list
+/// of windows left out), automatic window tabbing (`… dump: window tabbing on|off`), the Edit responder in its slot (`…
+/// dump: responder ours|not ours`) and whether NSApp's Services, Windows and Help menus are ours; written in one piece.
+/// After `unchain` a UI pass is asked for, whose `logic` puts the responder back ([`rechain`]).
 pub fn dump(ctx: &eframe::egui::Context, steps: String) {
     activate();
     let again = steps.lines().any(|l| l.trim() == "unchain");
@@ -857,12 +979,34 @@ fn step(b: &Bar, s: &str) -> String {
 }
 
 fn dump_lines(b: &Bar, key: bool, mtm: MainThreadMarker) -> Vec<String> {
-    for m in &b.menus {
-        m.2.update()
+    // Open Recent built as opening it would, then each menu validated
+    needs_update(&b.recent);
+    for m in b.menus.iter().map(|m| &m.2).chain([&b.recent]) {
+        m.update()
     }
     let s = super::state();
     let (mut v, mut bad) = (vec![], 0);
-    for w in super::wants(&s, Os::Mac) {
+    let wants = super::wants(&s, Os::Mac, &super::recents());
+    // Open Recent's items in order as wanted (a separator before Clear Menu with a file) and as AppKit holds them
+    let mut want: Vec<String> = (wants.iter())
+        .filter(|w| {
+            w.id.strip_prefix(super::RECENT)
+                .is_some_and(|r| r.starts_with('.'))
+        })
+        .map(|w| w.id.to_string())
+        .collect();
+    if want.len() > 1 {
+        want.insert(want.len() - 1, "separator".into())
+    }
+    let held: Vec<String> = (b.recent.itemArray().into_iter())
+        .map(|i| match i.identifier() {
+            _ if i.isSeparatorItem() => "separator".into(),
+            Some(n) => (n.to_string().strip_prefix("x5.").map(String::from))
+                .unwrap_or_else(|| n.to_string()),
+            None => format!("{:?}", i.title().to_string()),
+        })
+        .collect();
+    for w in wants {
         let Some(k) = w.k else {
             let m = b
                 .menus
@@ -874,7 +1018,16 @@ fn dump_lines(b: &Bar, key: bool, mtm: MainThreadMarker) -> Vec<String> {
             v.push(format!("menu: {} | want {} | got {got}", w.id, w.text()));
             continue;
         };
-        let Some((item, _, mi, ns)) = b.items.iter().find(|x| x.0.id == w.id && x.1 == k) else {
+        // a table item's key, else one of Open Recent's items (no table item: `item` none)
+        let found = (b.items.iter().find(|x| x.0.id == w.id && x.1 == k))
+            .map(|x| (Some(x.0), Some(x.2), x.3.clone()))
+            .or_else(|| {
+                let name = format!("x5.{}", w.id);
+                let mut i = b.recent.itemArray().into_iter();
+                let i = i.find(|i| i.identifier().is_some_and(|n| n.to_string() == name))?;
+                Some((None, None, i))
+            });
+        let Some((item, mi, ns)) = found else {
             bad += 1;
             v.push(format!("menu: {} | want {} | got none", w.id, w.text()));
             continue;
@@ -917,16 +1070,18 @@ fn dump_lines(b: &Bar, key: bool, mtm: MainThreadMarker) -> Vec<String> {
         );
         let mut note = vec![];
         // a plain key is shown while its menu is open (`plain`), else none
-        let shows = w.key.as_deref() == Some("") && b.open.get() & 1 << mi != 0;
-        let (want_key, want_mask) = match shows {
-            true => {
+        let open = mi.is_some_and(|mi| b.open.get() & 1 << mi != 0);
+        let shows = w.key.as_deref() == Some("") && open;
+        let (want_key, want_mask) = match (shows, item) {
+            (true, Some(item)) => {
                 note.push("its menu open: the plain key shown");
                 (item.keys.on(Os::Mac).map(|x| x.appkit())).unwrap_or_default()
             }
-            false => (w.key.clone().unwrap_or_default(), w.mask),
+            _ => (w.key.clone().unwrap_or_default(), w.mask),
         };
+        let cmd = item.and_then(Item::cmd);
         let key_ok = match () {
-            _ if item.cmd() == Some(Cmd::Help) && c.is_empty() => {
+            _ if cmd == Some(Cmd::Help) && c.is_empty() => {
                 note.push("AppKit blanked its key (the system's Show Help menu takes Shift-Cmd-/)");
                 true
             }
@@ -934,17 +1089,19 @@ fn dump_lines(b: &Bar, key: bool, mtm: MainThreadMarker) -> Vec<String> {
             _ => (c.as_str(), mask) == (want_key.as_str(), want_mask),
         };
         // Quit rerouted (`finder::reroute`): the handler's `quit:`
-        let act_ok = match item.run {
-            Do::Quit => act == "quit:" && target.as_deref() == Some("X5deskAppleEvents"),
-            Do::Services => ns
-                .submenu()
-                .is_some_and(|m| std::ptr::eq(&*m, &*b.services)),
-            // ours, at our target; AppKit's nil-target
-            Do::App(_) => act == w.act && ours,
+        let sub = |m: &NSMenu| ns.submenu().is_some_and(|x| std::ptr::eq(&*x, m));
+        let act_ok = match item.map(|i| i.run) {
+            Some(Do::Quit) => act == "quit:" && target.as_deref() == Some("X5deskAppleEvents"),
+            Some(Do::Services) => sub(&b.services),
+            Some(Do::Recent) => sub(&b.recent),
+            // ours, at our target (Open Recent's items too); AppKit's nil-target
+            Some(Do::App(_)) | None => act == w.act && ours,
             _ => act == w.act && to.is_none(),
         };
-        let on_ok = match (w.on, item.cmd()) {
+        // Open Recent's items show something: the window key or not
+        let on_ok = match (w.on, cmd) {
             (Some(o), Some(c)) => on == (o && (kind(c) != Kind::Content || key)),
+            (Some(o), None) if item.is_none() => on == o,
             _ => true,
         };
         let title_ok = ns.title().to_string() == w.title;
@@ -963,6 +1120,16 @@ fn dump_lines(b: &Bar, key: bool, mtm: MainThreadMarker) -> Vec<String> {
             w.text()
         ));
     }
+    // nothing else in Open Recent: no item left of an older list, no separator without a file
+    let x = match held == want {
+        true => String::new(),
+        false => format!(" | want {} MISMATCH", want.join(", ")),
+    };
+    bad += !x.is_empty() as usize;
+    v.push(format!(
+        "menu: dump: file.recent items: {}{x}",
+        held.join(", ")
+    ));
     v.push(format!("menu: dump: {bad} mismatches"));
     // AppKit's hidden full-screen item beside ours, Fn-F on it
     let f = |i: &NSMenuItem| {
