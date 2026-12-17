@@ -34,7 +34,7 @@ pub struct Calib {
     pub version: u32,
     /// Per-lens square side of the calibration frame (X5: 5376).
     pub side: f64,
-    /// Field of view in degrees (lens types 113 = X5 and 193 = X6: 200).
+    /// Lens mask field of view in degrees. The X6 currently uses the X5 value.
     pub fov: f64,
     pub lens: [Lens; 2],
 }
@@ -42,7 +42,7 @@ pub struct Calib {
 /// Lens type 113 (X5, "A3"): FOV and the v1 polynomial normalised to radians.
 const X5_TYPE: u32 = 113;
 /// X6 v6 calibration, observed with and without premium guards.
-/// Both use a 200° field of view for the 7680 video crop.
+/// The 200° mask is borrowed from the X5, not measured on the X6.
 const X6_TYPE: u32 = 193;
 const X5_FOV: f64 = 200.0;
 const X5_POLY: [f64; 4] = [1.0, -0.15262551, 0.22872608, -0.076451022];
@@ -81,7 +81,7 @@ impl Calib {
             X6_TYPE if version == 6 => {}
             X6_TYPE => {
                 return Err(format!(
-                    "X6 lens type 193 requires v6 calibration, got v{version}"
+                    "X6 lens type {X6_TYPE} requires v6 calibration, got v{version}"
                 ));
             }
             _ => {
