@@ -1339,6 +1339,12 @@ cuts on the music's beats), seam flow on exports and paused frames (RAFT-small),
 Tests on the real X5 send only request types the camera is known to take (unknown codes once rebooted it); never
 format the SD card.
 
+- [ ] **Insta360 X6** (the user, 2026-12-17: "yes to taking on x6 support"). An X6 owner offered the work in issue #1
+  (calibration, USB, live preview, camera control, in small PRs, tested on an X5 and an X6); nobody here has an X6, so
+  hardware checks come from them. Reviewed 2026-12-17: #4 (lens type 193 in v6 calibration; asked to mark the 200°
+  field of view as the X5's or check the seams), #5 (an empty X6 volume not opened by itself; suggested dropping the
+  model check), #6 (a test-only UCD2 framing codec on captured packets: asked to bring it with the X6 USB transport
+  that uses it, with fixtures the tests build). Captured X6 data stays out of the repository as the X5's does.
 - [x] **Live preview and downloads at once.** On 2026-12-04 the user's X5 left Android App mode "due to an error"
   (its own screen) during a download with the live view open, and came back as a USB disk. The Insta360 app never
   does both: opening its capture screen pauses all downloads, the album closes the preview, and it fetches one file at
