@@ -758,7 +758,9 @@ mod tests {
         }
         let ms = t0.elapsed().as_secs_f64() * 1e3;
         // through a pipe: tests decode the same file at the same time, a shared output file raced
+        // Compare every access unit, including samples trimmed by the movie edit list.
         let o = std::process::Command::new("ffmpeg")
+            .args(["-ignore_editlist", "1"])
             .args(["-v", "error", "-i", p.to_str().unwrap()])
             .args(["-map", "0:a:0", "-f", "f32le", "-"])
             .output()
