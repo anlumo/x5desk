@@ -30,7 +30,8 @@ comparison page <https://claude.ai/artifact/WzKEEXqGvqmLj1ojXMq9p8>). Their figu
   camera's own panorama from 0.94–1.10° to 0.29–0.30° on four guarded clips (4K30, 8K30, 8K50), and forced on a bare
   clip made it worse (0.28° → 1.00°). Asked for (2026-12-17): field 68 read as metadata first, with tests on
   synthetic trailers; then the correction from a table by model and guard state, checked on a second body or scene.
-  Unknown: whether the X5 writes field 68.
+  Unknown: whether the X5 writes field 68. The user has X5 lens guards, stored away (2026-12-17): a pair of X5 clips
+  with and without them comes later.
 - [ ] **Score colour matching against the Insta360 app's export.** golblick found lens balancing worse than none against
   the vendor player (error 4.0 with, 2.4 without; near content moved 10–13 levels). Ours (`Opts::colour`, on by default:
   `app/src/export.rs` `colour: true`) was never scored that way. Error against an Insta360 app export of the same clip,
