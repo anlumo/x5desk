@@ -4402,12 +4402,19 @@ mod tests {
         // an existing directory and file with looser permissions end up owner-only too
         std::fs::create_dir_all(&d.0).unwrap();
         std::fs::write(&f, "").unwrap();
-        let mode = |p: &Path, m| std::fs::set_permissions(p, std::fs::Permissions::from_mode(m));
-        mode(&d.0, 0o755).unwrap();
-        mode(&f, 0o644).unwrap();
+        #[cfg(unix)]
+        {
+            let mode =
+                |p: &Path, m| std::fs::set_permissions(p, std::fs::Permissions::from_mode(m));
+            mode(&d.0, 0o755).unwrap();
+            mode(&f, 0o644).unwrap();
+        }
         s.save(&f).unwrap();
-        let got = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
-        assert_eq!((got(&d.0), got(&f)), (0o700, 0o600));
+        #[cfg(unix)]
+        {
+            let got = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+            assert_eq!((got(&d.0), got(&f)), (0o700, 0o600));
+        }
         assert_eq!(
             Set::parse(&std::fs::read_to_string(&f).unwrap()).key,
             "abcdef"
@@ -4562,6 +4569,7 @@ mod tests {
     impl Kid {
         /// Spawns `c`. The child also gets SIGKILL when this thread ends, so a test process that dies without
         /// unwinding (killed, aborted) leaves no listener behind.
+        #[cfg(unix)]
         fn new(c: &mut std::process::Command, f: &Path) -> Kid {
             use std::os::unix::process::CommandExt;
             let pp = std::process::id();
@@ -4578,6 +4586,12 @@ mod tests {
                     Ok(())
                 })
             };
+            Kid(c.spawn().unwrap(), f.into())
+        }
+
+        /// Spawns `c`; with no fork to hook, a test process that dies without unwinding can leave its listener.
+        #[cfg(not(unix))]
+        fn new(c: &mut std::process::Command, f: &Path) -> Kid {
             Kid(c.spawn().unwrap(), f.into())
         }
     }
@@ -6373,6 +6387,7 @@ mod tests {
     }
 
     /// A frame of the Stream place, 1600 × 2000, with the events `ev`: its AccessKit tree (AccessKit on in `ctx`).
+    #[cfg_attr(not(unix), allow(dead_code))]
     fn screen(
         ctx: &egui::Context,
         rs: &RenderState,
@@ -6397,6 +6412,7 @@ mod tests {
     }
 
     /// A frame's texts: its nodes' values and labels.
+    #[cfg_attr(not(unix), allow(dead_code))]
     fn texts(u: &egui::accesskit::TreeUpdate) -> Vec<String> {
         (u.nodes.iter())
             .flat_map(|(_, x)| [x.value(), x.label()])
@@ -6475,6 +6491,8 @@ mod tests {
     /// setting, Ready while on and not live; its switch's tip names the plugin and where it is served (macOS: the
     /// .plugin and the service name, never "Linux and macOS only"; Linux: the .so and the socket). macOS: the plugin's
     /// line (one of its states) on the card.
+    // OBS has no source on Windows: its card there reads otherwise
+    #[cfg(unix)]
     #[test]
     fn obs_card() {
         let g = Arc::new(Gpu::new().unwrap());

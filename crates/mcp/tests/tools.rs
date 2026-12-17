@@ -1256,7 +1256,12 @@ async fn renders_kept() {
         h: String::new(),
         kind,
         at,
-        src: vec!["/v/VID_20260117_141148_00_635.insv".into()],
+        // absolute where the test runs: `/v/…` has no drive on Windows
+        src: vec![
+            std::env::temp_dir()
+                .join("v")
+                .join("VID_20260117_141148_00_635.insv"),
+        ],
         dst,
         part: None,
         lane: match kind {

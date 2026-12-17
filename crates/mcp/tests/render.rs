@@ -832,7 +832,9 @@ fn dirs(n: &str) -> (PathBuf, PathBuf) {
     for (f, s) in RECS {
         fs::write(rec.join(f), s).unwrap()
     }
-    (d, fs::canonicalize(rec).unwrap())
+    // plain: an agent gives paths `readable` takes, and it refuses std's verbatim form
+    let rec = fs::canonicalize(rec).unwrap();
+    (d, PathBuf::from(mcp::paths::shown(&rec)))
 }
 
 /// A `--sim` host on fake `f` with tiers `tiers` and `rec` as an `--allow-dir`, its files kept in `keep` (for the next
@@ -2089,7 +2091,12 @@ fn left(dst: &Path, part: Option<Id>, kind: Kind) -> RJob {
         h: String::new(),
         kind,
         at: SystemTime::now() - Duration::from_secs(60),
-        src: vec!["/v/VID_20260117_141148_00_635.insv".into()],
+        // absolute where the test runs: `/v/…` has no drive on Windows
+        src: vec![
+            std::env::temp_dir()
+                .join("v")
+                .join("VID_20260117_141148_00_635.insv"),
+        ],
         dst: dst.into(),
         part,
         lane: match kind {

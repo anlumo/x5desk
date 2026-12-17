@@ -591,7 +591,12 @@ struct Ff(std::process::Child);
 impl Drop for Ff {
     fn drop(&mut self) {
         // SAFETY: a signal to our own child, not reaped yet
-        unsafe { libc::kill(self.0.id() as i32, libc::SIGTERM) };
+        #[cfg(unix)]
+        unsafe {
+            libc::kill(self.0.id() as i32, libc::SIGTERM)
+        };
+        #[cfg(not(unix))]
+        let _ = self.0.kill();
         let _ = self.0.wait();
     }
 }

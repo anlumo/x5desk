@@ -947,8 +947,19 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
   camera (its frames cross into the Frame Server's LocalService account) and the MCP server's tests. Type-checked here
   2026-12-14 (`cargo check --target x86_64-pc-windows-msvc`; turso_sdk_kit's build script, under burn, wants `rc.exe`:
   a symlink named so to `llvm-rc` on PATH serves): the libraries and the app check, with 14 warnings, mostly dead code
-  where the window's hosting of agents is Unix only; the tests don't (`--all-targets`: the app's unit tests and `mcp`,
-  export's `export`, live's `rtmp`, stitch's unit tests use `std::os::unix`, `libc` or `mcp::remote`).
+  where the window's hosting of agents is Unix only. The test targets build too (`--all-targets`), the tests that need
+  symlinks, FIFOs, signals, `mcp::remote` or `libc::mktime` gated with `cfg(unix)`. Run on Windows 2026-12-14
+  (`cargo test --release --workspace --no-fail-fast`, RTX 3080, no samples): 877 passed, 2 failed, 6 ignored. Fails:
+  `export`'s `jpeg_synthetic` (the `djpeg` there wants an output file, it doesn't write to stdout; MSYS2's
+  libjpeg-turbo 3.2.1 `djpeg` writes to stdout and passes, PR #3's comments) and `media`'s `music::formats` (ffmpeg's
+  DASH muxer wrote `-single_file_name` into its working directory; since 2026-12-17 it runs in the test's dir, the fix
+  that passed on Windows 11 with a Radeon 780M in a comment on PR #3; not run on Windows here). Gated with `cfg(unix)` because Windows has no IANA time
+  zone, so the camera's clock is never set (`cam::camera::clock`; a Windows to IANA zone mapping would lift it):
+  `camera::tests`' clock tests, `mcp`'s `attached::{release,sessions,connect_race}`, `app`'s `clock_row`; and
+  `live::tests::obs_card`, as OBS has no source here. Open: four of cam's gated tests read no clock note, so something
+  else fails for them on Windows: `unsafe_names` (connects with `clock: false`, waits for the album's note only; it is
+  the test of camera names that would leave the download folder, `..\..\AppData…`, `C:\…`, `CON.lrv`, which matters
+  most there), `delete_unnoted`, `deferred`, `claim_quiet`. Run them on Windows and fix what fails.
 
 ## AI features
 

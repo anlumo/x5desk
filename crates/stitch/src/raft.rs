@@ -363,7 +363,10 @@ impl Raft {
 
 #[cfg(test)]
 mod tests {
-    use std::fs::{self, File, TryLockError};
+    #[cfg(unix)]
+    use std::fs::TryLockError;
+    use std::fs::{self, File};
+    #[cfg(unix)]
     use std::os::unix::fs::{PermissionsExt, symlink};
     use std::path::PathBuf;
 
@@ -389,6 +392,7 @@ mod tests {
         let (d0, l0) = super::slot(&b.0, File::try_lock).unwrap();
         let (d1, _l1) = super::slot(&b.0, File::try_lock).unwrap();
         assert_eq!((&d0, d1), (&b.0.join("0"), b.0.join("1")));
+        #[cfg(unix)]
         assert_eq!(
             fs::metadata(&d0).unwrap().permissions().mode() & 0o777,
             0o700
@@ -422,6 +426,7 @@ mod tests {
 
     /// No slot where locking fails but on a lock held elsewhere (`ENOLCK`: NFS without lockd, some FUSE file
     /// systems), and none through a symlink as a lock: what it points to stays as it was, or missing.
+    #[cfg(unix)]
     #[test]
     fn no_slot() {
         let b = base("noslot");

@@ -12,6 +12,11 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// `p` canonical and plain: the form `mcp::paths::readable` takes (it refuses std's verbatim `\\?\` form on Windows).
+fn canonical(p: impl AsRef<Path>) -> PathBuf {
+    PathBuf::from(mcp::paths::shown(&std::fs::canonicalize(p).unwrap()))
+}
+
 /// A temp dir of the test's and its endpoint, removed whole when it drops.
 struct Tmp {
     d: PathBuf,
@@ -70,6 +75,9 @@ fn x5desk(t: &Tmp, args: &[&str]) -> Command {
         .env("XDG_CONFIG_HOME", t.d.join("config"))
         .env("XDG_CACHE_HOME", t.d.join("cache"))
         .env("TMPDIR", t.d.join("tmp"))
+        // Windows' temp dir
+        .env("TMP", t.d.join("tmp"))
+        .env("TEMP", t.d.join("tmp"))
         .env("USERPROFILE", t.d.join("home"))
         .env("APPDATA", t.d.join("config"))
         .env("LOCALAPPDATA", t.d.join("cache"))
@@ -856,9 +864,12 @@ fn warm() -> PathBuf {
 
 /// Dir `d`, made owner-only (cubecl's base must be the user's alone).
 fn private(d: &Path) {
-    use std::os::unix::fs::PermissionsExt;
     std::fs::create_dir_all(d).unwrap();
-    std::fs::set_permissions(d, std::fs::Permissions::from_mode(0o700)).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(d, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
 }
 
 /// synth's recording, 300 frames of 256² a lens (no IMU), in `<t>/src`.
@@ -1371,6 +1382,7 @@ fn gpu_end_mid_export() {
 /// SIGTERM to `k` while its export `h` runs: exit 0 within 15 s, every stdout line JSON-RPC, neither an `.mp4` nor a
 /// `.part` left, the job's record ended cancelled, the self-test child's pass in the log. Returns how long it took to
 /// exit.
+#[cfg(unix)]
 fn term_export(t: &Tmp, k: &mut Kid, h: &str) -> Duration {
     // SAFETY: a signal to our own child, which has not been reaped (it is still running).
     assert_eq!(unsafe { libc::kill(k.c.id() as i32, libc::SIGTERM) }, 0);
@@ -1393,6 +1405,7 @@ fn term_export(t: &Tmp, k: &mut Kid, h: &str) -> Duration {
 }
 
 /// SIGTERM at ≥ 10 frames of an export.
+#[cfg(unix)]
 #[test]
 fn gpu_sigterm() {
     let _g = gpu();
@@ -1409,6 +1422,7 @@ fn gpu_sigterm() {
 /// database is there (its first kernel built; the compile then runs ≈ 12 s more here). The end waits `RENDERS` for
 /// the run, settles it away (its log line: still compiling) and `_exit`s, the lane still in the driver; otherwise as
 /// at a frame.
+#[cfg(unix)]
 #[test]
 fn gpu_sigterm_compile() {
     let _g = gpu();
@@ -1542,11 +1556,9 @@ fn gpu_blur_synth() {
         (&none, &none, &json!(0), &json!(2)),
         "{v}"
     );
-    assert!(
-        v["path"]
-            .as_str()
-            .unwrap()
-            .ends_with("/synth300_blur_2.00s_360_3840.jpg"),
+    assert_eq!(
+        Path::new(v["path"].as_str().unwrap()).file_name(),
+        Some("synth300_blur_2.00s_360_3840.jpg".as_ref()),
         "{v}"
     );
     let c = r["result"]["content"].as_array().unwrap();
@@ -1567,11 +1579,9 @@ fn gpu_blur_synth() {
         (&json!(60), &json!(20), &json!(true)),
         "{v}"
     );
-    assert!(
-        v["path"]
-            .as_str()
-            .unwrap()
-            .ends_with("/synth300_blur_flat_1280x720.mp4"),
+    assert_eq!(
+        Path::new(v["path"].as_str().unwrap()).file_name(),
+        Some("synth300_blur_flat_1280x720.mp4".as_ref()),
         "{v}"
     );
     let s = k.until(&h, 120, |v| v["phase"] == "detecting");
@@ -1760,7 +1770,7 @@ fn x5_samples() {
             .map(|n| d.join(n))
             .expect("an .insv in X5_SAMPLES"),
     };
-    let real = std::fs::canonicalize(&src).unwrap();
+    let real = canonical(&src);
     let _g = gpu();
     let t = Tmp::new("x5");
     let mut k = gpu_kid(&t, real.parent().unwrap(), "", &warm());
@@ -1917,7 +1927,7 @@ fn x5_lens() {
         println!("X5_SAMPLES unset: skipped");
         return;
     };
-    let real = std::fs::canonicalize(d.join("v627.insv")).unwrap();
+    let real = canonical(d.join("v627.insv"));
     let _g = gpu();
     let t = Tmp::new("lens");
     let mut k = gpu_kid(&t, real.parent().unwrap(), "", &warm());
@@ -2085,7 +2095,7 @@ fn x5_blur() {
             .map(|n| d.join(n))
             .expect("an .insv in X5_SAMPLES"),
     };
-    let real = std::fs::canonicalize(&src).unwrap();
+    let real = canonical(&src);
     let _g = gpu();
     let t = Tmp::new("x5blur");
     let mut k = gpu_kid(&t, real.parent().unwrap(), "", &warm());
@@ -2307,6 +2317,7 @@ fn x5_blur() {
 
 /// A Remote over `x5desk mcp render-worker` with `t`'s dirs (its catalog is not read here) and a start whose log lines
 /// `log` keeps, its self-test in the worker's own `gpu-check` child.
+#[cfg(unix)]
 fn worker(
     t: Arc<Tmp>,
 ) -> (
@@ -2329,6 +2340,7 @@ fn worker(
 }
 
 /// `req` submitted on `lane` into `<dir>/<name>.<ext>`, its `.part` reserved here: the file and the run.
+#[cfg(unix)]
 fn submit(
     r: &mcp::remote::Remote,
     req: mcp::render::Req,
@@ -2347,6 +2359,7 @@ fn submit(
 }
 
 /// Run `run`'s state once `f` holds (looked at every 100 ms, up to `secs`).
+#[cfg(unix)]
 fn run_until(
     run: &Arc<dyn mcp::render::Run>,
     secs: u64,
@@ -2364,6 +2377,7 @@ fn run_until(
 }
 
 /// A 360 still at 3840 without RAFT of `f` at `t` s.
+#[cfg(unix)]
 fn still_req(f: &Path, t: f64) -> mcp::render::Req {
     mcp::render::Req {
         kind: mcp::render::Kind::Still,
@@ -2383,6 +2397,7 @@ fn still_req(f: &Path, t: f64) -> mcp::render::Req {
 /// its worker (SIGKILL) mid-way: the run fails with the worker's end, its `.part` settled by identity, and the next
 /// call's new worker renders a still; that export again ended with the host (`Remote::end(host::WORKER)`): the worker
 /// ends by itself at its stdin's end within the bound (time on stdout), the run cancelled, nothing published.
+#[cfg(unix)]
 #[test]
 fn worker_synth() {
     use mcp::render::{Kind, Lane, Render, Req, RunSt, Want};
@@ -2477,6 +2492,7 @@ fn worker_synth() {
 /// reserved here, the still the size asked and the export the frames planned; then a whole-clip pano57 export killed
 /// with its worker (SIGKILL) mid-way: the run fails with the worker's end, its `.part` settled by identity, and the
 /// next call's new worker renders a still. Timings on stdout (`--nocapture`).
+#[cfg(unix)]
 #[test]
 fn x5_samples_worker() {
     use mcp::render::{Kind, Lane, Output, Render, Req, RunSt, Want};
@@ -2492,7 +2508,7 @@ fn x5_samples_worker() {
             .map(|n| d.join(n))
             .expect("an .insv in X5_SAMPLES"),
     };
-    let real = std::fs::canonicalize(&src).unwrap();
+    let real = canonical(&src);
     let _g = gpu();
     let t = Arc::new(Tmp::new("wx5"));
     let out = t.d.join("agent");

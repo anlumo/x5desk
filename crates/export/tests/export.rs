@@ -2244,6 +2244,7 @@ fn no_replace() {
 
 /// A link at `<path>.part`, dangling or to a file, fails the job at its start without writing through it, in
 /// `run_into` and on a queue's thread; the link and its target stay as they were.
+#[cfg(unix)]
 #[test]
 fn link_part() {
     let src = synth();
@@ -2304,11 +2305,29 @@ fn stop_at_end() {
     }
 }
 
+/// `read_exact_at` of a file, on either platform.
+fn read_at(f: &std::fs::File, mut b: &mut [u8], mut at: u64) -> std::io::Result<()> {
+    #[cfg(unix)]
+    use std::os::unix::fs::FileExt;
+    #[cfg(windows)]
+    use std::os::windows::fs::FileExt;
+    while !b.is_empty() {
+        #[cfg(unix)]
+        let n = f.read_at(b, at)?;
+        #[cfg(windows)]
+        let n = f.seek_read(b, at)?;
+        if n == 0 {
+            return Err(std::io::ErrorKind::UnexpectedEof.into());
+        }
+        (b, at) = (&mut b[n..], at + n as u64);
+    }
+    Ok(())
+}
+
 /// A stop while the muxer moves the `moov` in front of 60 MB of noise frames ends the job cancelled, at the next
 /// 4 MiB chunk, with nothing left.
 #[test]
 fn cancel_in_finish() {
-    use std::os::unix::fs::FileExt;
     let src = synth();
     let (_l, g, cx) = gpu();
     let (w, h) = (1920u32, 960u32);
@@ -2382,7 +2401,7 @@ fn cancel_in_finish() {
             while !done.load(Relaxed) {
                 f = f.or_else(|| std::fs::File::open(&pp).ok());
                 if let Some(f) = &f
-                    && f.read_exact_at(&mut b, 36).is_ok()
+                    && read_at(f, &mut b, 36).is_ok()
                     && b != [0; 4]
                 {
                     stop.store(true, Relaxed);

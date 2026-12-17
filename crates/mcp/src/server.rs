@@ -1057,7 +1057,11 @@ fn item(it: &Item, have: Option<Vec<String>>, card: Option<&Path>) -> Value {
         "kind": kind(it.kind),
         "files": files,
         "uris": it.uris,
-        "path": path.map(|(r, u)| paths::shown(&r.join(u.trim_start_matches('/')))),
+        // the URI's segments one by one: its `/`s are not a Windows path's separators
+        "path": path.map(|(r, u)| {
+            let p = (u.split('/').filter(|s| !s.is_empty())).fold(r.to_path_buf(), |p, s| p.join(s));
+            paths::shown(&p)
+        }),
         "size_bytes": it.size,
         "date": (it.date > 0).then(|| album::date(it.date)),
         "duration_ms": it.ms,
