@@ -159,11 +159,12 @@ fn table() {
             "app", "file", "edit", "view", "play", "clip", "camera", "window", "help"
         ]
     );
-    // one Quit, AppKit's terminate: rerouted; no other item quits
+    // one Quit, AppKit's terminate: rerouted; no other item quits; full screen no item of AppKit's, which shows Fn-F
     assert_eq!(real.iter().filter(|i| i.run == Do::Quit).count(), 1);
     for i in &real {
         if let Do::Nil(s, _) = i.run {
-            assert!(s != c"terminate:" && s != c"quit:", "{}", i.id);
+            let no = [c"terminate:", c"quit:", c"toggleFullScreen:"];
+            assert!(!no.contains(&s), "{}", i.id);
         }
     }
     // title case (the Apple Style Guide's small words), ellipses only where the command asks for more
@@ -511,8 +512,8 @@ fn appkit_text() {
 /// Help's keys as macOS's bar holds them (`relabel_keys`, the table's key and the one AppKit holds, key by key): a
 /// layout's localised first key (French, as the spike saw), the second keys kept; a localised hidden second key
 /// (Austrian's Cmd-* and Swedish's Cmd-` for Zoom In's Cmd-=, as the spike saw), the first kept; the table's where
-/// AppKit kept the key (in another case), blanked it (x5desk Help on a US layout) or gave it a mask of its own (the
-/// full-screen item's Globe-F, as the bar holds it: no letter "F" alone).
+/// AppKit kept the key (in another case), blanked it (x5desk Help on a US layout) or gave it a mask of its own (as it
+/// gives an item of `toggleFullScreen:` Fn-F).
 #[test]
 fn relabel() {
     use super::relabel_keys as r;

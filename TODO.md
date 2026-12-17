@@ -1766,15 +1766,16 @@ format the SD card.
   cost. Left by hand: `ed.modified()` timed once on a long real project in the running app; with nothing else running or
   unsaved, an agent's job that ends while the window is minimised, then the Dock's Quit: `nothing unfinished`, the
   window left as it is (agents stay out of `ASKS` by `quit::pass_would_ask`'s signature and the store in `App::logic`,
-  which no test reaches); the questions by hand on macOS (Cmd-Q, the close button and the Dock's Quit with unsaved
-  changes, Save on an untitled project through Save As then on to the close, New and Open… from the Project popup, Go
-  live then Cmd-Q); a real change under the quit question (a saved project, the user's export running, a tracking run in
-  the editor ending while the question shows), then Quit now or Quit when done's end: the unsaved question, not a close
-  (the window case changes the project by the hook's `pedit=`); Open… on Linux and Windows: its dialog up, an edit in
-  the window, then a pick: the question first, Don't Save loading the file, Cancel keeping the project; Linux in the
-  handoff (the window case, Alt-F4) and Windows by hand; and whether their session's end reaches the window as an
-  ordinary close, which would hold a logout up with the question, against the user's decision: that goes back to the
-  user. Case `unsaved`'s key step (the screens' keys under the question, `keys=s`) came with stage 2's `keys=`.
+  which no test reaches); the questions by hand on macOS from the Project popup's New and Open…, and Go live then Cmd-Q
+  (done 2026-12-16: Cmd-Q, the close button and the Dock's Quit with unsaved changes, Save on an untitled project
+  through Save As then on to the close); a real change under the quit question (a saved project, the user's export
+  running, a tracking run in the editor ending while the question shows), then Quit now or Quit when done's end: the
+  unsaved question, not a close (the window case changes the project by the hook's `pedit=`); Open… on Linux and
+  Windows: its dialog up, an edit in the window, then a pick: the question first, Don't Save loading the file, Cancel
+  keeping the project; Linux in the handoff (the window case, Alt-F4) and Windows by hand; and whether their session's
+  end reaches the window as an ordinary close, which would hold a logout up with the question, against the user's
+  decision: that goes back to the user. Case `unsaved`'s key step (the screens' keys under the question, `keys=s`) came
+  with stage 2's `keys=`.
 - [ ] **Menus, stage 2** (branch `macos-menu`, design `.claude/notes/menu/design.md` §6 stage 2: one command table
   for the shortcuts, on every OS). Settled: `menu.rs`'s table (`menu::BAR`: every menu and item, its keys per OS, its
   rules over the published `menu::State`, its kind) and the keymap, which takes the table's Ctrl keys on Linux and
@@ -1818,32 +1819,33 @@ format the SD card.
   menu takes it (the Help menu's search opens) and AppKit then blanks the item's key, sometimes before any Cmd-? (Help's
   row says so, the dump does not count it). French AZERTY: AppKit relabels Actual Size Cmd-À and Cmd-1 to Cmd-5 Cmd-& É
   " ' ( and takes them on the digit row unshifted (Help's card reads the installed keys where only their characters
-  changed: the full-screen item, which AppKit shows as Globe-F, keeps the table's Control+Cmd+F); AppKit also localises
-  the hidden second keys (Zoom In's Cmd-= becomes Cmd-* on Austrian, Cmd-` on Swedish Pro), which Help's card lists so
-  too; German and Swedish Shift-Cmd-0 (their "=") matches no item and reaches egui, which runs nothing (both have an
-  unshifted + for Cmd-+). Display-only plain keys held by hand (shown at once, arrows still move between menus, Space
-  and Return pick the highlighted item, letters type-select, a closed menu matches none), though Apple's NSMenu.h asks
-  for no item changed in `menuWillOpen:` and `menuDidClose:`: check them again on each new macOS. The three registered
-  defaults leave no Edit extras (AutoFill's key is undocumented); an Emoji palette pick never reached egui's focused
-  field; Writing Tools is unavailable on this Mac (its default is registered all the same). The Undo responder needs the
-  content view's slot (the window's loses `undo:` to NSWindow). A video plays on while a menu is open. The Dock's real
-  Quit (unsaved project, window minimised, another app in front) restored the window, activated x5desk and asked; the
-  window case `quithand`'s own quit event (`aequit=`, the app's own) is refused activation by macOS's cooperative
-  activation on an unlocked screen, so that one check is "not reached" there (`reached_or`, never a failure: the
-  activation is by hand): the same fix goes to branch `mcp-window` later. Found while building: `setServicesMenu:`
-  changes nothing after the first menu given (winit's), so the bar's Services takes that menu over. Left by hand: every
-  menu reads right in en-US and en-GB, Edit, View and Window holding what the design decides (no AutoFill, Emoji &
-  Symbols, Dictation or Writing Tools, no Show Tab Bar or Merge All Windows); Cmd-Q, the Dock's Quit and Cmd-H behave as
-  before, with S9d; the Dock's Quit, and a menu item that shows something (Settings…, a place) chosen on the minimised
-  window, activate x5desk after `finder::front`'s split from `close` (no window case can: the bar's cases activate the
-  app at each hook, and `quithand`'s quit event is the app's own); Cmd-1 with File › Open Project… or Add Recording… up
-  does nothing (`worksWhenModal`); real Cmd-Z, Shift-Cmd-Z and Cmd-Y in a text field and on the Edit place; the plain
-  keys shown on the built bar (Edit's ⌫, Playback's, Clip's, Camera's); the French relabels on the built bar and on
-  Help's Keys page; Austrian's Cmd-* (Shift-Cmd-+) and Swedish Pro's Cmd-` as Zoom In, as Help's card lists them (no
-  real press of either tried); a real Cmd-? on the user's layout against Help's row; Cmd-+ and Cmd-= on the user's
-  layout; Control-Cmd-F (the window case's `X5_MENU_FULLSCREEN=1`, which moves the window to a Space of its own) and the
-  clipboard steps (`X5_MENU_CLIPBOARD=1`, the general pasteboard); Ctrl-F2 and VoiceOver through the bar; Writing Tools
-  where it is available.
+  changed); AppKit also localises the hidden second keys (Zoom In's Cmd-= becomes Cmd-* on Austrian, Cmd-` on Swedish
+  Pro), which Help's card lists so too; German and Swedish Shift-Cmd-0 (their "=") matches no item and reaches egui,
+  which runs nothing (both have an unshifted + for Cmd-+). Display-only plain keys held by hand (shown at once, arrows
+  still move between menus, Space and Return pick the highlighted item, letters type-select, a closed menu matches
+  none), though Apple's NSMenu.h asks for no item changed in `menuWillOpen:` and `menuDidClose:`: check them again on
+  each new macOS. The three registered defaults leave no Edit extras (AutoFill's key is undocumented); an Emoji palette
+  pick never reached egui's focused field; Writing Tools is unavailable on this Mac (its default is registered all the
+  same). The Undo responder needs the content view's slot (the window's loses `undo:` to NSWindow). A video plays on
+  while a menu is open. The Dock's real Quit (unsaved project, window minimised, another app in front) restored the
+  window, activated x5desk and asked; the window case `quithand`'s own quit event (`aequit=`, the app's own) is refused
+  activation by macOS's cooperative activation on an unlocked screen, so that one check is "not reached" there
+  (`reached_or`, never a failure: the activation is by hand): the same fix goes to branch `mcp-window` later. Found
+  while building: `setServicesMenu:` changes nothing after the first menu given (winit's), so the bar's Services takes
+  that menu over. By hand with the user on the built bar (2026-12-16, macOS 27.2, a US layout on a keyboard with no Fn
+  key): every menu as designed in en-US, no extras in Edit, View or Window, the plain keys shown; Cmd-Z, Shift-Cmd-Z,
+  Cmd-A, Cmd-X and Cmd-V in the search field, Cmd-Z, Shift-Cmd-Z and Cmd-Y on the Edit place; the sizes; Control-Cmd-F;
+  Cmd-1 under Add Recording… runs nothing; Cmd-? the Help menu's search; Cmd-H; Settings… on the minimised window and
+  the Dock's Quit on it with another app in front bring x5desk to the front; Cmd-Q. It found five faults, fixed since:
+  the Library's search field drew its text too high (centred in it now); the full-screen item showed Fn-F (AppKit's
+  doing for an item of `toggleFullScreen:`; the item is ours now, AppKit's stands hidden for Fn-F); no dot in the close
+  button for changes not saved (`menu::mac::unsaved`); the Library's header moved under the search field as its first
+  letter was typed (the kinds keep their place now, every control its width); selected text hardly showed
+  (`theme::SELECTED`). Left by hand: en-GB's menus by eye (window case `menugb`); a real Control-Cmd-F on the item as it
+  is now, held for a second too (on, and it stays on); a real Fn-F on a keyboard that has the
+  key; the French relabels on the built bar and on Help's Keys page; Austrian's Cmd-* (Shift-Cmd-+) and Swedish Pro's
+  Cmd-` as Zoom In, as Help's card lists them (no real press of either tried); Ctrl-F2 and VoiceOver through the bar;
+  Writing Tools where it is available.
 - [ ] **Menus, stage 4** (branch `macos-menu`, the menus' design §6 stage 4: the menus from the logo on Linux and
   Windows). Settled: the logo is a button there and the rail's first Tab stop, and a click or F10 opens the table's
   menus as a popup (`menu/popup.rs`: File, Edit, View, Playback, Clip, Camera and Help as submenus, About x5desk,

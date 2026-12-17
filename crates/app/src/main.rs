@@ -157,51 +157,52 @@
 //! window again, then a UI pass asked for, whose `logic` puts the Edit responder back; each said, `x5desk: menu: dump:
 //! <step>: <what it did>`), then each line also ` | got <the same of the item as AppKit holds it>` (AppKit's own items
 //! `appkit-on` or `appkit-off`, not counted; a hidden item whose key AppKit still matches `hidden when-hidden`), `
-//! MISMATCH` where they differ (AppKit's own rewrites said, not counted; a plain key wanted shown while its menu is
-//! open), then `x5desk: menu: dump: <n> mismatches`, `… dump: edit extras: <AppKit's additions to Edit>|none`, `… view
-//! extras: …`, `… window extras: …` (Window's list of windows left out), `… dump: window tabbing on|off`, `… dump:
-//! responder ours|not ours` (the Edit responder between winit's view and the window), `… dump: services ours|not ours,
-//! windows …, help …`, all in one write; the file then removed), `keys=<file>` (each time that file appears, its lines,
-//! not trimmed, empty ones skipped (`menu::spec`: `cmd+shift+z`, `space`, `left`, `f10`, `cmd+1 cmd+e` typed in one
-//! pass, `text:a b` typing the rest of its line; `cmd` is Cmd on macOS and Ctrl elsewhere, `ctrl` Control on macOS and
-//! Ctrl elsewhere), pressed and released as egui events, one line a UI pass, `x5desk: keys: <line>` once delivered, the
-//! input saying from the first on that the window has the focus, as it has when a real key comes; the popup's own ↓
-//! after F10 in a pass of its own, `x5desk: keys: down (f10)`; with macOS's bar up a key spec is a real press instead,
-//! one after another (`menu::mac::keys`: the app activated as `menu=` does, `x5desk: keys: key yes|no (…)`, a CGEvent
-//! made in the process for the key's US ANSI position, never posted, through `NSApp.sendEvent:`, said once sent, two UI
-//! passes waited for), `text:` still egui's events; the file then removed), `menubar=off` (no menu bar of the table's,
-//! on macOS winit's kept: the keymap takes its keys, the logo opens the menus' popup, `menu=` and `keys=` as off
-//! macOS), `setlang=<file>` (each time that file appears, the text's locale switched to the tag it holds, as Settings'
-//! Language does: on macOS the end of the next UI pass retitles the bar; the file then removed); under the hook also
-//! macOS's keyboard layout once the bar is up (`x5desk: menu: layout <input source id>`), the keymap's F10 (`x5desk:
-//! menu: f10`, with no modal state), the menus' shutter press dropped (`x5desk: menu: camera.shutter: changed` when the
-//! shutter does something else now, `… not drawn` when no shutter showed), and as they change the editor's undo and
-//! redo depths (`x5desk: editor: history <undo>/<redo>`), the Library's search words (`x5desk: library: search:
-//! <words>`), the interface's size (`x5desk: window: zoom <factor>`), full screen (`x5desk: window: full screen
-//! on|off`), Help's page (`x5desk: help: page <name>`, `help=`'s names) and, while the Viewer shows a player or a
-//! movie, whether it plays (`x5desk: viewer: playing|paused`) and, paused, its frame (`x5desk: viewer: frame <n>`).
-//! Library: `lib=folder|exports|recent|
-//! album|new|card` (the browser's source at start; `album` and `new` follow no USB bus: with `replay=` the simulated
-//! camera's), `pick=<text>` (select the first tile with a file whose name holds this, once it shows; among the picture
-//! search's matches once the search has settled), `find=<words>` (the picture search's words, over this computer's
-//! files and the album shown), `tag=<name>` (its tag filter, e.g. `city`), `uopen=<file>` (each time that file appears,
-//! the file whose path it holds opened as the user opens one, a drop's way: the Library shown with it; `x5desk:
-//! uopen=<file>: <path>`; the file then removed: write it whole, by a rename); at the end the recent list (`x5desk:
-//! library: recent [...]`: the user's opens, never an agent's). Locale: `lang=en-US|en-GB` (the text's
-//! locale, picked as in Settings' Language; without it the `prefs=` file's choice, else en-US: under the hook never
-//! the system's). Activity: `activity[=downloads|exports|agents]` (start on Activity showing that kind, else all),
-//! `agents=<dir>` (the agents' jobs from the MCP host's files in `dir`, as `x5desk mcp --sim` with
-//! `X5DESK_TEST=mcp-sim-dir` keeps them, its agent folder `<dir>/agent`, its endpoint `X5DESK_MCP_ENDPOINT`; Settings'
-//! AI agents read and write the tiers in `<dir>/mcp`, as `x5desk mcp enable` writes `<config>/x5desk/mcp`; without it
-//! a hook run reads no agents' jobs and no tiers file), `acancel[=<file>]` (Cancel on each agent's job running once
-//! the host's reading shows it, with a file only while that file exists; the screenshot waits until they ended),
-//! `arows` (the agents' jobs as Activity's worker read them last, on stderr each time they change),
-//! `reveal=<file>` (Show in folder on it at the start, as Activity's button does: the program the app starts, e.g.
-//! `xdg-open`, as it gets it). Agents: a hook run hosts agents only with `X5DESK_MCP_ENDPOINT` (unix), its host's agent
-//! folder, log, kept files and tiers file in `agents=`'s dir (else its files in `$TMPDIR/x5desk-window-<pid>`, its
-//! tiers from `X5DESK_MCP_TIERS`); while Settings shows, AI agents' line on the window's hosting goes to stderr each
-//! time it changes (`x5desk: settings: agents: <line>`); `msim=<dir>` (the window's camera is mcp's simulated X5 in
-//! `<dir>`, plugged in for the app: one camera and one fake card with the `x5desk mcp --sim` processes given
+//! MISMATCH` where they differ (AppKit's own rewrite said, not counted; a plain key wanted shown while its menu is
+//! open), then `x5desk: menu: dump: <n> mismatches`, `… dump: fn-f on|off` (Fn-F on AppKit's hidden full-screen item),
+//! `… dump: edit extras: <AppKit's additions to Edit>|none`, `… view extras: …`, `… window extras: …` (Window's list of
+//! windows left out), `… dump: window tabbing on|off`, `… dump: responder ours|not ours` (the Edit responder between
+//! winit's view and the window), `… dump: services ours|not ours, windows …, help …`, all in one write; the file then
+//! removed), `keys=<file>` (each time that file appears, its lines, not trimmed, empty ones skipped (`menu::spec`:
+//! `cmd+shift+z`, `space`, `left`, `f10`, `cmd+1 cmd+e` typed in one pass, `text:a b` typing the rest of its line;
+//! `cmd` is Cmd on macOS and Ctrl elsewhere, `ctrl` Control on macOS and Ctrl elsewhere, `fn` with macOS's bar up,
+//! where `repeat:<spec>` is a held key's repeat), pressed and released as egui events, one line a UI pass, `x5desk:
+//! keys: <line>` once delivered, the input saying from the first on that the window has the focus, as it has when a
+//! real key comes; the popup's own ↓ after F10 in a pass of its own, `x5desk: keys: down (f10)`; with macOS's bar up a
+//! key spec is a real press instead, one after another (`menu::mac::keys`: the app activated as `menu=` does, `x5desk:
+//! keys: key yes|no (…)`, a CGEvent made in the process for the key's US ANSI position, never posted, through
+//! `NSApp.sendEvent:`, said once sent, two UI passes waited for), `text:` still egui's events; the file then removed),
+//! `menubar=off` (no menu bar of the table's, on macOS winit's kept: the keymap takes its keys, the logo opens the
+//! menus' popup, `menu=` and `keys=` as off macOS), `setlang=<file>` (each time that file appears, the text's locale
+//! switched to the tag it holds, as Settings' Language does: on macOS the end of the next UI pass retitles the bar; the
+//! file then removed); under the hook also macOS's keyboard layout once the bar is up (`x5desk: menu: layout <input
+//! source id>`) and its close button's dot as it changes (`x5desk: window: the unsaved dot on|off`), the keymap's F10
+//! (`x5desk: menu: f10`, with no modal state), the menus' shutter press dropped (`x5desk: menu: camera.shutter:
+//! changed` when the shutter does something else now, `… not drawn` when no shutter showed), and as they change the
+//! editor's undo and redo depths (`x5desk: editor: history <undo>/<redo>`), the Library's search words (`x5desk:
+//! library: search: <words>`), the interface's size (`x5desk: window: zoom <factor>`), full screen (`x5desk: window:
+//! full screen on|off`), Help's page (`x5desk: help: page <name>`, `help=`'s names) and, while the Viewer shows a
+//! player or a movie, whether it plays (`x5desk: viewer: playing|paused`) and, paused, its frame (`x5desk: viewer:
+//! frame <n>`). Library: `lib=folder|exports|recent| album|new|card` (the browser's source at start; `album` and `new`
+//! follow no USB bus: with `replay=` the simulated camera's), `pick=<text>` (select the first tile with a file whose
+//! name holds this, once it shows; among the picture search's matches once the search has settled), `find=<words>` (the
+//! picture search's words, over this computer's files and the album shown), `tag=<name>` (its tag filter, e.g. `city`),
+//! `uopen=<file>` (each time that file appears, the file whose path it holds opened as the user opens one, a drop's
+//! way: the Library shown with it; `x5desk: uopen=<file>: <path>`; the file then removed: write it whole, by a rename);
+//! at the end the recent list (`x5desk: library: recent [...]`: the user's opens, never an agent's). Locale:
+//! `lang=en-US|en-GB` (the text's locale, picked as in Settings' Language; without it the `prefs=` file's choice, else
+//! en-US: under the hook never the system's). Activity: `activity[=downloads|exports|agents]` (start on Activity
+//! showing that kind, else all), `agents=<dir>` (the agents' jobs from the MCP host's files in `dir`, as `x5desk mcp
+//! --sim` with `X5DESK_TEST=mcp-sim-dir` keeps them, its agent folder `<dir>/agent`, its endpoint
+//! `X5DESK_MCP_ENDPOINT`; Settings' AI agents read and write the tiers in `<dir>/mcp`, as `x5desk mcp enable` writes
+//! `<config>/x5desk/mcp`; without it a hook run reads no agents' jobs and no tiers file), `acancel[=<file>]` (Cancel on
+//! each agent's job running once the host's reading shows it, with a file only while that file exists; the screenshot
+//! waits until they ended), `arows` (the agents' jobs as Activity's worker read them last, on stderr each time they
+//! change), `reveal=<file>` (Show in folder on it at the start, as Activity's button does: the program the app starts,
+//! e.g. `xdg-open`, as it gets it). Agents: a hook run hosts agents only with `X5DESK_MCP_ENDPOINT` (unix), its host's
+//! agent folder, log, kept files and tiers file in `agents=`'s dir (else its files in `$TMPDIR/x5desk-window-<pid>`,
+//! its tiers from `X5DESK_MCP_TIERS`); while Settings shows, AI agents' line on the window's hosting goes to stderr
+//! each time it changes (`x5desk: settings: agents: <line>`); `msim=<dir>` (the window's camera is mcp's simulated X5
+//! in `<dir>`, plugged in for the app: one camera and one fake card with the `x5desk mcp --sim` processes given
 //! `X5DESK_TEST=mcp-sim-dir=<dir>`, a session holding `<dir>/usb.lock`; `drate=` its rate per connection, default 8),
 //! `close=<file>` (the window closes once that file exists, looked for every 100 ms, also while it is hidden: with no
 //! quit question, as every close of the hook's), `takenow=<file>` (the window's hosting takes over now, as "Take over
@@ -3305,6 +3306,8 @@ impl eframe::App for App {
         if self.hook {
             self.say_menus(&ctx);
         }
+        #[cfg(target_os = "macos")]
+        menu::mac::unsaved(self.modified);
         // macOS: the menu bar's titles in the language Settings (or the hook's `setlang=`) switched to
         #[cfg(target_os = "macos")]
         if l10n::on() != self.lang {

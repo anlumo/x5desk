@@ -127,13 +127,14 @@
 //!   (`norestore`): the Dock's Quit on the window minimised with another app in front has its handler restore it for
 //!   the live output alone and for the changes alone (`finder::ASKS`), Cmd-Q on the hidden app unhides it; a logout's
 //!   quit (`rlgo`) asks nothing, the changes lost, by no handler; the hook's change (`pedit=`) on a saved project waits
-//!   while the window is minimised (`min=`: no logic-only pass makes it), is made once restored, and the Dock's Quit on
-//!   the window minimised again has its handler restore it for the change. The screens' keys under the question
-//!   (`keys=`, `at=1` inside the clip): S splits nothing and F10 and the logo open nothing while it asks; once
-//!   cancelled F10 opens the logo's popup, under which S splits nothing, and closes it, S splits, Cmd/Ctrl+W asks as a
-//!   close does, and Ctrl+Q off macOS too (Cmd-Q as an egui event alone does nothing on macOS, where it is winit's
-//!   menu's); Cmd/Ctrl+N and the popup's Open Project… (`menu=`) ask first, Cancel keeping the project; under the quit
-//!   question (an agent's export) F10 and Cmd/Ctrl+1 do nothing. On macOS through the bar too: `unsavedbar`, below.
+//!   while the window is minimised (`min=`: no logic-only pass makes it), is made once restored, the close button's dot
+//!   with it, and the Dock's Quit on the window minimised again has its handler restore it for the change. The screens'
+//!   keys under the question (`keys=`, `at=1` inside the clip): S splits nothing and F10 and the logo open nothing
+//!   while it asks; once cancelled F10 opens the logo's popup, under which S splits nothing, and closes it, S splits,
+//!   Cmd/Ctrl+W asks as a close does, and Ctrl+Q off macOS too (Cmd-Q as an egui event alone does nothing on macOS,
+//!   where it is winit's menu's); Cmd/Ctrl+N and the popup's Open Project… (`menu=`) ask first, Cancel keeping the
+//!   project; under the quit question (an agent's export) F10 and Cmd/Ctrl+1 do nothing. On macOS through the bar too:
+//!   `unsavedbar`, below.
 //! - `menukeys` (the menus' stage 2: the keymap through `keys=`, egui's layer, `menubar=off`): with a clip (undo 1,
 //!   redo 0) Cmd/Ctrl+Shift+Z runs nothing and leaves the history; Cmd/Ctrl+Z undoes the editor's step and Cmd/Ctrl+Y
 //!   redoes it; Cmd/Ctrl+1 and +2 run their places once each; Cmd/Ctrl+E opens the Export sheet, which holds Cmd/
@@ -167,15 +168,16 @@
 //!   disabled Undo's Cmd-Z runs nothing, its action never performed; the search field's own undo through the bar;
 //!   Undo's and Redo's titles ours again after a native panel's; ← moving its cursor; cut and paste with
 //!   `X5_MENU_CLIPBOARD=1`; Cmd-A the bar's Select All; the commands run, counted once settled), `menuedit` (S, Cmd-Z,
-//!   Shift-Cmd-Z, Cmd-Y, a disabled Redo's Shift-Cmd-Z, Split Clip's item, Cmd-S, ⌫ on the Edit place; the commands
-//!   run, counted once settled), `menumin` (a minimised window shown first by Settings' item and focused for that,
-//!   `refocus fronted`; Cmd-M), `menumodal` (the items under the quit question, AppKit's as AppKit validates them, the
-//!   Library's item never performed by Cmd-1), `menugb` (Minimise, retitled after `setlang=`), `menushutterbar`
-//!   (`menushutter` through the bar's items: the shutter's off elsewhere on the bar's side and never performed;
-//!   minimised once recording shows (`minfile=`, as the user minimises it), Mark Highlight runs within 2 s and the
-//!   window stays so, Undo's item is disabled, the Library's shows the window first and focuses it for that),
-//!   `unsavedbar` (`unsaved`'s New Project's, Open Project…'s and Close Window's items, Cmd-N and Cmd-W ask first,
-//!   Cancel keeping the project); `reroute` also performs the bar's Quit.
+//!   Shift-Cmd-Z, Cmd-Y, a disabled Redo's Shift-Cmd-Z, Split Clip's item, Cmd-S, ⌫ on the Edit place, the close
+//!   button's dot gone with the save and back with the ⌫; the commands run, counted once settled), `menumin` (a
+//!   minimised window shown first by Settings' item and focused for that, `refocus fronted`; Cmd-M), `menumodal` (the
+//!   items under the quit question, AppKit's as AppKit validates them, the Library's item never performed by Cmd-1),
+//!   `menugb` (Minimise, retitled after `setlang=`), `menushutterbar` (`menushutter` through the bar's items: the
+//!   shutter's off elsewhere on the bar's side and never performed; minimised once recording shows (`minfile=`, as the
+//!   user minimises it), Mark Highlight runs within 2 s and the window stays so, Undo's item is disabled, the Library's
+//!   shows the window first and focuses it for that), `unsavedbar` (`unsaved`'s New Project's, Open Project…'s and
+//!   Close Window's items, Cmd-N and Cmd-W ask first, Cancel keeping the project); `reroute` also performs the bar's
+//!   Quit.
 //!
 //! The menu cases on egui's layer (`menukeys`, `popup`, `menushutter`, `unsaved`'s key step, the key steps of `disc`,
 //! `headstop` and `lost`: `menubar=off`, egui's events and the logo's popup; `discmenu` off macOS) need no check of
@@ -4952,9 +4954,9 @@ mod unix {
     /// (`hide=`): `unhidden true`, the question; each Cancel. Then the session's end (`aequit=` with `rlgo`, as
     /// `reroute`'s logout): no question, no handler's line, the session's line, a clean exit. Then a saved project
     /// (`esave=`) and the window minimised by egui (`min=`): the hook's change (`pedit=`) waits for a UI pass (none
-    /// said while it is minimised), is made once it is restored (`minfile=`'s `restore`), and the Dock's Quit on the
-    /// window minimised again has the handler restore it for the change (`restored 1`), then the question, whose Don't
-    /// Save closes.
+    /// said while it is minimised), is made once it is restored (`minfile=`'s `restore`), the close button's dot with
+    /// it, and the Dock's Quit on the window minimised again has the handler restore it for the change (`restored 1`),
+    /// then the question, whose Don't Save closes.
     #[cfg(target_os = "macos")]
     fn unsaved_mac(t: &Tmp, ep: &Path, rec: &Path) {
         let d = &t.d;
@@ -5075,6 +5077,10 @@ mod unix {
         assert!(until(20.0, || w.out()[at..].contains(back)), "{}", w.out());
         let ok = until(10.0, || w.out()[at..].contains(changed));
         assert!(ok, "changed by the UI pass once restored:\n{}", w.out());
+        // and the close button's dot with it
+        let dot = "x5desk: window: the unsaved dot on\n";
+        let ok = until(10.0, || w.out()[at..].contains(dot));
+        assert!(ok, "the dot once changed:\n{}", w.out());
         // its first RAFT stitch done: a close's teardown never waits for that past its bound
         w.said("x5desk editor: settled", 120.0);
         let at = w.out().len();
@@ -5865,14 +5871,15 @@ mod unix {
     /// `quit:`, the only item with either; Close Window ours (`run:`); Redo's Cmd-Y and Zoom In's Cmd-= hidden items
     /// with their keys, matched while hidden (`allowsKeyEquivalentWhenHidden`: by hand AppKit's second pass gives Cmd-=
     /// to Cmd-+ without it, so `menuplaces`' Cmd-= cannot tell); the plain keys' items with no key while their menus
-    /// are closed; the full-screen item AppKit's `toggleFullScreen:`; the Services, Windows and Help menus registered
-    /// ours; no Edit extras of AppKit's (Emoji & Symbols, Dictation, AutoFill: the registered defaults); no tab items
-    /// in View or Window (Show Tab Bar, Merge All Windows: tabbing off); each menu with plain keys opened, as AppKit
-    /// tells its delegate (the dump's `open <menu>`): those keys shown with their masks, no mismatch, and closed
-    /// (`close <menu>`): keyless again; the Edit responder in its slot (winit's view's next responder, the window its
-    /// own), and taken out (the dump's `unchain`) back after the next pass (`rechain`); the logo the picture it is on
-    /// macOS, no button (`press=logo` finds none) and no popup of the menus under it; and no defaults file of x5desk's
-    /// in the home's Preferences afterwards (the registration domain only).
+    /// are closed; the full-screen item ours with Control-Cmd-F shown, Fn-F on AppKit's own, hidden; the Services,
+    /// Windows and Help menus registered ours; no Edit extras of AppKit's (Emoji & Symbols, Dictation, AutoFill: the
+    /// registered defaults); in View no Enter Full Screen of AppKit's beside ours and no tab items, none in Window
+    /// (Show Tab Bar, Merge All Windows: tabbing off); each menu with plain keys opened, as AppKit tells its delegate
+    /// (the dump's `open <menu>`): those keys shown with their masks, no mismatch, and closed (`close <menu>`): keyless
+    /// again; the Edit responder in its slot (winit's view's next responder, the window its own), and taken out (the
+    /// dump's `unchain`) back after the next pass (`rechain`); the logo the picture it is on macOS, no button
+    /// (`press=logo` finds none) and no popup of the menus under it; and no defaults file of x5desk's in the home's
+    /// Preferences afterwards (the registration domain only).
     #[cfg(target_os = "macos")]
     fn menu_bar() {
         let t = Tmp::new("menubar");
@@ -5890,6 +5897,7 @@ mod unix {
         for l in [
             "x5desk: menu: dump: 0 mismatches\n",
             "x5desk: menu: dump: edit extras: none\n",
+            "x5desk: menu: dump: fn-f on\n",
             "x5desk: menu: dump: view extras: none\n",
             "x5desk: menu: dump: window tabbing off\n",
             "x5desk: menu: dump: responder ours\n",
@@ -5966,9 +5974,11 @@ mod unix {
             assert!(l[0].contains(" run: \"-\" 0x0 "), "{id}: {l:?}");
             assert!(got(l[0]).contains(" run: - 0x0 "), "{id}: {l:?}");
         }
+        let full = got(of("view.full")[0]);
         assert!(
-            got(of("view.full")[0]).contains(" toggleFullScreen: "),
-            "{o}"
+            full.starts_with("\"Enter Full Screen\" run: \"f\" 0x140000 ")
+                && full.ends_with(" shown"),
+            "{full}"
         );
         // Undo and Redo retitled as a native panel's window leaves them ("Undo Typing"), then validated by the Edit
         // responder as AppKit asks it while the egui window is key (here asked directly: no key window needed): ours
@@ -6069,8 +6079,9 @@ mod unix {
     /// reached): Cmd-+, the hidden Cmd-=, Cmd-− and Cmd-0 size the interface, 1.1, 1.2, 1.1, 1.0, each once (egui's own
     /// zoom keys off); a US layout's Shift-Cmd-0 matches no item and runs nothing (egui's then; German and Swedish
     /// Shift-Cmd-0, their "=", as egui gets it is `menu::tests::keymap`'s), and Cmd-0 then is Actual Size's, once; the
-    /// full-screen item AppKit's and enabled (`X5_MENU_FULLSCREEN=1`: Control-Cmd-F on and off again, which moves the
-    /// window to a Space of its own and back).
+    /// full-screen item ours and enabled (`X5_MENU_FULLSCREEN=1`: Control-Cmd-F on and off again, then Fn-F, its title
+    /// following, then Control-Cmd-F twice at once, whose second press is dropped, and a held key's repeats, dropped
+    /// too; each moves the window to a Space of its own and back).
     #[cfg(target_os = "macos")]
     fn menu_places() {
         let t = Tmp::new("menuplaces");
@@ -6158,17 +6169,50 @@ mod unix {
             assert!(w.close().success(), "{}", w.out());
             return;
         }
-        // full screen: AppKit's item, enabled with the window key
+        // full screen: enabled with the window key
         let g = got(&t, &w, "view.full");
-        assert!(
-            g.contains(" toggleFullScreen: ") && g.contains(" on "),
-            "{g}"
-        );
+        assert!(g.contains(" run: ") && g.contains(" on "), "{g}");
         if std::env::var_os("X5_MENU_FULLSCREEN").is_some_and(|v| v == "1") {
-            for on in ["on", "off"] {
-                keyed(&t, &w, "ctrl+cmd+f");
-                w.said(&format!("x5desk: window: full screen {on}\n"), 20.0);
+            for key in ["ctrl+cmd+f", "fn+f"] {
+                for (on, title) in [("on", "Exit"), ("off", "Enter")] {
+                    let at = w.out().len();
+                    keyed(&t, &w, key);
+                    let l = format!("x5desk: window: full screen {on}\n");
+                    let ok = until(20.0, || w.out()[at..].contains(&l));
+                    assert!(ok, "{key}: {on}:\n{}", w.out());
+                    // the move to the Space over, the next key acts
+                    std::thread::sleep(Duration::from_secs(2));
+                    let g = got(&t, &w, "view.full");
+                    assert!(g.starts_with(&format!("\"{title} Full Screen\"")), "{g}");
+                }
+                // Fn-F is AppKit's own item's
+                assert_eq!(ran(&w.out(), "view.full"), 2, "{key}: {}", w.out());
             }
+            // a second press while the window moves to its Space finds the item off (the window not key): dropped; a
+            // held key's repeats once it is there are too
+            let full = ["on", "off"].map(|x| format!("x5desk: window: full screen {x}\n"));
+            let full = [full[0].as_str(), full[1].as_str()];
+            let at = w.out().len();
+            hand(&t.t.join("keys"), b"ctrl+cmd+f\nctrl+cmd+f");
+            let ok = until(20.0, || {
+                let o = &w.out()[at..];
+                o.matches("x5desk: keys: ctrl+cmd+f\n").count() == 2 && o.contains(full[0])
+            });
+            assert!(ok, "pressed twice:\n{}", w.out());
+            std::thread::sleep(Duration::from_secs(3));
+            hand(&t.t.join("keys"), b"repeat:ctrl+cmd+f\nrepeat:ctrl+cmd+f");
+            let dropped = "x5desk: menu: view.full: a repeat, dropped\n";
+            let ok = until(20.0, || w.out()[at..].matches(dropped).count() == 2);
+            assert!(ok, "two repeats dropped:\n{}", w.out());
+            std::thread::sleep(Duration::from_secs(2));
+            let o = w.out();
+            assert_eq!(last_of(&o[at..], &full), Some(full[0]), "{o}");
+            assert_eq!(ran(&o[at..], "view.full"), 1, "{o}");
+            // off by AppKit's item: the hook sends a press past the queue, so NSApp's current event, which ours reads
+            // for a repeat, stays the last repeat (a real press always comes through the queue)
+            keyed(&t, &w, "fn+f");
+            let ok = until(20.0, || last_of(&w.out()[at..], &full) == Some(full[1]));
+            assert!(ok, "off again:\n{}", w.out());
         }
         assert!(w.close().success(), "{}", w.out());
     }
@@ -6337,9 +6381,9 @@ mod unix {
     /// item run); Cmd-Z undoes, Shift-Cmd-Z redoes (('z', Shift-Cmd) matches it), Cmd-Z, then the hidden Cmd-Y
     /// redoes; with nothing to redo Shift-Cmd-Z's item is disabled (the dump's `off`) and its key reaches egui, which
     /// runs nothing (the history kept, and Redo's action never ran: no `edit.redo: disabled` of the run's); → moves the
-    /// playhead off the cut, and Split Clip's item (`menu=`) splits again; Cmd-S writes the project with its clips; ⌫
-    /// deletes the clip selected. Then, settled, the commands run in all: Undo and Redo twice each, Split Clip and Save
-    /// once (none late of a key that runs none).
+    /// playhead off the cut, and Split Clip's item (`menu=`) splits again; Cmd-S writes the project with its clips and
+    /// the close button's dot goes; ⌫ deletes the clip selected, the dot back. Then, settled, the commands run in all:
+    /// Undo and Redo twice each, Split Clip and Save once (none late of a key that runs none).
     #[cfg(target_os = "macos")]
     fn menu_edit() {
         let t = Tmp::new("menuedit");
@@ -6439,13 +6483,20 @@ mod unix {
             assert!(w.close().success(), "{}", w.out());
             return;
         }
-        // Cmd-S: the project written again, its three clips
+        // Cmd-S: the project written again, its three clips; the close button's dot, up for the splits, gone
+        let dots = ["on", "off"].map(|s| format!("x5desk: window: the unsaved dot {s}\n"));
+        let dots = [dots[0].as_str(), dots[1].as_str()];
+        assert_eq!(last_of(&w.out(), &dots), Some(dots[0]), "{}", w.out());
         keyed(&t, &w, "cmd+s");
         w.said("x5desk: menu: ran file.save", 10.0);
         assert!(until(10.0, || clips(&p) == 3), "saved: {}", clips(&p));
-        // ⌫: the editor's own (an item shows it only while Edit is open), the clip selected deleted
+        let ok = until(10.0, || last_of(&w.out(), &dots) == Some(dots[1]));
+        assert!(ok, "the dot gone once saved:\n{}", w.out());
+        // ⌫: the editor's own (an item shows it only while Edit is open), the clip selected deleted; the dot again
         keyed(&t, &w, "backspace");
         assert!(until(10.0, || h(&w, "4/0") == 1), "{}", w.out());
+        let ok = until(10.0, || last_of(&w.out(), &dots) == Some(dots[0]));
+        assert!(ok, "the dot for the change:\n{}", w.out());
         // every command run, counted once it all settled: a late run of a key that should have run none (→ as Next
         // Frame, a disabled Redo's Shift-Cmd-Z) shows here, past its step's own wait
         std::thread::sleep(Duration::from_secs(1));
@@ -6538,7 +6589,7 @@ mod unix {
     /// macOS's bar under the quit question (an agent's export running, a close by `askclose=`; no `quitq=`, which
     /// would answer it in the pass it shows): the dump has the places, the file and the content items off, Quit on,
     /// AppKit's Hide on, zoom by the window key (it stays on under a question), and with the window key (else not
-    /// reached) AppKit's Minimize and full screen on; Cmd-1 runs nothing, the Library's item never performed; the
+    /// reached) AppKit's Minimize and our full screen on; Cmd-1 runs nothing, the Library's item never performed; the
     /// question's Cancel (`press=quit-cancel`) and the items are on again.
     #[cfg(target_os = "macos")]
     fn menu_modal() {
@@ -6587,7 +6638,7 @@ mod unix {
             assert!(got_of(id).contains(" off "), "{id}: {o}");
         }
         assert!(got_of("app.quit").contains(" on "), "{o}");
-        // AppKit's own as AppKit validates them: Hide always, Minimize and full screen with the window key (the egui
+        // AppKit's own as AppKit validates them: Hide always, Minimize with the window key, as full screen (the egui
         // question is no sheet of AppKit's)
         assert!(got_of("app.hide").contains(" appkit-on "), "{o}");
         let on =

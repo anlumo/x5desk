@@ -764,6 +764,10 @@ type Sig = (
     (String, Option<usize>, u64, u8, bool),
 );
 
+/// The header controls' width ([`Browse::cw`]) in en-US, so that the first frame has them in place already (in another
+/// locale the second).
+const CW: f32 = 953.125;
+
 /// The browser's state.
 pub struct Browse {
     pub src: Src,
@@ -822,7 +826,7 @@ impl Browse {
             reveal: false,
             hid: false,
             shown: false,
-            cw: 0.0,
+            cw: CW,
             note: None,
             scope: ALL,
             best: true,
@@ -1023,9 +1027,13 @@ impl Library {
             .show(ui, |ui| {
                 if ui.available_width() >= 1180.0 {
                     ui.horizontal(|ui| {
-                        self.title(ui, cam);
-                        // right-aligned by the controls' width in the last frame
-                        ui.add_space((ui.available_width() - self.br.cw).max(0.0));
+                        // right-aligned by the controls' width in the last frame, which no state of theirs changes;
+                        // the title has the rest, cut there
+                        let w = ui.available_width() - self.br.cw - ui.spacing().item_spacing.x;
+                        ui.vertical(|ui| {
+                            ui.set_width(w.max(0.0));
+                            self.title(ui, cam)
+                        });
                         let r = ui.horizontal(|ui| used = self.controls(ui)).response.rect;
                         self.br.cw = r.width() + 1.0;
                     });
@@ -1081,14 +1089,16 @@ impl Library {
                 (_, _, false) => t("Picture search · this computer and the camera").into(),
                 _ => t("Picture search · this computer").into(),
             };
-            ui.label(egui::RichText::new(l).size(12.0).color(QUIET));
+            ui.add(egui::Label::new(egui::RichText::new(l).size(12.0).color(QUIET)).truncate());
         });
     }
 
     /// The header's controls; true when the search or the tag filter was used (the search starts then). While the
-    /// search shows, its order in place of the kinds and the sorts.
-    fn controls(&mut self, ui: &mut Ui) -> bool {
-        let search = self.search();
+    /// search shows, its order is among the sorts and the kinds are gone, their place kept: each control keeps its
+    /// width in every state, so none moves, the search field above all while it is typed in.
+    pub(super) fn controls(&mut self, ui: &mut Ui) -> bool {
+        // as this frame finds them: a letter typed in it shows its clear button, and the search, in the next
+        let (search, clear) = (self.search(), !self.query.is_empty());
         let mut used = false;
         ui.spacing_mut().item_spacing.x = 12.0;
         egui::Frame::new()
@@ -1102,10 +1112,14 @@ impl Library {
                     ui.spacing_mut().item_spacing.x = 8.0;
                     let (r, _) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
                     icon(ui.painter(), r, SEARCH, 2.0, QUIET);
+                    // the clear button takes its 16 and the gap from the field
+                    let w = if clear { 210.0 } else { 234.0 };
                     let te = egui::TextEdit::singleline(&mut self.query)
                         .frame(egui::Frame::NONE)
+                        // without the frame's margin the line is shorter than the theme's 30 px floor: centre it
+                        .align(egui::Align2::LEFT_CENTER)
                         .hint_text(t("Search pictures"))
-                        .desired_width(210.0);
+                        .desired_width(w);
                     let tip = "Ranks the recordings and photos on this computer, the camera and a card by how well \
                                their pictures match the words (an AI image-text model; the camera's by their \
                                thumbnails; the first search looks at each once); file names holding the words come \
@@ -1116,7 +1130,7 @@ impl Library {
                         r.request_focus()
                     }
                     used = r.changed() || r.gained_focus();
-                    if !self.query.is_empty() {
+                    if clear {
                         let (r, res) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::click());
                         let c = if res.hovered() { TEXT } else { SECOND };
                         icon(ui.painter(), r.shrink(1.0), CLEAR, 2.0, c);
@@ -1143,31 +1157,36 @@ impl Library {
             });
         let b = &mut self.br;
         let v = &mut b.view;
-        if !search {
-            egui::Frame::new()
-                .fill(SURFACE)
-                .stroke((1.0, LINE))
-                .corner_radius(9)
-                .inner_margin(3)
-                .show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 2.0;
-                        for (k, f, s) in [
-                            (None, false, "All"),
-                            (Some(Kind::Video), false, "Videos"),
-                            (Some(Kind::Photo), false, "Photos"),
-                            (None, true, "Favorites"),
-                        ] {
-                            if ui
-                                .selectable_label((v.kind, v.fav) == (k, f), t(s))
-                                .clicked()
-                            {
-                                (v.kind, v.fav) = (k, f)
-                            }
+        let (fill, line) = match search {
+            false => (SURFACE, LINE),
+            true => (egui::Color32::TRANSPARENT, egui::Color32::TRANSPARENT),
+        };
+        egui::Frame::new()
+            .fill(fill)
+            .stroke((1.0, line))
+            .corner_radius(9)
+            .inner_margin(3)
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    if search {
+                        ui.set_invisible()
+                    }
+                    ui.spacing_mut().item_spacing.x = 2.0;
+                    for (k, f, s) in [
+                        (None, false, "All"),
+                        (Some(Kind::Video), false, "Videos"),
+                        (Some(Kind::Photo), false, "Photos"),
+                        (None, true, "Favorites"),
+                    ] {
+                        if ui
+                            .selectable_label((v.kind, v.fav) == (k, f), t(s))
+                            .clicked()
+                        {
+                            (v.kind, v.fav) = (k, f)
                         }
-                    })
-                });
-        }
+                    }
+                })
+            });
         let best = search && b.best;
         let o = SORTS.iter().find(|x| (x.0, x.1) == (v.sort, v.desc));
         let n = if best {
@@ -1175,7 +1194,9 @@ impl Library {
         } else {
             o.map_or("", |x| x.2)
         };
+        // as wide as its longest, Best match first
         egui::ComboBox::from_id_salt("sort")
+            .width(140.0)
             .selected_text(t(n))
             .show_ui(ui, |ui| {
                 if search && ui.selectable_label(best, t("Best match first")).clicked() {
@@ -2757,6 +2778,12 @@ const SORTS: [(Sort, bool, &str); 5] = [
     (Sort::Size, true, "Largest first"),
     (Sort::Length, true, "Longest first"),
 ];
+
+/// The sort `i` of [`SORTS`] picked, or the search's best match first.
+#[cfg(test)]
+pub fn sort(b: &mut Browse, i: usize, best: bool) {
+    (b.view.sort, b.view.desc, b.best) = (SORTS[i].0, SORTS[i].1, best)
+}
 
 #[cfg(test)]
 mod tests;

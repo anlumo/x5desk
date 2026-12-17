@@ -733,10 +733,10 @@ pub static BAR: [Menu; 9] = [
                 all(Key::cmd(K::Num0)),
             ),
             SEP,
-            nil(
+            // not AppKit's `toggleFullScreen:`, whose item it makes show Fn-F, a key not every keyboard has
+            item(
                 "view.full",
                 "Enter Full Screen",
-                c"toggleFullScreen:",
                 Cmd::FullScreen,
                 os(Key::cmd(K::F).ctrl(), Key::plain(K::F11)),
             ),
@@ -1236,7 +1236,7 @@ pub fn title(i: &Item, s: &State) -> &'static str {
     match i.run {
         Do::App(Cmd::PlayPause) if s.playing => "Pause",
         Do::App(Cmd::Shutter(_)) => s.shutter.map_or(i.title, Shutter::title),
-        Do::Nil(_, Some(Cmd::FullScreen)) if s.full => "Exit Full Screen",
+        Do::App(Cmd::FullScreen) if s.full => "Exit Full Screen",
         _ => i.title,
     }
 }
@@ -1437,8 +1437,7 @@ pub type Held<'a> = ((&'a str, u64), (&'a str, u64));
 /// giving each key's pair in that order (none: as written): a key AppKit's where the layout's localisation changed its
 /// characters alone (a French layout's Cmd-& for Cmd-1, an Austrian one's hidden Cmd-* for Zoom In's Cmd-=), else the
 /// table's: where nothing changed, AppKit blanked the key (x5desk Help's on a US layout) or the mask differs
-/// (localisation keeps the modifiers: such a key is AppKit's own, as the full-screen item's Globe-F); none where every
-/// key is the table's.
+/// (localisation keeps the modifiers: such a key is AppKit's own); none where every key is the table's.
 #[cfg(any(target_os = "macos", test))]
 pub fn relabel_keys(held: &[Option<Held>], keys: &str) -> Option<String> {
     let moved = |(want, got): &Held| {

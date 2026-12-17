@@ -15,7 +15,7 @@
 //! `finder::reroute` retargets. Key-equivalent localisation stays AppKit's (a French layout shows Cmd-& for Cmd-1 and
 //! takes the digit row unshifted; Help's cards read the installed keys, [`relabel`]). Everything here runs on the main
 //! thread: AppKit's calls between winit's callbacks; the test hooks' through the main thread's run loop ([`on_main`]),
-//! never inside a pass; the retitle at a pass's end (`setTitle:` only).
+//! never inside a pass; at a pass's end the retitle (`setTitle:` only) and the unsaved dot (`setDocumentEdited:`).
 
 use super::{BAR, Cmd, Do, Item, Kind, Menu, Os, State, enabled, id, kind};
 use crate::{
@@ -33,8 +33,8 @@ use objc2::{
 };
 use objc2_app_kit::{
     NSApplication, NSControlStateValueOff, NSControlStateValueOn, NSEvent, NSEventModifierFlags,
-    NSMenu, NSMenuDelegate, NSMenuItem, NSResponder, NSUserInterfaceItemIdentification, NSView,
-    NSWindow,
+    NSEventType, NSMenu, NSMenuDelegate, NSMenuItem, NSResponder,
+    NSUserInterfaceItemIdentification, NSView, NSWindow,
 };
 use objc2_foundation::{NSDictionary, NSNumber, NSString, NSUserDefaults};
 use std::{
@@ -112,6 +112,24 @@ define_class!(
                 Cmd::Shutter(_) => Cmd::Shutter(SHUTTER.load(Relaxed)),
                 c => c,
             };
+            // the window's own toggle: a press while it moves to or from its Space finds the item off (the window not
+            // key), where egui's command would wait and undo the first once that is over; a held key's repeats
+            // toggle nothing either
+            if c == Cmd::FullScreen {
+                let app = NSApplication::sharedApplication(MainThreadMarker::from(self));
+                let e = app.currentEvent();
+                if e.is_some_and(|e| e.r#type() == NSEventType::KeyDown && e.isARepeat()) {
+                    if hook() {
+                        eprintln!("x5desk: menu: {}: a repeat, dropped", id(c))
+                    }
+                    return;
+                }
+                with(|b| b.win.iter().for_each(|(w, _)| w.toggleFullScreen(None)));
+                if hook() {
+                    eprintln!("x5desk: menu: ran {}", id(c))
+                }
+                return;
+            }
             let fronted = kind(c) == Kind::Shows && {
                 let (unhid, n) = finder::front(MainThreadMarker::from(self));
                 unhid || n > 0
@@ -343,6 +361,23 @@ fn new_item(mtm: MainThreadMarker, title: &str, act: Option<Sel>) -> Retained<NS
     i
 }
 
+/// AppKit's own full-screen item, hidden, for Fn-F (Globe-F) on the keyboards that have the key: AppKit takes Fn from
+/// any other item's mask, and gives one of `toggleFullScreen:` and Control-Cmd-F Fn-F in its place. Before ours in the
+/// menu: AppKit blanks such an item's Control-Cmd-F where another item has the key, so after ours this one would be
+/// blanked and get no Fn-F; before it, only the copy with Control-Cmd-F that AppKit adds is (macOS 27). A shortcut the
+/// user gave "Enter Full Screen" in System Settings goes to this one, the first of the title: it works, ours then shows
+/// no key.
+fn fn_f(mtm: MainThreadMarker) -> Retained<NSMenuItem> {
+    let i = new_item(mtm, t("Enter Full Screen"), Some(sel!(toggleFullScreen:)));
+    i.setIdentifier(Some(&NSString::from_str("x5.fn-f")));
+    i.setKeyEquivalent(&NSString::from_str("f"));
+    let mask = super::CONTROL | super::COMMAND;
+    i.setKeyEquivalentModifierMask(NSEventModifierFlags(mask as usize));
+    i.setHidden(true);
+    i.setAllowsKeyEquivalentWhenHidden(true);
+    i
+}
+
 /// Builds the bar from the table and puts it in place of winit's (app creator: winit's menu is up, no key can come in
 /// between), the egui window from `cc`; the responder in its chain; the keymap off from now (`menu::native`). Once:
 /// setting another main menu and ours again would add AppKit's Edit extras again. Without the egui window (no AppKit
@@ -394,6 +429,9 @@ pub fn install(cc: &eframe::CreationContext) {
                 Do::Quit => (Some(sel!(terminate:)), false),
                 Do::Services => (None, false),
             };
+            if i.cmd() == Some(Cmd::FullScreen) {
+                menu.addItem(&fn_f(mtm))
+            }
             let keys = std::iter::once(&i.keys).chain(i.also).enumerate();
             let mut keys: Vec<(usize, Option<super::Key>)> = keys
                 .filter_map(|(k, x)| Some((k, Some(x.on(Os::Mac)?))))
@@ -541,8 +579,8 @@ pub fn rechain() {
 }
 
 /// The bar's titles in the language now (at the end of a UI pass once it changed: Settings, the hook's `setlang=`):
-/// the menus' and the table's items', not the full-screen item's (AppKit keeps its Enter or Exit) nor AppKit's own
-/// additions (the bundle's language); the titles that follow the state come with the next validation.
+/// the menus' and the table's items', not AppKit's own additions (the bundle's language); the titles that follow the
+/// state come with the next validation.
 pub fn retitle() {
     with(|b| {
         for (m, top, menu) in &b.menus {
@@ -551,24 +589,32 @@ pub fn retitle() {
             menu.setTitle(&s);
         }
         for (i, _, _, ns) in &b.items {
-            if !matches!(i.run, Do::Nil(_, Some(Cmd::FullScreen))) {
-                ns.setTitle(&NSString::from_str(t(i.title)))
-            }
+            ns.setTitle(&NSString::from_str(t(i.title)))
         }
         b.services.setTitle(&NSString::from_str(t("Services")));
+    });
+}
+
+/// The egui window marked as holding changes not saved, or not (the end of a UI pass): the dot in its close button.
+pub fn unsaved(on: bool) {
+    with(|b| {
+        let Some((w, _)) = &b.win else { return };
+        if w.isDocumentEdited() != on {
+            w.setDocumentEdited(on);
+            if hook() {
+                let s = ["off", "on"][w.isDocumentEdited() as usize];
+                eprintln!("x5desk: window: the unsaved dot {s}")
+            }
+        }
     });
 }
 
 /// Help's keys `keys` of item `id` as the bar holds them (main thread, the bar up): AppKit localises key equivalents
 /// by the keyboard layout (a French one shows Cmd-& for Cmd-1, Cmd-À for Cmd-0; an Austrian one makes the hidden
 /// Cmd-= Cmd-*, a Swedish one Cmd-`), so each key is the installed item's where only its characters differ from the
-/// table's ([`super::relabel_keys`]); else as given: no bar, a key AppKit blanked (x5desk Help's on a US layout), and
-/// the full-screen item, whose keys AppKit makes its own (Globe-F shown, Control-Cmd-F still taken).
+/// table's ([`super::relabel_keys`]); else as given: no bar, a key AppKit blanked (x5desk Help's on a US layout).
 pub fn relabel(id: &str, keys: &str) -> Option<String> {
     let item = super::find(id)?;
-    if matches!(item.run, Do::Nil(_, Some(Cmd::FullScreen))) {
-        return None;
-    }
     // Help's keys in order (`help_rows`: none plain), each with its place among the item's (0: its own, n: `also`'s)
     let ks = std::iter::once(&item.keys).chain(item.also).enumerate();
     let ks = ks.filter_map(|(k, x)| Some((k, x.on(Os::Mac).filter(|x| !x.bare())?.appkit())));
@@ -705,12 +751,13 @@ pub fn menu(ids: Vec<String>) {
 /// retitled as another window's validation does, the responder taken out of its slot), each menu validated, then the
 /// table's lines with what AppKit holds (`… | want <…> | got "<title>" <action> "<key>" <mask>
 /// <on|off|appkit-on|appkit-off> <✓|-> <shown|hidden|hidden when-hidden>`: AppKit's own items as AppKit validated
-/// them, not counted; a hidden item whose key AppKit still matches; AppKit's own rewrites said, not counted: the
-/// full-screen item's key, x5desk Help's key blanked; the plain keys wanted shown while their menu is open), `x5desk:
-/// menu: dump: <n> mismatches`, AppKit's additions to Edit, View and Window (`… dump: <menu id> extras: <titles>|none`,
-/// Window's list of windows left out), automatic window tabbing (`… dump: window tabbing on|off`), the Edit responder
-/// in its slot (`… dump: responder ours|not ours`) and whether NSApp's Services, Windows and Help menus are ours;
-/// written in one piece. After `unchain` a UI pass is asked for, whose `logic` puts the responder back ([`rechain`]).
+/// them, not counted; a hidden item whose key AppKit still matches; AppKit's own rewrite said, not counted: x5desk
+/// Help's key blanked; the plain keys wanted shown while their menu is open), `x5desk: menu: dump: <n> mismatches`,
+/// Fn-F on AppKit's hidden full-screen item ([`fn_f`], `… dump: fn-f on|off`), AppKit's additions to Edit, View and
+/// Window (`… dump: <menu id> extras: <titles>|none`, Window's list of windows left out), automatic window tabbing (`…
+/// dump: window tabbing on|off`), the Edit responder in its slot (`… dump: responder ours|not ours`) and whether
+/// NSApp's Services, Windows and Help menus are ours; written in one piece. After `unchain` a UI pass is asked for,
+/// whose `logic` puts the responder back ([`rechain`]).
 pub fn dump(ctx: &eframe::egui::Context, steps: String) {
     activate();
     let again = steps.lines().any(|l| l.trim() == "unchain");
@@ -869,8 +916,6 @@ fn dump_lines(b: &Bar, key: bool, mtm: MainThreadMarker) -> Vec<String> {
             }
         );
         let mut note = vec![];
-        // the full-screen item is AppKit's to retitle and to give its keys (Globe-F shown, Control-Cmd-F hidden)
-        let full = matches!(item.run, Do::Nil(_, Some(Cmd::FullScreen)));
         // a plain key is shown while its menu is open (`plain`), else none
         let shows = w.key.as_deref() == Some("") && b.open.get() & 1 << mi != 0;
         let (want_key, want_mask) = match shows {
@@ -881,7 +926,6 @@ fn dump_lines(b: &Bar, key: bool, mtm: MainThreadMarker) -> Vec<String> {
             false => (w.key.clone().unwrap_or_default(), w.mask),
         };
         let key_ok = match () {
-            _ if full => true,
             _ if item.cmd() == Some(Cmd::Help) && c.is_empty() => {
                 note.push("AppKit blanked its key (the system's Show Help menu takes Shift-Cmd-/)");
                 true
@@ -900,17 +944,13 @@ fn dump_lines(b: &Bar, key: bool, mtm: MainThreadMarker) -> Vec<String> {
             _ => act == w.act && to.is_none(),
         };
         let on_ok = match (w.on, item.cmd()) {
-            _ if full => true,
             (Some(o), Some(c)) => on == (o && (kind(c) != Kind::Content || key)),
             _ => true,
         };
-        let title_ok = full || ns.title().to_string() == w.title;
+        let title_ok = ns.title().to_string() == w.title;
         // a second key: hidden, its key matched all the same
         let hid_ok = ns.isHidden() == (k > 0) && keyed == (k > 0);
         let ok = key_ok && act_ok && on_ok && title_ok && check == w.check && hid_ok;
-        if full {
-            note.push("AppKit's own item")
-        }
         bad += !ok as usize;
         let note = match note.is_empty() {
             true => String::new(),
@@ -924,6 +964,17 @@ fn dump_lines(b: &Bar, key: bool, mtm: MainThreadMarker) -> Vec<String> {
         ));
     }
     v.push(format!("menu: dump: {bad} mismatches"));
+    // AppKit's hidden full-screen item beside ours, Fn-F on it
+    let f = |i: &NSMenuItem| {
+        i.action() == Some(sel!(toggleFullScreen:))
+            && i.keyEquivalent().to_string() == "f"
+            && i.keyEquivalentModifierMask().0 as u64 == FN
+            && i.isHidden()
+            && i.allowsKeyEquivalentWhenHidden()
+    };
+    let view = b.menus.iter().find(|m| m.0.id == "view");
+    let on = view.is_some_and(|m| m.2.itemArray().iter().any(|i| f(&i)));
+    v.push(format!("menu: dump: fn-f {}", ["off", "on"][on as usize]));
     // AppKit's additions: Edit's extras (the registered defaults), View's and Window's tab items (tabbing off); not
     // Window's list of windows (`makeKeyAndOrderFront:`)
     for id in ["edit", "view", "window"] {
@@ -984,6 +1035,7 @@ unsafe extern "C" {
     fn CGEventSourceCreate(state: i32) -> *mut c_void;
     fn CGEventCreateKeyboardEvent(source: *mut c_void, key: u16, down: bool) -> *mut CgEvent;
     fn CGEventSetFlags(event: *mut CgEvent, flags: u64);
+    fn CGEventSetIntegerValueField(event: *mut CgEvent, field: u32, value: i64);
 }
 
 #[link(name = "CoreFoundation", kind = "framework")]
@@ -993,6 +1045,8 @@ unsafe extern "C" {
 
 /// kCGEventSourceStatePrivate
 const PRIVATE: i32 = -1;
+/// kCGKeyboardEventAutorepeat
+const AUTOREPEAT: u32 = 8;
 /// CGEventFlags' numeric pad and secondary Fn bits, which arrows and function keys carry
 const NUMPAD: u64 = 1 << 21;
 const FN: u64 = 1 << 23;
@@ -1010,6 +1064,7 @@ pub fn cg_key(spec: &str) -> Option<(u16, u64)> {
             "ctrl" => super::CONTROL,
             "alt" => super::OPTION,
             "shift" => super::SHIFT,
+            "fn" => FN,
             _ => return None,
         }
     }
@@ -1075,21 +1130,27 @@ pub fn cg_key(spec: &str) -> Option<(u16, u64)> {
 /// Sends key `code` with `flags` down and up, built the way a real press arrives (a CGEvent created in this process,
 /// never posted, wrapped by NSEvent; AppKit derives its characters from the layout), through `NSApp.sendEvent:`: the
 /// bar's key-equivalent search with validation, then the key window's view (winit's `keyDown:`), winit's Cmd key-up.
-fn send(mtm: MainThreadMarker, code: u16, flags: u64) {
+/// `repeat`: a held key's repeat instead, down alone, posted to the app's own queue (never the system's).
+fn send(mtm: MainThreadMarker, code: u16, flags: u64, repeat: bool) {
     let app = NSApplication::sharedApplication(mtm);
     // SAFETY: a private event source and two keyboard events created (owned, released once each, never posted); the
     // NSEvent wraps (retains) the CGEvent
     unsafe {
         let src = CGEventSourceCreate(PRIVATE);
-        for down in [true, false] {
+        for down in [true, false].into_iter().take(if repeat { 1 } else { 2 }) {
             let e = CGEventCreateKeyboardEvent(src, code, down);
             if e.is_null() {
                 continue;
             }
             CGEventSetFlags(e, flags);
+            CGEventSetIntegerValueField(e, AUTOREPEAT, repeat as i64);
             let n: Option<Retained<NSEvent>> = msg_send![NSEvent::class(), eventWithCGEvent: e];
-            if let Some(n) = n {
-                app.sendEvent(&n)
+            match n {
+                // through the queue, as a real key comes: the run loop makes it NSApp's current event, which our
+                // full-screen item reads for a repeat
+                Some(n) if repeat => app.postEvent_atStart(&n, false),
+                Some(n) => app.sendEvent(&n),
+                None => {}
             }
             CFRelease(e as *const c_void)
         }
@@ -1101,8 +1162,8 @@ fn send(mtm: MainThreadMarker, code: u16, flags: u64) {
 
 /// The test hook's `keys=` with the bar up (a hook's thread), one spec after another: `text:` as egui's events
 /// (`menu::keys`: typing, no menu's); a key activated as `menu=` is (`x5desk: keys: key yes|no (…)` as it is sent)
-/// and sent as a real press ([`send`]), said once sent (`x5desk: keys: <spec>`), then two UI passes waited for (3 s at
-/// most: a minimised window runs none), so each spec lands in a pass of its own.
+/// and sent as a real press ([`send`]; `repeat:<spec>` a held key's repeat), said once sent (`x5desk: keys: <spec>`),
+/// then two UI passes waited for (3 s at most: a minimised window runs none), so each spec lands in a pass of its own.
 pub fn keys(ctx: &eframe::egui::Context, specs: Vec<String>) {
     for s in specs {
         if s.starts_with("text:") {
@@ -1113,14 +1174,18 @@ pub fn keys(ctx: &eframe::egui::Context, specs: Vec<String>) {
             }
             continue;
         }
-        let Some((code, flags)) = cg_key(&s) else {
+        let (repeat, key) = match s.strip_prefix("repeat:") {
+            Some(k) => (true, k),
+            None => (false, s.as_str()),
+        };
+        let Some((code, flags)) = cg_key(key) else {
             eprintln!("x5desk: keys: {s}: no such key");
             continue;
         };
         activate();
         let n = ask_main(move |m| {
             eprintln!("x5desk: keys: key {}", Focus::now(m).said());
-            send(m, code, flags);
+            send(m, code, flags, repeat);
             eprintln!("x5desk: keys: {s}");
             super::passes()
         });
@@ -1156,6 +1221,7 @@ mod tests {
         assert_eq!(cg_key("cmd+comma"), Some((43, COMMAND)));
         assert_eq!(cg_key("cmd+questionmark"), Some((44, COMMAND | SHIFT)));
         assert_eq!(cg_key("ctrl+cmd+f"), Some((3, CONTROL | COMMAND)));
+        assert_eq!(cg_key("fn+f"), Some((3, FN)));
         assert_eq!(cg_key("alt+cmd+h"), Some((4, OPTION | COMMAND)));
         assert_eq!(cg_key("left"), Some((123, NUMPAD | FN)));
         assert_eq!(cg_key("shift+right"), Some((124, SHIFT | NUMPAD | FN)));
