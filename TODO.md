@@ -1349,8 +1349,8 @@ format the SD card.
 
 - [ ] **Insta360 X6** (the user, 2026-12-17: "yes to taking on x6 support"). An X6 owner offered the work in issue #1
   (calibration, USB, live preview, camera control, in small PRs, tested on an X5 and an X6); nobody here has an X6, so
-  hardware checks come from them. Reviewed 2026-12-17: #4 (lens type 193 in v6 calibration; asked to mark the 200°
-  field of view as the X5's or check the seams), #5 (an empty volume not opened by itself; on the review's
+  hardware checks come from them. Reviewed 2026-12-17: #4 (lens type 193 in v6 calibration, the X5's 200° mask
+  borrowed until measured: squash-merged 2026-12-17 as e24da3f), #5 (an empty volume not opened by itself; on the review's
   suggestion for every model, squash-merged 2026-12-17 as 086f294), #6 (a test-only UCD2 framing codec on captured packets: asked to bring it with the X6 USB transport
   that uses it, with fixtures the tests build). Captured X6 data stays out of the repository as the X5's does.
 - [x] **Live preview and downloads at once.** On 2026-12-04 the user's X5 left Android App mode "due to an error"
