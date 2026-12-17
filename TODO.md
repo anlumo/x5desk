@@ -395,12 +395,23 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
   the clips hold almost no plate an export hides either (a pass over all of v635: 5 detections, none hidden), so
   `privacy_parity` compares plate detections only; the M4 figures (1.6 times the span, 160 MB freed by the trim)
   predate our detector.
-- [ ] **Tests that fail on main.** Flaky: the app's `live::follow::tests::pick` (real time: "the view 7.9° off the
-  subject") failed in two full suites under load (2026-12-04, 2026-12-06) and passes alone (3 of 3). Seen once each
-  on 2026-12-13 and passing on the next run: `export::agent::tests::kid_crash` in the full suite (the SIGABRT child's
-  adapter line not read before its exit; 5 of 5 alone, then in the next full suite), the window test's `quitcl` (the
-  agent's export done at 85.7 fps before the check that it still runs). `live::tests::header` fails within 12.5 min of
-  boot: its `t0` is `mono() - 754 s`, which underflows before then (CLOCK_MONOTONIC counts from boot). The fake GPU
+- [ ] **Tests that fail on main.** Fixed 2026-12-16: the app's `live::follow::tests::pick` ("the view 7.9° off the
+  subject (0.0° in the window)", full suites under load 12-04, 12-06) took the view's window as the last 23 samples,
+  but missing and lost samples weigh nothing in the smoothing and repeat the tracker's last box: with the models held
+  elsewhere for over 3 σ right after the last sample with weight and the subject then lost for 22 steps, the view
+  stays where the smoothing had it (behind a subject crossing at some 60°/s) while the last 23 samples give a 0° cone.
+  The window now ends at the last sample with weight. With a test-only thread holding the models 1.5 s of every 2 s
+  and 40 CPU burners it failed 1 of 15 with that very message, 0 of 15 after. `export::agent::tests::kid_crash`
+  (once in a full suite 2026-12-13, the SIGABRT child's adapter unnamed; not reproduced since): the host took the
+  self-test child's stdout at the pipe's end, waiting up to 2 s after the child's own, and a child another thread is
+  starting holds a copy of the write end from its fork to its exec. With the test's body looped in 8 GB processes
+  beside 8 threads starting children (3 at once, 40 burners) that end came up to 1.31 s late (1,225 times over
+  20 ms), never 2 s; 300 runs alone and 100 with the other kid tests passed. Since 2026-12-16 the host takes the
+  child's lines as they come and stops 2 s after its end, whatever holds the pipe (`export::agent::child`). Seen once
+  on 2026-12-13 and passing on the next run: the window test's `quitcl` (the
+  agent's export done at 85.7 fps before the check that it still runs). Fixed: `live::tests::header` failed within 12.5
+  min of boot: its `t0` was `mono() - 754 s`, which underflows before then (CLOCK_MONOTONIC counts from boot); it is
+  754.5 s ahead now, the header reading the distance (`abs_diff`), and passed at 11 min of uptime. The fake GPU
   check's "Text file busy" (`kid_every`, a script still open for writing in a process another test thread forked) is
   fixed in the test helper (it runs the script until it no longer fails so; 100 of 100). Fixed: the app's MCP test
   `x5_samples` asked for 10–40 s, written against a
@@ -1328,7 +1339,13 @@ cuts on the music's beats), seam flow on exports and paused frames (RAFT-small),
 Tests on the real X5 send only request types the camera is known to take (unknown codes once rebooted it); never
 format the SD card.
 
-- [ ] **Live preview and downloads at once.** On 2026-12-04 the user's X5 left Android App mode "due to an error"
+- [ ] **Insta360 X6** (the user, 2026-12-17: "yes to taking on x6 support"). An X6 owner offered the work in issue #1
+  (calibration, USB, live preview, camera control, in small PRs, tested on an X5 and an X6); nobody here has an X6, so
+  hardware checks come from them. Reviewed 2026-12-17: #4 (lens type 193 in v6 calibration; asked to mark the 200°
+  field of view as the X5's or check the seams), #5 (an empty X6 volume not opened by itself; suggested dropping the
+  model check), #6 (a test-only UCD2 framing codec on captured packets: asked to bring it with the X6 USB transport
+  that uses it, with fixtures the tests build). Captured X6 data stays out of the repository as the X5's does.
+- [x] **Live preview and downloads at once.** On 2026-12-04 the user's X5 left Android App mode "due to an error"
   (its own screen) during a download with the live view open, and came back as a USB disk. The Insta360 app never
   does both: opening its capture screen pauses all downloads, the album closes the preview, and it fetches one file at
   a time over one tunnel connection; x5desk runs both, 4 connections a file (the preview ~1 MB/s, the download
@@ -1337,6 +1354,8 @@ format the SD card.
   of a dead link (26 s → ~6 s: `link::io` sent each connection's close through the dead transport), the live view
   saying after 2 s without a picture that it shows the camera's last one, the note and the cut download saying the
   camera disconnected, and the download's time left (a 3 s exponential mean of the rate instead of the last 500 ms).
+  Decided 2026-12-15 (the user): left as it is, both at once with 4 connections a file; revisit if the camera drops
+  out of app mode again.
 - [ ] **M4 stage 1 left open** (the camera worker's seams for an agents' host). A pass of the app's own delete is one
   DELETE_FILES of up to 200 URIs (the batch size its tests pin), an agent's beside it of 10 (a headless host's 200, as
   before: stage 2); how long the X5 takes for 200 is unmeasured, so a Disconnect may wait for one such request of the
@@ -1730,10 +1749,19 @@ format the SD card.
   Library's tile and Files sizes of a camera item not downloaded, each the trailer short; and the thumbnail caches
   (cam's `album::Cache`, the Library's search entries, `library::find::thumbed`), keyed by the listed size too, would
   fetch an item's thumbnail again (about 3.7 MB from an X5 clip's trailer) once a listing gives its full size.
-- [ ] **`server::render::tests::polls` is flaky under load** (found in M4 stage 3's review, the same at its base
-  7137e6c): with five mcp test processes at once, more than the test-only `TRIM` (1 s) can pass between the fake GPU
-  turning Ready and the first export, so the poller trims once early and the count reads 2. Wait for the first trim
-  only after `keep` is set, or raise `TRIM` under cfg(test).
+- [x] **`server::render::tests::polls` was flaky under load** (found in M4 stage 3's review, the same at its base
+  7137e6c; fixed 2026-12-15): the poller trimmed once early and the count read 2. Not before the first export (the
+  poller starts with the first job) but between the test's own jobs: after the first export the test makes a 3200 ×
+  1600 JPEG, and the still that follows can live and end between two of the poller's looks, so the poller saw one idle
+  spell from the export's end to past the still's preview, longer than the test-only `TRIM` (1 s) under load. The test
+  now counts the trims the log shows before its last job is cancelled (each is logged as it is made, none while a job
+  is unfinished) and wants exactly one more. With 5 parallel runs, 5 full lib runs and 40 CPU burners it failed 42 of
+  50 runs before and 0 of 50 after. `host::tests::taken` ("let go") failed under that load too: a child another
+  test was starting held a copy of the queue lock's descriptor from its fork until past its exec. The test now starts
+  no child while `kept` has the lock open (`remote::no_forks`; fixed 2026-12-16). With the `remote::` and `cli::`
+  tests shuffled, 8 at once beside 40 burners, it failed 4 of 400 before and 0 of 400 after (waiting for the children
+  being started only after `kept` returned still failed 1 of 400); full lib runs, 5 at once: 1 of 120 before, 0 of 80
+  after.
 - [ ] **Two older mcp tests failed once each while committing M4 stage 7b** (five full `cargo test -p mcp` runs on
   macOS; both passed alone and in the other runs): `endpoint::unix::tests::client_only` and `election` together ("a
   stale socket": a closed listener still took connections, as when a child spawned by another test at that moment
@@ -1746,15 +1774,21 @@ format the SD card.
   not done within `job_wait`'s 50 s, on a busy Mac). Also open: the window's other children (ffmpeg probes, `lsof`,
   `open` or `xdg-open`, `plutil`, `ditto`) still start with whatever is open, so on macOS a socket another thread makes
   just then (the endpoint's listener, a client's connection) goes with them for their short lives.
-- [ ] **A headless host never cancels the run of a submit under way at a device loss** (found in M4 stage 4b's fix
-  round, the same since M3): `Shared::lost` marks the job, so it is settled failed with the loss `GRACE` after, but no
-  cancel reaches the run its submit then returns (the runs already on their lanes are cancelled). On a device that is
-  really lost the run fails by itself; after a false loss (a probe that timed out) it renders on into a `.part` that was
-  removed. `server::render::submit` could cancel it when its `Live` carries a loss's mark.
+- [x] **A headless host never cancelled the run of a submit under way at a device loss** (found in M4 stage 4b's fix
+  round, the same since M3; fixed 2026-12-15): `Shared::lost` marked the job, so it was settled failed with the loss
+  `GRACE` after, but no cancel reached the run its submit then returned (the runs already on their lanes are
+  cancelled); after a false loss (a probe that timed out) it rendered on into a `.part` that was removed.
+  `server::render::submit` now cancels the run it gets back when its `Live` carries a mark: on a job being submitted
+  only `Shared::lost` puts one (headless; the watchdog marks runs only), so the run ends cancelled and the job is
+  settled failed with the loss at the poller's next look. A window's host is unchanged. `submit_lost` checks the
+  fake's run is stopped; it failed before the fix.
 - [x] **Activity listed jobs of one ms in record order** (M4 stage 4b's fix round 2; fixed in stage 5b):
   `activity::host::read` sorts by `(at, job::seq)` as `job_list` does (`activity::tests::read_order`).
-- [ ] **Link idle timeout 30 s against the app's 10 s USB watchdog:** a camera that takes data but sends nothing is
-  given up after 30 s (`IDLE`).
+- [x] **Link idle timeout 30 s against the app's 10 s USB watchdog:** a camera that takes data but sends nothing was
+  given up after 30 s (`IDLE`). 10 s since 2026-12-16 (the user's choice), for the link (no inbound byte; the camera
+  heartbeats about once a second) and for a transfer that gets nothing (`link::io`). The simulated camera
+  (`link::sim`) now answers each of the link's heartbeats with one, as the X5 heartbeats too: without it cam's
+  `silent_time`, whose muted clock write leaves the link with nothing inbound, lost its link at 10 s.
 - [x] **The header said Wi-Fi** between the bus reporting the camera gone and its session's end (2026-12-06). The
   header's line, the rail's chip and Activity's download rows took the link from the bus (app mode: USB, else Wi-Fi);
   the camera worker now keeps the session's own link (`Info::net`, set when a connection starts) and the three read it
@@ -1844,8 +1878,25 @@ format the SD card.
   policy. Since 2026-12-06 a child that ends with a non-zero code and no answer after naming an adapter (a driver's
   `exit()`, an abort turned into a code) counts as a crash on it (hook `gpu-check-exit`, `target/small-scratch`; on
   the Radeon alone and with both GPUs listed, the 4090 never opened); one that exits 0 that way still counts as an
-  error. Not covered: the window runs no self-test, so a 4090 that opens but decodes wrongly is still taken (the host's
-  child at every start would find it, +0.15–1.2 s a start). On macOS (2026-12-04) wgpu's Metal backend reports vendor 0,
+  error. Since 2026-12-16 the window runs the same check at every start (the user: "Do the test on every
+  start."), in a child before its device opens (`export::agent::Check`, awaited at `gpu::open`'s first `take`, the
+  window's adapter listing hidden behind it): on Automatic's adapter; or the Settings pick alone, then Automatic's order
+  without it; or `--gpu`'s alone. The GPU lost last time is `--skip`ped. An adapter that fails is passed over for the
+  process as on the host (Settings' Passed over, stderr). With none passing (one adapter alone too), the window starts
+  anyway on what it would have taken, less adapters a child crashed or hung on while another is left, and Graphics
+  says "GPU check failed" (`gpu::CHECK`). `--gpu`'s failure is said, never switched. No marker: the next start's check
+  finds it again. Since 2026-12-17 a failed start check also shows an alert, the lost GPU's in its place and style
+  (`settings::alerts`, `ask`; the user: "yes to the alert"). When the check passed over the GPU the start would have
+  taken, the alert names it and the check's words, says which GPU runs now, and offers Keep using this one for now (it
+  checks again at the next start) or Always use this one (the Settings pick). With none passing, or `--gpu`'s failing,
+  it says x5desk runs on that GPU anyway and video may not decode or show right, with OK alone. No Try again: no marker
+  keeps the failed GPU out, so the next start tries it first anyway. Once per start (`settings::Check::chose`); a lost
+  GPU's alert first, the check's once that is answered, none after Try the lost one again. Hook `check=keep|always`
+  (`settings::tests::check_alert`, no GPU; `agent::tests::window_failed`). Not run: a window (no display), the app's
+  GPU tests (the Radeon in a stuck reset on 2026-12-17). Hooks `gpu-check-*` drive it (`agent::tests::window_check`, fake children; `target/startcheck-scratch`).
+  On the Radeon +57 ms a start (median; check 67 ms, about 10 ms hidden; the child's 50 ms poll made it 101 ms, now
+  5 ms). A child that hangs holds the window's start up to `CHILD` (20 s) before the next adapter is tried. Not run: a
+  window (no display), the 4090, macOS. On macOS (2026-12-04) wgpu's Metal backend reports vendor 0,
   device 0 and no driver for every adapter, so one skipped adapter skipped them all and the host could open one its
   child passed over: the host now tells adapters apart by name too, and burn's cache dir adds the name where both ids
   are 0 (`0000-0000-Apple-M4`); a start whose every adapter crashed, hung or ended without an answer (one alone: every

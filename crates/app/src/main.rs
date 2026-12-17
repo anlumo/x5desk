@@ -5,10 +5,11 @@
 //! on this app's engine (`export::agent`; `X5DESK_TEST=mcp-noattach` keeps burn off its device). One GPU setup for
 //! both (`gpu.rs`), on the adapter `--gpu <index or part of the name>` names anywhere in either's arguments
 //! (`video::PICK`), the window else on the one picked in Settings (`settings::pick`: its index, when it is here;
-//! `video::PREFER`: Automatic when its device doesn't open); `--gpu list` prints the adapters and exits. Without
-//! either, an adapter whose device doesn't open (an MCP host: or that fails its self-test) is passed over for the next
-//! (`video::Gpu::first`). The window remembers an adapter whose device it lost beside the settings file (`gpu::Lost`):
-//! a start without `--gpu` that would take it comes up on another adapter and asks (`settings::Settings::alert`).
+//! `video::PREFER`: Automatic when it doesn't come up); `--gpu list` prints the adapters and exits. Without either, an
+//! adapter whose device doesn't open or that fails the GPU check in a child (the window's at every start,
+//! `export::agent::Check`) is passed over for the next (`video::Gpu::first`). The window remembers an adapter whose
+//! device it lost beside the settings file (`gpu::Lost`): a start without `--gpu` that would take it comes up on
+//! another adapter and asks (`settings::Settings::alert`); a GPU check that failed is said there too.
 //!
 //! Test hooks: `X5DESK_SHOT=<file.png>` (with `X5DESK_SHOT_AFTER=<s>`, default 1) saves a screenshot once that time has
 //! passed and the player has nothing pending, then exits. `X5DESK_TEST=<tokens>` (comma separated) sets up the first
@@ -128,10 +129,13 @@
 //! or plate blur, once the clip, and for the subject effects the `box=` run, is there; the run ends with the queue),
 //! `lsheet` (then open the Export sheet for it, as its Export… does). GPU: `gpu-open-fail` (the
 //! first adapter tried doesn't open, `video::FAIL`: in the window's process and `x5desk mcp`'s and its child's),
+//! `gpu-check-fail`, `gpu-check-crash`, `gpu-check-exit`, `gpu-check-hang` (the GPU check child fails, aborts, exits
+//! with 3 or hangs on the first adapter it tries: the window's start check's and an MCP host's, `export::agent`),
 //! `gpu-lose[=<s>]` (the window's device destroyed after s seconds, default 3: `Device::destroy`, lost as a real loss
 //! is, remembered beside `prefs=`'s file), `lost=keep|always|again` (the lost GPU alert's choice, made once it shows;
 //! `again` says what it would start instead of starting it), `lostfile=<file>` (`lost=`'s choice made only once that
-//! file exists, the alert shown until then).
+//! file exists, the alert shown until then), `check=keep|always` (the GPU check alert's choice, made once it shows;
+//! with no GPU passed either answers its OK).
 //! Window: `zoom=<factor>` (the interface's size, as Ctrl+Minus and Ctrl+Plus set it: a window lower than the rail's
 //! full height, e.g. on a host without a monitor, shows the rail's names at 0.75). Library: `lib=folder|exports|recent|
 //! album|new|card` (the browser's source at start; `album` and `new` follow no USB bus: with `replay=` the simulated
@@ -353,9 +357,11 @@ pub struct Test {
     pub agate: Option<PathBuf>,
     /// Show in folder on this file at the start (`reveal=`)
     pub reveal: Option<PathBuf>,
-    /// the window's device destroyed after this many seconds (`gpu-lose`); the lost GPU alert's choice (`lost=`)
+    /// the window's device destroyed after this many seconds (`gpu-lose`); the lost GPU alert's choice (`lost=`), the
+    /// GPU check alert's (`check=`)
     pub lose: Option<f64>,
     pub lost: Option<settings::Choice>,
+    pub check: Option<settings::Choice>,
     /// the window's camera is mcp's simulated one in this dir (`msim=`)
     pub msim: Option<PathBuf>,
     /// the window closes once this file exists (`close=`)
@@ -582,6 +588,9 @@ impl Test {
                 "reveal" => t.reveal = Some(v.into()),
                 "gpu-lose" => t.lose = Some(v.parse().unwrap_or(3.0)),
                 "lost" => t.lost = settings::Choice::parse(v),
+                "check" => {
+                    t.check = settings::Choice::parse(v).filter(|c| *c != settings::Choice::Again)
+                }
                 "msim" => t.msim = Some(v.into()),
                 "close" => t.close = Some(v.into()),
                 "takenow" => t.takenow = Some(v.into()),
@@ -607,6 +616,8 @@ impl Test {
                 // main's, before the MCP dispatch
                 "zoom" => t.zoom = v.parse().ok(),
                 "gpu-open-fail" => {}
+                // the GPU check child's
+                "gpu-check-fail" | "gpu-check-crash" | "gpu-check-exit" | "gpu-check-hang" => {}
                 _ => eprintln!("X5DESK_TEST: unknown token {w}"),
             }
         }
@@ -1550,6 +1561,9 @@ impl App {
             auto: (test.as_ref().and_then(|t| t.lost)).filter(|_| lostfile.is_none()),
             ..l
         });
+        if let Some(k) = &mut set.check {
+            k.auto = test.as_ref().and_then(|t| t.check)
+        }
         let shown = Arc::new(AtomicBool::new(false));
         let visible = Arc::new(AtomicBool::new(false));
         #[cfg(unix)]
@@ -3014,6 +3028,8 @@ fn main() -> eframe::Result {
         video::PREFER.store(prefer, Relaxed);
         _ = video::PICK.set(w)
     }
+    // the GPU check on the adapter this start takes, in a child, awaited before its device opens
+    let ck = export::agent::Check::start(avoid.as_ref());
     // burn's device measurements and autotune results; the test hook's runs share a dir of their own (warm too)
     let cc = match test {
         Some(_) => mine(
@@ -3027,7 +3043,7 @@ fn main() -> eframe::Result {
     // trackers reuse the attachment)
     let p = gpu::Policy::Panic(mark);
     let take = |i: &wgpu::AdapterInfo| avoid.as_ref().is_none_or(|l| !l.is(i));
-    let (g, a) = gpu::open(cc.as_deref(), p, true, take).unwrap_or_else(|e| {
+    let (g, a) = gpu::open(cc.as_deref(), p, true, take, Some(&ck)).unwrap_or_else(|e| {
         eprintln!("x5desk: {e}");
         std::process::exit(1)
     });
@@ -3035,7 +3051,7 @@ fn main() -> eframe::Result {
     match (&g.passed_over, video::PICK.get()) {
         _ if avoid.is_some() => eprintln!("x5desk: on {name}, not on the GPU lost last time"),
         (Some(w), Some(_)) => eprintln!(
-            "x5desk: the GPU picked in Settings did not open: on {name} instead (Automatic); passed over {w}"
+            "x5desk: the GPU picked in Settings did not come up: on {name} instead (Automatic); passed over {w}"
         ),
         (Some(w), _) => eprintln!("x5desk: on {name}; passed over {w}"),
         (_, Some(w)) => eprintln!("x5desk: on {name}, the GPU picked ({w})"),
@@ -3405,6 +3421,10 @@ mod tests {
         assert_eq!(super::Test::parse("gpu-lose").lose, Some(3.0));
         let t = super::Test::parse("lost=again,lostfile=/t/go");
         assert_eq!(t.lostfile.as_deref(), Some(std::path::Path::new("/t/go")));
+        // the GPU check alert's: no Try again
+        let c = |s| super::Test::parse(s).check;
+        let k = super::settings::Choice::Keep;
+        assert_eq!((c("check=keep"), c("check=again")), (Some(k), None));
         let t = super::Test::parse("export=flat1080,exportfile=/t/x");
         assert_eq!(t.exportfile.as_deref(), Some(std::path::Path::new("/t/x")));
         assert_eq!(t.export, ["flat1080"]);

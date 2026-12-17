@@ -22,7 +22,7 @@ use std::{
 
 const SEC: Duration = Duration::from_secs(1);
 /// No inbound byte for this long: the link is dead (the camera heartbeats about once a second).
-const IDLE: Duration = Duration::from_secs(30);
+const IDLE: Duration = Duration::from_secs(10);
 
 pub(crate) struct Io<L> {
     l: L,

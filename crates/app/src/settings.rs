@@ -369,8 +369,8 @@ pub fn picked(f: Option<&Path>) -> Option<String> {
         .map(Into::into)
 }
 
-/// The choices of the alert at a start after a lost GPU ([`Settings::alert`]): keep using the GPU running now for now,
-/// always use it, try the lost one again.
+/// The choices of the alerts at a start ([`Settings::alert`]): keep using the GPU running now for now (the GPU check's
+/// OK too), always use it, try the lost one again (a lost GPU's alone).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Choice {
     Keep,
@@ -379,7 +379,7 @@ pub enum Choice {
 }
 
 impl Choice {
-    /// The test hook's `lost=keep|always|again`.
+    /// The test hooks' `lost=keep|always|again`, `check=keep|always`.
     pub fn parse(v: &str) -> Option<Choice> {
         let c = [Choice::Keep, Choice::Always, Choice::Again];
         ["keep", "always", "again"]
@@ -412,6 +412,15 @@ impl Gone {
             auto: None,
         }
     }
+}
+
+/// What the window's start check failed on ([`gpu::CHECK`]) as this start found it: Graphics says it, the alert
+/// once; its choice (None: not made), the test hook's choice to make.
+#[derive(Debug)]
+pub struct Check {
+    pub f: gpu::Failed,
+    pub chose: Option<Choice>,
+    pub auto: Option<Choice>,
 }
 
 /// The alert's choice `c` with x5desk on the adapter named `run`: Always makes it the GPU to use (`p` saved); Always
@@ -809,7 +818,7 @@ pub struct Settings {
     /// the adapter running, and why the ones tried before it failed (`video::Gpu::first`, the test hook's `passed=`)
     run: wgpu::AdapterInfo,
     passed: Option<String>,
-    /// the GPU picked did not open at this start: x5desk runs on Automatic's
+    /// the GPU picked did not come up at this start: x5desk runs on Automatic's
     fell: bool,
     /// every adapter (`video::list`), listed on the device's instance when the page first shows
     cards: Option<Vec<(wgpu::AdapterInfo, [String; 2], bool)>>,
@@ -839,6 +848,8 @@ pub struct Settings {
     go: Option<usize>,
     /// the GPU lost last time (Graphics says it; the alert asks)
     pub lost: Option<Gone>,
+    /// what the start check failed on (Graphics says it; the alert tells it, once the lost GPU's is answered)
+    pub check: Option<Check>,
     /// who hosts agents, or why this window does not (AI agents says it; the window sets it while the page shows),
     /// the button beside it (Take over now, Retry), and that button pressed
     pub hosts: Option<Hosts>,
@@ -1189,6 +1200,219 @@ fn warn(ui: &mut Ui, title: &str, body: &str, more: &str) {
         });
 }
 
+/// What x5desk does when no GPU passed the start check (`run`: the one it runs on; `flag`: `--gpu`'s value when it
+/// chose that one), as Graphics and the alert say it.
+fn anyway(run: &str, flag: &Option<String>) -> String {
+    match flag {
+        Some(f) => tr!(
+            "This start took --gpu {f}: x5desk runs on the {run} although it failed the check, and video may not \
+             decode or show right.",
+            f,
+            run
+        ),
+        None => tr!(
+            "No GPU passed it at this start: x5desk runs on the {run} anyway, and video may not decode or show right. \
+             It checks again at the next start.",
+            run
+        ),
+    }
+}
+
+/// The alerts at a start ([`Settings::alert`]) with x5desk on the GPU named `run`, one at a time, each until answered:
+/// the lost GPU's first ([`gpu::Ask::Other`]: what happened, the GPU and when; [`chosen`]), as its Try the lost one
+/// again starts x5desk again, whose start checks the GPUs again; then the start check's ([`Check`]: the GPU it passed
+/// over and why, the one picked in Settings when `fell`, keep using this one or always use it (`p` saved); none
+/// passing, why and OK). True: start again (Try the lost one again).
+fn alerts(
+    ctx: &egui::Context,
+    p: &mut Prefs,
+    run: &str,
+    fell: bool,
+    lost: &mut Option<Gone>,
+    check: &mut Option<Check>,
+) -> bool {
+    if let Some(g) = lost.as_mut().filter(|g| g.chose.is_none())
+        && let gpu::Ask::Other { here } = g.ask
+    {
+        let l = &g.l;
+        let s = match here {
+            true => tr!(
+                "It stopped answering while x5desk ran on it (a driver reset, a timeout, or the GPU went away), \
+                 and x5desk had to close. x5desk runs on the {run} now.",
+                run
+            ),
+            false => tr!(
+                "It stopped answering while x5desk ran on it, and it is not here now (unplugged, or its driver \
+                 did not load). x5desk runs on the {run} now.",
+                run
+            ),
+        };
+        let again = match here {
+            true => tr!("Restarts x5desk on the {name}.", name = l.name),
+            false => t("It is not here now.").into(),
+        };
+        let h = tr!("The {name} was lost", name = l.name);
+        let w = tr!(
+            "{when} · driver {driver}",
+            when = when(l.at),
+            driver = l.driver
+        );
+        let cs = [
+            (
+                Choice::Keep,
+                "Keep using this one for now",
+                t("Asks again at the next start.").into(),
+                true,
+            ),
+            (
+                Choice::Always,
+                "Always use this one",
+                t("Picks it under GPU to use in Settings.").into(),
+                true,
+            ),
+            (Choice::Again, "Try the lost one again", again, here),
+        ];
+        let a = ask(ctx, "gpu lost", [&h, &w, &s], &cs, g.err.as_deref());
+        let Some(c) = a.or(g.auto.take()) else {
+            return false;
+        };
+        return match chosen(c, p, &g.f, run) {
+            Ok(()) => {
+                g.chose = Some(c);
+                c == Choice::Again
+            }
+            Err(e) => {
+                eprintln!("x5desk: the lost GPU's marker: {e}");
+                g.err = Some(e);
+                false
+            }
+        };
+    }
+    // x5desk starts again, and checks again then
+    if (lost.as_ref()).is_some_and(|g| g.chose == Some(Choice::Again)) {
+        return false;
+    }
+    let Some(k) = check.as_mut().filter(|k| k.chose.is_none()) else {
+        return false;
+    };
+    let (h, w, s, cs) = match &k.f {
+        gpu::Failed::Over(n, w) => {
+            let s = match fell {
+                true => tr!(
+                    "x5desk checks its GPU at every start, and the one picked under GPU to use in Settings did \
+                     not pass. x5desk runs on the {run} now.",
+                    run
+                ),
+                false => tr!(
+                    "x5desk checks its GPU at every start, and the one it would have started on did not pass. x5desk \
+                     runs on the {run} now.",
+                    run
+                ),
+            };
+            let again = tr!("Checks the {name} again at the next start.", name = n);
+            let cs = vec![
+                (Choice::Keep, "Keep using this one for now", again, true),
+                (
+                    Choice::Always,
+                    "Always use this one",
+                    t("Picks it under GPU to use in Settings.").into(),
+                    true,
+                ),
+            ];
+            (
+                tr!("The {name} failed the GPU check", name = n),
+                w.clone(),
+                s,
+                cs,
+            )
+        }
+        gpu::Failed::Anyway(w, flag) => {
+            let w = w.split("; ").next().unwrap_or(w);
+            let cs = vec![(Choice::Keep, "OK", String::new(), true)];
+            (
+                t("The GPU check failed").into(),
+                w.into(),
+                anyway(run, flag),
+                cs,
+            )
+        }
+    };
+    let a = ask(ctx, "gpu check", [&h, &w, &s], &cs, None);
+    let Some(c) = a.or(k.auto.take()) else {
+        return false;
+    };
+    // a choice not offered (the hook's always when none passed, with OK alone) is OK's: nothing changes
+    let c = cs.iter().find(|x| x.0 == c).map_or(Choice::Keep, |x| x.0);
+    if c == Choice::Always {
+        p.gpu = Some(run.into());
+        p.save()
+    }
+    eprintln!("x5desk: the GPU check's alert: {c:?}, on the {run}");
+    k.chose = Some(c);
+    false
+}
+
+/// An alert at a start ([`Settings::alert`]) over the window: the warning sign, `head` over `sub` (quieter), `body`, a
+/// row per choice (its button, the line beside it, whether it can be pressed; Keep's the main one), `err` under them.
+/// The choice clicked; Keep on Escape or a click beside it.
+fn ask(
+    ctx: &egui::Context,
+    id: &str,
+    [head, sub, body]: [&str; 3],
+    cs: &[(Choice, &str, String, bool)],
+    err: Option<&str>,
+) -> Option<Choice> {
+    let w = (ctx.content_rect().width() - 48.0).clamp(280.0, 480.0);
+    let frame = egui::Frame::new()
+        .fill(SURFACE)
+        .stroke((1.0, LINE))
+        .corner_radius(14)
+        .inner_margin(Margin::same(22))
+        .shadow(egui::Shadow {
+            offset: [0, 24],
+            blur: 64,
+            spread: 0,
+            color: egui::Color32::from_black_alpha(128),
+        });
+    let mut c = None;
+    let m = egui::Modal::new(egui::Id::unique(id))
+        .backdrop_color(egui::Color32::from_rgba_unmultiplied(8, 9, 10, 199))
+        .frame(frame)
+        .show(ctx, |ui| {
+            ui.set_width(w);
+            ui.spacing_mut().item_spacing.y = 6.0;
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = 10.0;
+                let (r, _) = ui.allocate_exact_size(vec2(20.0, 22.0), Sense::hover());
+                let r = Rect::from_min_size(r.min + vec2(0.0, 1.0), vec2(20.0, 20.0));
+                icon(ui.painter(), r, WARN, 1.75, AMBER);
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    ui.add(Label::new(RichText::new(head).font(semibold(16.0)).color(TEXT)).wrap());
+                    ui.add(Label::new(RichText::new(sub).size(12.0).color(QUIET)).wrap());
+                });
+            });
+            ui.add_space(4.0);
+            ui.add(Label::new(RichText::new(body).size(13.0).color(TEXT)).wrap());
+            ui.add_space(8.0);
+            for (k, b, sub, on) in cs {
+                ui.horizontal(|ui| {
+                    if btn(ui, None, b, *k == Choice::Keep, false, Some(214.0), *on).clicked() {
+                        c = Some(*k)
+                    }
+                    ui.add(Label::new(RichText::new(sub).size(12.0).color(SECOND)).wrap());
+                });
+            }
+            if let Some(e) = err {
+                ui.add(Label::new(RichText::new(e).size(12.0).color(DANGER)).wrap());
+            }
+        });
+    if m.should_close() && c.is_none() {
+        c = Some(Choice::Keep)
+    }
+    c
+}
+
 impl Settings {
     /// `at`: the MCP host's config dir (its tiers file `<dir>/mcp`) and the agent folder, as Activity reads them;
     /// `go` and `passed`: the test hook's `settings=` (an index of [`SECS`]) and `passed=` (an adapter's name: shown
@@ -1261,6 +1485,11 @@ impl Settings {
             copied: None,
             go,
             lost: None,
+            check: gpu::CHECK.get().map(|f| Check {
+                f: f.clone(),
+                chose: None,
+                auto: None,
+            }),
             hosts: None,
             hosts_act: None,
             hosts_hit: None,
@@ -1543,6 +1772,13 @@ impl Settings {
                 };
                 warn(ui, "Passed over", w, t(s));
             }
+            if let Some(Check {
+                f: gpu::Failed::Anyway(w, flag),
+                ..
+            }) = &self.check
+            {
+                warn(ui, "GPU check failed", w, &anyway(&self.run.name, flag));
+            }
             if let Some(g) = &self.lost {
                 let run = &self.run.name;
                 let s = match (g.ask, g.chose) {
@@ -1629,9 +1865,9 @@ impl Settings {
             let tag = match (x == run, no) {
                 (true, _) => t("running now"),
                 (_, true) if self.fell && self.gpu0.as_ref() == Some(&x.name) => {
-                    t("did not open at this start: on Automatic")
+                    t("passed over at this start: on Automatic")
                 }
-                (_, true) => t("did not open at this start"),
+                (_, true) => t("passed over at this start"),
                 _ if self.lost.as_ref().is_some_and(|g| g.l.is(x)) => t("lost last time"),
                 _ => "",
             };
@@ -1686,98 +1922,10 @@ impl Settings {
         );
     }
 
-    /// The alert at a start after a lost GPU ([`gpu::Ask::Other`]): what happened (the GPU, when) and the choices
-    /// ([`chosen`]; Escape or a click beside it keeps this one for now). True: start again (Try the lost one again).
+    /// The alerts at a start ([`alerts`]). True: start again (Try the lost one again).
     pub fn alert(&mut self, ctx: &egui::Context) -> bool {
-        let Some(g) = self.lost.as_mut().filter(|g| g.chose.is_none()) else {
-            return false;
-        };
-        let gpu::Ask::Other { here } = g.ask else {
-            return false;
-        };
-        let (mut c, run, l) = (g.auto.take(), &self.run.name, &g.l);
-        let w = (ctx.content_rect().width() - 48.0).clamp(280.0, 480.0);
-        let frame = egui::Frame::new()
-            .fill(SURFACE)
-            .stroke((1.0, LINE))
-            .corner_radius(14)
-            .inner_margin(Margin::same(22))
-            .shadow(egui::Shadow {
-                offset: [0, 24],
-                blur: 64,
-                spread: 0,
-                color: egui::Color32::from_black_alpha(128),
-            });
-        let m = egui::Modal::new(egui::Id::unique("gpu lost"))
-            .backdrop_color(egui::Color32::from_rgba_unmultiplied(8, 9, 10, 199))
-            .frame(frame)
-            .show(ctx, |ui| {
-                ui.set_width(w);
-                ui.spacing_mut().item_spacing.y = 6.0;
-                ui.horizontal_top(|ui| {
-                    ui.spacing_mut().item_spacing.x = 10.0;
-                    let (r, _) = ui.allocate_exact_size(vec2(20.0, 22.0), Sense::hover());
-                    let r = Rect::from_min_size(r.min + vec2(0.0, 1.0), vec2(20.0, 20.0));
-                    icon(ui.painter(), r, WARN, 1.75, AMBER);
-                    ui.vertical(|ui| {
-                        ui.spacing_mut().item_spacing.y = 2.0;
-                        let h = tr!("The {name} was lost", name = l.name);
-                        ui.add(Label::new(RichText::new(h).font(semibold(16.0)).color(TEXT)).wrap());
-                        let s = tr!("{when} · driver {driver}", when = when(l.at), driver = l.driver);
-                        ui.add(Label::new(RichText::new(s).size(12.0).color(QUIET)).wrap());
-                    });
-                });
-                ui.add_space(4.0);
-                let s = match here {
-                    true => tr!(
-                        "It stopped answering while x5desk ran on it (a driver reset, a timeout, or the GPU went \
-                         away), and x5desk had to close. x5desk runs on the {run} now.",
-                        run
-                    ),
-                    false => tr!(
-                        "It stopped answering while x5desk ran on it, and it is not here now (unplugged, or its \
-                         driver did not load). x5desk runs on the {run} now.",
-                        run
-                    ),
-                };
-                ui.add(Label::new(RichText::new(s).size(13.0).color(TEXT)).wrap());
-                ui.add_space(8.0);
-                let again = match here {
-                    true => tr!("Restarts x5desk on the {name}.", name = l.name),
-                    false => t("It is not here now.").into(),
-                };
-                for (k, b, sub, on) in [
-                    (Choice::Keep, "Keep using this one for now", t("Asks again at the next start.").into(), true),
-                    (Choice::Always, "Always use this one", t("Picks it under GPU to use in Settings.").into(), true),
-                    (Choice::Again, "Try the lost one again", again, here),
-                ] {
-                    ui.horizontal(|ui| {
-                        if btn(ui, None, b, k == Choice::Keep, false, Some(214.0), on).clicked() {
-                            c = Some(k)
-                        }
-                        let sub: String = sub;
-                        ui.add(Label::new(RichText::new(sub).size(12.0).color(SECOND)).wrap());
-                    });
-                }
-                if let Some(e) = &g.err {
-                    ui.add(Label::new(RichText::new(e).size(12.0).color(DANGER)).wrap());
-                }
-            });
-        if m.should_close() && c.is_none() {
-            c = Some(Choice::Keep)
-        }
-        let Some(c) = c else { return false };
-        match chosen(c, &mut self.p, &g.f, run) {
-            Ok(()) => {
-                g.chose = Some(c);
-                c == Choice::Again
-            }
-            Err(e) => {
-                eprintln!("x5desk: the lost GPU's marker: {e}");
-                g.err = Some(e);
-                false
-            }
-        }
+        let (run, fell) = (&self.run.name, self.fell);
+        alerts(ctx, &mut self.p, run, fell, &mut self.lost, &mut self.check)
     }
 
     /// AI agents: what x5desk mcp is, who hosts agents, the tiers, the folders, the command that adds it. Its rect and
@@ -2196,6 +2344,270 @@ mod tests {
         assert!(e.starts_with(&m.display().to_string()) && m.exists(), "{e}");
         assert_eq!(Choice::parse("always"), Some(Choice::Always));
         assert_eq!(Choice::parse("sometimes"), None);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// The start alerts as drawn (their texts and buttons in the AccessKit tree) and answered. The GPU check passing
+    /// over Automatic's GPU or the one picked in Settings: which and why, the one running, Keep using this one (the
+    /// settings file as it was; Escape too) or Always use this one (the one running picked in it; the hook's choice
+    /// too). None passing, and `--gpu`'s failing: why up to its first `; `, OK alone (the hook's always answers it,
+    /// nothing picked). Each shown until answered, then no more. With a lost GPU's alert at the same start, that one
+    /// first, the check's once it is answered, none after Try the lost one again. No GPU.
+    #[test]
+    fn check_alert() {
+        use egui::{Event, PointerButton, Pos2};
+        use std::collections::BTreeSet;
+        // what the alerts read and answer: the settings, the Settings pick passed over, the lost GPU's, the check's
+        struct St {
+            p: Prefs,
+            fell: bool,
+            lost: Option<Gone>,
+            check: Option<Check>,
+        }
+        let d = tmp("checkalert");
+        let (f, m) = (d.join("settings"), d.join("gpu-lost"));
+        let mut s = St {
+            p: Prefs::load(Some(f.clone())),
+            fell: false,
+            lost: None,
+            check: None,
+        };
+        let run = "AMD Radeon 8060S Graphics (RADV GFX1151)";
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx);
+        ctx.enable_accesskit();
+        let now = std::cell::Cell::new(0.0);
+        // a pass at 10 a second: whether x5desk starts again; the texts; the buttons (label, centre, can be pressed)
+        type Btns = Vec<(String, Pos2, bool)>;
+        let pass = |s: &mut St, ev: Vec<Event>| -> (bool, Vec<String>, Btns) {
+            now.set(now.get() + 0.1);
+            let raw = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1000.0, 700.0))),
+                time: Some(now.get()),
+                events: ev,
+                ..Default::default()
+            };
+            let mut r = false;
+            let mut o = ctx.run_ui(raw, |ui| {
+                r = alerts(ui.ctx(), &mut s.p, run, s.fell, &mut s.lost, &mut s.check)
+            });
+            o.textures_delta.clear();
+            let u = o.platform_output.accesskit_update.expect("AccessKit is on");
+            let x = (u.nodes.iter())
+                .flat_map(|(_, x)| [x.value(), x.label()])
+                .flatten()
+                .map(str::to_owned)
+                .collect();
+            let b = (u.nodes.iter())
+                .filter(|(_, x)| x.role() == egui::Role::Button)
+                .filter_map(|(_, x)| {
+                    let b = x.bounds()?;
+                    let m = pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32);
+                    Some((x.label()?.to_string(), m, !x.is_disabled()))
+                })
+                .collect();
+            (r, x, b)
+        };
+        // shown (faded in)
+        let show = |s: &mut St| (0..5).map(|_| pass(s, vec![])).last().unwrap();
+        // the button labelled `l` clicked, each event in a pass of its own as a hand gives them; started again
+        let press = |s: &mut St, b: &Btns, l: &str| {
+            let at = b
+                .iter()
+                .find(|x| x.0 == l)
+                .unwrap_or_else(|| panic!("{l}: {b:?}"))
+                .1;
+            let k = |pressed| Event::PointerButton {
+                pos: at,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            };
+            let mut r = false;
+            for e in [Event::PointerMoved(at), k(true), k(false)] {
+                r |= pass(s, vec![e]).0
+            }
+            r
+        };
+        // in any order: AccessKit's is not the drawing's
+        fn labels(b: &Btns) -> BTreeSet<(&str, bool)> {
+            b.iter().map(|x| (x.0.as_str(), x.2)).collect()
+        }
+        let has = |x: &[String], w: &[&str]| {
+            for w in w {
+                assert!(x.iter().any(|x| x == w), "{w:?} not in {x:?}");
+            }
+        };
+        let gone = |s: &mut St| {
+            let (r, x, b) = show(s);
+            assert!(!r && b.is_empty(), "{x:?}");
+        };
+        let picked = || super::picked(Some(&f));
+        let nv = "NVIDIA GeForce RTX 4090";
+        let why = "this GPU cannot decode the X5's 2880 × 2880 H.265: test";
+        let set = |s: &mut St, f: gpu::Failed, auto| {
+            s.check = Some(Check {
+                f,
+                chose: None,
+                auto,
+            })
+        };
+        let chose = |s: &St| s.check.as_ref().unwrap().chose;
+        let over = || gpu::Failed::Over(nv.into(), why.into());
+        let (keep, always) = ("Keep using this one for now", "Always use this one");
+        let again = format!("Checks the {nv} again at the next start.");
+        let head = format!("The {nv} failed the GPU check");
+        // Automatic's passed over: Keep leaves the settings file as it was
+        set(&mut s, over(), None);
+        let (r, x, b) = show(&mut s);
+        let auto = format!(
+            "x5desk checks its GPU at every start, and the one it would have started on did not pass. x5desk runs on \
+             the {run} now."
+        );
+        has(
+            &x,
+            &[
+                &head,
+                why,
+                &auto,
+                &again,
+                "Picks it under GPU to use in Settings.",
+            ],
+        );
+        assert_eq!(
+            (r, labels(&b)),
+            (false, BTreeSet::from([(keep, true), (always, true)]))
+        );
+        assert!(!press(&mut s, &b, keep));
+        assert_eq!(
+            (chose(&s), s.p.gpu.as_deref(), picked()),
+            (Some(Choice::Keep), None, None)
+        );
+        gone(&mut s);
+        // the Settings pick passed over: Escape keeps this one too
+        s.fell = true;
+        set(&mut s, over(), None);
+        let (_, x, _) = show(&mut s);
+        let pick = format!(
+            "x5desk checks its GPU at every start, and the one picked under GPU to use in Settings did not pass. \
+             x5desk runs on the {run} now."
+        );
+        has(&x, &[&head, why, &pick]);
+        let esc = Event::Key {
+            key: egui::Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Default::default(),
+        };
+        pass(&mut s, vec![esc]);
+        assert_eq!((chose(&s), picked()), (Some(Choice::Keep), None));
+        gone(&mut s);
+        // Always: the one running picked in the settings file
+        set(&mut s, over(), None);
+        let (_, _, b) = show(&mut s);
+        assert!(!press(&mut s, &b, always));
+        assert_eq!(chose(&s), Some(Choice::Always));
+        assert_eq!(
+            (s.p.gpu.as_deref(), picked().as_deref()),
+            (Some(run), Some(run))
+        );
+        gone(&mut s);
+        // and by the hook, in its first pass
+        s.p.gpu = None;
+        s.p.save();
+        set(&mut s, over(), Some(Choice::Always));
+        assert!(!pass(&mut s, vec![]).0);
+        assert_eq!(
+            (chose(&s), picked().as_deref()),
+            (Some(Choice::Always), Some(run))
+        );
+        gone(&mut s);
+        s.p.gpu = None;
+        s.p.save();
+        // none passed: why up to its first `; `, OK alone
+        let w = "this GPU cannot decode; passed over RTX A: the GPU check crashed (signal: 11 (SIGSEGV))";
+        let none = format!(
+            "No GPU passed it at this start: x5desk runs on the {run} anyway, and video may not decode or show right. \
+             It checks again at the next start."
+        );
+        assert_eq!(anyway(run, &None), none, "Graphics' note's");
+        set(&mut s, gpu::Failed::Anyway(w.into(), None), None);
+        let (_, x, b) = show(&mut s);
+        has(
+            &x,
+            &["The GPU check failed", "this GPU cannot decode", &none],
+        );
+        assert!(!x.iter().any(|x| x == w), "{x:?}");
+        assert_eq!(labels(&b), BTreeSet::from([("OK", true)]));
+        assert!(!press(&mut s, &b, "OK"));
+        assert_eq!((chose(&s), picked()), (Some(Choice::Keep), None));
+        gone(&mut s);
+        // --gpu's failed; the hook's always is its OK: nothing picked
+        let flag = format!(
+            "This start took --gpu 1: x5desk runs on the {run} although it failed the check, and video may not \
+             decode or show right."
+        );
+        assert_eq!(anyway(run, &Some("1".into())), flag, "Graphics' note's");
+        let crash = "the GPU check crashed (signal: 6 (SIGABRT))";
+        set(
+            &mut s,
+            gpu::Failed::Anyway(crash.into(), Some("1".into())),
+            None,
+        );
+        let (_, x, b) = show(&mut s);
+        has(&x, &["The GPU check failed", crash, &flag]);
+        assert_eq!(labels(&b), BTreeSet::from([("OK", true)]));
+        s.check.as_mut().unwrap().auto = Some(Choice::Always);
+        pass(&mut s, vec![]);
+        assert_eq!(
+            (chose(&s), s.p.gpu.as_deref(), picked()),
+            (Some(Choice::Keep), None, None)
+        );
+        gone(&mut s);
+        // with a lost GPU's at the same start: that one first, the check's once it is answered
+        let lost = gpu::Lost {
+            name: nv.into(),
+            vendor: 0x10de,
+            device: 0x2684,
+            driver: "drv 1.0".into(),
+            at: 1_765_000_000,
+            why: "test".into(),
+        };
+        let gone_l = || {
+            Some(Gone::new(
+                lost.clone(),
+                gpu::Ask::Other { here: true },
+                m.clone(),
+            ))
+        };
+        lost.write(&m).unwrap();
+        (s.fell, s.lost) = (false, gone_l());
+        set(&mut s, over(), None);
+        let (_, x, b) = show(&mut s);
+        let lh = format!("The {nv} was lost");
+        has(&x, &[&lh]);
+        assert!(!x.contains(&head), "{x:?}");
+        let tl = "Try the lost one again";
+        assert_eq!(
+            labels(&b),
+            BTreeSet::from([(keep, true), (always, true), (tl, true)])
+        );
+        assert!(!press(&mut s, &b, keep));
+        assert!(m.exists() && chose(&s).is_none());
+        let (_, x, b) = show(&mut s);
+        has(&x, &[&head, why]);
+        assert!(!x.contains(&lh), "{x:?}");
+        assert!(!press(&mut s, &b, keep));
+        assert_eq!(chose(&s), Some(Choice::Keep));
+        gone(&mut s);
+        // Try the lost one again: x5desk starts again, the check's not shown
+        s.lost = gone_l();
+        set(&mut s, over(), None);
+        let (_, _, b) = show(&mut s);
+        assert!(press(&mut s, &b, tl));
+        assert!(!m.exists() && chose(&s).is_none());
+        gone(&mut s);
         std::fs::remove_dir_all(&d).unwrap();
     }
 

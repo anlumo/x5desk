@@ -511,8 +511,13 @@ fn pick() {
         assert!(jump < 120.0, "{jump:.0}°/s while sure");
     }
     // the view: the subject's direction smoothed over the window (3 σ, 23 steps), within the cone of the window's
-    // samples around where it is now (and a little more for the samples the poll missed)
-    let (k, d, ..) = *seen.last().unwrap();
+    // samples around where it is now (and a little more for the samples the poll missed). The window ends at the last
+    // sample with weight: missing and lost ones weigh nothing and repeat the last box, so the view holds where the
+    // smoothing had it, which a gap of over 3 σ before the loss (the models held elsewhere) leaves behind that box
+    let d = seen.last().unwrap().1;
+    let k = (seen.iter().rev())
+        .find(|s| sure(s.2) || s.2 == Found)
+        .map_or(seen.last().unwrap().0, |s| s.0);
     let cone = (seen.iter())
         .filter(|s| s.0 + 23 > k)
         .map(|s| a(s.1, d))
