@@ -32,9 +32,10 @@ pub struct Lens {
 #[derive(Clone, Debug)]
 pub struct Calib {
     pub version: u32,
+    pub lens_type: u32,
     /// Per-lens square side of the calibration frame (X5: 5376).
     pub side: f64,
-    /// Lens mask field of view in degrees. The X6 currently uses the X5 value.
+    /// Lens mask field of view in degrees. X6 starts with the X5 mask before any guard correction.
     pub fov: f64,
     pub lens: [Lens; 2],
 }
@@ -138,6 +139,7 @@ impl Calib {
         };
         Ok(Self {
             version,
+            lens_type: ty,
             side,
             fov: X5_FOV,
             lens: [lens(0)?, lens(1)?],
@@ -298,6 +300,7 @@ mod tests {
     fn lens_types() {
         let x6 = V6.replace("_10752_5376_113_", "_15488_7744_193_");
         let c = Calib::parse(&x6).unwrap();
+        assert_eq!(c.lens_type, 193);
         assert_eq!((c.version, c.side, c.fov), (6, 7744.0, 200.0));
         let e = Calib::parse(&V6.replace("_10752_5376_113_", "_10752_5376_999_")).unwrap_err();
         assert!(e.contains("lens type 999"), "{e}");
