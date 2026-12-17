@@ -185,8 +185,6 @@ fn album_and_cache() {
 
 /// Files the camera lists under names that are no safe file names (out of the download folder on Windows, a device)
 /// stay out of the album, said in a note; so does one that appears later.
-// they wait on the connect's clock note, and Windows has no IANA zone to set it by (`camera::clock`)
-#[cfg(unix)]
 #[test]
 fn unsafe_names() {
     let bad = [
@@ -638,8 +636,6 @@ fn quit_import() {
 
 /// Delete passes: a batch the camera refuses goes again one URI at a time, what a fresh listing still has gets another
 /// pass, a single URI it refuses ends it.
-// they wait on the connect's clock note, and Windows has no IANA zone to set it by (`camera::clock`)
-#[cfg(unix)]
 #[test]
 fn delete_passes() {
     let names: Vec<String> = (0..9)
@@ -653,7 +649,7 @@ fn delete_passes() {
     let (w, _) = spawn(&f, 50_000_000, q, Cache::at(None));
     w.tx.send(Cmd::Connect { clock: true }).unwrap();
     assert_eq!(album(&w).len(), 9);
-    connected(&w);
+    connected_with_clock(&w, &f);
     let run = |v: &[String]| {
         let n0 = f.lock().unwrap().log.len();
         w.tx.send(Cmd::Delete(v.to_vec())).unwrap();
@@ -683,8 +679,6 @@ fn delete_passes() {
 
 /// Delete in batches of 200, 150 ms apart; favourites; format, each followed by a fresh album; time sync (unix: two
 /// WRITE_SETTINGS, then the clock read).
-// they wait on the connect's clock note, and Windows has no IANA zone to set it by (`camera::clock`)
-#[cfg(unix)]
 #[test]
 fn commands() {
     let names: Vec<String> = (0..450)
@@ -695,7 +689,7 @@ fn commands() {
     let (w, _) = spawn(&f, 50_000_000, q, Cache::at(None));
     w.tx.send(Cmd::Connect { clock: true }).unwrap();
     assert_eq!(album(&w).len(), 450);
-    connected(&w);
+    connected_with_clock(&w, &f);
     let after = |w: &Worker| {
         let s = wait(w, 10.0, |u| match u {
             Up::Note(s, e) => Some((s, e)),
@@ -928,11 +922,24 @@ fn connect_no_clock() {
     drop(w);
 }
 
+/// The first clock-enabled connection sets the clock on Unix. Elsewhere
+/// the worker sends a separate notice after "connected" and leaves it alone.
+fn connected_with_clock(w: &Worker, f: &Fake) {
+    connected(w);
+    #[cfg(not(unix))]
+    wait(w, 5.0, |u| match u {
+        Up::Note(s, e) => {
+            assert!(!e && s.starts_with("camera clock not set"), "{s}");
+            Some(())
+        }
+        _ => None,
+    });
+    assert_eq!(f.lock().unwrap().clk.is_some(), cfg!(unix));
+}
+
 /// The Delete guard asks the camera too, its notification aside: a capture it reports without one (one just started,
 /// its note on the way; one a card's album left unread at the connect) refuses the Delete and, a video one, puts the
 /// files off limits; an interval or starlapse refuses it and leaves the album listed; idle, the Delete goes through.
-// they wait on the connect's clock note, and Windows has no IANA zone to set it by (`camera::clock`)
-#[cfg(unix)]
 #[test]
 fn delete_unnoted() {
     use pb::CaptureState as C;
@@ -941,7 +948,7 @@ fn delete_unnoted() {
     let (w, sim) = spawn(&f, 50_000_000, q, Cache::at(None));
     w.tx.send(Cmd::Connect { clock: true }).unwrap();
     let u = album(&w)[0].uris.clone();
-    connected(&w);
+    connected_with_clock(&w, &f);
     let sim = sim.lock().unwrap().clone().unwrap();
     use link::code::{CAPTURE_STATUS, DELETE_FILES};
     // the Delete's note, whether an Info before it showed the camera busy, the status reads and deletes it made
@@ -2443,7 +2450,6 @@ fn delete_relist() {
 }
 
 /// The worker on fake card `f`'s simulated camera with auto-connect on and `tap`.
-#[cfg_attr(not(unix), allow(dead_code))]
 fn deferring(f: &Fake, tap: Taps) -> Worker {
     let f2 = f.clone();
     let connect: Connect = Box::new(move || {
@@ -2461,8 +2467,6 @@ fn deferring(f: &Fake, tap: Taps) -> Worker {
 /// A camera plugged in for the app while `Tap::defer` is set (x5desk's window takes its agents' endpoint over) is not
 /// connected, also over the worker's idle ticks; once it is cleared the worker connects it as the plug would have,
 /// with the clock. Plugged out meanwhile, nothing is connected when it clears.
-// they wait on the connect's clock note, and Windows has no IANA zone to set it by (`camera::clock`)
-#[cfg(unix)]
 #[test]
 fn deferred() {
     let f = card(&NAMES);
@@ -2487,11 +2491,7 @@ fn deferred() {
     );
     tap.lock().unwrap().defer = false;
     conn(&w, Conn::On);
-    connected(&w);
-    assert!(
-        f.lock().unwrap().clk.is_some(),
-        "the plug's connect sets the clock"
-    );
+    connected_with_clock(&w, &f);
     drop(w);
     let g = card(&NAMES);
     let tap = Taps::default();
@@ -2591,8 +2591,6 @@ fn claimed(
 
 /// x5desk's window's look at the claim (`Cmd::Claim`): refused as another process's, it says nothing but the outcome
 /// (no Connecting, no note: `Info::held`, one try more); one that goes through connects as a connect with the clock.
-// they wait on the connect's clock note, and Windows has no IANA zone to set it by (`camera::clock`)
-#[cfg(unix)]
 #[test]
 fn claim_quiet() {
     let f = card(&NAMES[..2]);
@@ -2619,8 +2617,7 @@ fn claim_quiet() {
     assert_eq!(n.load(Relaxed), 1);
     w.tx.send(Cmd::Claim).unwrap();
     conn(&w, Conn::On);
-    connected(&w);
-    assert!(f.lock().unwrap().clk.is_some(), "with the clock");
+    connected_with_clock(&w, &f);
 }
 
 /// A camera plugged in for the app again while deferred and a connect of the window's opens (a replug, the bus's scan):
