@@ -736,8 +736,8 @@ mod tests {
         (0..ch).map(one).collect()
     }
 
-    /// Whole AAC track through our demuxer and decoder (any channel count), and FFmpeg's decode of the same file; the
-    /// channel count.
+    /// Whole AAC track through our demuxer and decoder (any channel count), and FFmpeg's decode of every packet of the
+    /// same file (its edit list ignored, as ours ignores it; X5 audio has none); the channel count.
     fn decode_both(name: &str) -> (Vec<f32>, Vec<f32>, usize) {
         let p = samples().unwrap().join(name);
         let m = Mp4::open(&p).unwrap();
@@ -758,7 +758,6 @@ mod tests {
         }
         let ms = t0.elapsed().as_secs_f64() * 1e3;
         // through a pipe: tests decode the same file at the same time, a shared output file raced
-        // Compare every access unit, including samples trimmed by the movie edit list.
         let o = std::process::Command::new("ffmpeg")
             .args(["-ignore_editlist", "1"])
             .args(["-v", "error", "-i", p.to_str().unwrap()])
