@@ -777,7 +777,7 @@ fn fail(r: Result<GpuInfo, Fail>) -> Result<GpuInfo, (Option<u8>, String, bool, 
 /// A self-test child that crashes on the first adapter (a signal, or a code without an answer, after naming it) or
 /// hangs there (no answer within `CHILD`): the host passes over that adapter and runs the child again at once without
 /// it (`--skip`), which takes the next; the passing over and the log say which and why, the crash counts, the skip list
-/// keeps it. With `--gpu` (`strict`) the crash is the start's failure, as before: no second child, nothing skipped.
+/// keeps it. With `--gpu` (`pick`) the crash is the start's failure, as before: no second child, nothing skipped.
 /// Fake children, no GPU.
 #[cfg(unix)]
 #[test]
@@ -796,7 +796,7 @@ fn kid_crash() {
         );
         let (s, said) = kid(&format!("crash-{n}"), &body);
         let e = Agent::new(true);
-        let i = fail(e.kid(s.child.as_ref().unwrap(), &s, false)).unwrap();
+        let i = fail(e.kid(s.child.as_ref().unwrap(), &s, None, &[])).unwrap();
         assert_eq!(i.adapter, "Radeon B");
         let p = i.passed_over.unwrap();
         assert!(p.starts_with(&format!("RTX A: the GPU check {w}")), "{p}");
@@ -811,7 +811,7 @@ fn kid_crash() {
         assert!(l.contains("gpu-check: passed in"), "{l}");
         // --gpu's adapter: its crash fails the start
         let e = Agent::new(true);
-        let f = fail(e.kid(s.child.as_ref().unwrap(), &s, true)).unwrap_err();
+        let f = fail(e.kid(s.child.as_ref().unwrap(), &s, Some("0"), &[])).unwrap_err();
         assert_eq!(
             (f.0, f.2, f.3.as_deref()),
             (None, true, Some("RTX A")),
@@ -832,7 +832,7 @@ fn kid_hang() {
     let (s, said) = kid("hang", body);
     let e = Agent::new(true);
     let t0 = Instant::now();
-    let i = fail(e.kid(s.child.as_ref().unwrap(), &s, false)).unwrap();
+    let i = fail(e.kid(s.child.as_ref().unwrap(), &s, None, &[])).unwrap();
     assert!(t0.elapsed() >= CHILD && t0.elapsed() < CHILD + Duration::from_secs(10));
     assert_eq!(i.adapter, "Radeon B");
     let p = i.passed_over.unwrap();
@@ -902,7 +902,7 @@ fn kid_every() {
     let (s, _) = kid("then-error", body);
     let e = Agent::new(true);
     for n in 0..2 {
-        let f = fail(e.kid(s.child.as_ref().unwrap(), &s, false)).unwrap_err();
+        let f = fail(e.kid(s.child.as_ref().unwrap(), &s, None, &[])).unwrap_err();
         assert_eq!(
             (f.0, f.2, f.3.as_deref()),
             (Some(3), false, Some("Radeon B"))
@@ -1002,6 +1002,150 @@ fn kid_only() {
     }
     assert_eq!(e.crashes.load(Relaxed), 1);
     assert!(lock(&e.skip).is_empty());
+}
+
+/// The window's start check (`window`) and what the window may take after it, with fake children: a pass; an error
+/// passed over inside the child; a crash, an exit and a hang passed over by a child run again without that adapter;
+/// none passing (one adapter failing with an error, or crashing; a crash, then an error on the next, which the window
+/// takes, not the crashed one); `--gpu` (its failure is the check's: no second child, the window on it anyway); the
+/// Settings pick (passing; failing with an error or a crash: Automatic's order without it, which its failure leads; it
+/// and Automatic's failing with errors: none excluded); the GPU lost last time never tried, nor said, also when it is
+/// the pick. No GPU.
+#[cfg(unix)]
+#[test]
+fn window_check() {
+    let [a, b] = fakes();
+    let info = |x: &r::Adapter| {
+        let (d, v) = x.driver.split_once(' ').unwrap();
+        wgpu::AdapterInfo {
+            name: x.name.clone(),
+            vendor: x.vendor,
+            device: x.device,
+            driver: d.into(),
+            driver_info: v.into(),
+            ..wgpu::AdapterInfo::new(wgpu::DeviceType::DiscreteGpu, wgpu::Backend::Vulkan)
+        }
+    };
+    let (ia, ib) = (info(&a), info(&b));
+    let ok = |x: &r::Adapter, over: Option<&str>| {
+        json!({ "v": 1, "ok": true, "info": GpuInfo {
+            adapter: x.name.clone(),
+            vendor: x.vendor,
+            device: x.device,
+            driver: x.driver.clone(),
+            passed_over: over.map(|w| Box::new(w.into())),
+            ..Default::default()
+        }})
+        .to_string()
+    };
+    let (oka, okbo) = (ok(&a, None), ok(&b, Some("RTX A: this GPU cannot decode")));
+    let bad = r#"{"v":1,"ok":false,"step":3,"why":"this GPU cannot decode"}"#;
+    let none = r#"{"v":1,"ok":false,"step":1,"why":"GPU setup: no GPU to try"}"#;
+    // each child counts itself in `<script>.runs`
+    let r = r#"echo run >> "$0.runs";"#;
+    let on_a = r#"*'"name":"RTX A"'*)"#;
+    let on_b = r#"*'"name":"Radeon B"'*)"#;
+    let crash = |end: &str| {
+        format!(
+            "case \"$*\" in\n{on_a} {r} echo '@B'; echo '@OK' ;;\n*) {r} echo '@A'; {end} ;;\nesac"
+        )
+    };
+    let cr = "the GPU check crashed (signal: 11 (SIGSEGV)";
+    let (acr, bcr) = (
+        format!("RTX A: {cr}"),
+        format!("this GPU cannot decode; passed over RTX A: {cr}"),
+    );
+    let (gcr, ncr) = (
+        format!("--gpu 0: the GPU check failed ({cr}"),
+        format!("no GPU passed the GPU check ({acr}"),
+    );
+    let (n0, n1) = (Some("0"), Some("1"));
+    // body, --gpu or the Settings pick (`prefer`), avoided; the adapter that passed, or why none did; the passing
+    // over; whether the window may take A, B; children run; a line of the log
+    let (f, t) = (false, true);
+    #[rustfmt::skip]
+    #[allow(clippy::type_complexity)]
+    let cases: [(String, Option<&str>, bool, Vec<r::Adapter>, Result<&str, &str>, &str, (bool, bool), usize, &str); 16] = [
+        (format!("{r} echo '@B'; echo '@OK'"), None, f, vec![], Ok("Radeon B"), "", (f, t), 1, "gpu-check: passed in"),
+        (format!("{r} echo '@A'; echo '@B'; echo '{okbo}'"), None, f, vec![], Ok("Radeon B"), "RTX A: this GPU cannot decode", (f, t), 1, "gpu-check: passed in"),
+        (crash("kill -SEGV $$"), None, f, vec![], Ok("Radeon B"), &acr, (f, t), 2, "passed over, the check runs again without it"),
+        (crash("exit 3"), None, f, vec![], Ok("Radeon B"), "RTX A: the GPU check ended without an answer (exit status: 3)", (f, t), 2, "passed over"),
+        (crash("exec sleep 60"), None, f, vec![], Ok("Radeon B"), "RTX A: the GPU check hung (no answer in 20 s)", (f, t), 2, "passed over"),
+        (format!("{r} echo '@A'; echo '{bad}'; exit 1"), None, f, vec![], Err("this GPU cannot decode"), "", (t, t), 1, "no GPU passed the GPU check (this GPU cannot decode): the window starts anyway"),
+        (format!("case \"$*\" in\n{on_a} {r} echo '{none}'; exit 1 ;;\n*) {r} echo '@A'; kill -SEGV $$ ;;\nesac"), None, f, vec![], Err(&acr), "", (t, t), 2, &ncr),
+        (format!("case \"$*\" in\n{on_a} {r} echo '@B'; echo '{bad}'; exit 1 ;;\n*) {r} echo '@A'; kill -SEGV $$ ;;\nesac"), None, f, vec![], Err(&bcr), &acr, (f, t), 2, "the window starts anyway"),
+        (format!("case \"$*\" in\n*--gpu=0*) {r} echo '@A'; kill -SEGV $$ ;;\n*) {r} echo '@B'; echo '@OK' ;;\nesac"), n0, f, vec![], Err(cr), "", (t, t), 1, &gcr),
+        (format!("case \"$*\" in\n*--gpu=0*) {r} echo '@A'; echo '{oka}' ;;\n*) {r} exit 9 ;;\nesac"), n0, f, vec![], Ok("RTX A"), "", (t, f), 1, "gpu-check: passed in"),
+        (format!("case \"$*\" in\n*--gpu=1*) {r} echo '@B'; echo '@OK' ;;\n*) {r} exit 9 ;;\nesac"), n1, t, vec![], Ok("Radeon B"), "", (f, t), 1, "gpu-check: passed in"),
+        (format!("case \"$*\" in\n*--gpu=1*) {r} echo '@B'; echo '{bad}'; exit 1 ;;\n{on_b} {r} echo '@A'; echo '{oka}' ;;\n*) {r} exit 9 ;;\nesac"), n1, t, vec![], Ok("RTX A"), "Radeon B: this GPU cannot decode", (t, f), 2, "gpu-check: passed in"),
+        (format!("case \"$*\" in\n*--gpu=1*) {r} echo '@B'; kill -ABRT $$ ;;\n{on_b} {r} echo '@A'; echo '{oka}' ;;\n*) {r} exit 9 ;;\nesac"), n1, t, vec![], Ok("RTX A"), "Radeon B: the GPU check crashed (signal: 6 (SIGABRT)", (t, f), 2, "gpu-check: passed in"),
+        (format!("case \"$*\" in\n*--gpu=1*) {r} echo '@B'; echo '{bad}'; exit 1 ;;\n*) {r} echo '@A'; echo '{bad}'; exit 1 ;;\nesac"), n1, t, vec![], Err("this GPU cannot decode; passed over Radeon B: this GPU cannot decode"), "", (t, t), 2, "the window starts anyway"),
+        (format!("case \"$*\" in\n{on_a} {r} echo '@B'; echo '@OK' ;;\n*) {r} exit 9 ;;\nesac"), None, f, vec![a.clone()], Ok("Radeon B"), "", (f, t), 1, "gpu-check: passed in"),
+        (format!("case \"$*\" in\n*--gpu=*) {r} exit 9 ;;\n{on_b} {r} echo '@A'; echo '{oka}' ;;\n*) {r} exit 9 ;;\nesac"), n1, t, vec![b.clone()], Ok("RTX A"), "", (t, f), 1, "gpu-check: passed in"),
+    ];
+    for (n, (body, pick, prefer, avoid, got, over, takes, runs, line)) in
+        cases.into_iter().enumerate()
+    {
+        let (s, said) = kid(&format!("window-{n}"), &body);
+        let x = s.child.clone().unwrap();
+        let c = window(&x, &s, pick, prefer, &avoid);
+        let l = said.lock().unwrap().join("\n");
+        match (&c.got, got) {
+            (Ok(i), Ok(w)) => assert_eq!(i.adapter, w, "{n}: {l}"),
+            (Err(e), Err(w)) => assert!(e.starts_with(w), "{n}: {e}"),
+            (g, w) => panic!("{n}: {g:?}, not {w:?}: {l}"),
+        }
+        let o = c.over().unwrap_or_default();
+        assert!(
+            o.starts_with(over) && o.is_empty() == over.is_empty(),
+            "{n}: {o}"
+        );
+        assert_eq!((c.take(&ia), c.take(&ib)), takes, "{n}");
+        let k = std::fs::read_to_string(x.with_extension("runs")).unwrap_or_default();
+        assert_eq!(k.lines().count(), runs, "{n}: {l}");
+        assert!(l.contains(line), "{n}: {l}");
+    }
+}
+
+/// What the window says of its start check (`Checked::failed`, `gpu::CHECK`): nothing passed over, nothing; else the
+/// first one passed over, its name and why up to the passing over's next `; `; none passing, the why whole, and
+/// `--gpu`'s value when it chose the one. No GPU.
+#[test]
+fn window_failed() {
+    let ok = |over: Option<&str>| Checked {
+        got: Ok(GpuInfo {
+            adapter: "Radeon B".into(),
+            passed_over: over.map(|w| Box::new(w.into())),
+            ..Default::default()
+        }),
+        no: vec![],
+    };
+    assert_eq!(ok(None).failed(None), None);
+    let cr = "the GPU check crashed (signal: 11 (SIGSEGV))";
+    let o = ok(Some(&format!("RTX A: {cr}; Arc C: this GPU cannot decode")));
+    assert_eq!(
+        o.failed(None),
+        Some(gpu::Failed::Over("RTX A".into(), cr.into()))
+    );
+    let w = "this GPU cannot decode the X5's 2880 × 2880 H.265: test";
+    let o = ok(Some(&format!("RTX A: {w}")));
+    assert_eq!(
+        o.failed(None),
+        Some(gpu::Failed::Over("RTX A".into(), w.into()))
+    );
+    let w = format!("this GPU cannot decode; passed over RTX A: {cr}");
+    let none = Checked {
+        got: Err(w.clone()),
+        no: vec![],
+    };
+    assert_eq!(
+        none.failed(None),
+        Some(gpu::Failed::Anyway(w.clone(), None))
+    );
+    assert_eq!(
+        none.failed(Some("1")),
+        Some(gpu::Failed::Anyway(w, Some("1".into())))
+    );
 }
 
 /// Adapters told apart by name too: Metal reports vendor 0, device 0 and no driver for every one, so a skip of one
@@ -1531,7 +1675,16 @@ fn blur_stuck() {
     let go = Go(go);
     let t0 = Instant::now();
     while !inside.load(Relaxed) {
-        assert!(t0.elapsed() < BOUND, "{:?}", rd.export.q.state(id));
+        // A failed model load ends the job before the prepass can signal entry.
+        let state = rd.export.q.state(id);
+        assert!(
+            t0.elapsed() < BOUND
+                && matches!(
+                    state,
+                    Some(::export::State::Queued | ::export::State::Running(_))
+                ),
+            "{state:?}"
+        );
         thread::sleep(Duration::from_millis(5))
     }
     let seam = |b: &[&str], raft| {

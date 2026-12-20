@@ -506,7 +506,12 @@ pub(crate) mod tests {
             h: String::new(),
             kind: Kind::Export,
             at: SystemTime::now(),
-            src: vec!["/v/VID_20260117_141148_00_635.insv".into()],
+            // absolute where the test runs: `/v/…` has no drive on Windows
+            src: vec![
+                std::env::temp_dir()
+                    .join("v")
+                    .join("VID_20260117_141148_00_635.insv"),
+            ],
             dst: dst.into(),
             part: None,
             lane: Lane::Export,

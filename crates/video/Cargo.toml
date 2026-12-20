@@ -11,7 +11,7 @@ wgpu-hal.workspace = true
 ash.workspace = true
 pollster.workspace = true
 
-[target.'cfg(target_os = "linux")'.dependencies]
+[target.'cfg(any(target_os = "linux", windows))'.dependencies]
 wgpu-hal = { workspace = true, features = ["vulkan"] }
 
 # VideoToolbox decode and encode into IOSurfaces that Metal (wgpu's backend there) copies from and to

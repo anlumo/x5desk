@@ -29,6 +29,7 @@ const STEP: u64 = 0x20_0000;
 const GAP: Duration = Duration::from_millis(4);
 
 pub(crate) struct Usb {
+    x6: bool,
     out: Endpoint<Bulk, Out>,
     buf: Option<Buffer>,
     v: Vec<u8>,
@@ -53,31 +54,48 @@ pub enum Plug {
     App,
 }
 
-/// The PID is not fixed, so only the VID counts; Webcam Mode shares the VID but has no vendor interface. As a disk the
-/// X5 is `070a:4027`, the vendor id of its USB stack, not Insta360's: the product string tells. macOS sets a device's
-/// configuration only for a driver of its own, and none takes the X5's app mode (`2e1a:0002`): it stays unconfigured,
-/// without interfaces, until [`Usb::open`] configures it. The X5 gives up after about 15 s without a session
-/// ("switching mode failed") and goes back to `070a:4027`. Webcam Mode has its UVC interfaces there too (the system's
-/// composite driver configures it).
+// Keep X6 control separate from the legacy camera worker and its auto-connect.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DeviceMode {
+    Legacy(Plug),
+    X6,
+}
+
+/// What the camera worker sees: it speaks only the X5's framing, so an X6 in app mode is [`Plug::Other`] to it.
 fn plug(d: &DeviceInfo) -> Plug {
-    match d.vendor_id() {
-        0x2e1a | 0x4255
-            if d.interfaces()
-                .any(|i| i.interface_number() == 0 && i.class() == 0xff) =>
-        {
-            Plug::App
-        }
-        0x2e1a | 0x4255 if cfg!(target_os = "macos") && d.interfaces().next().is_none() => {
-            Plug::App
-        }
-        0x2e1a | 0x4255 => Plug::Other,
-        0x070a
-            if d.product_string()
-                .is_some_and(|s| s.starts_with("Insta360")) =>
-        {
-            Plug::Disk
-        }
-        _ => Plug::None,
+    match device_mode(d) {
+        DeviceMode::Legacy(p) => p,
+        DeviceMode::X6 => Plug::Other,
+    }
+}
+
+/// The X5's PID is not fixed, so for it only the VID counts; Webcam Mode shares the VID but has no vendor interface. As
+/// a disk the X5 is `070a:4027`, the vendor id of its USB stack, not Insta360's: the product string tells. macOS sets a
+/// device's configuration only for a driver of its own, and none takes the app mode (`2e1a:0002`, the X5's and the
+/// X6's): it stays unconfigured, without interfaces, until [`Usb::open`] configures it. The X5 gives up after about
+/// 15 s without a session ("switching mode failed") and goes back to `070a:4027`. Webcam Mode has its UVC interfaces
+/// there too (the system's composite driver configures it). Only the product string tells an X6 in app mode from an
+/// X5, so [`DeviceMode::X6`] needs it: a host that doesn't show it can't reach an X6.
+fn device_mode(d: &DeviceInfo) -> DeviceMode {
+    let app = d
+        .interfaces()
+        .any(|i| i.interface_number() == 0 && i.class() == 0xff)
+        || (cfg!(target_os = "macos") && d.interfaces().next().is_none());
+    classify(d.vendor_id(), d.product_id(), d.product_string(), app)
+}
+
+fn classify(vid: u16, pid: u16, product: Option<&str>, app: bool) -> DeviceMode {
+    use DeviceMode::{Legacy, X6};
+    match vid {
+        // X6 internal storage may appear before macOS publishes its interfaces.
+        0x2e1a if pid == 0x100a => Legacy(Plug::Other),
+        // X5 and X6 share 2e1a:0002. Only use UCD2 for a positive match.
+        0x2e1a if pid == 2 && app && product == Some("Insta360 X6") => X6,
+        0x2e1a | 0x4255 if product == Some("Insta360 X6") => Legacy(Plug::Other),
+        0x2e1a | 0x4255 if app => Legacy(Plug::App),
+        0x2e1a | 0x4255 => Legacy(Plug::Other),
+        0x070a if product.is_some_and(|s| s.starts_with("Insta360")) => Legacy(Plug::Disk),
+        _ => Legacy(Plug::None),
     }
 }
 
@@ -176,9 +194,17 @@ pub fn watch(mut f: impl FnMut(Plug) -> bool + Send + 'static) -> Result<()> {
 
 impl Usb {
     pub fn open(tx: Sender<Msg>, pool: Pool) -> Result<Usb> {
+        Self::open_mode(tx, pool, DeviceMode::Legacy(Plug::App))
+    }
+
+    pub(crate) fn open_x6(tx: Sender<Msg>, pool: Pool) -> Result<Usb> {
+        Self::open_mode(tx, pool, DeviceMode::X6)
+    }
+
+    fn open_mode(tx: Sender<Msg>, pool: Pool, mode: DeviceMode) -> Result<Usb> {
         let di = nusb::list_devices()
             .wait()?
-            .find(|d| plug(d) == Plug::App)
+            .find(|d| device_mode(d) == mode)
             .ok_or(Error::NoDevice)?;
         let dev = di.open().wait()?;
         configure(&dev)?;
@@ -224,6 +250,7 @@ impl Usb {
             })?;
         let now = Instant::now();
         Ok(Usb {
+            x6: mode == DeviceMode::X6,
             out,
             buf: None,
             v: vec![],
@@ -248,6 +275,9 @@ impl Usb {
 }
 
 impl Link for Usb {
+    fn ucd2(&self) -> bool {
+        self.x6
+    }
     /// One packet per bulk OUT submission, never coalesced, no ZLP.
     fn send(&mut self, p: &[u8]) -> io::Result<()> {
         if let Some(w) = (self.last + GAP).checked_duration_since(Instant::now()) {
@@ -322,5 +352,27 @@ impl Link for Usb {
         if let Some(h) = self.rd.take() {
             let _ = h.join();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn x6_selection() {
+        use DeviceMode::{Legacy, X6};
+        let x6 = Some("Insta360 X6");
+        assert_eq!(classify(0x2e1a, 2, x6, true), X6);
+        for name in [Some("Insta360 X5"), None] {
+            assert_eq!(classify(0x2e1a, 2, name, true), Legacy(Plug::App));
+        }
+        assert_eq!(classify(0x2e1a, 2, x6, false), Legacy(Plug::Other));
+        assert_eq!(classify(0x2e1a, 3, x6, true), Legacy(Plug::Other));
+        assert_eq!(classify(0x2e1a, 0x100a, None, true), Legacy(Plug::Other));
+        assert_eq!(
+            classify(0x070a, 0x4027, Some("Insta360 X5"), false),
+            Legacy(Plug::Disk)
+        );
     }
 }

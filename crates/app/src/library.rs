@@ -249,7 +249,8 @@ impl Library {
     /// Opens `p` and shows it, as the user opens it (the recents get it; an agent's mark goes); the item open already
     /// shows as it was, the user's now if an agent opened it.
     pub fn open(&mut self, p: &Path) {
-        let p = std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+        // plain on Windows: the viewer shows it to agents, who may give it back
+        let p = mcp::paths::canonical(p).unwrap_or_else(|_| p.to_path_buf());
         let open = match (&self.player, &self.photo, &self.movie) {
             (Some(pl), ..) => {
                 let w = &pl.lock().unwrap().work;
@@ -1084,7 +1085,8 @@ mod tests {
             .join(format!("x5desk-open-recent-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
-        let d = std::fs::canonicalize(&d).unwrap();
+        // as an open lists it: plain on Windows
+        let d = mcp::paths::canonical(&d).unwrap();
         let [a, b, c] = ["a", "b", "c"].map(|n| d.join(format!("IMG_{n}.jpg")));
         for p in [&a, &b, &c] {
             std::fs::write(p, b"not decoded here").unwrap();
@@ -1614,14 +1616,16 @@ mod tests {
             .join(format!("x5desk-agent-lib-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
-        let d = std::fs::canonicalize(&d).unwrap();
+        // plain, as an agent gives it: `readable` refuses the verbatim form
+        let d = PathBuf::from(mcp::paths::shown(&std::fs::canonicalize(&d).unwrap()));
         let (mine, theirs, proxy) = (
             d.join("VID_20260116_152935_00_603.insv"),
             d.join("VID_20260116_152936_00_604.insv"),
             d.join("LRV_20260116_152936_01_604.lrv"),
         );
+        // 256², not 64²: NVIDIA's Windows driver fails the fourth frame of a 64² one (ERROR_INVALID_VIDEO_STD_PARAMETERS)
         for f in [&mine, &theirs, &proxy] {
-            ::export::synth::insv(f, 30, 64).unwrap();
+            ::export::synth::insv(f, 30, 256).unwrap();
         }
         assert_eq!(
             pair(&theirs).lrv.as_ref(),
@@ -1650,7 +1654,8 @@ mod tests {
         );
         // an open given up at its bound (`Late`): the window's pass that takes it afterwards never carries it out
         let pass = agent::Viewer::new(l.shown.clone(), || None);
-        let root = d.clone();
+        // a root is canonical (std's form, which on Windows is not the plain one the files are given in)
+        let root = std::fs::canonicalize(&d).unwrap();
         pass.roots(move || Some(vec![root.clone()]));
         let zero = Duration::ZERO;
         let o = agent::Opening::new(w(&theirs));

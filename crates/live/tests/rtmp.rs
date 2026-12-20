@@ -472,6 +472,7 @@ struct Kid(Child, PathBuf);
 impl Kid {
     /// Spawns `c`. The child also gets SIGKILL when this thread ends, so a test process that dies without unwinding
     /// (killed, aborted) leaves no listener behind.
+    #[cfg(unix)]
     fn new(c: &mut Command, f: &Path) -> Kid {
         use std::os::unix::process::CommandExt;
         let pp = std::process::id();
@@ -488,6 +489,12 @@ impl Kid {
                 Ok(())
             })
         };
+        Kid(c.spawn().unwrap(), f.into())
+    }
+
+    /// Spawns `c`; where there is no fork to hook, a test process that dies without unwinding can leave its listener.
+    #[cfg(not(unix))]
+    fn new(c: &mut Command, f: &Path) -> Kid {
         Kid(c.spawn().unwrap(), f.into())
     }
 }
@@ -741,6 +748,7 @@ fn rtmp_ext_ts() {
 }
 
 /// Dropping a live publisher whose receiver froze takes at most `STOP`.
+#[cfg(unix)]
 #[test]
 fn rtmp_stop() {
     let Some(d) = samples() else { return };
@@ -771,6 +779,7 @@ fn rtmp_stop() {
     assert!(e < rtmp::STOP + Duration::from_millis(500), "{e:?}");
 }
 
+#[cfg(unix)]
 #[test]
 fn rtmp_backpressure() {
     let Some(d) = samples() else { return };

@@ -14,6 +14,7 @@ pub fn unsupported() -> io::Error {
 }
 
 pub mod dmabuf {
+    #[cfg(unix)]
     use std::os::fd::OwnedFd;
     use video::{Error, Gpu, Result};
 
@@ -67,6 +68,8 @@ pub mod dmabuf {
         pub w: u32,
         pub h: u32,
         pub modifier: u64,
+        // a DMA-BUF: Unix only (Windows has none to name)
+        #[cfg(unix)]
         pub fd: OwnedFd,
         pub planes: Vec<Plane>,
         pub size: u64,
@@ -92,6 +95,7 @@ pub mod dmabuf {
             Err(no())
         }
 
+        #[cfg(unix)]
         pub fn release(&self) -> Result<OwnedFd> {
             Err(no())
         }
@@ -124,7 +128,6 @@ pub mod dmabuf {
 pub mod obs {
     use std::{
         io,
-        os::fd::BorrowedFd,
         path::{Path, PathBuf},
     };
 
@@ -207,16 +210,6 @@ pub mod obs {
         }
 
         pub fn busy(&self, _: u32, _: u32) -> bool {
-            match *self {}
-        }
-
-        pub fn frame(
-            &mut self,
-            _: u32,
-            _: &Frame,
-            _: &[BorrowedFd],
-            _: Option<BorrowedFd>,
-        ) -> usize {
             match *self {}
         }
 

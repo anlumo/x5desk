@@ -1138,7 +1138,7 @@ pub enum View {
 pub struct State {
     pub tab: Tab,
     /// the Export sheet or a question shows (the quit question, the unsaved project's, Stop agents' jobs, Disconnect,
-    /// the camera's and Bluetooth's as drawn, the lost GPU alert while it asks)
+    /// the camera's and Bluetooth's as drawn, a start's alert on the GPU while it asks)
     pub modal: bool,
     /// a text field has the focus; text to copy is selected (in it, or in a label)
     pub text: bool,

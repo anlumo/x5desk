@@ -120,7 +120,8 @@ fn table() {
     }
     // every variant declared in `ALL` (no match in a test sees a variant it never builds: the declaration, read as
     // l10n's tests read the sources), and every command in exactly one item, with its id there
-    let src = include_str!("../menu.rs");
+    // LF, as a checkout with CRLF line ends is
+    let src = include_str!("../menu.rs").replace("\r\n", "\n");
     let decl = &src[src.find("pub enum Cmd {\n").unwrap()..];
     let decl = &decl[..decl.find("\n}\n").unwrap()];
     let declared: Vec<&str> = (decl.lines().skip(1))

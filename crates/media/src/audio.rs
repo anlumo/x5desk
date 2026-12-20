@@ -167,8 +167,17 @@ struct Shared {
     rate: u32,
     out: u32,
     ch: usize,
-    /// Source frame being heard now.
+    /// Source frame being heard at the last device buffer.
     clock: AtomicU64,
+    /// From there the clock runs on wall time (`z`: f64 bits of `clock` less the seconds from `t0` to that buffer
+    /// times `rate`) up to `lim`, the end of the audio handed over that plays on without a gap: read between buffers
+    /// (one per 10.7 ms on PipeWire) a stepping clock left 60 fps video a refresh with no frame due, then one with
+    /// two. `lim` never drops within a seek epoch (except once, when a dead stream's stand-in takes again a seek the
+    /// dying callback acknowledged: `tick`) and the callback stores it after `z`, so a reader that loads `lim` first
+    /// never runs an old `z` past a new `lim`.
+    z: AtomicU64,
+    lim: AtomicU64,
+    t0: Instant,
     /// Seek request (UI): epoch and target frame.
     req: AtomicU32,
     target: AtomicU64,
@@ -201,6 +210,9 @@ impl Shared {
             out,
             ch: ch as usize,
             clock: AtomicU64::new(0),
+            z: AtomicU64::new(0),
+            lim: AtomicU64::new(0),
+            t0: Instant::now(),
             req: AtomicU32::new(0),
             target: AtomicU64::new(0),
             seen: AtomicU32::new(0),
@@ -218,7 +230,8 @@ impl Shared {
 
     /// The stream reported `e`. One that stopped for good leaves the clock to a stand-in on wall time, from a seek
     /// to where it stood (unless one is pending): the decode thread restarts there, and the stand-in's first buffer
-    /// takes the seek as a fresh callback would, so the clock goes on and later seeks still complete.
+    /// (it waits for that restart, unless a callback still running acknowledged the seek: `tick`) takes the seek as a
+    /// fresh callback would, so the clock goes on and later seeks still complete.
     fn lost(self: &Arc<Shared>, e: &cpal::Error) {
         use cpal::ErrorKind::{DeviceNotAvailable, StreamInvalidated};
         if !matches!(e.kind(), DeviceNotAvailable | StreamInvalidated)
@@ -291,27 +304,42 @@ impl Play {
         // the sample heard now was handed over `queued` before this buffer's first one
         let h = self.sent.saturating_sub((queued * s.out as f64) as u64);
         self.sent += (out.len() / s.ch) as u64;
-        let mut c = 0;
+        // and how many frames follow it without a gap (`on`: from buffer b's start, on through the later buffers
+        // while b is full)
+        let (mut c, mut run, mut end, mut on) = (0, 0, self.sent, 0);
         for i in 1..=self.n.min(HIST) {
             let b = self.hist[(self.n - i) % HIST];
+            on = b.2 + if b.0 + b.2 == end { on } else { 0 };
             c = b.1 + h.saturating_sub(b.0).min(b.2);
             if b.0 <= h {
+                run = (b.0 + on).saturating_sub(h);
                 break; // else: the device holds more than the history, read its oldest buffer
             }
+            end = b.0;
         }
-        s.clock.store(self.src(s, c), Relaxed);
+        let (lim, c, at) = (self.src(s, c + run), self.src(s, c), s.t0.elapsed());
+        s.clock.store(c, Relaxed);
+        s.z.store(
+            (c as f64 - at.as_secs_f64() * s.rate as f64).to_bits(),
+            Relaxed,
+        );
+        s.lim.store(lim, Release);
         // after the clock: a reader that sees the ack sees the clock of the seek it acknowledges (`Clock::get`)
         s.ack.store(e, Release);
     }
 }
 
-/// Seconds of source audio heard so far: frames the device consumed, minus what is still queued in it.
+/// Seconds of source audio heard so far: frames the device consumed, minus what is still queued in it; between
+/// device buffers it runs on wall time while the audio handed over plays on.
 #[derive(Clone)]
 pub struct Clock(Arc<Shared>);
 
 impl Clock {
     pub fn secs(&self) -> f64 {
-        self.0.clock.load(Relaxed) as f64 / self.0.rate as f64
+        let s = &self.0;
+        let lim = s.lim.load(Acquire) as f64;
+        let z = f64::from_bits(s.z.load(Relaxed));
+        (z + s.t0.elapsed().as_secs_f64() * s.rate as f64).min(lim) / s.rate as f64
     }
 
     /// `secs`, or None while the last `Player::seek` has not reached the clock yet (a few ms): until then it still
@@ -525,7 +553,8 @@ fn feed(s: &Shared, mp4: &Mp4, t: usize, mut aac: Aac, mut cv: Conv) {
             cv.run(&pcm[d..], &mut o);
         }
         let w = s.w.load(Relaxed);
-        if len - (w - s.r.load(Acquire)) < o.len() {
+        // saturating: a dead stream's stand-in may take an acknowledged seek's fence again, `r` a buffer back (`tick`)
+        if len.saturating_sub(w - s.r.load(Acquire)) < o.len() {
             nap(5);
             continue;
         }
@@ -540,8 +569,9 @@ fn feed(s: &Shared, mp4: &Mp4, t: usize, mut aac: Aac, mut cv: Conv) {
 /// The silent player's device: takes seek requests (the decode thread's part, when `seeks`) and fills silence for the
 /// wall time that passed (the callback's part). A dead stream's stand-in has a decode thread for the seeks.
 fn tick(s: &Shared, seeks: bool) {
-    let (mut p, mut out, mut cur) = (Play::default(), [0f32; 960], 0);
-    let (t0, mut done) = (Instant::now(), 0u64);
+    // buffers of up to 960 frames: `due` and `done` count frames, `fill` takes the stream's samples
+    let (mut p, mut out, mut cur) = (Play::default(), vec![0f32; 960 * s.ch], 0);
+    let (t0, mut done, mut wait) = (Instant::now(), 0u64, !seeks);
     while !s.quit.load(Relaxed) {
         let e = s.req.load(Acquire);
         if seeks && e != cur {
@@ -550,9 +580,19 @@ fn tick(s: &Shared, seeks: bool) {
             cur = e;
         }
         let due = (t0.elapsed().as_secs_f64() * s.out as f64) as u64;
+        // the stand-in starts on the seek `Shared::lost` left pending: until the decode thread takes it, the fence and
+        // base are an older seek's (`r` would go back laps behind `w`), so it waits, that time uncounted. Not once the
+        // seek is acknowledged (by a callback still running as the stream died): no restart comes then, and the first
+        // buffer takes that seek's fence and base again: `r` (`feed`'s room allows it) and the clock (`Clock::get`
+        // too: the seek is acknowledged) step back once, by up to that callback's last buffer
+        let a = s.ack.load(Acquire);
+        wait = wait && s.seen.load(Acquire) == a && a != e;
+        if wait {
+            done = due;
+        }
         while done < due {
-            let n = ((due - done) as usize).min(out.len());
-            p.fill(s, &mut out[..n], 0.0);
+            let n = ((due - done) as usize).min(out.len() / s.ch);
+            p.fill(s, &mut out[..n * s.ch], 0.0);
             done += n as u64;
         }
         thread::sleep(Duration::from_millis(2));
@@ -748,7 +788,9 @@ mod tests {
         }
         // 10 ms buffers, 1/32 s queued in the device
         let (mut oa, mut ob, mut c) = (vec![0f32; 2 * 480], vec![0f32; 441], vec![]);
+        let mut t = Instant::now();
         for _ in 0..50 {
+            t = Instant::now();
             pa.fill(&a, &mut oa, 0.03125);
             pb.fill(&b, &mut ob, 0.03125);
             c.push((a.clock.load(Relaxed), b.clock.load(Relaxed)));
@@ -757,16 +799,57 @@ mod tests {
         assert_eq!(c[0], (96000, 96000), "the seek target");
         assert!(c.iter().all(|(x, y)| x.abs_diff(*y) <= 1), "{c:?}");
         assert_eq!(pb.src(&b, pb.d), 96000 + 50 * 480);
-        assert_eq!(Clock(b.clone()).get(), Some(c[49].1 as f64 / 48000.0));
+        // read after the last buffer: on from it by the wall time since, at most
+        let g = Clock(b.clone()).get().unwrap() * 48000.0 - c[49].1 as f64;
+        assert!(
+            (0.0..=t.elapsed().as_secs_f64() * 48000.0).contains(&g),
+            "{g}"
+        );
     }
 
-    /// The decode thread for a stream at another rate and channel count (48 kHz stereo AAC on a 44.1 kHz mono device):
-    /// from a seek it hands over the track's decode from the target resampled and mixed down, bit-exact to its last
-    /// frames; the clock starts on the target and ends on the track's last frame. The track: two tones made with the
-    /// ffmpeg CLI (skipped without it).
+    /// Between device buffers the clock runs on wall time up to the end of the audio handed over, and holds there;
+    /// paused, the audio before the pause plays out and the clock stops at its end.
     #[test]
-    fn feed_resampled() {
-        let f = fixtures().join(format!("tones-{}.m4a", std::process::id()));
+    fn clock_runs_between_buffers() {
+        let sh = Shared::new(48000, 48000, 2);
+        sh.w.store(RING, Release); // a ring full of (silent) audio
+        sh.paused.store(false, Relaxed);
+        let (mut p, mut out, c) = (Play::default(), vec![0f32; 960], Clock(sh.clone()));
+        // 10 ms buffers, 3 queued ahead of each new one
+        for _ in 0..10 {
+            p.fill(&sh, &mut out, 0.03);
+        }
+        let t = Instant::now();
+        p.fill(&sh, &mut out, 0.03);
+        let (c0, end) = (sh.clock.load(Relaxed) as f64, p.src(&sh, p.d) as f64);
+        thread::sleep(Duration::from_millis(5));
+        let a = c.secs() * 48000.0 - c0;
+        let wall = t.elapsed().as_secs_f64() * 48000.0;
+        thread::sleep(Duration::from_millis(60));
+        let b = c.secs();
+        println!(
+            "buffer at {c0}: +{a:.1} frames in at most {wall:.1}, then {b} s (handed over to {end})"
+        );
+        assert_eq!(end - c0, 1920.0, "this buffer and 3 queued");
+        assert!(a >= 240.0 && a <= wall, "{a} frames after 5 ms");
+        assert_eq!(
+            b,
+            end / 48000.0,
+            "holds at the end of the audio handed over"
+        );
+        sh.paused.store(true, Relaxed);
+        for _ in 0..6 {
+            p.fill(&sh, &mut out, 0.03);
+            assert!(c.secs() <= end / 48000.0);
+        }
+        thread::sleep(Duration::from_millis(20));
+        assert_eq!(c.secs(), end / 48000.0, "paused");
+    }
+
+    /// 3 s of two tones, 48 kHz stereo AAC, made with the ffmpeg CLI as `tones-<tag>-<pid>.m4a` in the fixtures (the
+    /// caller removes it); None without ffmpeg.
+    fn tones(tag: &str) -> Option<std::path::PathBuf> {
+        let f = fixtures().join(format!("tones-{tag}-{}.m4a", std::process::id()));
         let made = std::process::Command::new("ffmpeg")
             .args(["-v", "error", "-y", "-f", "lavfi", "-i"])
             .arg("aevalsrc=sin(2*PI*1000*t)/2|sin(2*PI*1500*t)/2:s=48000:d=3")
@@ -777,8 +860,17 @@ mod tests {
             .is_ok_and(|s| s.success());
         if !made {
             eprintln!("ffmpeg could not make the tones: skipped");
-            return;
         }
+        made.then_some(f)
+    }
+
+    /// The decode thread for a stream at another rate and channel count (48 kHz stereo AAC on a 44.1 kHz mono device):
+    /// from a seek it hands over the track's decode from the target resampled and mixed down, bit-exact to its last
+    /// frames; the clock starts on the target and ends on the track's last frame. The track: `tones` (skipped without
+    /// ffmpeg).
+    #[test]
+    fn feed_resampled() {
+        let Some(f) = tones("resampled") else { return };
         let m = Mp4::open(&f).unwrap();
         let Codec::Aac { asc, .. } = &m.tracks[0].codec else {
             panic!()
@@ -887,11 +979,17 @@ mod tests {
     }
 
     /// A stream that stops for good (its device unplugged) leaves the clock to the stand-in: it goes on from where it
-    /// stood at wall-clock pace, and a later seek still completes. An error that leaves the stream running changes
-    /// nothing.
+    /// stood at wall-clock pace whatever the stream's channel count (stereo is the usual one; mono; four, which no
+    /// stream has today), and a later seek still completes. An error that leaves the stream running changes nothing.
     #[test]
     fn stream_lost() {
-        let sh = Shared::new(48000, 48000, 1);
+        for ch in [2, 1, 4] {
+            stream_lost_on(ch);
+        }
+    }
+
+    fn stream_lost_on(ch: u16) {
+        let sh = Shared::new(48000, 48000, ch);
         sh.eof.store(true, Relaxed); // an empty ring at the end: the clock runs on silence
         sh.paused.store(false, Relaxed);
         // the decode thread's part of a seek
@@ -942,13 +1040,193 @@ mod tests {
         player.seek(5.0);
         let b = wait(&|v| v >= 5.0);
         println!(
-            "clock 1.0 → {a:.3} s over {wall:.3} s wall after the stream was lost; seek 5 → {b:.3}"
+            "{ch} ch: clock 1.0 → {a:.3} s over {wall:.3} s wall after the stream was lost; seek 5 → {b:.3}"
         );
-        assert!((a - 1.0 - wall).abs() < 0.05, "clock {a} after {wall} s");
-        assert!(b < 5.1, "{b}");
+        assert!(
+            (a - 1.0 - wall).abs() < 0.05,
+            "{ch} ch: clock {a} after {wall} s"
+        );
+        assert!(b < 5.1, "{ch} ch: {b}");
         drop(player);
         quit.store(true, Relaxed);
         feed.join().unwrap();
+    }
+
+    /// A stream lost after an earlier seek, the decode thread slow to take the stand-in's seek (a slow read, a nap):
+    /// the stand-in waits for it, so `r` never goes back to the earlier seek's fence, laps behind `w` (the decode
+    /// thread's room, `len − (w − r)`, would underflow), nor the clock to that seek's target.
+    #[test]
+    fn stream_lost_after_seek() {
+        let sh = Shared::new(48000, 48000, 2);
+        let len = sh.ring.len();
+        // seek 3 to 0 s, taken at w = 0; 10 laps on, the device stood at 10 s with 1000 samples left in the ring
+        let (w, r0, c0) = (10 * len, 10 * len - 1000, 480000);
+        for a in [&sh.req, &sh.seen, &sh.ack] {
+            a.store(3, Relaxed);
+        }
+        sh.w.store(w, Relaxed);
+        sh.r.store(r0, Relaxed);
+        sh.clock.store(c0, Relaxed);
+        sh.paused.store(false, Relaxed);
+        let watch = || {
+            let (r, c) = (sh.r.load(Acquire), sh.clock.load(Relaxed));
+            assert!(
+                r >= r0,
+                "r went back to {r}, {:.2} laps behind w",
+                (w - r) as f64 / len as f64
+            );
+            assert!(c >= c0, "clock went back to {c}");
+        };
+        sh.lost(&cpal::ErrorKind::DeviceNotAvailable.into());
+        // the stand-in passes every 2 ms; the decode thread takes the seek 30 ms late
+        let t0 = Instant::now();
+        while t0.elapsed() < Duration::from_millis(30) {
+            watch();
+            thread::yield_now();
+        }
+        assert_eq!(sh.req.load(Relaxed), 4, "the stand-in's seek");
+        sh.base.store(sh.target.load(Relaxed), Relaxed);
+        sh.fence.store(w, Relaxed);
+        sh.seen.store(4, Release);
+        let c = Clock(sh.clone());
+        let v = loop {
+            watch();
+            if let Some(v) = c.get() {
+                break v;
+            }
+            assert!(
+                t0.elapsed() < Duration::from_secs(2),
+                "the seek never completed"
+            );
+            thread::yield_now();
+        };
+        println!(
+            "lost at 10 s after seek 3: the stand-in took seek 4 at {v} s, r {r0} → {}",
+            sh.r.load(Acquire)
+        );
+        assert!((v - 10.0).abs() < 1e-6, "{v}");
+        assert_eq!(
+            sh.clock.load(Relaxed),
+            c0,
+            "the seek's target (an empty ring holds it)"
+        );
+        assert_eq!(sh.r.load(Acquire), w, "the fresh fence");
+        drop(Player {
+            sh,
+            th: None,
+            _stream: None,
+            duration: 20.0,
+        });
+    }
+
+    /// A stream lost as a callback still ran, which acknowledged the stand-in's seek before the stand-in's next pass:
+    /// no restart comes, and the stand-in goes on (not waiting for one) at wall-clock pace from where the stream
+    /// stood; the time it waited is not caught up.
+    #[test]
+    fn stream_lost_seek_acked() {
+        let sh = Shared::new(48000, 48000, 2);
+        sh.eof.store(true, Relaxed); // an empty ring at the end: the clock runs on silence
+        sh.paused.store(false, Relaxed);
+        sh.clock.store(48000, Relaxed);
+        let c = Clock(sh.clone());
+        sh.lost(&cpal::ErrorKind::DeviceNotAvailable.into());
+        assert_eq!(sh.req.load(Relaxed), 1, "the stand-in's seek");
+        // the decode thread is 100 ms late: the stand-in waits
+        thread::sleep(Duration::from_millis(100));
+        assert_eq!(c.get(), None, "the seek is pending");
+        // it takes the seek, and the callback still running acknowledges it, both between two of the stand-in's passes
+        // (a pass between the two stores would see the restart, and the gate's `ack != req` would go untested)
+        let t1 = Instant::now();
+        sh.base.store(sh.target.load(Relaxed), Relaxed);
+        sh.fence.store(sh.w.load(Relaxed), Relaxed);
+        sh.seen.store(1, Release);
+        sh.ack.store(1, Release);
+        thread::sleep(Duration::from_millis(100));
+        let (a, wall) = (c.get().unwrap(), t1.elapsed().as_secs_f64());
+        println!(
+            "seek 1 acknowledged at 1 s by the dying callback: clock {a:.3} s {wall:.3} s later"
+        );
+        assert!(a > 1.05, "the stand-in never went on: clock {a}");
+        assert!((a - 1.0 - wall).abs() < 0.05, "clock {a} after {wall} s");
+        drop(Player {
+            sh,
+            th: None,
+            _stream: None,
+            duration: 10.0,
+        });
+    }
+
+    /// A stand-in that takes the fence of a seek the dying callback acknowledged (`tick`) moves `r` back by up to that
+    /// callback's last buffer, the ring maybe full: the decode thread waits for room again (its `len − (w − r)` would
+    /// underflow: a panic in debug builds; in release ones it wraps, and the decode thread writes the rest of the
+    /// track with no bound). The track: `tones`.
+    #[test]
+    fn feed_room_r_back() {
+        let Some(f) = tones("room") else { return };
+        let m = Mp4::open(&f).unwrap();
+        let Codec::Aac { asc, .. } = &m.tracks[0].codec else {
+            panic!()
+        };
+        let sh = Shared::new(48000, 48000, 2);
+        sh.paused.store(false, Relaxed);
+        let (s, a, len) = (sh.clone(), Aac::new(asc).unwrap(), sh.ring.len());
+        let cv = Conv::new(48000, 2, 48000, 2).unwrap();
+        let th = thread::spawn(move || feed(&s, &m, 0, a, cv));
+        let (w, r) = (|| sh.w.load(Acquire), || sh.r.load(Acquire));
+        let t0 = Instant::now();
+        let late = || {
+            assert!(
+                t0.elapsed() < Duration::from_secs(5),
+                "the decode thread stalled"
+            )
+        };
+        // seek 1 to 0.5 s: the device's callback (50 ms buffers) acknowledges it and plays one buffer
+        sh.target.store(24000, Relaxed);
+        sh.req.fetch_add(1, Release);
+        let (mut cb, mut out) = (Play::default(), vec![0f32; 4800]);
+        while cb.ack != 1 {
+            cb.fill(&sh, &mut out, 0.0);
+        }
+        while w() - r() < out.len() {
+            late();
+            thread::yield_now();
+        }
+        cb.fill(&sh, &mut out, 0.0);
+        let f0 = sh.fence.load(Relaxed);
+        assert_eq!(r(), f0 + out.len());
+        // the decode thread fills the ring: no room for one more packet (2048 samples), nothing written for 30 ms
+        loop {
+            let w0 = w();
+            thread::sleep(Duration::from_millis(30));
+            if w() == w0 && len - (w0 - r()) < 4096 {
+                break;
+            }
+            late();
+        }
+        // the stream died; the stand-in's first buffer (2 ms) takes seek 1's fence again
+        let mut st = Play::default();
+        st.fill(&sh, &mut out[..192], 0.0);
+        let w1 = w();
+        println!(
+            "ring {len}: fence {f0}, callback to {}, stand-in back to {}, w {w1}",
+            f0 + 4800,
+            r()
+        );
+        assert!(w1 - r() > len, "r is not back past w − len");
+        thread::sleep(Duration::from_millis(30));
+        assert!(!th.is_finished(), "the decode thread died");
+        assert_eq!(w(), w1, "the decode thread wrote past the ring");
+        // the stand-in reads on; the decode thread writes again once r is past w − len, never more than the ring
+        while w() == w1 {
+            st.fill(&sh, &mut out[..1920], 0.0);
+            assert!(w() == w1 || w() - r() <= len, "w {} r {}", w(), r());
+            late();
+            thread::sleep(Duration::from_millis(1));
+        }
+        println!("the decode thread wrote again at r {}, w {}", r(), w());
+        sh.quit.store(true, Relaxed);
+        th.join().unwrap();
+        std::fs::remove_file(&f).unwrap();
     }
 
     /// The silent player's clock: holds at open and while paused, follows wall time while playing, lands exactly on
@@ -1000,15 +1278,16 @@ mod tests {
     #[test]
     fn plays_on_device() {
         let id = |d: &cpal::Device| d.id().unwrap().to_string();
-        let def = id(&device(None).unwrap());
+        let default = cpal::default_host().default_output_device().map(|d| id(&d));
+        assert_eq!(device(None).as_ref().map(id), default);
         assert_eq!(
-            id(&device(Some("x5desk")).unwrap()),
-            def,
+            device(Some("x5desk")).as_ref().map(id),
+            default,
             "an id that does not parse"
         );
         assert_eq!(
-            id(&device(Some("alsa:x5desk-none")).unwrap()),
-            def,
+            device(Some("alsa:x5desk-none")).as_ref().map(id),
+            default,
             "no such device"
         );
         let outs: Vec<String> = cpal::default_host()
@@ -1016,12 +1295,16 @@ mod tests {
             .unwrap()
             .filter_map(|d| d.id().ok().map(|i| i.to_string()))
             .collect();
-        println!("default {def}; outputs {outs:?}");
+        println!("default {default:?}; outputs {outs:?}");
         for o in &outs {
             assert_eq!(&id(&device(Some(o)).unwrap()), o);
         }
         let Some(d) = samples() else { return };
         let f = d.join("v635.insv");
+        let Some(def) = default else {
+            eprintln!("no default output device: playback not checked");
+            return;
+        };
         let p = Player::open_on(&f, device(Some(&def))).unwrap();
         p.volume(0.0);
         let (c, t0) = (p.clock(), Instant::now());

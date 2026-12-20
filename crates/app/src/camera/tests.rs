@@ -13,6 +13,8 @@ use std::{
 /// until the clock is set, then the clock as set, by the time "camera clock set to …" is noted; the same after Sync
 /// time; after a refused sync it shows the clock still behind, after one that took the clock and refused the zone the
 /// clock as set, next to the refusal.
+// the connect's clock needs an IANA zone, which Windows has none of (`cam::camera::clock`)
+#[cfg(unix)]
 #[test]
 fn clock_row() {
     let f = card(&NAMES[..2]);
@@ -585,7 +587,10 @@ fn card_album() {
         ("LRV_20260117_141148_01_635.lrv", "v635.lrv"),
     ] {
         match &s {
+            #[cfg(unix)]
             Some(s) => std::os::unix::fs::symlink(s.join(f), c.join(n)).unwrap(),
+            #[cfg(not(unix))]
+            Some(s) => drop(std::fs::copy(s.join(f), c.join(n)).unwrap()),
             None => std::fs::write(c.join(n), vec![7u8; 300_000]).unwrap(),
         }
     }

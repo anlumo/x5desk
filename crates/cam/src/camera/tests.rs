@@ -649,7 +649,7 @@ fn delete_passes() {
     let (w, _) = spawn(&f, 50_000_000, q, Cache::at(None));
     w.tx.send(Cmd::Connect { clock: true }).unwrap();
     assert_eq!(album(&w).len(), 9);
-    connected(&w);
+    connected_with_clock(&w, &f);
     let run = |v: &[String]| {
         let n0 = f.lock().unwrap().log.len();
         w.tx.send(Cmd::Delete(v.to_vec())).unwrap();
@@ -689,7 +689,7 @@ fn commands() {
     let (w, _) = spawn(&f, 50_000_000, q, Cache::at(None));
     w.tx.send(Cmd::Connect { clock: true }).unwrap();
     assert_eq!(album(&w).len(), 450);
-    connected(&w);
+    connected_with_clock(&w, &f);
     let after = |w: &Worker| {
         let s = wait(w, 10.0, |u| match u {
             Up::Note(s, e) => Some((s, e)),
@@ -922,6 +922,21 @@ fn connect_no_clock() {
     drop(w);
 }
 
+/// The first clock-enabled connection sets the clock on Unix. Elsewhere
+/// the worker sends a separate notice after "connected" and leaves it alone.
+fn connected_with_clock(w: &Worker, f: &Fake) {
+    connected(w);
+    #[cfg(not(unix))]
+    wait(w, 5.0, |u| match u {
+        Up::Note(s, e) => {
+            assert!(!e && s.starts_with("camera clock not set"), "{s}");
+            Some(())
+        }
+        _ => None,
+    });
+    assert_eq!(f.lock().unwrap().clk.is_some(), cfg!(unix));
+}
+
 /// The Delete guard asks the camera too, its notification aside: a capture it reports without one (one just started,
 /// its note on the way; one a card's album left unread at the connect) refuses the Delete and, a video one, puts the
 /// files off limits; an interval or starlapse refuses it and leaves the album listed; idle, the Delete goes through.
@@ -933,7 +948,7 @@ fn delete_unnoted() {
     let (w, sim) = spawn(&f, 50_000_000, q, Cache::at(None));
     w.tx.send(Cmd::Connect { clock: true }).unwrap();
     let u = album(&w)[0].uris.clone();
-    connected(&w);
+    connected_with_clock(&w, &f);
     let sim = sim.lock().unwrap().clone().unwrap();
     use link::code::{CAPTURE_STATUS, DELETE_FILES};
     // the Delete's note, whether an Info before it showed the camera busy, the status reads and deletes it made
@@ -2476,11 +2491,7 @@ fn deferred() {
     );
     tap.lock().unwrap().defer = false;
     conn(&w, Conn::On);
-    connected(&w);
-    assert!(
-        f.lock().unwrap().clk.is_some(),
-        "the plug's connect sets the clock"
-    );
+    connected_with_clock(&w, &f);
     drop(w);
     let g = card(&NAMES);
     let tap = Taps::default();
@@ -2606,8 +2617,7 @@ fn claim_quiet() {
     assert_eq!(n.load(Relaxed), 1);
     w.tx.send(Cmd::Claim).unwrap();
     conn(&w, Conn::On);
-    connected(&w);
-    assert!(f.lock().unwrap().clk.is_some(), "with the clock");
+    connected_with_clock(&w, &f);
 }
 
 /// A camera plugged in for the app again while deferred and a connect of the window's opens (a replug, the bus's scan):

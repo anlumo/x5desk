@@ -23,6 +23,10 @@ use video::{Decoder, Gpu, Ring, decode::OUT};
 
 /// A frame counts as due this much early: a seek puts the clock on the target's time rounded to audio samples.
 const EPS: f64 = 1e-3;
+/// A UI frame takes the next frame rather than skip it for a newer one due less than this long ago: with the video's
+/// rate near the display's, jitter in the UI frames' timing (±0.6 ms, at times 2.4 ms late, on COSMIC) or in the clock
+/// would otherwise give a refresh with no new frame due and then one with two. A frame shows at most this much late.
+pub const LAG: f64 = 4e-3;
 
 /// A decoded frame: decoder frame index per ring; per ring the lowest decoder frame of the frames after it (with
 /// B-frames a later frame may decode first), which its release stops below; frame index (presentation order),
@@ -268,24 +272,14 @@ impl Video {
         free(g, &self.rings, p.lo());
     }
 
-    /// Takes the newest queued frame due at `now` and how many due ones it skipped. The caller samples it and
-    /// releases the frame it held with `release_before`. `done`: only frames fully decoded, so sampling one never
-    /// makes the GPU queue (and a UI thread presenting behind it) wait for the decoder; a due frame still decoding
-    /// waits for a later call.
+    /// Takes the next queued frame if due at `now`, or the newest one due `LAG` before, and how many due ones it
+    /// skipped. The caller samples it and releases the frame it held with `release_before`. `done`: only frames
+    /// fully decoded, so sampling one never makes the GPU queue (and a UI thread presenting behind it) wait for the
+    /// decoder; a due frame still decoding waits for a later call.
     pub fn take(&self, now: f64, done: bool) -> (Option<Pic>, usize) {
-        let mut q = self.sh.q();
-        let (mut p, mut n) = (None, 0);
-        // frames of an older epoch wait for the media thread to drop or keep them
-        while let Some(&x) = q.pics.front()
-            && x.e == self.epoch
-            && x.t <= now + EPS
-            && (!done || self.rings.iter().zip(&x.f).all(|(r, &f)| r.ready() > f))
-        {
-            n += p.is_some() as usize;
-            p = Some(x);
-            q.pics.pop_front();
-        }
-        (p, n)
+        pick(&mut self.sh.q().pics, self.epoch, now, |x| {
+            !done || self.rings.iter().zip(&x.f).all(|(r, &f)| r.ready() > f)
+        })
     }
 
     /// Whether a frame of the current position waits in the queue (decoded or not).
@@ -317,6 +311,27 @@ impl Drop for Video {
             let _ = t.join();
         }
     }
+}
+
+/// `Video::take` from queue `q` in epoch `e`, of the frames `ready` passes.
+fn pick(
+    q: &mut VecDeque<Pic>,
+    e: u32,
+    now: f64,
+    ready: impl Fn(&Pic) -> bool,
+) -> (Option<Pic>, usize) {
+    let (mut p, mut n) = (None, 0);
+    // frames of an older epoch wait for the media thread to drop or keep them
+    while let Some(&x) = q.front()
+        && x.e == e
+        && x.t <= now + EPS - p.map_or(0.0, |_| LAG)
+        && ready(&x)
+    {
+        n += p.is_some() as usize;
+        p = Some(x);
+        q.pop_front();
+    }
+    (p, n)
 }
 
 /// Releases every decoder frame below `r[i]` of ring `i`.
@@ -585,6 +600,88 @@ pub(crate) mod tests {
         let mut o = [&[][..]; 4];
         assert_eq!(nals(&b, 4, &mut o), 2);
         assert_eq!((o[0], o[1]), (&[0xa, 0xb][..], &[0xc][..]));
+    }
+
+    /// The frames UI frames take from a queue the decoder keeps 3 frames ahead (as measured), over 2 minutes of
+    /// refreshes at several phases against the frames, on a clock read with the jitter measured on COSMIC (the UI
+    /// frame's instant ±0.6 ms around the refresh and at most 2.4 ms late; the clock ±0.1 ms, taken as ±0.5): as many
+    /// repeats and skips as the rates ask for (±1: one per beat), never a skip right after a repeat; the shown frame
+    /// never ahead of the clock and behind it by less than a frame and `LAG`; at 30 fps and below the newest frame
+    /// due.
+    #[test]
+    fn frame_choice() {
+        // xorshift64: the same jitter every run
+        let mut x = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut rnd = move || {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            (x >> 11) as f64 / (1u64 << 53) as f64
+        };
+        let secs = 120.0;
+        for fps in [60000.0 / 1001.0, 60.0, 30000.0 / 1001.0, 24000.0 / 1001.0] {
+            let times: Vec<f64> = (0..((secs + 2.0) * fps) as usize)
+                .map(|k| k as f64 / fps)
+                .collect();
+            for hz in [59.998, 60.0, 75.0, 144.0] {
+                // the clock at the refresh: on a frame's due time (the worst case at equal rates), either side of
+                // it, half a refresh off
+                for ph in [-EPS - 2e-3, -EPS, -EPS + 2e-3, 0.5 / hz] {
+                    // the first refresh shows a frame however early its clock reads
+                    let mut nk = frame_at(&times, 1.0 + ph - 3e-3);
+                    let (mut q, mut held) = (VecDeque::new(), None::<Pic>);
+                    // repeats, skips, skips right after a repeat; the newest due frame's repeats and skips
+                    let (mut rep, mut skip, mut pair, mut nat) = (0, 0, 0, [0, 0]);
+                    let (mut was, mut d0) = (false, 0);
+                    let n = (secs * hz) as usize;
+                    for i in 0..=n {
+                        while q.len() < 3 {
+                            let (f, r, t, e) = ([0; 2], [0; 2], times[nk], 0);
+                            q.push_back(Pic { f, r, k: nk, t, e });
+                            nk += 1;
+                        }
+                        let ui = match rnd() < 0.01 {
+                            true => 2.4e-3,
+                            false => (rnd() - 0.5) * 1.2e-3,
+                        };
+                        let now = 1.0 + i as f64 / hz + ph + ui + (rnd() - 0.5) * 1e-3;
+                        let (p, s) = pick(&mut q, 0, now, |_| true);
+                        let d = frame_at(&times, now);
+                        held = p.or(held);
+                        let h = held.unwrap();
+                        let what = format!("{fps:.3} fps, {hz} Hz, phase {ph:.4}, refresh {i}");
+                        assert!(
+                            h.t <= now + EPS && h.t > now + EPS - LAG - 1.0 / fps,
+                            "{what}"
+                        );
+                        if fps < 31.0 && i > 0 {
+                            assert_eq!(h.k, d, "{what}: not the newest frame due");
+                        }
+                        if i > 0 {
+                            (rep, skip) = (rep + p.is_none() as usize, skip + s);
+                            pair += (was && s > 0) as usize;
+                            nat[0] += (d == d0) as usize;
+                            nat[1] += d.saturating_sub(d0 + 1);
+                        }
+                        (was, d0) = (p.is_none(), d);
+                    }
+                    // frames that became due over the n refreshes: shown once each, or as many skipped as they
+                    // outnumber the refreshes
+                    let due = (fps * n as f64 / hz).round() as usize;
+                    let (ir, is) = (n.saturating_sub(due), due.saturating_sub(n));
+                    println!(
+                        "{fps:.3} fps, {hz} Hz, phase {:+.1} ms: {rep} repeats, {skip} skips (ideal {ir}, {is}); \
+                         the newest frame due: {}, {}",
+                        ph * 1e3,
+                        nat[0],
+                        nat[1]
+                    );
+                    let what = format!("{fps:.3} fps, {hz} Hz, phase {ph}");
+                    assert!(rep.abs_diff(ir) <= 1 && skip.abs_diff(is) <= 1, "{what}");
+                    assert_eq!(pair, 0, "{what}: a repeat, then a skip");
+                }
+            }
+        }
     }
 
     /// FFmpeg's NV12 (P010 when `deep`) of frame `k` (presentation order) of video stream `t` (test tool).

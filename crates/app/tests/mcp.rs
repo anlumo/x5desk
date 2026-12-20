@@ -8,9 +8,14 @@ use std::{
     io::{BufRead, BufReader, Read, Write},
     path::{Path, PathBuf},
     process::{Child, ChildStdin, Command, ExitStatus, Stdio},
-    sync::{Arc, Mutex, mpsc},
+    sync::{Arc, Mutex, OnceLock, mpsc},
     time::{Duration, Instant},
 };
+
+/// `p` canonical and plain: the form `mcp::paths::readable` takes (it refuses std's verbatim `\\?\` form on Windows).
+fn canonical(p: impl AsRef<Path>) -> PathBuf {
+    PathBuf::from(mcp::paths::shown(&std::fs::canonicalize(p).unwrap()))
+}
 
 /// A temp dir of the test's and its endpoint, removed whole when it drops.
 struct Tmp {
@@ -70,6 +75,9 @@ fn x5desk(t: &Tmp, args: &[&str]) -> Command {
         .env("XDG_CONFIG_HOME", t.d.join("config"))
         .env("XDG_CACHE_HOME", t.d.join("cache"))
         .env("TMPDIR", t.d.join("tmp"))
+        // Windows' temp dir
+        .env("TMP", t.d.join("tmp"))
+        .env("TEMP", t.d.join("tmp"))
         .env("USERPROFILE", t.d.join("home"))
         .env("APPDATA", t.d.join("config"))
         .env("LOCALAPPDATA", t.d.join("cache"))
@@ -856,9 +864,12 @@ fn warm() -> PathBuf {
 
 /// Dir `d`, made owner-only (cubecl's base must be the user's alone).
 fn private(d: &Path) {
-    use std::os::unix::fs::PermissionsExt;
     std::fs::create_dir_all(d).unwrap();
-    std::fs::set_permissions(d, std::fs::Permissions::from_mode(0o700)).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(d, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
 }
 
 /// synth's recording, 300 frames of 256² a lens (no IMU), in `<t>/src`.
@@ -1030,9 +1041,35 @@ fn no_video(d: &Path) {
     assert!(left.is_empty(), "{left:?}");
 }
 
-/// A long export of `src`: 360 at 5760 × 2880 in H.265 Main 10 (`pano57`) without RAFT, the whole clip.
+/// A long export of `src`: 360 at 5760 × 2880 in H.265 (`pano57`) without RAFT, the whole clip; Main 10 where the GPU
+/// encodes it ([`main10`]), else Main.
 fn long(src: &Path) -> Value {
-    json!({ "path": src.to_str().unwrap(), "preset": "pano57", "raft": false, "stabilisation": "off" })
+    let mut a = json!({ "path": src.to_str().unwrap(), "preset": "pano57", "raft": false, "stabilisation": "off" });
+    if !main10() {
+        a["ten_bit"] = json!(false);
+    }
+    a
+}
+
+/// Whether this machine's GPU encodes H.265 Main 10, as the self-test child (`x5desk mcp gpu-check`) reports it; asked
+/// once a run. Where it doesn't, the tests' long exports are 8-bit, at the same size and length. Called under [`gpu`].
+fn main10() -> bool {
+    static MAIN10: OnceLock<bool> = OnceLock::new();
+    *MAIN10.get_or_init(|| {
+        let t = Tmp::new("main10");
+        let mut k = spawn_args(&t, &["mcp", "gpu-check"], &[]);
+        let s = k.wait();
+        assert!(s.success(), "{s}; stderr:\n{}", k.stderr());
+        // its stdout ended with it
+        let last = k.out.iter().last().unwrap();
+        let v: Value = serde_json::from_str(&last).unwrap();
+        let yes = (v["info"]["encode"].as_array().unwrap().iter())
+            .any(|c| c["codec"] == "h265" && c["ten_bit"] == true);
+        if !yes {
+            println!("this GPU encodes no H.265 Main 10: the long exports are 8-bit");
+        }
+        yes
+    })
 }
 
 /// A string as it is, anything else as JSON (for what the tests print).
@@ -1289,6 +1326,7 @@ fn gpu_synthetic() {
         assert!(n.iter().all(|n| n["params"]["total"] == 301.0), "{n:?}");
         assert!(x.windows(2).all(|w| w[0] < w[1]), "{x:?}");
         if qp.is_null() {
+            assert_eq!(s["ten_bit"], json!(main10()), "{v}");
             assert!(x.len() >= 2, "{n:?}");
         }
     }
@@ -1371,6 +1409,7 @@ fn gpu_end_mid_export() {
 /// SIGTERM to `k` while its export `h` runs: exit 0 within 15 s, every stdout line JSON-RPC, neither an `.mp4` nor a
 /// `.part` left, the job's record ended cancelled, the self-test child's pass in the log. Returns how long it took to
 /// exit.
+#[cfg(unix)]
 fn term_export(t: &Tmp, k: &mut Kid, h: &str) -> Duration {
     // SAFETY: a signal to our own child, which has not been reaped (it is still running).
     assert_eq!(unsafe { libc::kill(k.c.id() as i32, libc::SIGTERM) }, 0);
@@ -1393,6 +1432,7 @@ fn term_export(t: &Tmp, k: &mut Kid, h: &str) -> Duration {
 }
 
 /// SIGTERM at ≥ 10 frames of an export.
+#[cfg(unix)]
 #[test]
 fn gpu_sigterm() {
     let _g = gpu();
@@ -1409,6 +1449,7 @@ fn gpu_sigterm() {
 /// database is there (its first kernel built; the compile then runs ≈ 12 s more here). The end waits `RENDERS` for
 /// the run, settles it away (its log line: still compiling) and `_exit`s, the lane still in the driver; otherwise as
 /// at a frame.
+#[cfg(unix)]
 #[test]
 fn gpu_sigterm_compile() {
     let _g = gpu();
@@ -1508,7 +1549,19 @@ fn gpu_blur_synth() {
         "path": p, "output": 360, "width": 3840, "raft": false, "time_s": 2, "blur": ["faces", "plates"],
     });
     let t0 = Instant::now();
-    let (v, r) = k.render("render_still", a, 120);
+    let (mut v, mut r) = k.render("render_still", a, 120);
+    // The API may return an unfinished job after 50 s on a cold GPU.
+    // job_wait returns the same preview when the still is ready.
+    while v["finished"] == false {
+        let remaining = 120u64.saturating_sub(t0.elapsed().as_secs());
+        assert!(remaining > 0, "blurred still did not finish: {v}");
+        let wait = remaining.min(50);
+        (v, r) = k.render(
+            "job_wait",
+            json!({ "job": job(&v), "wait_s": wait }),
+            wait + 20,
+        );
+    }
     println!(
         "blurred still: {:.1} s, its pass {} s",
         t0.elapsed().as_secs_f64(),
@@ -1542,11 +1595,9 @@ fn gpu_blur_synth() {
         (&none, &none, &json!(0), &json!(2)),
         "{v}"
     );
-    assert!(
-        v["path"]
-            .as_str()
-            .unwrap()
-            .ends_with("/synth300_blur_2.00s_360_3840.jpg"),
+    assert_eq!(
+        Path::new(v["path"].as_str().unwrap()).file_name(),
+        Some("synth300_blur_2.00s_360_3840.jpg".as_ref()),
         "{v}"
     );
     let c = r["result"]["content"].as_array().unwrap();
@@ -1567,11 +1618,9 @@ fn gpu_blur_synth() {
         (&json!(60), &json!(20), &json!(true)),
         "{v}"
     );
-    assert!(
-        v["path"]
-            .as_str()
-            .unwrap()
-            .ends_with("/synth300_blur_flat_1280x720.mp4"),
+    assert_eq!(
+        Path::new(v["path"].as_str().unwrap()).file_name(),
+        Some("synth300_blur_flat_1280x720.mp4".as_ref()),
         "{v}"
     );
     let s = k.until(&h, 120, |v| v["phase"] == "detecting");
@@ -1760,7 +1809,7 @@ fn x5_samples() {
             .map(|n| d.join(n))
             .expect("an .insv in X5_SAMPLES"),
     };
-    let real = std::fs::canonicalize(&src).unwrap();
+    let real = canonical(&src);
     let _g = gpu();
     let t = Tmp::new("x5");
     let mut k = gpu_kid(&t, real.parent().unwrap(), "", &warm());
@@ -1917,7 +1966,7 @@ fn x5_lens() {
         println!("X5_SAMPLES unset: skipped");
         return;
     };
-    let real = std::fs::canonicalize(d.join("v627.insv")).unwrap();
+    let real = canonical(d.join("v627.insv"));
     let _g = gpu();
     let t = Tmp::new("lens");
     let mut k = gpu_kid(&t, real.parent().unwrap(), "", &warm());
@@ -2085,7 +2134,7 @@ fn x5_blur() {
             .map(|n| d.join(n))
             .expect("an .insv in X5_SAMPLES"),
     };
-    let real = std::fs::canonicalize(&src).unwrap();
+    let real = canonical(&src);
     let _g = gpu();
     let t = Tmp::new("x5blur");
     let mut k = gpu_kid(&t, real.parent().unwrap(), "", &warm());
@@ -2307,6 +2356,7 @@ fn x5_blur() {
 
 /// A Remote over `x5desk mcp render-worker` with `t`'s dirs (its catalog is not read here) and a start whose log lines
 /// `log` keeps, its self-test in the worker's own `gpu-check` child.
+#[cfg(unix)]
 fn worker(
     t: Arc<Tmp>,
 ) -> (
@@ -2329,6 +2379,7 @@ fn worker(
 }
 
 /// `req` submitted on `lane` into `<dir>/<name>.<ext>`, its `.part` reserved here: the file and the run.
+#[cfg(unix)]
 fn submit(
     r: &mcp::remote::Remote,
     req: mcp::render::Req,
@@ -2347,6 +2398,7 @@ fn submit(
 }
 
 /// Run `run`'s state once `f` holds (looked at every 100 ms, up to `secs`).
+#[cfg(unix)]
 fn run_until(
     run: &Arc<dyn mcp::render::Run>,
     secs: u64,
@@ -2364,6 +2416,7 @@ fn run_until(
 }
 
 /// A 360 still at 3840 without RAFT of `f` at `t` s.
+#[cfg(unix)]
 fn still_req(f: &Path, t: f64) -> mcp::render::Req {
     mcp::render::Req {
         kind: mcp::render::Kind::Still,
@@ -2383,6 +2436,7 @@ fn still_req(f: &Path, t: f64) -> mcp::render::Req {
 /// its worker (SIGKILL) mid-way: the run fails with the worker's end, its `.part` settled by identity, and the next
 /// call's new worker renders a still; that export again ended with the host (`Remote::end(host::WORKER)`): the worker
 /// ends by itself at its stdin's end within the bound (time on stdout), the run cancelled, nothing published.
+#[cfg(unix)]
 #[test]
 fn worker_synth() {
     use mcp::render::{Kind, Lane, Render, Req, RunSt, Want};
@@ -2421,6 +2475,7 @@ fn worker_synth() {
             preset: Some("pano57".into()),
             raft: Some(false),
             stabilisation: Some("off".into()),
+            ten_bit: (!main10()).then_some(false),
             ..Default::default()
         },
     };
@@ -2477,6 +2532,7 @@ fn worker_synth() {
 /// reserved here, the still the size asked and the export the frames planned; then a whole-clip pano57 export killed
 /// with its worker (SIGKILL) mid-way: the run fails with the worker's end, its `.part` settled by identity, and the
 /// next call's new worker renders a still. Timings on stdout (`--nocapture`).
+#[cfg(unix)]
 #[test]
 fn x5_samples_worker() {
     use mcp::render::{Kind, Lane, Output, Render, Req, RunSt, Want};
@@ -2492,7 +2548,7 @@ fn x5_samples_worker() {
             .map(|n| d.join(n))
             .expect("an .insv in X5_SAMPLES"),
     };
-    let real = std::fs::canonicalize(&src).unwrap();
+    let real = canonical(&src);
     let _g = gpu();
     let t = Arc::new(Tmp::new("wx5"));
     let out = t.d.join("agent");
@@ -2548,6 +2604,7 @@ fn x5_samples_worker() {
             preset: Some("pano57".into()),
             raft: Some(false),
             stabilisation: Some("off".into()),
+            ten_bit: (!main10()).then_some(false),
             ..Default::default()
         },
     };

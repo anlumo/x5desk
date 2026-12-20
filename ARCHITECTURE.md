@@ -273,8 +273,9 @@ code uses them.
   `settings::output` checks the kept device's UID and looks a picked device up again on the opening thread when it is
   gone or was missing at its pick (under 1 ms); the editor's preview falls back to the system default as the player
   does. CoreAudio pauses a stream on a picked device that goes away or changes rate under it: the player's error
-  callback then hands its clock to a stand-in on wall time (`Shared::lost`, from a seek to where it stood), so
-  playback and seeks go on in silence (on Linux too).
+  callback then hands its clock to a stand-in on wall time (`Shared::lost`, from a seek to where it stood, which the
+  stand-in waits for the decode thread to take unless the dying callback acknowledged it first), so playback and seeks
+  go on in silence (on Linux too).
 - Faces: `track`'s face pass runs YuNet through Core ML on the Neural Engine and the CPU (`track/src/coreml.rs`,
   `models/yunet_b8.mlpackage`: batch 8, FP16, made from the ONNX by `models/coreml.py`; `models/README`), leaving the
   GPU to the stitcher. The compiled model is kept in `x5desk-coreml` in the temp dir (made 0700; used only if it is
@@ -929,8 +930,12 @@ code uses them.
   (`WgpuSetup::Existing` with it). An MCP host hands it to its `gpu-check` child as `--gpu=<which>`. `--gpu list` prints
   `video::gpus` (index, name, driver, H.265 / H.264 decode and encode from the queue families, wgpu's high-performance
   adapter marked the default) and exits. Without the flag: wgpu's high-performance adapter (as `request_adapter` picks
-  it) while it comes up; when its device doesn't open (an MCP host: or it fails a self-test step with an error, or its
-  self-test child crashes, hangs or ends without an answer on it), the next adapter in wgpu's rank, said on the window's
+  it) while it comes up; when its device doesn't open, or it fails the self-test in a child (a step with an error, or
+  the child crashes, hangs or ends without an answer on it; an MCP host's before its first job, the window's at every
+  start before its device opens: `export::agent::Check`, none passing: the window starts anyway, Settings' Graphics
+  says "GPU check failed"; either way `gpu::CHECK` (`gpu::Failed`) has an alert say it once (`Settings::alert` →
+  `settings::alerts`, after a lost GPU's: the GPU passed over and why, Keep using this one or Always use this one;
+  none passing or `--gpu`'s, OK)), the next adapter in wgpu's rank, said on the window's
   stderr and in Settings' "Passed over" row, and in an MCP host's GPU-up log line and `status`' `gpu.passed_over`. A
   `--gpu` choice is never replaced; with `--gpu`, a crashed, hung or exited self-test child is retried on the schedule,
   as before. Without the flag the window takes the GPU picked in Settings (`settings::pick`: the settings file's `gpu`
@@ -1140,6 +1145,7 @@ code uses them.
     on its Card source; the mount table is read too only with `realcam`, `main::disks`: else `disk::Watch::hook`),
     `gpu-lose[=<s>]` (destroy the device and poll on the UI thread after s seconds, 3 by default: a simulated loss),
     `lost=keep|always|again` (the alert's choice once it shows; with `lostfile=<file>` once that file exists),
+    `check=keep|always` (the GPU check alert's choice once it shows; OK when none passed),
     `import`, `ble=sim`, `ble=sta` (the simulated X5 on
     HomeNet from an earlier session: connect, pair, read its station connection; no join), `battery=<%>` (the `replay=`
     camera's level);
@@ -2114,16 +2120,17 @@ code uses them.
   for the next pass's keymap and popup): the place; a modal state (the Export sheet, the quit question, the unsaved
   project's, Stop agents' jobs, Disconnect, the camera's and Bluetooth's questions as the last pass drew them,
   `Cam::asking` over `Cam::drew_ask`, so one asked and not drawn, on another place or behind another face, holds no key,
-  the lost GPU alert while it asks, `Settings::alerting`, not `lost`, which stays for Graphics after the choice); a text
-  field focused and text to copy (a label's selection too); full screen; what the Viewer shows and whether it exports;
-  the editor's clips, selection, undo and redo (`Editor::depths`: with the steps not in its history yet, so an edit of
-  the last pass is undoable at once) and changes not saved (`App.modified`, from the same end of the pass); the camera;
-  the shutter as drawn in the last pass (`Capture::drew_shutter`) and recording in a mode that marks
-  (`Capture::marking`); whether the Library's recent list has a file; live, and an output ready for Go live
-  (`Live::is_live`, `Live::can_go`: the Stream place's button's condition). Under a modal state only Quit, zoom, full
-  screen and text editing stay on. `menu::kind` sorts the commands for macOS's bar, which acts without a window too:
-  Shows (they show something, so a minimised window comes back first: Find…, Open Recent's items, Clear Menu, Go Live
-  and Stop Streaming among them), Content, Device (Mark Highlight, which needs no window) and Always (Quit).
+  a start's alerts while one asks, the lost GPU's and the GPU check's, `Settings::alerting`, not `lost` or `check`,
+  which stay for Graphics after the choice); a text field focused and text to copy (a label's selection too); full
+  screen; what the Viewer shows and whether it exports; the editor's clips, selection, undo and redo (`Editor::depths`:
+  with the steps not in its history yet, so an edit of the last pass is undoable at once) and changes not saved
+  (`App.modified`, from the same end of the pass); the camera; the shutter as drawn in the last pass
+  (`Capture::drew_shutter`) and recording in a mode that marks (`Capture::marking`); whether the Library's recent list
+  has a file; live, and an output ready for Go live (`Live::is_live`, `Live::can_go`: the Stream place's button's
+  condition). Under a modal state only Quit, zoom, full screen and text editing stay on. `menu::kind` sorts the commands
+  for macOS's bar, which acts without a window too: Shows (they show something, so a minimised window comes back first:
+  Find…, Open Recent's items, Clear Menu, Go Live and Stop Streaming among them), Content, Device (Mark Highlight, which
+  needs no window) and Always (Quit).
   - Each key has one owner. The keymap (`menu::keymap`, a pure function of a pass's input, the state, `menu::native` and
     the OS's keys) runs at the start of each `ui` pass, before anything reads the events, on every OS while no menu bar
     of ours is up: on Linux and Windows always; on macOS the bar takes the Cmd keys and the keymap takes none, and only
@@ -2670,8 +2677,8 @@ code uses them.
   backend), settles each that ended (a done still once its preview is kept), and probes the GPU at once after a job
   failed as a lost device fails one or a watchdog cancel, and a suspect one at most every 30 s: `poll(Poll)`, then a
   4 × 4 clear read back within 5 s. A failed probe makes it `Dead`: GPU tools off until the server restarts (Claude
-  Code: `/mcp`, reconnect), every run of the host cancelled (a submit under way only marked: its run is not cancelled,
-  TODO) and settled failed 15 s later at the latest; a parked or waiting job never touched the device and is left (an
+  Code: `/mcp`, reconnect), every run of the host cancelled (a submit under way marked: it cancels the run it gets
+  back) and settled failed 15 s later at the latest; a parked or waiting job never touched the device and is left (an
   export held back while it was being submitted loses that mark with the hold). On a host of x5desk's window the render
   worker that lost its device is retired instead (Render worker, above): GPU tools stay on, the next GPU call starts a
   new worker with a new device, the waiting jobs and a submit under way go there (no loss mark on those: the retired
@@ -2757,7 +2764,8 @@ code uses them.
   off); `gpu-open-fail` (`video::FAIL`: the first adapter's device doesn't open, in the window's process, the host and
   its child) `gpu-check-fail` (the child's first adapter fails step 3; it opens that adapter's device first, so not with
   the 4090 listed), `gpu-check-crash`, `gpu-check-exit` and `gpu-check-hang` (the child aborts, exits with 3, or hangs
-  past the host's 20 s, on its first adapter after naming it and before its device opens) test the fallback. The app's
+  past the host's 20 s, on its first adapter after naming it and before its device opens) test the fallback, the
+  window's start check's too. The app's
   `tests/mcp.rs` runs the real binary (`--sim`, endpoint, home, config, cache and temp dirs in a temp dir of its own):
   every stdout line JSON-RPC and the forced print on stderr, stdin's end,
   SIGTERM and SIGHUP ending a host with exit 0 and its socket and temp dir gone (one started with SIGHUP and SIGINT

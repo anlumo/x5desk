@@ -1624,9 +1624,10 @@ fn reserve(
 /// that took RAFT by default on a GPU without it is checked again without). One cancelled before (job_cancel, the
 /// host's end) ends cancelled and never reaches its lane; an export while x5desk's window encodes waits ([`hold`]);
 /// else its run is kept in `runs` (read as queued until the poller reads it), cancelled at once when a cancel came
-/// meanwhile; a refusal or a panic fails the job, its `.part` settled. A host of x5desk's window ([`cut`]): one whose
-/// cancel came (job_cancel, the host's end, which ends its render worker, so its calls fail) ends cancelled as soon as
-/// it is seen, also when the submit then fails.
+/// meanwhile or, headless, the device was lost meanwhile ([`Shared::lost`]'s mark); a refusal or a panic fails the
+/// job, its `.part` settled. A host of x5desk's window ([`cut`]): one whose cancel came (job_cancel, the host's end,
+/// which ends its render worker, so its calls fail) ends cancelled as soon as it is seen, also when the submit then
+/// fails.
 async fn submit(sh: &Arc<Shared>, h: String, p: Box<Parked>, i: &GpuInfo) -> Result<(), String> {
     let fail = |why: String| match cut(sh, &h) {
         Some(e) => {
@@ -1720,7 +1721,9 @@ async fn submit(sh: &Arc<Shared>, h: String, p: Box<Parked>, i: &GpuInfo) -> Res
         match runs.get_mut(&h) {
             Some(l) => {
                 l.st = LiveSt::Run(run.clone());
-                l.cancel || jobs.r.closing || sh.ct.is_cancelled()
+                // a mark here is a lost device's (the watchdog marks runs only): the run is on that device, and once
+                // the job is settled failed with the loss it would render on into a `.part` settled away
+                l.cancel || l.stuck.is_some() || jobs.r.closing || sh.ct.is_cancelled()
             }
             None => true,
         }
@@ -2500,7 +2503,14 @@ pub(crate) mod tests {
             )
         );
         assert_eq!(v["settings"]["preset"], "pano57");
-        assert_eq!(v["source"][0], "/v/VID_20260117_141148_00_635.insv");
+        assert_eq!(
+            v["source"][0],
+            std::env::temp_dir()
+                .join("v")
+                .join("VID_20260117_141148_00_635.insv")
+                .display()
+                .to_string()
+        );
         assert_eq!(told(RKind::Export, &r.prog(0)), "export: starting the GPU");
         let t = Instant::now();
         r.v[0].live = Some(Snap {
@@ -3929,7 +3939,10 @@ pub(crate) mod tests {
         )
         .await
         .unwrap();
-        assert_eq!(w["path"], paths::shown(&a.join("a/b/clip.mp4")));
+        assert_eq!(
+            w["path"],
+            paths::shown(&a.join("a").join("b").join("clip.mp4"))
+        );
         let s = call(&c, "render_still", json!({ "path": p, "wait_s": 0 }))
             .await
             .unwrap();
@@ -4335,6 +4348,12 @@ pub(crate) mod tests {
             .unwrap();
         f.run(4).set(running(Phase::Frames, 6));
         reads(&c, &cv["job"], "running").await;
+        // an idle spell between the jobs above may have trimmed it already (under load the test's JPEG, or a still
+        // whose whole life the poller never saw and its preview, outlast `TRIM`): each trim is logged before it is
+        // made, and none is made while this job is unfinished
+        let n = (std::fs::read_to_string(&h.sim().unwrap().log).unwrap())
+            .matches("no render for")
+            .count();
         let x = call(&c, "job_cancel", json!({ "job": cv["job"] }))
             .await
             .unwrap();
@@ -4344,11 +4363,11 @@ pub(crate) mod tests {
         );
         // idle: sleep allowed again, the GPU trimmed once
         until(|| h.sh.keep.lock().unwrap().is_none()).await;
-        until(|| f.trims.load(Relaxed) == 1).await;
+        until(|| f.trims.load(Relaxed) == n + 1).await;
         tokio::time::sleep(Duration::from_millis(1500)).await;
         assert_eq!(
             (f.trims.load(Relaxed), h.sh.rendering.load(Relaxed)),
-            (1, 0)
+            (n + 1, 0)
         );
         let log = std::fs::read_to_string(&h.sim().unwrap().log).unwrap();
         for l in [
@@ -4650,9 +4669,10 @@ pub(crate) mod tests {
         std::fs::remove_dir_all(&d).unwrap();
     }
 
-    /// A device lost while a job is being submitted on a headless host: the submit went to that device, so the job's
-    /// run (no run yet at the loss, so no cancel reached it) is settled failed with the loss a grace later, though it
-    /// never ends here; the log says this host's renders stop.
+    /// A device lost while a job is being submitted on a headless host: the submit went to that device, so it cancels
+    /// the run it gets back (no run yet at the loss, so the loss's cancel missed it; after a false loss it would render
+    /// on into a `.part` settled away), and the job is settled failed with the loss. The log says this host's renders
+    /// stop.
     #[tokio::test(flavor = "multi_thread")]
     async fn submit_lost() {
         let f = fake();
@@ -4670,6 +4690,7 @@ pub(crate) mod tests {
             f.on_submit.lock().unwrap().is_none(),
             "the loss came in its submit"
         );
+        assert!(f.run(0).stop.load(Relaxed), "its run not cancelled");
         let s = reads(&c, &x["job"], "failed").await;
         assert_eq!(s["error"], "the GPU device was lost (a test's loss)");
         let log = std::fs::read_to_string(&h.sim().unwrap().log).unwrap();

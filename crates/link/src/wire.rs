@@ -23,11 +23,16 @@ pub fn put(v: &mut Vec<u8>, t: u8, head: &[u8], body: &[u8]) {
 
 /// Message packet (type 4): method, content type 2 (protobuf), `end | dir 0 | id`, reserved.
 pub fn msg(v: &mut Vec<u8>, code: u16, id: u32, end: bool, body: &[u8]) {
+    let h = message_header(code, id, end);
+    put(v, 4, &h, body)
+}
+
+pub fn message_header(code: u16, id: u32, end: bool) -> [u8; 9] {
     let mut h = [0; 9];
     h[..2].copy_from_slice(&code.to_le_bytes());
     h[2] = 2;
     h[3..7].copy_from_slice(&((end as u32) << 31 | id & 0x3FFF_FFFF).to_le_bytes());
-    put(v, 4, &h, body)
+    h
 }
 
 /// Socket tunnel packet (type 7).
@@ -112,6 +117,43 @@ pub fn next(b: &[u8]) -> Result<Option<(Pkt<'_>, usize)>, ()> {
         _ => Pkt::Other,
     };
     Ok(Some((k, n)))
+}
+
+/// One checked X6 envelope, possibly split across reads. Only control messages
+/// are dispatched until other X6 packet types have been verified.
+pub fn next_ucd2(b: &[u8]) -> Result<Option<(Pkt<'_>, usize)>, ()> {
+    if b.len() < 12 {
+        return Ok(None);
+    }
+    if !b.starts_with(b"UCD2\x01\x0c") {
+        return Err(());
+    }
+    let len = u32_(&b[8..]) as usize;
+    if len > 2 * 1024 * 1024 {
+        return Err(());
+    }
+    let n = len + 16;
+    if b.len() < n {
+        return Ok(None);
+    }
+    let pkt = match crate::ucd2::decode(&b[..n]).map_err(|_| ())? {
+        crate::ucd2::Packet::Message {
+            code,
+            notification: note,
+            id,
+            end,
+            body,
+            ..
+        } => Pkt::Msg {
+            code,
+            note,
+            id,
+            end,
+            body,
+        },
+        _ => Pkt::Other,
+    };
+    Ok(Some((pkt, n)))
 }
 
 /// Offset just past the sync marker.
@@ -202,5 +244,38 @@ mod tests {
         assert!(next(&hex("06 00 00 00 05 00 00")).is_err());
         let s = hex("01 02 11 00 00 00 06 00 00 73 79 4e 63 65 4e 64 69 6e 53 aa");
         assert_eq!(mark(&s), Some(19));
+    }
+
+    #[test]
+    fn x6_stream_boundaries() {
+        use crate::ucd2::encode;
+        let hb = encode(5, 255, &[]);
+        assert_eq!(hb[12..], 0xd78b4454u32.to_le_bytes());
+        let mut payload = message_header(200, 42, true).to_vec();
+        payload.extend([8, 3]);
+        let msg = encode(4, 0, &payload);
+        for n in 0..msg.len() {
+            assert_eq!(next_ucd2(&msg[..n]), Ok(None));
+        }
+        let mut stream = [hb.as_slice(), &msg].concat();
+        let (pkt, n) = next_ucd2(&stream).unwrap().unwrap();
+        assert_eq!((pkt, n), (Pkt::Other, hb.len()));
+        assert_eq!(
+            next_ucd2(&stream[n..]),
+            Ok(Some((
+                Pkt::Msg {
+                    code: 200,
+                    note: false,
+                    id: 42,
+                    end: true,
+                    body: &[8, 3],
+                },
+                msg.len()
+            )))
+        );
+        stream[n + 15] ^= 1;
+        assert!(next_ucd2(&stream[n..]).is_err());
+        stream[n + 8..n + 12].fill(255);
+        assert!(next_ucd2(&stream[n..n + 12]).is_err());
     }
 }

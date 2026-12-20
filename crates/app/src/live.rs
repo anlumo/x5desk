@@ -39,10 +39,12 @@ use crate::{
 use eframe::{egui, egui_wgpu::RenderState};
 #[cfg(not(target_os = "macos"))]
 use live::dmabuf::Ring;
+#[cfg(unix)]
+use live::obs::Frame;
 use live::{
     dmabuf::Fmt,
     flv,
-    obs::{self, Format, Frame, Server},
+    obs::{self, Format, Server},
     pw,
     rtmp::{self, Rtmp, State},
 };
@@ -55,13 +57,14 @@ use media::{
 };
 #[cfg(target_os = "macos")]
 use std::collections::VecDeque;
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
 use std::os::fd::AsFd;
+#[cfg(unix)]
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::{
     fmt::Write as _,
     io::Write,
     ops::Range,
-    os::unix::fs::{OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, Weak,
@@ -386,12 +389,12 @@ impl Set {
         if let Some(d) = f.parent() {
             crate::private(d)?
         }
-        let mut o = std::fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(f)?;
+        let mut o = std::fs::OpenOptions::new();
+        o.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        o.mode(0o600);
+        let mut o = o.open(f)?;
+        #[cfg(unix)]
         o.set_permissions(std::fs::Permissions::from_mode(0o600))?;
         o.write_all(self.text().as_bytes())
     }
@@ -1044,7 +1047,9 @@ struct Bgs {
 /// The background behind the followed person on OBS's view source ([`Bg`]), while live, OBS shows the view and the
 /// view follows someone: a worker finds the person's mask on a recent output frame handed to it (`effects::Matte`, the
 /// network under `BURN`), and each frame fits the newest one to itself (`effects::Fit`): the output thread never
-/// waits for the worker. Dropping it ends the worker, which no one waits for either.
+/// waits for the worker. Dropping it ends the worker, which no one waits for either. Windows has no OBS output to draw
+/// it on.
+#[cfg_attr(windows, allow(dead_code))]
 struct Bgo {
     sh: Arc<Bsh>,
     th: thread::Thread,
@@ -1124,6 +1129,7 @@ impl Bgo {
 
     /// Frame `img` (drawn; `iv` its view, which this draws into) with the newest mask's background `b`, submitted; the
     /// frame goes to the idle worker too, with the subject's box `bx` on it. Whether a mask was there to apply.
+    #[cfg_attr(windows, allow(dead_code))]
     fn frame(
         &mut self,
         g: &Gpu,
@@ -4006,10 +4012,13 @@ impl Outs {
         // the last reference to a player the UI closed may be this one
         drop(src);
         st.subj = sb.is_some();
+        // the OBS view's background (`Bgo`): Linux and macOS
+        #[cfg(unix)]
         let back = match set.bg {
             Bg::Blur => effects::Back::Blur(set.bgr / 100.0),
             _ => effects::Back::Clear,
         };
+        #[cfg_attr(windows, allow(unused_mut))]
         let mut bga = false;
         if let Some(d) = due {
             match ready {
@@ -4044,7 +4053,8 @@ impl Outs {
                     Err(e) => *t.err.lock().unwrap() = Some(tr!("encoder input: {e}", e)),
                 }
             }
-            #[cfg(not(target_os = "macos"))]
+            // DMA-BUFs: Linux (OBS never starts on Windows)
+            #[cfg(target_os = "linux")]
             if let Some((s, outs)) = obs.as_mut().filter(|_| ready) {
                 for (k, ((id, _, w, h, _), o)) in OBS.iter().zip(outs.iter_mut()).enumerate() {
                     let (Some(i), Some((r, vs, _))) = (ob[k], &o.ring) else {
@@ -4426,12 +4436,19 @@ mod tests {
         // an existing directory and file with looser permissions end up owner-only too
         std::fs::create_dir_all(&d.0).unwrap();
         std::fs::write(&f, "").unwrap();
-        let mode = |p: &Path, m| std::fs::set_permissions(p, std::fs::Permissions::from_mode(m));
-        mode(&d.0, 0o755).unwrap();
-        mode(&f, 0o644).unwrap();
+        #[cfg(unix)]
+        {
+            let mode =
+                |p: &Path, m| std::fs::set_permissions(p, std::fs::Permissions::from_mode(m));
+            mode(&d.0, 0o755).unwrap();
+            mode(&f, 0o644).unwrap();
+        }
         s.save(&f).unwrap();
-        let got = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
-        assert_eq!((got(&d.0), got(&f)), (0o700, 0o600));
+        #[cfg(unix)]
+        {
+            let got = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+            assert_eq!((got(&d.0), got(&f)), (0o700, 0o600));
+        }
         assert_eq!(
             Set::parse(&std::fs::read_to_string(&f).unwrap()).key,
             "abcdef"
@@ -4586,6 +4603,7 @@ mod tests {
     impl Kid {
         /// Spawns `c`. The child also gets SIGKILL when this thread ends, so a test process that dies without
         /// unwinding (killed, aborted) leaves no listener behind.
+        #[cfg(unix)]
         fn new(c: &mut std::process::Command, f: &Path) -> Kid {
             use std::os::unix::process::CommandExt;
             let pp = std::process::id();
@@ -4602,6 +4620,12 @@ mod tests {
                     Ok(())
                 })
             };
+            Kid(c.spawn().unwrap(), f.into())
+        }
+
+        /// Spawns `c`; with no fork to hook, a test process that dies without unwinding can leave its listener.
+        #[cfg(not(unix))]
+        fn new(c: &mut std::process::Command, f: &Path) -> Kid {
             Kid(c.spawn().unwrap(), f.into())
         }
     }
@@ -6397,6 +6421,7 @@ mod tests {
     }
 
     /// A frame of the Stream place, 1600 × 2000, with the events `ev`: its AccessKit tree (AccessKit on in `ctx`).
+    #[cfg_attr(not(unix), allow(dead_code))]
     fn screen(
         ctx: &egui::Context,
         rs: &RenderState,
@@ -6421,6 +6446,7 @@ mod tests {
     }
 
     /// A frame's texts: its nodes' values and labels.
+    #[cfg_attr(not(unix), allow(dead_code))]
     fn texts(u: &egui::accesskit::TreeUpdate) -> Vec<String> {
         (u.nodes.iter())
             .flat_map(|(_, x)| [x.value(), x.label()])
@@ -6499,6 +6525,8 @@ mod tests {
     /// setting, Ready while on and not live; its switch's tip names the plugin and where it is served (macOS: the
     /// .plugin and the service name, never "Linux and macOS only"; Linux: the .so and the socket). macOS: the plugin's
     /// line (one of its states) on the card.
+    // OBS has no source on Windows: its card there reads otherwise
+    #[cfg(unix)]
     #[test]
     fn obs_card() {
         let g = Arc::new(Gpu::new().unwrap());
@@ -7011,7 +7039,9 @@ mod tests {
             f: 0,
             skip: 2,
             rep: 0,
-            t0: mono() - 754_000_000_000,
+            // ahead, not behind: the clock counts from boot, which can be less than 754 s ago, and the uptime is t0's
+            // distance from now (`abs_diff`), floored; the half second is the time until `states` reads it
+            t0: mono() + 754_500_000_000,
             rate: 48000,
             err: None,
         };

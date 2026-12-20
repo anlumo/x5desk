@@ -1325,7 +1325,9 @@ mod unix {
         let s = String::from_utf8_lossy(&o.stdout).to_string();
         let l = s.lines().find_map(|l| l.trim_start().strip_prefix("0: "));
         let l = l.unwrap_or_else(|| panic!("no GPU listed: {s}"));
-        l.split(';').next().unwrap().trim().to_string()
+        // the name alone: where the driver reports itself (Vulkan) its name and version follow, Metal reports none
+        let l = l.split(';').next().unwrap();
+        l.split(", driver ").next().unwrap().trim().to_string()
     }
 
     /// An agent's export of `src` (pano57) through `k`, once it made 3 frames: its job.
@@ -7755,7 +7757,10 @@ mod unix {
         {
             let t = Tmp::new("cardmount");
             let card = t.t.join("card");
-            std::fs::create_dir_all(card.join("DCIM/Camera01")).unwrap();
+            let cam = card.join("DCIM/Camera01");
+            std::fs::create_dir_all(&cam).unwrap();
+            // a recording: the album opens no empty card by itself (`cam::disk`'s `auto_show`)
+            std::fs::write(cam.join("VID_20260116_152935_00_603.insv"), b"x").unwrap();
             let close = t.t.join("close");
             let test = format!(
                 "lib=album,mount={},close={}",
@@ -7772,7 +7777,7 @@ mod unix {
             let c = c.spawn().unwrap();
             println!("  window cardmount: pid {}", c.id());
             let mut w = Win { c, log, close };
-            w.said("x5desk: album of 0 items listed", 60.0);
+            w.said("x5desk: album of 1 items listed", 60.0);
             std::thread::sleep(Duration::from_secs(2));
             assert!(!w.out().contains("x5desk: library: note:"), "{}", w.out());
             assert!(w.close().success(), "{}", w.out());

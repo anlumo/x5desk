@@ -24,6 +24,16 @@ comparison page <https://claude.ai/artifact/WzKEEXqGvqmLj1ojXMq9p8>). Their figu
   overlap. golblick reads a stored guard factor of 1.0225 (field of view about 2.25 % narrower) and picks it per
   photo by scoring the overlap at both angles. Find the field, shrink the image circle when set; needs a clip shot
   with guards.
+  X6 data from the contributor of issue #1 (2026-12-16, one body, Premium Lens Guards): trailer field 68 is 5 with
+  guards and 0 without, calibration strings #111 / #112 unchanged; a correction fitted on one guarded still (both
+  focal lengths ×1.018, first radial coefficient +0.056 a lens, a 192° mask) brought the angular disagreement with the
+  camera's own panorama from 0.94–1.10° to 0.29–0.30° on four guarded clips (4K30, 8K30, 8K50), and forced on a bare
+  clip made it worse (0.28° → 1.00°). Asked for (2026-12-17): field 68 read as metadata first, with tests on
+  synthetic trailers; then the correction from a table by model and guard state, checked on a second body or scene.
+  Field 68 is read since PR #8 (squash-merged 2026-12-20 as 51516cb): `media::insv::Meta::guard_code`, the raw value,
+  not interpreted (the contributor's clips: X6 0 bare and 5 guarded, X5 0 bare on two clips at v1.14.21, X4 6 bare).
+  Unknown: what the X5 writes with guards. The user has X5 lens guards, stored away (2026-12-17): a pair of X5 clips
+  with and without them comes later.
 - [ ] **Score colour matching against the Insta360 app's export.** golblick found lens balancing worse than none against
   the vendor player (error 4.0 with, 2.4 without; near content moved 10–13 levels). Ours (`Opts::colour`, on by default:
   `app/src/export.rs` `colour: true`) was never scored that way. Error against an Insta360 app export of the same clip,
@@ -395,8 +405,29 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
   the clips hold almost no plate an export hides either (a pass over all of v635: 5 detections, none hidden), so
   `privacy_parity` compares plate detections only; the M4 figures (1.6 times the span, 160 MB freed by the trim)
   predate our detector.
-- [ ] **Tests that fail on main.** Flaky: the app's `live::follow::tests::pick` (real time: "the view 7.9° off the
-  subject") failed in two full suites under load (2026-12-04, 2026-12-06) and passes alone (3 of 3). The fake GPU
+- [ ] **The window test's `encoding` failed for a while on 2026-12-20, cause unknown.** Four of four runs between 07:55
+  and 08:01 never said "exportfile: the exports wait for" within 60 s (the window kept drawing at 60 fps; the Viewer
+  never counted as idle); from 08:20 on the same code passed 11 of 11 and a build of 2026-12-16 01:31 5 of 5. In the
+  failed runs the window's GPU check took 0.9–1.0 s against 0.16–0.21 s in cold runs by hand, so GPU or host were slow
+  just then (a guess). The whole window test passed after that (53 cases, 514 s). By hand the line comes 12–16 s after a cold start (debug and release), 2.6 s warm. If it comes
+  back: `target/window-scratch/why-instrument.patch` prints what the Viewer waits for.
+- [ ] **Tests that fail on main.** Fixed 2026-12-16: the app's `live::follow::tests::pick` ("the view 7.9° off the
+  subject (0.0° in the window)", full suites under load 12-04, 12-06) took the view's window as the last 23 samples,
+  but missing and lost samples weigh nothing in the smoothing and repeat the tracker's last box: with the models held
+  elsewhere for over 3 σ right after the last sample with weight and the subject then lost for 22 steps, the view
+  stays where the smoothing had it (behind a subject crossing at some 60°/s) while the last 23 samples give a 0° cone.
+  The window now ends at the last sample with weight. With a test-only thread holding the models 1.5 s of every 2 s
+  and 40 CPU burners it failed 1 of 15 with that very message, 0 of 15 after. `export::agent::tests::kid_crash`
+  (once in a full suite 2026-12-13, the SIGABRT child's adapter unnamed; not reproduced since): the host took the
+  self-test child's stdout at the pipe's end, waiting up to 2 s after the child's own, and a child another thread is
+  starting holds a copy of the write end from its fork to its exec. With the test's body looped in 8 GB processes
+  beside 8 threads starting children (3 at once, 40 burners) that end came up to 1.31 s late (1,225 times over
+  20 ms), never 2 s; 300 runs alone and 100 with the other kid tests passed. Since 2026-12-16 the host takes the
+  child's lines as they come and stops 2 s after its end, whatever holds the pipe (`export::agent::child`). Seen once
+  on 2026-12-13 and passing on the next run: the window test's `quitcl` (the
+  agent's export done at 85.7 fps before the check that it still runs). Fixed: `live::tests::header` failed within 12.5
+  min of boot: its `t0` was `mono() - 754 s`, which underflows before then (CLOCK_MONOTONIC counts from boot); it is
+  754.5 s ahead now, the header reading the distance (`abs_diff`), and passed at 11 min of uptime. The fake GPU
   check's "Text file busy" (`kid_every`, a script still open for writing in a process another test thread forked) is
   fixed in the test helper (it runs the script until it no longer fails so; 100 of 100). Fixed: the app's MCP test
   `x5_samples` asked for 10–40 s, written against a
@@ -793,8 +824,38 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
   Under way on its own branch (`audio-360`, 2026-12-13): the four channels are first-order ambisonics with the omni
   channel (W) first (elements SCE CPE SCE, all decodable by the stock decoder one element at a time); every consumer
   gets W on both sides first, the view-following decode and spatial 360° exports later.
-- [ ] **Wayland frame pacing with the display on.** Open since the plan; I found no measurement on a lit native
-  Wayland display (the tests run under XWayland, as Wayland sends no frame callbacks while the display is off).
+- [x] **Wayland frame pacing with the display on.** Measured 2026-12-07 on COSMIC 1.12 (release build of a5620f0,
+  Radeon 8060S, RADV / Mesa 26.3.1), the window 910 × 431 on a 1920 × 515 output at 59.998 Hz (a 2560 × 1080 one at
+  59.978 Hz beside it; no VRR), RAFT seam on (no hook switches it off), `stats=30` (`loop` on the short clips).
+  Native Wayland (the app's own `xdg_toplevel` in a `WAYLAND_DEBUG=client` trace, no X window): UI frames lock to
+  the refresh, gap p50 16.65–16.68 ms, p99 17.4–17.6 ms; v635 (full and proxy) and v606 at 29.97 fps: every due
+  frame shown, none dropped or late; A/V (shown pts − clock) p50 −16 ms, half a frame. Max gap 30.5–30.8 ms on the
+  full-resolution loops: the trace's frame callbacks show one missed refresh per loop restart (5 in v635's 5 loops),
+  none on the proxy's (likely the seek; not traced further). XWayland on the same display: the same video figures,
+  but twice the UI frames (3583–3600 in 30 s, gap p50 3–15 ms): the X11 swapchain doesn't hold a frame per vblank.
+  GPU (GFX busy) 80–85 % on the 30 fps clips, the `raft playing` thread ~70 % of a core. Scripts and logs:
+  `target/pacing-scratch` (`bin/runs.sh`; `logs-1` is a pass without `loop` and with a broken sampler).
+- [x] **60 fps rides dropped 13–17 % of their frames in the player** (fixed 2026-12-07). Measured on
+  `VID_20260413_173716_00_717` (two HEVC 2880² streams at 59.94 fps): due 1798–1799 in 30 s, dropped 204–315, late 0,
+  on native Wayland and XWayland alike. Not the decode: a per-UI-frame trace showed the queue 3 frames ahead, all
+  decoded on 1794 of 1800 refreshes, the newest 13–40 ms ahead of the clock (p50 25 ms). The audio clock moved once
+  per device buffer (512 frames, 10.7 ms on PipeWire), so from one refresh to the next it read 10.7 or 21.3 ms on
+  (±5.2 ms against wall time): at 59.94 fps a refresh had no new frame due and a later one two (259–321 repeats and as
+  many skips in 30 s, 70–100 % of the skips right after a repeat; no skipped frame ever shown). The RAFT seam backed
+  off on the skips (GFX 9–18 %). The silent clock (2 ms steps) dropped 28. Fix: `media::audio::Clock` runs on wall
+  time between buffers, up to the end of the audio handed over that plays without a gap (±0.1 ms against wall time;
+  pause and underruns still hold it); the frame choice (`clip::pick`) takes the next frame instead of skipping it for
+  one due less than `clip::LAG` (4 ms) ago, which absorbs the UI frames' own timing (±0.6 ms, up to 2.4 ms late; on a
+  smooth clock that alone gave 10–13 repeat/skip pairs in 30 s around the 17 s beat of 59.94 fps on 59.998 Hz); the
+  stats count a frame due `LAG` after its time. After (release build, same display): the ride 1799 shown of 1799,
+  none dropped or late on Wayland, XWayland and the silent clock, 2 repeats in 30 s (the drift asks 1.7), GFX
+  85–90 %, the seam thread 78–81 %; v635 and v606 none dropped or late, v635's frames held 1 or 3 refreshes instead of
+  2 down from 58 to 19. Test: `clip::tests::frame_choice` (2 minutes of refreshes, 59.94/60/29.97/23.976 fps on
+  59.998/60/75/144 Hz with the measured jitter: repeats and skips as the rates ask ±1, never a skip right after a
+  repeat; the old choice gave 159–1827 pairs), media `audio::tests::clock_runs_between_buffers`. Not verified: audio
+  backends other than PipeWire (CoreAudio, Windows), 75/144 Hz and VRR displays outside the unit test, the editor's
+  and `movie.rs` playback (same `take` and clock). Skips a display can't avoid (video faster than it: 120 fps, 60 fps
+  on 50 Hz) still back the seam off, as before. Scripts and logs: `target/ride-scratch`.
 
 ## Colour
 
@@ -859,13 +920,17 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
     notarise), then notarytool and stapler on the image: two submissions, untried. No notarised copy has been launched
     yet (from Finder, quarantined, online or offline): only spctl and syspolicy_check judged it.
   - A plugin shipped apart from the app: notarised as a zip (`obs-plugin.sh --notarize <profile>`, not written).
-  - The user's Linux run before the merge (the spec's runs A-C in one: live `--test obs --test obs_stall` and `--lib`,
-    obs `--lib` and `guard`, `cargo test -p cam`, the app's `live::tests`, the help test, the e2e with `X5_OBS_APP`,
-    `X5_APP` and `X5_SAMPLES` on fresh dirs). Changed for Linux in stage 6 and untried there: the plugin's shutdown
-    audio gate (`free_type_data`) is registered on Linux too, and the e2e finds the built `.so` with `built::dylib()`
-    (cargo's newer build-dir layout). Until then only the cross-check ran. The Linux agent's instructions:
-    `target/syphon-wt/target/om/linux-handoff.md` in the main checkout, untracked (`/target` is ignored), so the user
-    copies it over.
+  - Done 2026-12-13: the Linux run before the merge, on the merge with the Windows port (PR #2), Radeon 8060S, COSMIC,
+    without the handoff file (it stayed on the Mac). live `--lib --test obs --test obs_stall`, obs `--lib` and the e2e
+    4 of 4 (`obs`, `guard`, `alpha`, `app` with `X5_OBS_APP`, `X5_APP` and `X5_SAMPLES` on fresh dirs; `built::dylib()`
+    finds the `.so` in cargo's build-dir layout), cam 79, the app's unit tests 302 (`live::tests` and the help test
+    among them), its `--test mcp` 31, `--test window` all 53 cases (49 on the macOS work before the merge; `hidden`,
+    `hiddenwd`, `playermin` and `quitcl` on the merge, after failing with the display unplugged; `first_gpu` passed
+    `<name>, driver <driver>` to
+    `--gpu`, which no adapter matches on Linux: fixed, 534ee52). The e2e runs one test at a time on Linux
+    (`--test-threads=1`): `obs` makes `X5_OBS` fresh while `alpha` sets up `X5_OBS/alpha` (as before this work). Five
+    clippy warnings on this work's lines: `library.rs` 1166 and `window/x5.rs` 3661 (a clone to make a slice),
+    `library.rs` 1180 and `live.rs` 5705 (very complex types), `camera/tests.rs` 1012 (`is_multiple_of`).
   - Metal's release is a heuristic: two OBS ticks after the replacement, as nothing tells when OBS's Metal GPU is done.
     OpenGL forced to tick + 2 at 30 sharpened 4K items (OBS still 58 fps) handed back 389 of 454 replaced frames
     (86 %) while OBS's GPU still read them; so heavy scenes belong on OpenGL (README says so). An idea: raise `LAG`
@@ -885,8 +950,27 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
     by hand, a heavy scene on Metal against OpenGL.
 - [ ] **macOS virtual camera.** The macOS build signs with a Developer ID; its disk image is notarised by hand (done for
   1c3ccac: OBS on macOS, above); the camera extension isn't written (plan §3.2).
-- [ ] **Windows port.** Type-checked only so far. Needs the WinUSB install, Vulkan Video per GPU vendor, the virtual
-  camera (its frames cross into the Frame Server's LocalService account) and the MCP server's tests.
+- [ ] **Windows port.** Builds and runs (README, Requirements); tried on NVIDIA only, with the DPB in one layered image
+  since that driver lacks separate reference images. Needs the WinUSB install, Vulkan Video on AMD and Intel, the virtual
+  camera (its frames cross into the Frame Server's LocalService account) and the MCP server's tests. Type-checked here
+  2026-12-14 (`cargo check --target x86_64-pc-windows-msvc`; turso_sdk_kit's build script, under burn, wants `rc.exe`:
+  a symlink named so to `llvm-rc` on PATH serves): the libraries and the app check, with 14 warnings, mostly dead code
+  where the window's hosting of agents is Unix only. The test targets build too (`--all-targets`), the tests that need
+  symlinks, FIFOs, signals, `mcp::remote` or `libc::mktime` gated with `cfg(unix)`. Run on Windows 2026-12-14
+  (`cargo test --release --workspace --no-fail-fast`, RTX 3080, no samples): 877 passed, 2 failed, 6 ignored. Fails:
+  `export`'s `jpeg_synthetic` (the `djpeg` there wants an output file, it doesn't write to stdout; MSYS2's
+  libjpeg-turbo 3.2.1 `djpeg` writes to stdout and passes, PR #3's comments) and `media`'s `music::formats` (ffmpeg's
+  DASH muxer wrote `-single_file_name` into its working directory; since 2026-12-17 it runs in the test's dir, the fix
+  that passed on Windows 11 with a Radeon 780M in a comment on PR #3; not run on Windows here). Gated with `cfg(unix)` because Windows has no IANA time
+  zone, so the camera's clock is never set (`cam::camera::clock`; a Windows to IANA zone mapping would lift it):
+  `camera::tests`' clock tests, `mcp`'s `attached::{release,sessions,connect_race}`, `app`'s `clock_row`; and
+  `live::tests::obs_card`, as OBS has no source here. Since PR #10 (squash-merged 2026-12-20 as 51b4009) cam's
+  `unsafe_names`, `delete_unnoted`, `deferred`, `claim_quiet`, `delete_passes` and `commands` run on Windows again:
+  `connected_with_clock` there takes the "camera clock not set" notice (`delete_unnoted` had taken it for the delete's
+  note) and checks that the clock is untouched; 75 camera library tests passed on Windows 11 (the contributor, simulated
+  cameras; not run on Windows here). The MCP tests' long exports are 8-bit on a GPU whose self-test lists no H.265
+  Main 10 encode (fd2f5ff; the PR had a switch, `X5_TEST_H265_8BIT`); only the Main 10 side was run here (Radeon 8060S,
+  and the 8-bit side forced on it).
 
 ## AI features
 
@@ -1285,7 +1369,21 @@ cuts on the music's beats), seam flow on exports and paused frames (RAFT-small),
 Tests on the real X5 send only request types the camera is known to take (unknown codes once rebooted it); never
 format the SD card.
 
-- [ ] **Live preview and downloads at once.** On 2026-12-04 the user's X5 left Android App mode "due to an error"
+- [ ] **Insta360 X6** (the user, 2026-12-17: "yes to taking on x6 support"). An X6 owner offered the work in issue #1
+  (calibration, USB, live preview, camera control, in small PRs, tested on an X5 and an X6); nobody here has an X6, so
+  hardware checks come from them. Reviewed 2026-12-17: #4 (lens type 193 in v6 calibration, the X5's 200° mask
+  borrowed until measured: squash-merged 2026-12-17 as e24da3f), #5 (an empty volume not opened by itself; on the review's
+  suggestion for every model, squash-merged 2026-12-17 as 086f294), #6 (a test-only UCD2 framing codec on captured packets: asked to bring it with the X6 USB transport
+  that uses it, with fixtures the tests build). Captured X6 data stays out of the repository as the X5's does.
+  #12 (`x5desk --x6-status [--watch]`: read-only status over USB in UCD2 envelopes, the X5 worker passing over an X6;
+  supersedes #6) squash-merged 2026-12-20 as b546ea9, then on its review: 7cf4932 (a read returns why the session
+  ended, between reads or during one; watch mode retries a desync; a wrong model and a missing capture status are
+  `Error::Unexpected`, not `Desync`), de12cfe (tests in test modules, the USB plug notes restored), 6be846c (README,
+  main.rs doc). Simulated device only here; a run on an X6 asked of the contributor. Open: an X6 in app mode shows as
+  "Camera in another USB mode" in the window and "another USB mode (not Android App)" in MCP `status`, wrong for an
+  X6 (a `Plug` state of its own); before X6 preview or downloads, the UCD2 framing behind one seam in `link::io`
+  instead of `ucd2()` checks in five places. #9 (draft, guard projection) builds on #8's field 68 (lens guards, above).
+- [x] **Live preview and downloads at once.** On 2026-12-04 the user's X5 left Android App mode "due to an error"
   (its own screen) during a download with the live view open, and came back as a USB disk. The Insta360 app never
   does both: opening its capture screen pauses all downloads, the album closes the preview, and it fetches one file at
   a time over one tunnel connection; x5desk runs both, 4 connections a file (the preview ~1 MB/s, the download
@@ -1294,6 +1392,8 @@ format the SD card.
   of a dead link (26 s → ~6 s: `link::io` sent each connection's close through the dead transport), the live view
   saying after 2 s without a picture that it shows the camera's last one, the note and the cut download saying the
   camera disconnected, and the download's time left (a 3 s exponential mean of the rate instead of the last 500 ms).
+  Decided 2026-12-15 (the user): left as it is, both at once with 4 connections a file; revisit if the camera drops
+  out of app mode again.
 - [ ] **M4 stage 1 left open** (the camera worker's seams for an agents' host). A pass of the app's own delete is one
   DELETE_FILES of up to 200 URIs (the batch size its tests pin), an agent's beside it of 10 (a headless host's 200, as
   before: stage 2); how long the X5 takes for 200 is unmeasured, so a Disconnect may wait for one such request of the
@@ -1788,19 +1888,19 @@ format the SD card.
   Edit card and Menu commands card from the table; en-GB's "Minimise". New keys on every OS: Settings (Cmd/Ctrl+,), New
   Project (N), Open… (O), Close Window (W), Save Project (S), Save Project As… (Shift+S), Export… (E), the places (1 to
   5), Refresh (R; F5 off macOS), Control-Cmd-F or F11 for full screen, Cmd-? or F1 for Help; Cmd/Ctrl+Plus, Minus, 0
-  and Ctrl+Q are the table's now. The Windows check reaches `cam`, `link`, `media` and `mcp` only: `app` stops at
-  `turso_sdk_kit`'s build script (`rc.exe was not found in PATH and ProgramFiles(x86) is not set`), so Windows stays by
-  hand (stage 4). Left by hand: the keys on real keyboards on Linux (the handoff: the window cases `menukeys`,
-  `menushutter`, `unsaved`, `discmenu`, and the `held` steps of `disc`, `headstop` and `lost`'s `lost0`, since stage 4
-  through the popup where they ask for items) and Windows (stage 4), Ctrl+W in a Linux text field, the digit rule on
-  French AZERTY (Ctrl+4 reaching Stream) and Swiss German (Ctrl+Shift+1 zooming in) layouts, and the keypad with Num
-  Lock off (Ctrl+keypad-4 a word back in a text field, no place; Ctrl+keypad-5 is still Stream on Linux, whose Begin key
-  egui-winit gives as the digit, and none on Windows, whose Clear it names); on macOS before the bar, what a real Cmd-?
-  (Cmd-Shift-/) and Cmd-Plus give egui as their logical key (stage 3 checks them on the bar by hand). Follow-ups the
-  table leaves out (design §2.13): Start and Stop Live Preview, built as the shutter's press is, and Webcam Mode (Linux,
-  the popup's) as items; Loop Playback, Go to Beginning and Go to End, new keys no screen has; Undo and Redo named by
-  their step, which the editor's history does not name; Add x5desk to an Agent…, an app-menu item after Settings… once
-  Settings can scroll to AI agents once.
+  and Ctrl+Q are the table's now. Since the merge with the Windows port (2026-12-20) the app type-checks for Windows
+  from the Mac too, the menus without a warning (`rc.exe` as a stand-in for `llvm-rc`, Windows port above); they have
+  not been run there, so the keys and the popup stay by hand (stage 4). Left by hand: the keys on real keyboards on
+  Linux (the handoff: the window cases `menukeys`, `menushutter`, `unsaved`, `discmenu`, and the `held` steps of `disc`,
+  `headstop` and `lost`'s `lost0`, since stage 4 through the popup where they ask for items) and Windows (stage 4),
+  Ctrl+W in a Linux text field, the digit rule on French AZERTY (Ctrl+4 reaching Stream) and Swiss German (Ctrl+Shift+1
+  zooming in) layouts, and the keypad with Num Lock off (Ctrl+keypad-4 a word back in a text field, no place;
+  Ctrl+keypad-5 is still Stream on Linux, whose Begin key egui-winit gives as the digit, and none on Windows, whose
+  Clear it names); on macOS before the bar, what a real Cmd-? (Cmd-Shift-/) and Cmd-Plus give egui as their logical key
+  (stage 3 checks them on the bar by hand). Follow-ups the table leaves out (design §2.13): Start and Stop Live Preview,
+  built as the shutter's press is, and Webcam Mode (Linux, the popup's) as items; Loop Playback, Go to Beginning and Go
+  to End, new keys no screen has; Undo and Redo named by their step, which the editor's history does not name; Add
+  x5desk to an Agent…, an app-menu item after Settings… once Settings can scroll to AI agents once.
 - [ ] **Menus, stage 3** (branch `macos-menu`, design `.claude/notes/menu/design.md` §6 stage 3: macOS's full menu
   bar). Settled: the table is the whole bar (`menu/mac.rs`: x5desk, File, Edit, View, Playback, Clip, Camera, Window,
   Help; Services; Quit rerouted as before), built once in the app creator; the Edit responder between winit's view and
@@ -1830,22 +1930,21 @@ format the SD card.
   while a menu is open. The Dock's real Quit (unsaved project, window minimised, another app in front) restored the
   window, activated x5desk and asked; the window case `quithand`'s own quit event (`aequit=`, the app's own) is refused
   activation by macOS's cooperative activation on an unlocked screen, so that one check is "not reached" there
-  (`reached_or`, never a failure: the activation is by hand): the same fix goes to branch `mcp-window` later. Found
-  while building: `setServicesMenu:` changes nothing after the first menu given (winit's), so the bar's Services takes
-  that menu over. By hand with the user on the built bar (2026-12-16, macOS 27.2, a US layout on a keyboard with no Fn
-  key): every menu as designed in en-US, no extras in Edit, View or Window, the plain keys shown; Cmd-Z, Shift-Cmd-Z,
-  Cmd-A, Cmd-X and Cmd-V in the search field, Cmd-Z, Shift-Cmd-Z and Cmd-Y on the Edit place; the sizes; Control-Cmd-F;
-  Cmd-1 under Add Recording… runs nothing; Cmd-? the Help menu's search; Cmd-H; Settings… on the minimised window and
-  the Dock's Quit on it with another app in front bring x5desk to the front; Cmd-Q. It found five faults, fixed since:
-  the Library's search field drew its text too high (centred in it now); the full-screen item showed Fn-F (AppKit's
-  doing for an item of `toggleFullScreen:`; the item is ours now, AppKit's stands hidden for Fn-F); no dot in the close
-  button for changes not saved (`menu::mac::unsaved`); the Library's header moved under the search field as its first
-  letter was typed (the kinds keep their place now, every control its width); selected text hardly showed
-  (`theme::SELECTED`). Left by hand: en-GB's menus by eye (window case `menugb`); a real Control-Cmd-F on the item as it
-  is now, held for a second too (on, and it stays on); a real Fn-F on a keyboard that has the
-  key; the French relabels on the built bar and on Help's Keys page; Austrian's Cmd-* (Shift-Cmd-+) and Swedish Pro's
-  Cmd-` as Zoom In, as Help's card lists them (no real press of either tried); Ctrl-F2 and VoiceOver through the bar;
-  Writing Tools where it is available.
+  (`reached_or`, never a failure: the activation is by hand). Found while building: `setServicesMenu:` changes nothing
+  after the first menu given (winit's), so the bar's Services takes that menu over. By hand with the user on the built
+  bar (2026-12-16, macOS 27.2, a US layout on a keyboard with no Fn key): every menu as designed in en-US, no extras in
+  Edit, View or Window, the plain keys shown; Cmd-Z, Shift-Cmd-Z, Cmd-A, Cmd-X and Cmd-V in the search field, Cmd-Z,
+  Shift-Cmd-Z and Cmd-Y on the Edit place; the sizes; Control-Cmd-F; Cmd-1 under Add Recording… runs nothing; Cmd-? the
+  Help menu's search; Cmd-H; Settings… on the minimised window and the Dock's Quit on it with another app in front bring
+  x5desk to the front; Cmd-Q. It found five faults, fixed since: the Library's search field drew its text too high
+  (centred in it now); the full-screen item showed Fn-F (AppKit's doing for an item of `toggleFullScreen:`; the item is
+  ours now, AppKit's stands hidden for Fn-F); no dot in the close button for changes not saved (`menu::mac::unsaved`);
+  the Library's header moved under the search field as its first letter was typed (the kinds keep their place now, every
+  control its width); selected text hardly showed (`theme::SELECTED`). Left by hand: en-GB's menus by eye (window case
+  `menugb`); a real Control-Cmd-F on the item as it is now, held for a second too (on, and it stays on); a real Fn-F on
+  a keyboard that has the key; the French relabels on the built bar and on Help's Keys page; Austrian's Cmd-*
+  (Shift-Cmd-+) and Swedish Pro's Cmd-` as Zoom In, as Help's card lists them (no real press of either tried); Ctrl-F2
+  and VoiceOver through the bar; Writing Tools where it is available.
 - [ ] **Menus, stage 4** (branch `macos-menu`, the menus' design §6 stage 4: the menus from the logo on Linux and
   Windows). Settled: the logo is a button there and the rail's first Tab stop, and a click or F10 opens the table's
   menus as a popup (`menu/popup.rs`: File, Edit, View, Playback, Clip, Camera and Help as submenus, About x5desk,
@@ -1912,10 +2011,19 @@ format the SD card.
   handler alone not reached, as macOS refuses the test's own quit (the Dock's real Quit is checked by hand, stage 3).
   Fixed on the way: `live::tests::both` compared Syphon's last frame with the plugin's before the plugin's last few had
   arrived (failed 6 of 25 runs, then 0 of 20).
-- [ ] **`server::render::tests::polls` is flaky under load** (found in M4 stage 3's review, the same at its base
-  7137e6c): with five mcp test processes at once, more than the test-only `TRIM` (1 s) can pass between the fake GPU
-  turning Ready and the first export, so the poller trims once early and the count reads 2. Wait for the first trim
-  only after `keep` is set, or raise `TRIM` under cfg(test).
+- [x] **`server::render::tests::polls` was flaky under load** (found in M4 stage 3's review, the same at its base
+  7137e6c; fixed 2026-12-15): the poller trimmed once early and the count read 2. Not before the first export (the
+  poller starts with the first job) but between the test's own jobs: after the first export the test makes a 3200 ×
+  1600 JPEG, and the still that follows can live and end between two of the poller's looks, so the poller saw one idle
+  spell from the export's end to past the still's preview, longer than the test-only `TRIM` (1 s) under load. The test
+  now counts the trims the log shows before its last job is cancelled (each is logged as it is made, none while a job
+  is unfinished) and wants exactly one more. With 5 parallel runs, 5 full lib runs and 40 CPU burners it failed 42 of
+  50 runs before and 0 of 50 after. `host::tests::taken` ("let go") failed under that load too: a child another
+  test was starting held a copy of the queue lock's descriptor from its fork until past its exec. The test now starts
+  no child while `kept` has the lock open (`remote::no_forks`; fixed 2026-12-16). With the `remote::` and `cli::`
+  tests shuffled, 8 at once beside 40 burners, it failed 4 of 400 before and 0 of 400 after (waiting for the children
+  being started only after `kept` returned still failed 1 of 400); full lib runs, 5 at once: 1 of 120 before, 0 of 80
+  after.
 - [ ] **Two older mcp tests failed once each while committing M4 stage 7b** (five full `cargo test -p mcp` runs on
   macOS; both passed alone and in the other runs): `endpoint::unix::tests::client_only` and `election` together ("a
   stale socket": a closed listener still took connections, as when a child spawned by another test at that moment
@@ -1928,15 +2036,21 @@ format the SD card.
   not done within `job_wait`'s 50 s, on a busy Mac). Also open: the window's other children (ffmpeg probes, `lsof`,
   `open` or `xdg-open`, `plutil`, `ditto`) still start with whatever is open, so on macOS a socket another thread makes
   just then (the endpoint's listener, a client's connection) goes with them for their short lives.
-- [ ] **A headless host never cancels the run of a submit under way at a device loss** (found in M4 stage 4b's fix
-  round, the same since M3): `Shared::lost` marks the job, so it is settled failed with the loss `GRACE` after, but no
-  cancel reaches the run its submit then returns (the runs already on their lanes are cancelled). On a device that is
-  really lost the run fails by itself; after a false loss (a probe that timed out) it renders on into a `.part` that was
-  removed. `server::render::submit` could cancel it when its `Live` carries a loss's mark.
+- [x] **A headless host never cancelled the run of a submit under way at a device loss** (found in M4 stage 4b's fix
+  round, the same since M3; fixed 2026-12-15): `Shared::lost` marked the job, so it was settled failed with the loss
+  `GRACE` after, but no cancel reached the run its submit then returned (the runs already on their lanes are
+  cancelled); after a false loss (a probe that timed out) it rendered on into a `.part` that was removed.
+  `server::render::submit` now cancels the run it gets back when its `Live` carries a mark: on a job being submitted
+  only `Shared::lost` puts one (headless; the watchdog marks runs only), so the run ends cancelled and the job is
+  settled failed with the loss at the poller's next look. A window's host is unchanged. `submit_lost` checks the
+  fake's run is stopped; it failed before the fix.
 - [x] **Activity listed jobs of one ms in record order** (M4 stage 4b's fix round 2; fixed in stage 5b):
   `activity::host::read` sorts by `(at, job::seq)` as `job_list` does (`activity::tests::read_order`).
-- [ ] **Link idle timeout 30 s against the app's 10 s USB watchdog:** a camera that takes data but sends nothing is
-  given up after 30 s (`IDLE`).
+- [x] **Link idle timeout 30 s against the app's 10 s USB watchdog:** a camera that takes data but sends nothing was
+  given up after 30 s (`IDLE`). 10 s since 2026-12-16 (the user's choice), for the link (no inbound byte; the camera
+  heartbeats about once a second) and for a transfer that gets nothing (`link::io`). The simulated camera
+  (`link::sim`) now answers each of the link's heartbeats with one, as the X5 heartbeats too: without it cam's
+  `silent_time`, whose muted clock write leaves the link with nothing inbound, lost its link at 10 s.
 - [x] **The header said Wi-Fi** between the bus reporting the camera gone and its session's end (2026-12-06). The
   header's line, the rail's chip and Activity's download rows took the link from the bus (app mode: USB, else Wi-Fi);
   the camera worker now keeps the session's own link (`Info::net`, set when a connection starts) and the three read it
@@ -2026,8 +2140,30 @@ format the SD card.
   policy. Since 2026-12-06 a child that ends with a non-zero code and no answer after naming an adapter (a driver's
   `exit()`, an abort turned into a code) counts as a crash on it (hook `gpu-check-exit`, `target/small-scratch`; on
   the Radeon alone and with both GPUs listed, the 4090 never opened); one that exits 0 that way still counts as an
-  error. Not covered: the window runs no self-test, so a 4090 that opens but decodes wrongly is still taken (the host's
-  child at every start would find it, +0.15–1.2 s a start). On macOS (2026-12-04) wgpu's Metal backend reports vendor 0,
+  error. Since 2026-12-16 the window runs the same check at every start (the user: "Do the test on every
+  start."), in a child before its device opens (`export::agent::Check`, awaited at `gpu::open`'s first `take`, the
+  window's adapter listing hidden behind it): on Automatic's adapter; or the Settings pick alone, then Automatic's order
+  without it; or `--gpu`'s alone. The GPU lost last time is `--skip`ped. An adapter that fails is passed over for the
+  process as on the host (Settings' Passed over, stderr). With none passing (one adapter alone too), the window starts
+  anyway on what it would have taken, less adapters a child crashed or hung on while another is left, and Graphics
+  says "GPU check failed" (`gpu::CHECK`). `--gpu`'s failure is said, never switched. No marker: the next start's check
+  finds it again. Since 2026-12-17 a failed start check also shows an alert, the lost GPU's in its place and style
+  (`settings::alerts`, `ask`; the user: "yes to the alert"). When the check passed over the GPU the start would have
+  taken, the alert names it and the check's words, says which GPU runs now, and offers Keep using this one for now (it
+  checks again at the next start) or Always use this one (the Settings pick). With none passing, or `--gpu`'s failing,
+  it says x5desk runs on that GPU anyway and video may not decode or show right, with OK alone. No Try again: no marker
+  keeps the failed GPU out, so the next start tries it first anyway. Once per start (`settings::Check::chose`); a lost
+  GPU's alert first, the check's once that is answered, none after Try the lost one again. Hook `check=keep|always`
+  (`settings::tests::check_alert`, no GPU; `agent::tests::window_failed`). The app's tests on the Radeon after the
+  reboot (2026-12-17, main e2a3a50, with the sample clips): 305 unit tests passed, 3 ignored, and `tests/mcp.rs`'s 31.
+  In a real window 2026-12-20 (release 212b0cb, COSMIC, `target/window-scratch/alert.sh`, screenshots in its `shots`):
+  each alert's texts and buttons, Keep, Always (the pick written), the lost GPU's alert first and the check's after its
+  Keep; "another GPU" with the Radeon listed twice (two copies of its ICD manifest), so the NVIDIA driver never loaded.
+  Hooks `gpu-check-*` drive it (`agent::tests::window_check`, fake children; `target/startcheck-scratch`).
+  On the Radeon +57 ms a start (median; check 67 ms, about 10 ms hidden; the child's 50 ms poll made it 101 ms, now
+  5 ms). A child that hangs holds the window's start up to `CHILD` (20 s) before the next adapter is tried. In real
+  windows 2026-12-20 the start waited 30 ms for it (median of 10, the first 169 ms), and 20 s for a hung one. Not run:
+  the 4090, macOS. On macOS (2026-12-04) wgpu's Metal backend reports vendor 0,
   device 0 and no driver for every adapter, so one skipped adapter skipped them all and the host could open one its
   child passed over: the host now tells adapters apart by name too, and burn's cache dir adds the name where both ids
   are 0 (`0000-0000-Apple-M4`); a start whose every adapter crashed, hung or ended without an answer (one alone: every
