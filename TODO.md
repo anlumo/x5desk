@@ -30,7 +30,9 @@ comparison page <https://claude.ai/artifact/WzKEEXqGvqmLj1ojXMq9p8>). Their figu
   camera's own panorama from 0.94–1.10° to 0.29–0.30° on four guarded clips (4K30, 8K30, 8K50), and forced on a bare
   clip made it worse (0.28° → 1.00°). Asked for (2026-12-17): field 68 read as metadata first, with tests on
   synthetic trailers; then the correction from a table by model and guard state, checked on a second body or scene.
-  Unknown: whether the X5 writes field 68. The user has X5 lens guards, stored away (2026-12-17): a pair of X5 clips
+  Field 68 is read since PR #8 (squash-merged 2026-12-20 as 51516cb): `media::insv::Meta::guard_code`, the raw value,
+  not interpreted (the contributor's clips: X6 0 bare and 5 guarded, X5 0 bare on two clips at v1.14.21, X4 6 bare).
+  Unknown: what the X5 writes with guards. The user has X5 lens guards, stored away (2026-12-17): a pair of X5 clips
   with and without them comes later.
 - [ ] **Score colour matching against the Insta360 app's export.** golblick found lens balancing worse than none against
   the vendor player (error 4.0 with, 2.4 without; near content moved 10–13 levels). Ours (`Opts::colour`, on by default:
@@ -962,10 +964,13 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
   that passed on Windows 11 with a Radeon 780M in a comment on PR #3; not run on Windows here). Gated with `cfg(unix)` because Windows has no IANA time
   zone, so the camera's clock is never set (`cam::camera::clock`; a Windows to IANA zone mapping would lift it):
   `camera::tests`' clock tests, `mcp`'s `attached::{release,sessions,connect_race}`, `app`'s `clock_row`; and
-  `live::tests::obs_card`, as OBS has no source here. Open: four of cam's gated tests read no clock note, so something
-  else fails for them on Windows: `unsafe_names` (connects with `clock: false`, waits for the album's note only; it is
-  the test of camera names that would leave the download folder, `..\..\AppData…`, `C:\…`, `CON.lrv`, which matters
-  most there), `delete_unnoted`, `deferred`, `claim_quiet`. Run them on Windows and fix what fails.
+  `live::tests::obs_card`, as OBS has no source here. Since PR #10 (squash-merged 2026-12-20 as 51b4009) cam's
+  `unsafe_names`, `delete_unnoted`, `deferred`, `claim_quiet`, `delete_passes` and `commands` run on Windows again:
+  `connected_with_clock` there takes the "camera clock not set" notice (`delete_unnoted` had taken it for the delete's
+  note) and checks that the clock is untouched; 75 camera library tests passed on Windows 11 (the contributor, simulated
+  cameras; not run on Windows here). The MCP tests' long exports are 8-bit on a GPU whose self-test lists no H.265
+  Main 10 encode (fd2f5ff; the PR had a switch, `X5_TEST_H265_8BIT`); only the Main 10 side was run here (Radeon 8060S,
+  and the 8-bit side forced on it).
 
 ## AI features
 
@@ -1370,6 +1375,14 @@ format the SD card.
   borrowed until measured: squash-merged 2026-12-17 as e24da3f), #5 (an empty volume not opened by itself; on the review's
   suggestion for every model, squash-merged 2026-12-17 as 086f294), #6 (a test-only UCD2 framing codec on captured packets: asked to bring it with the X6 USB transport
   that uses it, with fixtures the tests build). Captured X6 data stays out of the repository as the X5's does.
+  #12 (`x5desk --x6-status [--watch]`: read-only status over USB in UCD2 envelopes, the X5 worker passing over an X6;
+  supersedes #6) squash-merged 2026-12-20 as b546ea9, then on its review: 7cf4932 (a read returns why the session
+  ended, between reads or during one; watch mode retries a desync; a wrong model and a missing capture status are
+  `Error::Unexpected`, not `Desync`), de12cfe (tests in test modules, the USB plug notes restored), 6be846c (README,
+  main.rs doc). Simulated device only here; a run on an X6 asked of the contributor. Open: an X6 in app mode shows as
+  "Camera in another USB mode" in the window and "another USB mode (not Android App)" in MCP `status`, wrong for an
+  X6 (a `Plug` state of its own); before X6 preview or downloads, the UCD2 framing behind one seam in `link::io`
+  instead of `ucd2()` checks in five places. #9 (draft, guard projection) builds on #8's field 68 (lens guards, above).
 - [x] **Live preview and downloads at once.** On 2026-12-04 the user's X5 left Android App mode "due to an error"
   (its own screen) during a download with the live view open, and came back as a USB disk. The Insta360 app never
   does both: opening its capture screen pauses all downloads, the album closes the preview, and it fetches one file at
