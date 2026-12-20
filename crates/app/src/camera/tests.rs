@@ -123,6 +123,17 @@ fn host_seams() {
     let i = &c.info;
     assert_eq!((i.plug, i.conn, i.tries), (Some(Plug::App), Conn::Off, 0));
     c.auto().store(true, Relaxed);
+    // Detection must not start the X5 worker for an X6.
+    c.cmds().send(Cmd::Plug(Plug::X6App)).unwrap();
+    let t = Instant::now();
+    while c.info.plug != Some(Plug::X6App) {
+        c.tick();
+        assert!(t.elapsed() < Duration::from_secs(5));
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!((c.info.conn, c.info.tries), (Conn::Off, 0));
+    assert!(status(&c.info).contains("--x6-status"));
+    assert_eq!(header_model(&c.info), "Insta360 X6");
     let _ = c.cmds().send(Cmd::Plug(Plug::App));
     let t = Instant::now();
     while c.items().is_empty() {
