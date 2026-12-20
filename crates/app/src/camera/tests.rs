@@ -121,6 +121,22 @@ fn host_seams() {
     let i = &c.info;
     assert_eq!((i.plug, i.conn, i.tries), (Some(Plug::App), Conn::Off, 0));
     c.auto().store(true, Relaxed);
+    // an X6 on USB is named, and Auto-connect leaves it alone: the worker speaks only the X5's framing
+    let _ = c.cmds().send(Cmd::Plug(Plug::X6));
+    let t = Instant::now();
+    while c.info.plug != Some(Plug::X6) {
+        c.tick();
+        assert!(t.elapsed() < Duration::from_secs(5), "no X6 plug");
+        thread::sleep(Duration::from_millis(5));
+    }
+    let t = Instant::now();
+    while t.elapsed() < Duration::from_millis(300) {
+        c.tick();
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!((c.info.conn, c.info.tries), (Conn::Off, 0));
+    assert!(status(&c.info).contains("--x6-status"));
+    assert_eq!(header_model(&c.info), "Insta360 X6");
     let _ = c.cmds().send(Cmd::Plug(Plug::App));
     let t = Instant::now();
     while c.items().is_empty() {
