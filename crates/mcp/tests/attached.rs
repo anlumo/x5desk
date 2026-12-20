@@ -954,8 +954,6 @@ async fn stopped_delete() {
 /// `camera_release` leaves the session while the window uses it (its callback; a download of its own queued, here
 /// behind an agent's running on the lane, or running; its own delete running; its own connect, from its opening until
 /// its clock sync is answered) and ends it once nothing of the window's does.
-// the window's connect sets the camera clock, which needs an IANA zone, and Windows has none (`cam::camera::clock`)
-#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn release() {
     let w = Window::new("release", 20_000, 1_000_000);
@@ -1072,8 +1070,6 @@ async fn never_idle() {
 /// stays the agent's across the window's auto-connect after a lost link, and ends with a Disconnect (the window's
 /// own connect then is the window's), or when the window connects itself after a lost link (it sets the clock); an
 /// agent's recording whose link was lost may still run in the camera, which capture_status says.
-// the window's connect sets the camera clock, which needs an IANA zone, and Windows has none (`cam::camera::clock`)
-#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn sessions() {
     let w = Window::new("sessions", 50_000_000, 200_000);
@@ -1889,8 +1885,6 @@ async fn attach_gone() {
 
 /// The window's own connect (with the clock) begun just before an agent's, which the worker then leaves: the session
 /// is the window's, not the agent's, and the window's clock note stays out of the host's log.
-// the window's connect sets the camera clock, which needs an IANA zone, and Windows has none (`cam::camera::clock`)
-#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn connect_race() {
     let w = Window::new("race", 50_000_000, 200_000);
