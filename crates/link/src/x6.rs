@@ -95,7 +95,7 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Link, Msg, code, ucd2, wire};
+    use crate::{Link, Msg, code, framing::Framing, ucd2, wire};
     use prost::Message;
     use std::sync::mpsc::Sender;
 
@@ -117,8 +117,8 @@ mod tests {
     }
 
     impl Link for Device {
-        fn ucd2(&self) -> bool {
-            true
+        fn framing(&self) -> Framing {
+            Framing::Ucd2(0)
         }
         fn send(&mut self, b: &[u8]) -> std::io::Result<()> {
             // Count independently of the sender, including interleaved heartbeats.

@@ -1,6 +1,6 @@
 //! USB app mode: vendor interface 0, bulk OUT 0x01 / IN 0x81; HTTP through the socket tunnel.
 
-use crate::{Error, Link, Msg, Pool, Result, wire};
+use crate::{Error, Link, Msg, Pool, Result, framing::Framing, wire};
 use futures_core::Stream;
 use nusb::{
     DeviceInfo, Endpoint, Interface, MaybeFuture,
@@ -262,8 +262,11 @@ impl Usb {
 }
 
 impl Link for Usb {
-    fn ucd2(&self) -> bool {
-        self.x6
+    fn framing(&self) -> Framing {
+        match self.x6 {
+            true => Framing::Ucd2(0),
+            false => Framing::X5,
+        }
     }
     /// One packet per bulk OUT submission, never coalesced, no ZLP.
     fn send(&mut self, p: &[u8]) -> io::Result<()> {

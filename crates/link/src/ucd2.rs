@@ -1,4 +1,6 @@
 //! X6 USB framing. The CRC consumes each byte as a zero-extended 32-bit word.
+use crate::wire::Pkt;
+
 const TABLE: [u32; 256] = {
     let mut t = [0; 256];
     let mut i = 0;
@@ -33,9 +35,15 @@ pub(super) fn next_host_seq(previous: u8) -> u8 {
     previous.wrapping_add(1).max(1)
 }
 
+/// Every envelope's start: the magic, version 1 and the header's length, 12 (no options).
+pub(super) const HEAD: &[u8] = b"UCD2\x01\x0c";
+/// Envelope kinds: a message in the 9-byte header of `wire`'s, and a heartbeat.
+pub(super) const MESSAGE: u8 = 4;
+pub(super) const HEARTBEAT: u8 = 5;
+
 pub(super) fn encode(kind: u8, seq: u8, payload: &[u8]) -> Vec<u8> {
     let mut b = Vec::with_capacity(16 + payload.len());
-    b.extend_from_slice(b"UCD2\x01\x0c");
+    b.extend_from_slice(HEAD);
     b.extend([kind, seq]);
     b.extend(
         u32::try_from(payload.len())
@@ -63,7 +71,7 @@ pub(super) enum Packet<'a> {
 
 /// A complete USB transfer holding one UCD2 packet.
 pub(super) fn decode(b: &[u8]) -> Result<Packet<'_>, &'static str> {
-    if b.len() < 16 || !b.starts_with(b"UCD2\x01\x0c") {
+    if b.len() < 16 || !b.starts_with(HEAD) {
         return Err("unknown or incomplete UCD2 header");
     }
     let len = u32::from_le_bytes(b[8..12].try_into().unwrap()) as usize;
@@ -76,10 +84,10 @@ pub(super) fn decode(b: &[u8]) -> Result<Packet<'_>, &'static str> {
     let p = &b[12..b.len() - 4];
     let seq = b[7];
     match b[6] {
-        5 if p.is_empty() => Ok(Packet::Heartbeat(seq)),
-        4 if p.len() < 9 => Err("short message"),
+        HEARTBEAT if p.is_empty() => Ok(Packet::Heartbeat(seq)),
+        MESSAGE if p.len() < 9 => Err("short message"),
         // Raw trailer records (1) and protobuf replies (2) share the message header.
-        4 if matches!(p[2], 1 | 2) => {
+        MESSAGE if matches!(p[2], 1 | 2) => {
             // Same 9-byte message header as link::wire, inside a different envelope.
             let flags = u32::from_le_bytes(p[3..7].try_into().unwrap());
             Ok(Packet::Message {
@@ -93,6 +101,43 @@ pub(super) fn decode(b: &[u8]) -> Result<Packet<'_>, &'static str> {
         }
         kind => Ok(Packet::Other(kind)),
     }
+}
+
+/// One checked envelope at the start of a stream, possibly split across reads, as `wire`'s packets. Only control
+/// messages are dispatched until other X6 packet types have been verified.
+pub(super) fn next(b: &[u8]) -> Result<Option<(Pkt<'_>, usize)>, ()> {
+    if b.len() < 12 {
+        return Ok(None);
+    }
+    if !b.starts_with(HEAD) {
+        return Err(());
+    }
+    let len = u32::from_le_bytes(b[8..12].try_into().unwrap()) as usize;
+    if len > 2 * 1024 * 1024 {
+        return Err(());
+    }
+    let n = len + 16;
+    if b.len() < n {
+        return Ok(None);
+    }
+    let pkt = match decode(&b[..n]).map_err(|_| ())? {
+        Packet::Message {
+            code,
+            notification: note,
+            id,
+            end,
+            body,
+            ..
+        } => Pkt::Msg {
+            code,
+            note,
+            id,
+            end,
+            body,
+        },
+        _ => Pkt::Other,
+    };
+    Ok(Some((pkt, n)))
 }
 
 #[cfg(test)]
@@ -141,5 +186,37 @@ mod tests {
         let mut wrong_length = frame;
         wrong_length[8] = 1;
         assert_eq!(decode(&wrong_length), Err("UCD2 length mismatch"));
+    }
+
+    #[test]
+    fn stream_boundaries() {
+        let hb = encode(HEARTBEAT, 255, &[]);
+        assert_eq!(hb[12..], 0xd78b4454u32.to_le_bytes());
+        let mut payload = crate::wire::message_header(200, 42, true).to_vec();
+        payload.extend([8, 3]);
+        let msg = encode(MESSAGE, 0, &payload);
+        for n in 0..msg.len() {
+            assert_eq!(next(&msg[..n]), Ok(None));
+        }
+        let mut stream = [hb.as_slice(), &msg].concat();
+        let (pkt, n) = next(&stream).unwrap().unwrap();
+        assert_eq!((pkt, n), (Pkt::Other, hb.len()));
+        assert_eq!(
+            next(&stream[n..]),
+            Ok(Some((
+                Pkt::Msg {
+                    code: 200,
+                    note: false,
+                    id: 42,
+                    end: true,
+                    body: &[8, 3],
+                },
+                msg.len()
+            )))
+        );
+        stream[n + 15] ^= 1;
+        assert!(next(&stream[n..]).is_err());
+        stream[n + 8..n + 12].fill(255);
+        assert!(next(&stream[n..n + 12]).is_err());
     }
 }
