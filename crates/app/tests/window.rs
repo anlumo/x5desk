@@ -190,10 +190,11 @@
 //!   (Go Live off, Stop Streaming on) and the output thread runs it (its line with RTMP), Stop Streaming stops it (a
 //!   line without); a file renamed away is off (the bar's item too) and its item runs nothing (`menu: file.recent.1:
 //!   disabled`); Clear Menu leaves Clear Menu alone, off (the bar holds nothing else), no first file's item to pick,
-//!   and the recents none at the end; Cmd/Ctrl+F on the Stream place shows the Library's browser with its search field
-//!   focused, no picture search made by it, typing going there, and through the popup (Escape, Tab to the logo, F10,
-//!   Edit › Find… by the keys, run once) it ends there too, not on the logo the popup found and gives back; the close
-//!   waits for the picture search the word typed started (`library: picture search: done`).
+//!   and the recents none at the end, while the editor's media keep the recording opened; Cmd/Ctrl+F on the Stream
+//!   place shows the Library's browser with its search field focused, no picture search made by it, typing going there,
+//!   and through the popup (Escape, Tab to the logo, F10, Edit › Find… by the keys, run once) it ends there too, not on
+//!   the logo the popup found and gives back; the close waits for the picture search the word typed started (`library:
+//!   picture search: done`).
 //!
 //! The menu cases on egui's layer (`menukeys`, `popup`, `menushutter`, `menuextras`'s popup window, `unsaved`'s key
 //! step, the key steps of `disc`, `headstop` and `lost`: `menubar=off`, egui's events and the logo's popup; `discmenu`
@@ -6760,11 +6761,11 @@ mod unix {
     /// RTMP); Stop Streaming stops it (a line without). A file renamed away is off once the Library's look finds it
     /// gone (the bar's item too) and its item runs nothing (`… disabled`). Clear Menu empties the list: Open Recent
     /// holds Clear Menu alone, off (the bar nothing else), `menu=file.recent.0` finds no item, and the recents are none
-    /// at the end. Then Cmd/Ctrl+F on the Stream place shows the Library's browser with its search field focused, no
-    /// picture search made by it, typing goes there; through the popup (Escape, Tab to the logo, F10, Edit › Find… by
-    /// the keys, run once) it ends there too, not on the logo the popup had found and gives back. The close waits for
-    /// the picture search the first word typed started (`library: picture search: done`), which it would wait for
-    /// itself, past the exit's bound.
+    /// at the end, while the editor's media keep the recording opened. Then Cmd/Ctrl+F on the Stream place shows the
+    /// Library's browser with its search field focused, no picture search made by it, typing goes there; through the
+    /// popup (Escape, Tab to the logo, F10, Edit › Find… by the keys, run once) it ends there too, not on the logo the
+    /// popup had found and gives back. The close waits for the picture search the first word typed started (`library:
+    /// picture search: done`), which it would wait for itself, past the exit's bound.
     fn extras(bar: bool) {
         let name = ["menuextras-p", "menuextras"][bar as usize];
         let t = Tmp::new(name);
@@ -6997,6 +6998,9 @@ mod unix {
         let o = w.out();
         let rec = (o.lines()).find_map(|l| l.strip_prefix("x5desk: library: recent "));
         assert_eq!(rec, Some("[]"), "{o}");
+        // not the editor's media: the recording opened last (the two of one name count as one there)
+        let media = (o.lines()).find_map(|l| l.strip_prefix("x5desk: library: media "));
+        assert_eq!(media, Some(format!("[{:?}]", canon(&a)).as_str()), "{o}");
     }
 
     /// What Pause, Resume and Stop agents' jobs must leave as it was (they hold in memory only): the agents' tiers

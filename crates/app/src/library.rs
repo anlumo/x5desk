@@ -50,7 +50,8 @@ const AGENT: &str = "Opened by an agent";
 /// The last Grab still: its job, or why it did not queue; once over, until when its confirmation shows.
 pub type Shot = (Result<Arc<Item>, String>, Option<Instant>);
 
-/// Recently opened files, newest first, one path per line in `<config>/x5desk/recent`.
+/// Opened files, newest first, one path per line in a file: the recent list, and the same opens as the editor's media
+/// ([`Recent::load`]).
 pub struct Recent {
     pub list: Vec<PathBuf>,
     file: Option<PathBuf>,
@@ -59,10 +60,26 @@ pub struct Recent {
 const RECENT: usize = 20;
 
 impl Recent {
-    pub fn load() -> Recent {
-        Recent::at(
-            crate::xdg("XDG_CONFIG_HOME", ".config").map(|d| d.join("x5desk").join("recent")),
-        )
+    /// The recent list, `<config>/x5desk/recent`, and the editor's media, `media` beside it.
+    pub fn load() -> [Recent; 2] {
+        Recent::both(crate::xdg("XDG_CONFIG_HOME", ".config").map(|d| d.join("x5desk")))
+    }
+
+    /// [`Recent::load`]'s lists in directory `d`. The recents the media lack go in front of them, kept at once, before
+    /// Clear Menu can take them: all of them on the first start with media of their own, later those an older x5desk
+    /// opened (it knows the recents only). Nothing cleared comes back so: Clear Menu empties the recents alone.
+    fn both(d: Option<PathBuf>) -> [Recent; 2] {
+        let [recent, mut media] =
+            ["recent", "media"].map(|n| Recent::at(d.as_ref().map(|d| d.join(n))));
+        let new = |p: &&PathBuf| !media.list.contains(p);
+        let mut list: Vec<PathBuf> = recent.list.iter().filter(new).cloned().collect();
+        if !list.is_empty() {
+            list.append(&mut media.list);
+            list.truncate(RECENT);
+            media.list = list;
+            media.save()
+        }
+        [recent, media]
     }
 
     pub fn at(file: Option<PathBuf>) -> Recent {
@@ -115,6 +132,8 @@ pub struct Library {
     cx: stitch::Ctx,
     ctx: egui::Context,
     recent: Recent,
+    /// the same opens for the editor's media ([`Library::videos`]), which Clear Menu leaves alone
+    media: Recent,
     /// downloaded recordings (from the camera screen), newest first, one file per work
     down: Vec<PathBuf>,
     /// files of the lists that are not there (on a card that is not mounted): greyed out until they are back; looked
@@ -169,9 +188,9 @@ impl Library {
         test: Option<Test>,
         shown: agent::Slot,
     ) -> Library {
-        // a test-hook run neither reads nor writes the user's list or search cache
-        let (recent, fdir) = match test {
-            Some(_) => (Recent::at(None), None),
+        // a test-hook run neither reads nor writes the user's lists or search cache
+        let ([recent, media], fdir) = match test {
+            Some(_) => (Recent::both(None), None),
             None => (
                 Recent::load(),
                 crate::xdg("XDG_CACHE_HOME", ".cache").map(|d| d.join("x5desk").join("search")),
@@ -191,6 +210,7 @@ impl Library {
             cx: cx.clone(),
             ctx: ctx.clone(),
             recent,
+            media,
             down: vec![],
             gone: HashSet::new(),
             look: None,
@@ -220,6 +240,12 @@ impl Library {
         }
     }
 
+    /// The user opened `p`: the recent list gets it, the editor's media too.
+    fn opened(&mut self, p: &Path) {
+        self.recent.add(p);
+        self.media.add(p)
+    }
+
     /// Opens `p` and shows it, as the user opens it (the recents get it; an agent's mark goes); the item open already
     /// shows as it was, the user's now if an agent opened it.
     pub fn open(&mut self, p: &Path) {
@@ -238,7 +264,7 @@ impl Library {
                 // the user's open of the file an agent opened: theirs now, one entry per recording as below
                 let w = pair(&p);
                 let r = w.main.first().or(w.lrv.as_ref()).unwrap_or(&p);
-                self.recent.add(r);
+                self.opened(r);
                 self.shows(false);
             }
             self.viewing = true;
@@ -261,7 +287,7 @@ impl Library {
                 ph.view.fov = if f.is_nan() { ph.view.fov } else { f };
             }
             self.photo = Some(ph);
-            self.recent.add(&p);
+            self.opened(&p);
             (self.err, self.viewing) = (None, true);
             return;
         }
@@ -287,7 +313,7 @@ impl Library {
                         }
                     }
                     self.movie = Some(m);
-                    self.recent.add(&p);
+                    self.opened(&p);
                     (self.err, self.viewing) = (None, true);
                 }
                 Err(e) => self.err = Some(format!("{}: {e}", p.display())),
@@ -307,7 +333,7 @@ impl Library {
             self.test.take(),
         ) {
             Ok(pl) => {
-                self.recent.add(&r);
+                self.opened(&r);
                 self.player = Some(Arc::new(Mutex::new(pl)));
                 self.shows(false);
                 (self.err, self.viewing) = (None, true);
@@ -391,8 +417,8 @@ impl Library {
         Ok(p)
     }
 
-    /// The menus' Clear Menu: the recent list emptied, its file too (the browser's Recent source and the editor's
-    /// media lose those files with it, the timeline's clips and the downloads kept).
+    /// The menus' Clear Menu: the recent list emptied, its file too, and so the browser's Recent source; the editor's
+    /// media stay ([`Library::videos`]).
     pub fn clear_recents(&mut self) {
         self.recent.clear()
     }
@@ -468,6 +494,7 @@ impl Library {
         if self.look.is_none() && now >= self.next {
             let (tx, rx) = mpsc::channel();
             let (r, d) = (self.recent.list.clone(), self.down.clone());
+            let m = self.media.list.clone();
             let dirs = dirs.map(Path::to_path_buf);
             let (old, ctx, off) = (
                 self.br.facts.clone(),
@@ -476,7 +503,7 @@ impl Library {
             );
             let (gone, items) = (self.gone.clone(), self.br.items.clone());
             thread::spawn(move || {
-                let f = browse::look(&r, &d, &dirs, &old, off as i64);
+                let f = browse::look(&r, &d, &m, &dirs, &old, off as i64);
                 let new = f.gone != gone || f.items != items;
                 if tx.send(f).is_ok() && new {
                     ctx.request_repaint()
@@ -515,10 +542,10 @@ impl Library {
         }
     }
 
-    /// The videos of the recent and downloaded lists that are there (the editor's media), one per recording.
+    /// The editor's media: the videos downloaded and those the user opened that are there, one per recording.
     pub fn videos(&self) -> Vec<PathBuf> {
         let mut v: Vec<PathBuf> = vec![];
-        for p in self.down.iter().chain(&self.recent.list) {
+        for p in self.down.iter().chain(&self.media.list) {
             if matches!(ext(p).as_str(), "insv" | "lrv" | "mp4")
                 && !self.gone.contains(p)
                 && !v.iter().any(|q| key(name(q)) == key(name(p)))
@@ -873,6 +900,81 @@ mod tests {
         std::fs::remove_dir_all(&d).unwrap();
     }
 
+    /// The editor's media beside the recent list: they take over the recents they lack at each start, kept at once, so
+    /// a Clear Menu before the next open leaves them (all of them on the first start with media of their own; later an
+    /// older x5desk's opens, in front, 20 in all); with no recents none is written; under the hook neither has a file.
+    #[test]
+    fn media() {
+        let d = std::env::var_os("X5_FIXTURES")
+            .map_or_else(std::env::temp_dir, PathBuf::from)
+            .join(format!("x5desk-media-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let none = Vec::<PathBuf>::new;
+        let both = || Recent::both(Some(d.clone())).map(|r| r.list);
+        assert_eq!(both(), [none(), none()]);
+        assert!(!d.exists(), "nothing written");
+        let v = |n: &[u32]| -> Vec<PathBuf> {
+            n.iter().map(|n| format!("/v/{n}.insv").into()).collect()
+        };
+        let mut r = Recent::at(Some(d.join("recent")));
+        v(&[1, 2]).iter().for_each(|p| r.add(p));
+        assert_eq!(both(), [v(&[2, 1]), v(&[2, 1])], "the first start");
+        r.clear();
+        assert_eq!(both(), [none(), v(&[2, 1])], "cleared");
+        // an older x5desk's opens, into the recents alone; those there already stay where they are
+        v(&[1, 3, 4]).iter().for_each(|p| r.add(p));
+        assert_eq!(both(), [v(&[4, 3, 1]), v(&[4, 3, 2, 1])]);
+        r.clear();
+        assert_eq!(both(), [none(), v(&[4, 3, 2, 1])]);
+        // a media file that could not be written
+        r.add(&v(&[5])[0]);
+        std::fs::write(d.join("media"), "").unwrap();
+        assert_eq!(both(), [v(&[5]), v(&[5])]);
+        let many: Vec<u32> = (10..10 + RECENT as u32).collect();
+        v(&many).iter().for_each(|p| r.add(p));
+        let [a, b] = both();
+        assert!(b.len() == RECENT && a == b, "{b:?}");
+        assert!(Recent::both(None).iter().all(|r| r.file.is_none()));
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// Clear Menu leaves the editor's media as they were: a recording opened is still among them, not while its file
+    /// is gone (the Library's look finds that out for them too, though no recent entry asks), and again once back.
+    #[test]
+    fn clear_keeps_media() {
+        let (_g, _rs, mut l, _c, _up) = rig();
+        let d = std::env::var_os("X5_FIXTURES")
+            .map_or_else(std::env::temp_dir, PathBuf::from)
+            .join(format!("x5desk-clear-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let (p, away) = (d.join("VID_20260118_124432_00_659.mp4"), d.join("away"));
+        std::fs::write(&p, b"no video").unwrap();
+        l.opened(&p);
+        assert_eq!(
+            (l.recents(), l.videos()),
+            (&[p.clone()][..], vec![p.clone()])
+        );
+        l.clear_recents();
+        assert!(l.recents().is_empty() && l.recent_files().next().is_none());
+        assert_eq!(l.videos(), [p.clone()]);
+        let (dl, ex) = (d.join("dl"), d.join("ex"));
+        let until = |l: &mut Library, want: &[PathBuf]| {
+            let t0 = Instant::now();
+            while l.videos() != want {
+                assert!(t0.elapsed() < 3 * LOOK, "{:?}, not {want:?}", l.videos());
+                l.tick([&dl, &ex]);
+                thread::sleep(Duration::from_millis(20));
+            }
+        };
+        std::fs::rename(&p, &away).unwrap();
+        until(&mut l, &[]);
+        std::fs::rename(&away, &p).unwrap();
+        until(&mut l, &[p]);
+        assert!(l.recents().is_empty() && l.br.items[2].is_empty());
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
     /// A renderer's state on the test's device, and a Library on it under the test hook, its camera a headless one
     /// (the test stands in for its worker).
     fn rig() -> (
@@ -993,6 +1095,7 @@ mod tests {
         let m = crate::menu::mark;
         l.open(&c);
         assert_eq!(l.recents(), [c.clone(), a.clone(), b.clone()]);
+        assert_eq!(l.media.list, l.recent.list, "the editor's media too");
         assert_eq!(l.open_recent(m(&b)), Ok(b.clone()), "its second item's");
         assert_eq!(l.showing(), Some(b.clone()));
         assert_eq!(l.recents(), [b.clone(), c.clone(), a.clone()]);
@@ -1027,7 +1130,7 @@ mod tests {
         let p = card.join("DCIM/Camera01").join(n);
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
         std::fs::write(&p, b"no video").unwrap();
-        l.recent.list = vec![p.clone()];
+        l.opened(&p);
         let (dl, ex) = (d.join("dl"), d.join("ex"));
         let mut t = 0.0;
         // one frame with `ev`: the entry's middle and whether it is greyed out
@@ -1577,6 +1680,7 @@ mod tests {
         );
         assert!(l.agent && l.viewing);
         assert_eq!(l.recents(), [mine.clone()]);
+        assert_eq!(l.media.list, l.recent.list, "nor in the editor's media");
         // a change asks for the window's pass, from the calling thread
         let me = std::thread::current().id();
         let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -1719,6 +1823,7 @@ mod tests {
         assert_eq!(shows(&v), Some((theirs.clone(), false)));
         assert!(!l.agent);
         assert_eq!(l.recents(), [theirs.clone(), mine.clone()]);
+        assert_eq!(l.media.list, l.recent.list);
         // its Grab still while its job runs; once the user opened another recording, not the Viewer's
         let job = |s| Ok(Arc::new(Item::bare(s)));
         l.grabbing(job(crate::export::St::Cancelled));

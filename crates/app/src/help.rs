@@ -425,11 +425,12 @@ fn guide(p: Page) -> Guide {
                 (
                     "Timeline",
                     "Edit on the rail holds the editor. Drag recordings from Media onto the timeline, or \
-                     double-click one to append it (Media lists the timeline's recordings, then the Library's recent \
-                     and downloaded ones; + adds a file). Trim clips at their edges, split them at the playhead (S), \
-                     reorder them by dragging, delete the selected one (Delete); a clip's menu (right click) moves, \
-                     splits, duplicates or deletes it. Click the project's name for New, Open, Save and Save as. With \
-                     changes not saved, New, Open and closing x5desk ask first: Save, Don't Save or Cancel.",
+                     double-click one to append it (Media lists the timeline's recordings, then those downloaded and \
+                     those you opened in the Library, which File › Open Recent › Clear Menu leaves there; + adds a \
+                     file). Trim clips at their edges, split them at the playhead (S), reorder them by dragging, \
+                     delete the selected one (Delete); a clip's menu (right click) moves, splits, duplicates or \
+                     deletes it. Click the project's name for New, Open, Save and Save as. With changes not saved, \
+                     New, Open and closing x5desk ask first: Save, Don't Save or Cancel.",
                 ),
                 (
                     "Clip and Reframe",

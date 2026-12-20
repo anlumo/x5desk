@@ -203,19 +203,22 @@ pub struct Found {
     pub facts: HashMap<PathBuf, Fact>,
 }
 
-/// Looks at the download and export folders (`dirs`) and the lists' files (`recent`, `down`): which of these are not
-/// there, and each local source's items, `old`'s facts kept for files that did not change. The download folder holds
-/// its own items and those of downloads finished elsewhere; an entry of the recent list not there is an item of that
-/// file alone (greyed out).
+/// Looks at the download and export folders (`dirs`) and the lists' files (`recent`, `down`, the editor's `media`):
+/// which of these are not there, and each local source's items, `old`'s facts kept for files that did not change. The
+/// download folder holds its own items and those of downloads finished elsewhere; an entry of the recent list not there
+/// is an item of that file alone (greyed out).
 pub fn look(
     recent: &[PathBuf],
     down: &[PathBuf],
+    media: &[PathBuf],
     dirs: &[PathBuf; 2],
     old: &HashMap<PathBuf, Fact>,
     off: i64,
 ) -> Found {
     let mut f = Found {
+        // the media are mostly the recents: those not asked for again
         gone: (recent.iter().chain(down))
+            .chain(media.iter().filter(|p| !recent.contains(p)))
             .filter(|p| !p.exists())
             .cloned()
             .collect(),

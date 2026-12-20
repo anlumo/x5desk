@@ -1880,34 +1880,35 @@ format the SD card.
   (`menu::publish_recents`), in the popup as a submenu of File's; an item opens the file it showed, wherever the list
   has it by then, or nothing (`Cmd::Recent(n, mark)`, `Library::open_recent`; nothing too while the Library's last look
   finds the file gone, the menu drawn before it), and shows a minimised or hidden window first; Clear Menu empties the
-  list and its file, and with them the Library's Recent source and the Edit place's media list lose those recordings
-  (the same list; the timeline's clips and the downloads stay): for the user to say whether Clear Menu should leave the
-  editor's media alone (a list of its own). Edit › Find… with Cmd/Ctrl+F (a new key on every OS, in a text field too: no
-  field of egui's uses it; macOS's Control+F stays TextEdit's): the Library's browser with its search field focused,
-  after a popup's pick has given the focus back, in the command's pass only (a later visit to the browser takes nothing
-  over), and no use of the field: the picture search starts at the first word typed. A Stream menu between Camera and
-  Window: Go Live (enabled as the Stream place's Go live button is, `Live::can_go`) and Stop Streaming, no keys, both
-  the place's own buttons' code (`Live::go_live`, `Live::stop`), handed to the output thread at once; stopping still
-  asks nothing, as the button does not. Hook lines `menu: file.recent.<n>: opens <path>`, `… changed` and `… gone`,
-  `library: shows: <path>|none`, `library: picture search: running|done`, the bar's dump's `menu: dump: file.recent
-  items: …` (Open Recent's items in order as AppKit holds them, a mismatch where it holds anything else); press names
-  `menu-file.recent`, `menu-file.recent.<n>`, `menu-file.recent.clear`; window case `menuextras` (through the bar on
-  macOS, then with `menubar=off` through the popup). Owed by the Linux run: the case `menuextras` (its popup window; its
-  Go Live streams to a local port nothing listens on) and the unit tests. Left by hand on macOS: Open Recent's titles as
-  the bar shows them (two files of one name, a card's file while the card is out), Clear Menu, a real Cmd-F (in the
-  search field and elsewhere; under File › Open… or Add Recording… the panel keeps it, AppKit disabling our items in its
-  modal session), Go Live and Stop Streaming from the bar with a real output, VoiceOver and Help's search reaching Open
-  Recent's files. On Linux and Windows: the popup's Open Recent by pointer and keys, Ctrl+F in a text field and with
-  none, Orca and Narrator reading the new submenu and Find…'s key. Not done: `CFBundleLocalizations` (the design's
-  optional item: AppKit's own items in en-GB on a British system), left out until conventions §12's test 5 is run. Seen,
-  not this stage's: a close within seconds of the first word typed in the search field (a click into it before this
-  stage too) waits for the picture search's GPU work (its models loading, burn's kernels) and can pass the exit's bound
-  (`_exit(1)`), as the RAFT stitch's can (above); `menuextras` waits for the search (`library: picture search: done`).
-Run on a locked screen only (the user away): the nine cases that need the app active (`quitmin`, `quithand`,
-`unsavedbar`, `menushutterbar`, `menuplaces`, `menutext`, `menuedit`, `menumin`, `menumodal`) said NOT REACHED and are
-owed an unlocked run on this stage; `menuextras`' bar window ran its steps that need no active app. Fixed on the way:
-`live::tests::both` compared Syphon's last frame with the plugin's before the plugin's last few had arrived (failed 6 of
-25 runs, then 0 of 20).
+  list and its file, and with them the Library's Recent source; the Edit place's media keep theirs (the user's decision,
+  2026-12-20: a list of its own, `<config>/x5desk/media`, which takes over the recents it lacks at each start, so all of
+  them on the first one with it; a file leaves it only once 20 newer ones were opened). Edit › Find… with Cmd/Ctrl+F (a
+  new key on every OS, in a text field too: no field of egui's uses it; macOS's Control+F stays TextEdit's): the
+  Library's browser with its search field focused, after a popup's pick has given the focus back, in the command's pass
+  only (a later visit to the browser takes nothing over), and no use of the field: the picture search starts at the
+  first word typed. A Stream menu between Camera and Window: Go Live (enabled as the Stream place's Go live button is,
+  `Live::can_go`) and Stop Streaming, no keys, both the place's own buttons' code (`Live::go_live`, `Live::stop`),
+  handed to the output thread at once; stopping still asks nothing, as the button does not. Hook lines `menu:
+  file.recent.<n>: opens <path>`, `… changed` and `… gone`, `library: shows: <path>|none`, `library: picture search:
+  running|done`, the bar's dump's `menu: dump: file.recent items: …` (Open Recent's items in order as AppKit holds them,
+  a mismatch where it holds anything else); press names `menu-file.recent`, `menu-file.recent.<n>`,
+  `menu-file.recent.clear`; window case `menuextras` (through the bar on macOS, then with `menubar=off` through the
+  popup). Owed by the Linux run: the case `menuextras` (its popup window; its Go Live streams to a local port nothing
+  listens on) and the unit tests. Left by hand on macOS: Open Recent's titles as the bar shows them (two files of one
+  name, a card's file while the card is out), Clear Menu, a real Cmd-F (in the search field and elsewhere; under File ›
+  Open… or Add Recording… the panel keeps it, AppKit disabling our items in its modal session), Go Live and Stop
+  Streaming from the bar with a real output, VoiceOver and Help's search reaching Open Recent's files. On Linux and
+  Windows: the popup's Open Recent by pointer and keys, Ctrl+F in a text field and with none, Orca and Narrator reading
+  the new submenu and Find…'s key. Not done: `CFBundleLocalizations` (the design's optional item: AppKit's own items in
+  en-GB on a British system), left out until conventions §12's test 5 is run. Seen, not this stage's: a close within
+  seconds of the first word typed in the search field (a click into it before this stage too) waits for the picture
+  search's GPU work (its models loading, burn's kernels) and can pass the exit's bound (`_exit(1)`), as the RAFT
+  stitch's can (above); `menuextras` waits for the search (`library: picture search: done`). The cases that need the app
+  active (`quitmin`, `quithand`, `unsavedbar`, `menushutterbar`, `menuplaces` with full screen, `menutext`, `menuedit`,
+  `menumin`, `menumodal`) and `menuextras` passed on an unlocked screen (2026-12-20), `quithand`'s activation by the
+  handler alone not reached, as macOS refuses the test's own quit (the Dock's real Quit is checked by hand, stage 3).
+  Fixed on the way: `live::tests::both` compared Syphon's last frame with the plugin's before the plugin's last few had
+  arrived (failed 6 of 25 runs, then 0 of 20).
 - [ ] **`server::render::tests::polls` is flaky under load** (found in M4 stage 3's review, the same at its base
   7137e6c): with five mcp test processes at once, more than the test-only `TRIM` (1 s) can pass between the fake GPU
   turning Ready and the first export, so the poller trims once early and the count reads 2. Wait for the first trim

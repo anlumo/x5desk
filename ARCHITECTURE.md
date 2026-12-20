@@ -830,10 +830,10 @@ code uses them.
   screen, the battery in the danger colour at 20 % or less and not charging (`camera::low`).
 - One module per screen: `library.rs` (`browse.rs`: the browser's sources, tiles and details; the album through
   `camera::Cam`: `items`, `have`, `thumb` / `drawn` on a `camera::Shelf`, `download`, `delete`, `fav`, `file`, `source`,
-  no copy of its logic; the local folders looked at every 2 s on a thread with the recent list's files, each file's
-  trailer read once per size and mtime, grouped by `album::group`, a file without one dated by its mtime; local
-  thumbnails from trailers, lens file then proxy, or a decoded photo, on a thread, in the thumbnail cache; a plain
-  export has none; Grab still's job, `Library::shot`, confirmed over the player's picture by `viewer::toast`;
+  no copy of its logic; the local folders looked at every 2 s on a thread with the recent list's files and the editor's
+  media, each file's trailer read once per size and mtime, grouped by `album::group`, a file without one dated by its
+  mtime; local thumbnails from trailers, lens file then proxy, or a decoded photo, on a thread, in the thumbnail cache;
+  a plain export has none; Grab still's job, `Library::shot`, confirmed over the player's picture by `viewer::toast`;
   `agent.rs`: the Viewer's player as agents drive it, "Player for agents" in Agents) /
   `player.rs`, `photo.rs`, `movie.rs`, drawn as the Viewer (`viewer.rs`: the side panel, the View section, seek bar,
   transport, overlays and the Darkroom controls they use; `player::Lens` and `Eye` for the lens presets on edit's
@@ -1050,20 +1050,20 @@ code uses them.
 - Disk work stays off the UI thread: the Settings screen measures and trims the thumbnail cache on a thread of its own;
   the Downloads list takes whether an import waits for its card from the camera worker's mounted volumes, and an import
   whose card is mounted without its file fails ("not on the card"). The Library looks for the files of its Recent and
-  Downloaded lists on a thread every 2 s and greys out the ones not there (on a card that is not mounted), keeping them
-  out of the editor's media, until they are back. The download queue file is written only when its text changes. The
-  library search (`library/find.rs`, made on the search box's or the tag filter's first use) embeds, on a worker of its
-  own, one item at a time, a query before the next: the recordings of the browser's local sources (the x5desk folder,
-  Exports, Recent; a few sync frames each, decoded and stitched level, unchanged), their photos (the equirect scaled by
-  a whole factor to at least 2048 px wide, `photo::shrink`; an `.insp` the app can't stitch by its trailer's thumbnail)
-  and the album's items with no file here (camera or card) by the 320 × 160 thumbnail the camera worker fetched for the
-  browser: from the thumbnail cache, else as `Cam::sink` hands it over, no requests of its own; a downloaded item's file
-  takes over once embedded; an AEB shot once, by its first bracket. Through crate track's TinyCLIP on the app's models
-  (`ai::MODELS`, `GATE` around the decode, `BURN` around the network), kept per file or thumbnail in
-  `<cache>/x5desk/search`, the kind in each name (recordings' unchanged, `… photo 2048`, `… thumb` with the serial or
-  `card`, the first URI, size and date; never trimmed: 32 kB a recording); tags and near-duplicates are worked out on
-  the UI thread from those embeddings, and `library/browse.rs` ranks the entries (an item listed by several sources
-  once, a camera twin with its local file; names holding the words first).
+  Downloaded lists and of the editor's media on a thread every 2 s, greys out the ones not there (on a card that is not
+  mounted) and keeps them out of the editor's media, until they are back. The download queue file is written only when
+  its text changes. The library search (`library/find.rs`, made on the search box's or the tag filter's first use)
+  embeds, on a worker of its own, one item at a time, a query before the next: the recordings of the browser's local
+  sources (the x5desk folder, Exports, Recent; a few sync frames each, decoded and stitched level, unchanged), their
+  photos (the equirect scaled by a whole factor to at least 2048 px wide, `photo::shrink`; an `.insp` the app can't
+  stitch by its trailer's thumbnail) and the album's items with no file here (camera or card) by the 320 × 160 thumbnail
+  the camera worker fetched for the browser: from the thumbnail cache, else as `Cam::sink` hands it over, no requests of
+  its own; a downloaded item's file takes over once embedded; an AEB shot once, by its first bracket. Through crate
+  track's TinyCLIP on the app's models (`ai::MODELS`, `GATE` around the decode, `BURN` around the network), kept per
+  file or thumbnail in `<cache>/x5desk/search`, the kind in each name (recordings' unchanged, `… photo 2048`, `… thumb`
+  with the serial or `card`, the first URI, size and date; never trimmed: 32 kB a recording); tags and near-duplicates
+  are worked out on the UI thread from those embeddings, and `library/browse.rs` ranks the entries (an item listed by
+  several sources once, a camera twin with its local file; names holding the words first).
 - Config: every save to `<config>/x5desk` makes that dir owner-only (`cam::dirs::private`), also when it exists
   already; the `live` file (stream key) is 0600. A stream key in the RTMP URL (key field empty: the last path
   segment after the app, trailing '/' ignored as `live::rtmp::Rtmp::start` does, whitespace around the URL trimmed by
@@ -1114,13 +1114,13 @@ code uses them.
 - Test hooks: `X5DESK_SHOT=<file.png>` (plus `X5DESK_SHOT_AFTER=<s>`) saves a screenshot of the window through egui's
   `ViewportCommand::Screenshot` and exits; the Camera place is ready for it once the capture worker reported on the
   camera's session (after its `/CONF` attempt, which may fail). `X5DESK_TEST=<tokens>` drives the app; under it nothing
-  of the user's config or cache is read, written or trimmed (app and camera settings, the recent list; the download
-  queue is the run's own; no thumbnail cache: `settings::Prefs::thumbs`; burn's cache is the hook's shared
-  `x5desk-cubecl` dir, or memory only; macOS: Core ML keeps its Neural Engine cache in `~/Library/Caches/x5desk` anyway,
-  named after the process, and the face model's compiled form is the temp dir's shared one), `prefs=<file>` gives a hook
-  run a settings file of its own (read and saved as the user's would be, still no thumbnail cache) and `xset=<export=
-  tokens>` sets the Export sheet's settings at start as the user would, and `dest=` is also the download folder.
-  Tokens:
+  of the user's config or cache is read, written or trimmed (app and camera settings, the recent list, the editor's
+  media; the download queue is the run's own; no thumbnail cache: `settings::Prefs::thumbs`; burn's cache is the hook's
+  shared `x5desk-cubecl` dir, or memory only; macOS: Core ML keeps its Neural Engine cache in `~/Library/Caches/x5desk`
+  anyway, named after the process, and the face model's compiled form is the temp dir's shared one), `prefs=<file>`
+  gives a hook run a settings file of its own (read and saved as the user's would be, still no thumbnail cache) and
+  `xset=<export= tokens>` sets the Export sheet's settings at start as the user would, and `dest=` is also the download
+  folder. Tokens:
   - player: `play`, `loop`, `vol=`, `view=` (in the Viewer a preset: perspective Linear with Dewarp, panini Wide with
     Dewarp, equirect the whole sphere, planet Tiny Planet), `lens=planet|wide|linear|narrow`, `dewarp=on|off`,
     `marks=<s>[/<s>…]` (highlight marks shown in place of the file's, display only), `seek=`, `proxy`, `stats=<s>`,
@@ -2180,10 +2180,12 @@ code uses them.
     (`Cmd::Recent(n, mark)`, `Library::open_recent`, `menu::pick` over the list as it is then: never another file, none
     once the list has lost it, none while the Library's last look finds it gone, as the browser's greyed tile takes no
     click: no stat on the UI thread of a file on a pulled card) as the user's open does (the Library shown, the recents
-    get it); Clear Menu empties the list, its file too (`Library::clear_recents`), and so the browser's Recent source
-    and the Edit place's media, which list the same files (the timeline's clips and the downloads stay). Go Live and
-    Stop Streaming are the Stream place's buttons' (`Live::go_live`, `Live::stop`), handed to the output thread at once,
-    as no pass of the Stream place may follow. Disconnect while the window hosts agents leaves its agent question to
+    get it); Clear Menu empties the list, its file too (`Library::clear_recents`), and so the browser's Recent source,
+    but not the Edit place's media: the user's opens go into a list of their own for those too (`Library::opened`,
+    `Library::videos`; `<config>/x5desk/media` beside `recent`, whose files it lacks it takes over at each start,
+    `Recent::load`: all of them on the first start with it, later an older x5desk's opens). Go Live and Stop Streaming
+    are the Stream place's buttons' (`Live::go_live`, `Live::stop`), handed to the output thread at once, as no pass of
+    the Stream place may follow. Disconnect while the window hosts agents leaves its agent question to
     `App::agents_acts`, which reads `Hosting::recording` as that pass ends, so it asks on any place (`Cam::agent_rec` is
     the Camera place's reading, as old as its last pass). Help's keys cards come from the table too (`menu::help_rows`):
     the Edit card's Undo and Redo, and on the Keys page a Menu commands card with every other key (Find…'s Cmd/Ctrl+F
@@ -2270,30 +2272,31 @@ code uses them.
     menus' Save Project As…, Open Project… and Add Recording… refused while another of the editor's dialogs is up),
     `settings::tests::alerting`, `inbox::tests::asks`, `live::tests::menus_go` (the menus' Go Live enabled exactly as
     the Stream place's button is; it and Stop Streaming handed to the output thread at once, with no pass of the Stream
-    place; the button the same), `library::tests::recent` (Clear Menu's empty list kept), `library::tests::open_recent`
-    (an Open Recent item opens the file it showed wherever the list has it now, nothing once it left the list or the
-    last look found it gone), `library::tests::head_still` (Find…'s focus moves nothing in the header and makes no
-    picture search; a Find… whose pass leaves the browser undrawn focuses nothing later), `menu::tests::appkit_text`
-    (AppKit's keys as Help writes macOS's: the table's as `Key::text` does, a French layout's Cmd-&),
-    `menu::tests::relabel` (Help's keys as the bar holds them, key by key: a localised first key, the second kept; a
-    localised hidden second key, Austrian's and Swedish's for Zoom In's Cmd-=, the first kept; the table's where AppKit
-    blanked the key or gave it a mask of its own), `menu::mac::tests::cg_keys` (the hook's specs as a US ANSI keyboard
-    sends them); `app/tests/window.rs` on macOS's bar (stage 3; the hooks activate the app, so these take the focus, and
-    a step that needs the window key is not reached when the screen shows nothing or the app was not activated, another
-    app staying in front, and fails when the app is active without the window key; the keys are a US layout's, so with
-    another keyboard layout, said by the window, the cases are not reached either): `menubar` (the dump: no mismatch,
-    the keys' case exact, Quit last and rerouted, the only `terminate:` or `quit:`, the hidden second keys, matched
-    while hidden, the plain keys' items keyless, shown with their masks while their menu is open and keyless again once
-    it closed, the full-screen item ours, Fn-F on AppKit's hidden one, Services, Windows and Help ours, no Edit extras,
-    no tab items in View or Window, the Edit responder in its slot and, taken out by the dump's `unchain`, back there
-    after the next pass, the logo no button and nothing of its popup there, no defaults file written), `menuplaces`
-    (Cmd-1 to Cmd-5 and Cmd-, by real presses and their items, x5desk Help's, About's and Keyboard Shortcuts' pages,
-    each once; the sizes' keys with the hidden Cmd-=, each once; a US Shift-Cmd-0 matching no item and running nothing,
-    then Cmd-0 Actual Size's, once (German's "=" as egui gets it is `menu::tests::keymap`'s); with
-    `X5_MENU_FULLSCREEN=1` full screen on and off by Control-Cmd-F and by Fn-F, the item's title following), `menutext`
-    (a disabled Undo's Cmd-Z on the Library runs nothing and leaves the editor's step, its action never performed; in
-    the search field Cmd-Z is the field's undo; Undo's and Redo's titles ours again after a native panel's window
-    retitled them; ← moves its cursor; Cmd-A is the bar's Select All; `X5_MENU_CLIPBOARD=1` cuts and pastes; the
+    place; the button the same), `library::tests::recent` (Clear Menu's empty list kept), `media` (the editor's, which
+    take over the recents they lack at each start and keep them), `clear_keeps_media` (they stay after Clear Menu, not
+    while a file is gone), `library::tests::open_recent` (an Open Recent item opens the file it showed wherever the list
+    has it now, nothing once it left the list or the last look found it gone), `library::tests::head_still` (Find…'s
+    focus moves nothing in the header and makes no picture search; a Find… whose pass leaves the browser undrawn focuses
+    nothing later), `menu::tests::appkit_text` (AppKit's keys as Help writes macOS's: the table's as `Key::text` does, a
+    French layout's Cmd-&), `menu::tests::relabel` (Help's keys as the bar holds them, key by key: a localised first
+    key, the second kept; a localised hidden second key, Austrian's and Swedish's for Zoom In's Cmd-=, the first kept;
+    the table's where AppKit blanked the key or gave it a mask of its own), `menu::mac::tests::cg_keys` (the hook's
+    specs as a US ANSI keyboard sends them); `app/tests/window.rs` on macOS's bar (stage 3; the hooks activate the app,
+    so these take the focus, and a step that needs the window key is not reached when the screen shows nothing or the
+    app was not activated, another app staying in front, and fails when the app is active without the window key; the
+    keys are a US layout's, so with another keyboard layout, said by the window, the cases are not reached either):
+    `menubar` (the dump: no mismatch, the keys' case exact, Quit last and rerouted, the only `terminate:` or `quit:`,
+    the hidden second keys, matched while hidden, the plain keys' items keyless, shown with their masks while their menu
+    is open and keyless again once it closed, the full-screen item ours, Fn-F on AppKit's hidden one, Services, Windows
+    and Help ours, no Edit extras, no tab items in View or Window, the Edit responder in its slot and, taken out by the
+    dump's `unchain`, back there after the next pass, the logo no button and nothing of its popup there, no defaults
+    file written), `menuplaces` (Cmd-1 to Cmd-5 and Cmd-, by real presses and their items, x5desk Help's, About's and
+    Keyboard Shortcuts' pages, each once; the sizes' keys with the hidden Cmd-=, each once; a US Shift-Cmd-0 matching no
+    item and running nothing, then Cmd-0 Actual Size's, once (German's "=" as egui gets it is `menu::tests::keymap`'s);
+    with `X5_MENU_FULLSCREEN=1` full screen on and off by Control-Cmd-F and by Fn-F, the item's title following),
+    `menutext` (a disabled Undo's Cmd-Z on the Library runs nothing and leaves the editor's step, its action never
+    performed; in the search field Cmd-Z is the field's undo; Undo's and Redo's titles ours again after a native panel's
+    window retitled them; ← moves its cursor; Cmd-A is the bar's Select All; `X5_MENU_CLIPBOARD=1` cuts and pastes; the
     commands run counted once all settled, none late of a key that runs none), `menuedit` (Clip and Playback opened and
     closed first; S splits, Cmd-Z, Shift-Cmd-Z, Cmd-Z and the hidden Cmd-Y undo and redo, Shift-Cmd-Z with nothing to
     redo runs nothing, Redo's action never performed, Split Clip's item, Cmd-S writes the project and the close button's
@@ -2309,32 +2312,33 @@ code uses them.
     the bar in that order; Go Live with RTMP waiting for it, to a local port nothing listens on, puts the stream live
     and the output thread runs it, Stop Streaming stops it; a file renamed away has its item off, the bar's too, which
     runs nothing; Clear Menu leaves Clear Menu alone, off, nothing else on the bar, no first file's item to pick, the
-    recents none; Cmd/Ctrl+F on the Stream place shows the Library's browser with its search field focused and makes no
-    picture search, through the popup too, where the popup gives the focus back to the logo first), `menushutterbar`
-    (`menushutter` through the bar's items: the shutter elsewhere disabled on the bar's side, never performed; Mark
-    Highlight within 2 s on the window minimised, which stays minimised; Undo's item disabled then; the Library's shows
-    the window first and focuses it for that), `unsavedbar` (`unsaved`'s New Project's, Open Project…'s and Close
-    Window's items, Cmd-N and Cmd-W ask first about the unsaved project, Cancel keeping it) and `reroute`'s Quit
-    performed through the bar; `menukeys` (through `keys=` on the keymap, `menubar=off`: Cmd/Ctrl+Shift+Z with nothing
-    to redo runs nothing and leaves the history, Cmd/Ctrl+Z and Cmd/Ctrl+Y undo and redo the editor's step, Cmd/Ctrl+1
-    and +2 run their places once each, the Export sheet holds Cmd/Ctrl+1 until Escape closes it, Cmd/Ctrl+1 and
-    Cmd/Ctrl+E typed in one pass each checked against the state as it runs, in the Library's search field Cmd/Ctrl+Z
-    undoes the typing, on Linux Ctrl+W deletes a word), `popup` (the logo's popup, `menubar=off`: in a window that shows
-    the small logo, over the Viewer, F10, the arrows, Space and Escape in it neither step nor play, its Next Frame and
-    Play do; View's Edit, a disabled item, macOS's own items not in it; F10, →, Enter run New Project once; Cmd/Ctrl+2
-    typed while it is open closes it; with a clip its Undo and Redo are the editor's, in the Library's search field the
-    field's, Cmd/Ctrl+Z typed while it is open too, typing going on there after Escape, over what was selected, and
-    after a pick; Undo and Redo in one `menu=` file; Cmd/Ctrl+Z in the pass after Cmd/Ctrl+2 left that field is the
-    editor's; on Linux Ctrl+W deletes a word), `menushutter` (the simulated camera, through the popup: the shutter takes
-    one photo on the Camera place, is dropped when the rail's Library is pressed in the pass it waits in and takes none
-    later, and is disabled elsewhere; Space in the popup over it takes none; Mark Highlight runs once; minimised it is
-    `menushutterbar`'s), `discmenu` (the menus' Disconnect on the Library asks while an agent records, the Camera place
-    never having read that recording; on macOS through the bar's item), `unsaved`'s key steps (S, F10 and the logo under
-    the question do nothing; once it is cancelled F10 opens the popup, under which S does nothing, and closes it, and S
-    splits; Cmd/Ctrl+W asks as a close does, off macOS Ctrl+Q too, Cmd/Ctrl+N and the popup's Open Project… ask first
-    and Cancel keeps the project; under the quit question F10 and Cmd/Ctrl+1 do nothing) and the place keys held under
-    the Disconnect question and a camera's question (`disc`), Stop agents' jobs (`headstop`) and the lost GPU alert
-    (`lost`), and run once each is answered (`menudump=` says when).
+    recents none, while the editor's media keep the recording opened; Cmd/Ctrl+F on the Stream place shows the Library's
+    browser with its search field focused and makes no picture search, through the popup too, where the popup gives the
+    focus back to the logo first), `menushutterbar` (`menushutter` through the bar's items: the shutter elsewhere
+    disabled on the bar's side, never performed; Mark Highlight within 2 s on the window minimised, which stays
+    minimised; Undo's item disabled then; the Library's shows the window first and focuses it for that), `unsavedbar`
+    (`unsaved`'s New Project's, Open Project…'s and Close Window's items, Cmd-N and Cmd-W ask first about the unsaved
+    project, Cancel keeping it) and `reroute`'s Quit performed through the bar; `menukeys` (through `keys=` on the
+    keymap, `menubar=off`: Cmd/Ctrl+Shift+Z with nothing to redo runs nothing and leaves the history, Cmd/Ctrl+Z and
+    Cmd/Ctrl+Y undo and redo the editor's step, Cmd/Ctrl+1 and +2 run their places once each, the Export sheet holds
+    Cmd/Ctrl+1 until Escape closes it, Cmd/Ctrl+1 and Cmd/Ctrl+E typed in one pass each checked against the state as it
+    runs, in the Library's search field Cmd/Ctrl+Z undoes the typing, on Linux Ctrl+W deletes a word), `popup` (the
+    logo's popup, `menubar=off`: in a window that shows the small logo, over the Viewer, F10, the arrows, Space and
+    Escape in it neither step nor play, its Next Frame and Play do; View's Edit, a disabled item, macOS's own items not
+    in it; F10, →, Enter run New Project once; Cmd/Ctrl+2 typed while it is open closes it; with a clip its Undo and
+    Redo are the editor's, in the Library's search field the field's, Cmd/Ctrl+Z typed while it is open too, typing
+    going on there after Escape, over what was selected, and after a pick; Undo and Redo in one `menu=` file; Cmd/Ctrl+Z
+    in the pass after Cmd/Ctrl+2 left that field is the editor's; on Linux Ctrl+W deletes a word), `menushutter` (the
+    simulated camera, through the popup: the shutter takes one photo on the Camera place, is dropped when the rail's
+    Library is pressed in the pass it waits in and takes none later, and is disabled elsewhere; Space in the popup over
+    it takes none; Mark Highlight runs once; minimised it is `menushutterbar`'s), `discmenu` (the menus' Disconnect on
+    the Library asks while an agent records, the Camera place never having read that recording; on macOS through the
+    bar's item), `unsaved`'s key steps (S, F10 and the logo under the question do nothing; once it is cancelled F10
+    opens the popup, under which S does nothing, and closes it, and S splits; Cmd/Ctrl+W asks as a close does, off macOS
+    Ctrl+Q too, Cmd/Ctrl+N and the popup's Open Project… ask first and Cancel keeps the project; under the quit question
+    F10 and Cmd/Ctrl+1 do nothing) and the place keys held under the Disconnect question and a camera's question
+    (`disc`), Stop agents' jobs (`headstop`) and the lost GPU alert (`lost`), and run once each is answered (`menudump=`
+    says when).
 - What the window shows and asks while it hosts agents (M4 stage 7b; `activity/head.rs`, `confirm.rs`, `press.rs`,
   `App::agents_state` and `App::agents_acts` in main.rs). Each UI pass fills in what the shown place says from `Hosting`
   (unix; nothing on Windows, where the window hosts none). Activity's Agents header (the Agents filter, redrawn each
@@ -2528,25 +2532,26 @@ code uses them.
   recents, marked opened by an agent. The Viewer then says "Opened by an agent" (amber, under the file's name) until the
   user opens a file (`Library::open`, which clears the mark; the same file too, which then joins the recents as the
   user's); the window closing answers an open not taken yet `Error::Closing`. Playing while hidden is as before (mcp
-  refuses `play` then). Hook lines: `tab: <place>`, `library: agent: <label>`, at the end `library: recent [...]`;
-  `uopen=<file>` opens as the user; `press=` presses the rail's places (`rail-library`, …); none of it looked for or
-  formatted without the hook. Tests: `agent::tests::aims`, `shapes`, `checks` (the open's checks again), `opening`
-  (taken before or while it waits, given up and never taken afterwards, taken but never finished), `refusals` (an output
-  streaming, the read roots, a Grab still of a player no longer shown, nothing open); `library::tests::agent_open` (a
-  file without a trailer refused with the user's kept; an open given up (`Late`) that the window's pass takes afterwards
-  not carried out; exactly the files given, its `.lrv` beside it not paired; its length and rate, the mark, the recents,
-  a change asking for a pass, the frame read back, a seek by time and past the end, a zoom or a preset keeping a view
-  that follows a subject and a yaw taking over, the GPU lock held past the bound (the Viewer's own in GATE's place,
-  `Viewer::gated`, waited for 100 ms in unit tests: GATE held so long would stall the other tests' GPU work), the
-  changes refused under the lock while an output streams, a tracking run and auto framing's analysis refusing an open in
-  the window's pass, the user's open of the same file, its Grab still running refusing an open and one of another
-  recording not, a change on a player another open replaced refused, a `.lrv` alone playing its proxy with its path as
-  given, a photo); `live::tests::running_now`, `picked` (the source picked: the Viewer streamed from Go live;
-  `Live::now`, which `main::uses` counts for `camera_release`, still the output thread's published state) and `syphon`
-  (Stop with the card on streams nothing); `tests/window.rs` `player` (its length and rate; the sphere turned a quarter
-  round is its picture shifted a quarter of its width; on a striped synth recording, whose views differ: synth's flat
-  lens greys come out one grey once the stitch's colour fit evened them), `playermin` (the picture and a turned one
-  while minimised), `playerlib` (on the Library's browser; the user's open of the same file; a photo), `playerout`.
+  refuses `play` then). Hook lines: `tab: <place>`, `library: agent: <label>`, at the end `library: recent [...]` and
+  `library: media [...]` (the editor's, `Library::videos`); `uopen=<file>` opens as the user; `press=` presses the
+  rail's places (`rail-library`, …); none of it looked for or formatted without the hook. Tests: `agent::tests::aims`,
+  `shapes`, `checks` (the open's checks again), `opening` (taken before or while it waits, given up and never taken
+  afterwards, taken but never finished), `refusals` (an output streaming, the read roots, a Grab still of a player no
+  longer shown, nothing open); `library::tests::agent_open` (a file without a trailer refused with the user's kept; an
+  open given up (`Late`) that the window's pass takes afterwards not carried out; exactly the files given, its `.lrv`
+  beside it not paired; its length and rate, the mark, the recents, a change asking for a pass, the frame read back, a
+  seek by time and past the end, a zoom or a preset keeping a view that follows a subject and a yaw taking over, the GPU
+  lock held past the bound (the Viewer's own in GATE's place, `Viewer::gated`, waited for 100 ms in unit tests: GATE
+  held so long would stall the other tests' GPU work), the changes refused under the lock while an output streams, a
+  tracking run and auto framing's analysis refusing an open in the window's pass, the user's open of the same file, its
+  Grab still running refusing an open and one of another recording not, a change on a player another open replaced
+  refused, a `.lrv` alone playing its proxy with its path as given, a photo); `live::tests::running_now`, `picked` (the
+  source picked: the Viewer streamed from Go live; `Live::now`, which `main::uses` counts for `camera_release`, still
+  the output thread's published state) and `syphon` (Stop with the card on streams nothing); `tests/window.rs` `player`
+  (its length and rate; the sphere turned a quarter round is its picture shifted a quarter of its width; on a striped
+  synth recording, whose views differ: synth's flat lens greys come out one grey once the stitch's colour fit evened
+  them), `playermin` (the picture and a turned one while minimised), `playerlib` (on the Library's browser; the user's
+  open of the same file; a photo), `playerout`.
 - GPU tools (`server::render`). `catalog` (read): what the other two accept, from the app's tables (presets, the video
   sizes: 360 widths without the photos' 11904 and the flat sizes, codecs, rates and ranges, frame rates, looks with
   their names and aliases, the editor's adjustments, stabilisation modes, the flat projections and the Viewer's lens

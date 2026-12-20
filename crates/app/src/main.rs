@@ -111,8 +111,8 @@
 //! that scans, connects, pairs, reads its access point and joins `HomeNet` in station mode at once; starts on the
 //! Wireless pane), `ble=sta` (the same X5 on `HomeNet` from an earlier session: scans, connects, pairs and reads its
 //! station connection, no join). Under the hook nothing of the user's config or cache is read, written or trimmed
-//! (the app's and the camera's settings, the recent list, the download queue: the run's own, the app's in `prefs=`'s
-//! file; no thumbnail cache), and `dest=` is the download folder too. AI and Effects:
+//! (the app's and the camera's settings, the recent list, the editor's media, the download queue: the run's own, the
+//! app's in `prefs=`'s file; no thumbnail cache), and `dest=` is the download folder too. AI and Effects:
 //! `box=<x0>/<y0>/<x1>/<y1>` (subject tracking in the player: that box, 0..1 of the view at 16:9 as a flat 1080p export
 //! frames it, whatever the window, drawn once the frame shows, its subject printed; the view follows the subject when
 //! the run is over, and an `export=` waits for it and takes the follow view),
@@ -200,7 +200,8 @@
 //! files and the album shown), `tag=<name>` (its tag filter, e.g. `city`), `uopen=<file>` (each time that file appears,
 //! the file whose path it holds opened as the user opens one, a drop's way: the Library shown with it; `x5desk:
 //! uopen=<file>: <path>`; the file then removed: write it whole, by a rename); at the end the recent list (`x5desk:
-//! library: recent [...]`: the user's opens, never an agent's). Locale: `lang=en-US|en-GB` (the text's locale, picked
+//! library: recent [...]`: the user's opens, never an agent's) and the editor's media (`x5desk: library: media [...]`:
+//! those downloaded or opened that are there, Clear Menu or not). Locale: `lang=en-US|en-GB` (the text's locale, picked
 //! as in Settings' Language; without it the `prefs=` file's choice, else en-US: under the hook never the system's).
 //! Activity: `activity[=downloads|exports|agents]` (start on Activity showing that kind, else all), `agents=<dir>` (the
 //! agents' jobs from the MCP host's files in `dir`, as `x5desk mcp
@@ -2618,7 +2619,7 @@ impl eframe::App for App {
             }
         }
         // the test hook: what the Library lists as downloaded, and the camera's download rows (an agent's download
-        // joins neither); its recent list (an agent's open does not join it)
+        // joins neither); its recent list (an agent's open does not join it), the editor's media
         if self.hook {
             let rows: Vec<_> = self.cam.rows().into_iter().map(|r| r.name).collect();
             eprintln!(
@@ -2626,6 +2627,7 @@ impl eframe::App for App {
                 self.lib.downloads()
             );
             eprintln!("x5desk: library: recent {:?}", self.lib.recents());
+            eprintln!("x5desk: library: media {:?}", self.lib.videos());
         }
         self.ed.stop();
         self.lab.stop();
