@@ -1894,10 +1894,13 @@ format the SD card.
   a mismatch where it holds anything else); press names `menu-file.recent`, `menu-file.recent.<n>`,
   `menu-file.recent.clear`; window case `menuextras` (through the bar on macOS, then with `menubar=off` through the
   popup). Owed by the Linux run: the case `menuextras` (its popup window; its Go Live streams to a local port nothing
-  listens on) and the unit tests. Left by hand on macOS: Open Recent's titles as the bar shows them (two files of one
-  name, a card's file while the card is out), Clear Menu, a real Cmd-F (in the search field and elsewhere; under File ›
-  Open… or Add Recording… the panel keeps it, AppKit disabling our items in its modal session), Go Live and Stop
-  Streaming from the bar with a real output, VoiceOver and Help's search reaching Open Recent's files. On Linux and
+  listens on) and the unit tests. By hand with the user on the built bar (2026-12-20, macOS 27.2), all as designed: Open
+  Recent's titles (two files of one name, a file gone greyed), an item opened, one on the minimised window brought back
+  for it, Find… from the Edit place and typing at once, Stop Streaming ending a real RTMP stream (to a local ffmpeg),
+  Clear Menu with the Edit place's media kept. Left by hand on macOS: Go Live from the bar (the user went live by the
+  Stream place's button; the window case and a trial run performed the item, the stream arriving), Cmd-F while the
+  search field has the focus and under File › Open… or Add Recording… (the panel keeps it, AppKit disabling our items in
+  its modal session), VoiceOver and Help's search reaching Open Recent's files. On Linux and
   Windows: the popup's Open Recent by pointer and keys, Ctrl+F in a text field and with none, Orca and Narrator reading
   the new submenu and Find…'s key. Not done: `CFBundleLocalizations` (the design's optional item: AppKit's own items in
   en-GB on a British system), left out until conventions §12's test 5 is run. Seen, not this stage's: a close within
