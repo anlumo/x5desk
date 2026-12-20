@@ -1,12 +1,14 @@
-//! Recorded video optics shared by export, effects and the player.
+//! The lens geometry of recorded video, shared by export, effects and the player.
 use stitch::Calib;
 
-/// Parse the original's lens geometry once per source. The player uses
-/// the same main-file metadata for a proxy. Live USB lacks a recorded tag.
+/// The original's calibration, corrected for a lens guard where a fit applies. The player passes the main file's
+/// metadata for a proxy too, so both show the same geometry; live USB carries no guard code and stays uncorrected.
 pub fn recorded_calibration(m: &media::insv::Meta) -> Result<Calib, String> {
     Ok(guard_projection(m, Calib::parse(&m.calib)?))
 }
 
+/// A lens guard's refraction as a change to the recorded lens model. It is selected by the camera, the guard code
+/// (metadata field 68) and the lens geometry alone: firmware, resolution and frame rate don't change the optics.
 struct Correction {
     camera: &'static str,
     guard: u64,
@@ -14,15 +16,16 @@ struct Correction {
     version: u32,
     side: f64,
     crop: f32,
-    // Firmware, per-eye dimensions and nominal frame rate verified without refitting.
-    modes: &'static [(&'static str, [u32; 2], u32)],
     focal_scale: f64,
     radial_delta: f64,
+    /// Lens mask field of view in degrees, narrower than the recorded one: with the longer focal length, the outermost
+    /// rays would land outside the image circle.
     mask: f64,
 }
 
-// Empirical fit on one X6 still. Keep the original projection for other
-// accessories and for files outside the layouts checked without refitting.
+// Fitted on one X6 with Premium Lens Guards and checked on its videos at 8K50, 8K30 and 4K30 under two firmware
+// versions. Applied to the same camera without guards the fit is worse than the recorded model, so the guard code
+// selects it; other accessories and lens geometries keep the recorded projection.
 const CORRECTIONS: &[Correction] = &[Correction {
     camera: "Insta360 X6",
     guard: 5,
@@ -30,19 +33,12 @@ const CORRECTIONS: &[Correction] = &[Correction {
     version: 6,
     side: 7744.,
     crop: 7680.,
-    modes: &[
-        ("v1.3.59", [3840, 3840], 50),
-        ("v1.4.165", [3840, 3840], 50),
-        ("v1.4.165", [3840, 3840], 30),
-        ("v1.4.165", [1920, 1920], 30),
-    ],
     focal_scale: 1.018,
     radial_delta: 0.056,
     mask: 192.,
 }];
 
 fn guard_projection(m: &media::insv::Meta, mut cal: Calib) -> Calib {
-    let mode = (m.firmware.as_str(), m.dimension, m.fps.round() as u32);
     let Some(fit) = CORRECTIONS.iter().find(|fit| {
         m.camera == fit.camera
             && m.guard_code == Some(fit.guard)
@@ -50,10 +46,10 @@ fn guard_projection(m: &media::insv::Meta, mut cal: Calib) -> Calib {
             && cal.version == fit.version
             && cal.side == fit.side
             && m.crop == fit.crop
-            && fit.modes.contains(&mode)
     }) else {
         return cal;
     };
+    // Only the layout the fit was checked on (dual fisheye, dual track reversed) and the lens model it changes.
     if m.stream == 4
         && m.category == 2
         && cal
@@ -68,7 +64,6 @@ fn guard_projection(m: &media::insv::Meta, mut cal: Calib) -> Calib {
                 d[0] += fit.radial_delta;
             }
         }
-        // Keep the projected mask inside the original image circle.
         cal.fov = fit.mask;
     }
     cal
@@ -157,36 +152,32 @@ mod tests {
         for code in [None, Some(0), Some(1), Some(6)] {
             unchanged(&|m, _| m.guard_code = code);
         }
-        unchanged(&|m, _| m.firmware.clear());
         unchanged(&|m, _| m.camera = "Insta360 X5".into());
         unchanged(&|m, _| m.category = 6);
         unchanged(&|m, _| m.stream = 1);
-        unchanged(&|m, _| m.dimension = [2880, 2880]);
-        unchanged(&|m, _| m.firmware = "v1.3.59".into());
+        unchanged(&|m, _| m.crop = 7000.);
+        // The optics don't depend on firmware, resolution or frame rate: modes not measured get the fit too.
         for (firmware, w, fps) in [
             ("v1.3.59", 3840, 50.),
-            ("v1.4.165", 3840, 50.),
-            ("v1.4.165", 3840, 30.),
             ("v1.4.165", 1920, 29.97),
+            ("", 2880, 24.),
+            ("v9.0.0", 3840, 60.),
         ] {
             let mut video = m.clone();
             video.firmware = firmware.into();
             video.fps = fps;
             video.dimension = [w, w];
             let cal = guard_projection(&video, source.clone());
-            assert_eq!(at(&cal, 0, 80.), at(&corrected, 0, 80.));
+            assert_eq!(cal.fov, corrected.fov);
+            for i in 0..2 {
+                assert_eq!(at(&cal, i, 80.), at(&corrected, i, 80.));
+            }
             video.guard_code = Some(0);
             let bare = guard_projection(&video, source.clone());
             assert_eq!(bare.fov, source.fov);
             for i in 0..2 {
                 assert_eq!(at(&bare, i, 95.), at(&source, i, 95.));
             }
-            video.guard_code = Some(5);
-            video.fps = 60.;
-            assert_eq!(guard_projection(&video, source.clone()).fov, source.fov);
-            video.fps = fps;
-            video.crop = 7000.;
-            assert_eq!(guard_projection(&video, source.clone()).fov, source.fov);
         }
         unchanged(&|_, c| c.side = 5376.);
         unchanged(&|_, c| c.version = 3);
