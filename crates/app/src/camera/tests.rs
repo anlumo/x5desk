@@ -540,6 +540,27 @@ fn link_named() {
     std::fs::remove_dir_all(&d).unwrap();
 }
 
+/// An X6 in app mode: the bar, the tooltip and the not-connected screen say what it is and that the window doesn't
+/// connect it, not that it is in another USB mode (it is in the mode an X5 would need); the header's line says so too.
+#[test]
+fn x6_on_usb() {
+    let i = Info {
+        plug: Some(Plug::X6),
+        ..Default::default()
+    };
+    assert_eq!(
+        status(&i),
+        "Insta360 X6 on USB in app mode: this window doesn't connect to an X6 yet (x5desk --x6-status in a terminal \
+         reads its status)"
+    );
+    let d = dir("x6");
+    let (mut c, ..) = headless(d.clone(), Arc::new(Mutex::new(dl::Queue::load(None))));
+    c.info.plug = Some(Plug::X6);
+    assert_eq!(c.line().0, "X6 on USB in app mode · not supported yet");
+    drop(c);
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
 /// A mounted card (a fake mount: a DCIM tree, with the samples of `X5_SAMPLES` as a recording when set) through
 /// the worker: found and shown with no camera connected, the camera's grouping, thumbnails from the trailers, an
 /// import through the queue without a camera, the card's removal.

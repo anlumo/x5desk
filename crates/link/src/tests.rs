@@ -709,7 +709,7 @@ fn thumbnail_nv12() {
 }
 
 /// The hotplug watch opens (netlink uevents need no privileges) and reports the bus state at once; with
-/// `X5_PLUG=none|disk|other|app` (what is plugged in now: `disk` for the X5 in U-disk mode) it is that.
+/// `X5_PLUG=none|disk|other|x6|app` (what is plugged in now: `disk` for the X5 in U-disk mode) it is that.
 #[test]
 fn watch_reports_now() {
     let (tx, rx) = mpsc::channel();

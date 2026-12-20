@@ -712,6 +712,10 @@ fn plug(p: Option<Plug>) -> Value {
         Some(Plug::None) => "none".into(),
         Some(Plug::Disk) => "U-disk mode".into(),
         Some(Plug::Other) => "another USB mode (not Android App)".into(),
+        Some(Plug::X6) => {
+            "an Insta360 X6 in app mode, which x5desk doesn't connect to yet (`x5desk --x6-status` reads its status)"
+                .into()
+        }
         Some(Plug::App) => "app mode".into(),
     }
 }
@@ -1989,6 +1993,16 @@ impl ServerHandler for Conn {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `status`'s `usb` names an X6 in app mode for what it is: told "another USB mode", an agent would have the user
+    /// switch the camera to the mode it is in.
+    #[test]
+    fn usb_x6() {
+        assert_eq!(
+            plug(Some(Plug::X6)),
+            "an Insta360 X6 in app mode, which x5desk doesn't connect to yet (`x5desk --x6-status` reads its status)"
+        );
+    }
 
     /// A call's wait: its default, clamped to 0..=50 s whatever is asked (a 240 s job_wait timed out in Claude Code).
     #[test]
