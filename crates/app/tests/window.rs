@@ -229,7 +229,8 @@
 //! - `disc`: with an agent's recording on the window's camera Disconnect asks, the menus' keys held meanwhile; Cancel
 //!   leaves it recording and connected; Stop it and disconnect pauses agents (said before the stop), stops the
 //!   recording (its clip on the card), then disconnects; without one (`disc-none`) Disconnect asks nothing, and the
-//!   camera's own question (Sync time…) holds the menus' keys while it shows, not once Escape answered it.
+//!   camera's own question (Sync time…) holds the menus' keys while it shows, not once Escape answered it; over a
+//!   recording opened meanwhile (`uopen=`) it holds the Viewer's Space and → too.
 //! - `discmenu`: the menus' Disconnect (`menu=`; on macOS the bar's item) on the Library, the agent's recording begun
 //!   after the window left the Camera place, asks all the same; Cancel leaves it recording; after the agent's own stop
 //!   it disconnects at once.
@@ -7424,14 +7425,22 @@ mod unix {
     /// place's Disconnect asks first; Cancel leaves it recording and connected; Stop it and disconnect pauses agents
     /// (said before the stop), stops the recording (its clip on the card), then disconnects. Without an agent's
     /// recording Disconnect asks nothing, as before. The menus' keys (`keys=`) are held while the question shows, and
-    /// while a camera's own question does (Sync time…, `press=sync-time`, answered by Escape), not once answered.
+    /// while a camera's own question does (Sync time…, `press=sync-time`, answered by Escape), not once answered; a
+    /// recording opened while that one shows (`uopen=`: it is over the Viewer then) neither plays by Space nor steps.
     fn disc() {
         for rec in [true, false] {
             let name = if rec { "disc" } else { "disc-none" };
             let t = Tmp::new(name);
             let d = t.d.clone();
             let ep = t.sock("e1");
-            let more = format!(",camera=settings{}{}", presses(&t), holds(&t));
+            let uopen = t.t.join("uopen");
+            let more = format!(
+                ",camera=settings,stab=off,uopen={},export=flat1080,exportfile={}{}{}",
+                uopen.display(),
+                t.t.join("never").display(),
+                presses(&t),
+                holds(&t)
+            );
             let mut w = t.window_with(name, &ep, &d, &d, &more);
             assert!(until(60.0, || ep.exists()), "no socket:\n{}", w.out());
             let mut a = t.mcp(&ep, &d, false);
@@ -7446,6 +7455,34 @@ mod unix {
                 // what the last pass drew)
                 press(&t, &w, &["sync-time"]);
                 held(&t, &w, "view.camera", "cmd+3", || keyed(&t, &w, "escape"));
+                // asked again, then a recording opened: Space and → are the question's, not the Viewer's under it (once
+                // the Library is idle: a close during the player's first RAFT stitch can outlast the exit's bound)
+                press(&t, &w, &["sync-time"]);
+                hand(&uopen, short(&d).display().to_string().as_bytes());
+                w.said("x5desk: viewer: frame 0\n", 60.0);
+                w.said("x5desk: exportfile: the exports wait for", 120.0);
+                let place = |s: &str| until(30.0, || dumped(&t, &w, "view.camera").contains(s));
+                assert!(place(" off "), "the question still up:\n{}", w.out());
+                let viewer = |w: &Win| w.out().matches("x5desk: viewer: ").count();
+                let n = viewer(&w);
+                keyed(&t, &w, "space");
+                keyed(&t, &w, "right");
+                std::thread::sleep(Duration::from_secs(1));
+                assert_eq!(viewer(&w), n, "under the question: {}", w.out());
+                keyed(&t, &w, "escape");
+                assert!(place(" on "), "answered:\n{}", w.out());
+                // a pass later: the one after the answer still finds the question's layer (`menu::busy`)
+                unpressed(&t, &w, "disc-no");
+                keyed(&t, &w, "right");
+                w.said("x5desk: viewer: frame 1\n", 20.0);
+                keyed(&t, &w, "space");
+                w.said("x5desk: viewer: playing\n", 10.0);
+                let n = w.out().matches("x5desk: tab: camera\n").count();
+                keyed(&t, &w, "cmd+3");
+                let ok = until(10.0, || {
+                    w.out().matches("x5desk: tab: camera\n").count() > n
+                });
+                assert!(ok, "the Camera place:\n{}", w.out());
                 press(&t, &w, &["disconnect"]);
                 assert!(until(10.0, || conn(&mut a) == "off"), "disconnected");
                 assert!(

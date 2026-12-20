@@ -866,9 +866,9 @@ pub struct Pressed {
     pub hop: Option<f64>,
 }
 
-/// The player's plain keys in input `i`, none while `busy` (a widget has the focus or a popup is open: a menu's arrows
-/// and Space are its own) and none with Cmd held (the menus' keys; off macOS Ctrl, nor Alt there): Space plays or
-/// pauses, ← and → a frame, with Shift a second.
+/// The player's plain keys in input `i`, none while `busy` (`menu::busy`: a menu's arrows and Space are its own) and
+/// none with Cmd held (the menus' keys; off macOS Ctrl, nor Alt there): Space plays or pauses, ← and → a frame, with
+/// Shift a second.
 pub fn keys(i: &egui::InputState, busy: bool) -> Pressed {
     use crate::menu::bare;
     use egui::Key as K;

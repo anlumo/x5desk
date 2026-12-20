@@ -2156,14 +2156,14 @@ code uses them.
     table has those keys. The editor's own Cmd-Z and Cmd-Y code is gone: Undo and Redo are the table's. The plain keys
     (Space, S, K, Delete or ⌫, ← and →, Shift with them) stay the screens', which the menus only show: the editor's, the
     player's and the movie's (`editor::keys`, `player::keys`, `movie::keys`, pure functions of a pass's input) and the
-    shutter's Space act only with no widget focused and no popup open (`menu::busy`: a menu's or a combo box's arrows
-    and Space are its own), and never with Cmd held (Ctrl off macOS; `menu::bare`: macOS's Control alone leaves them the
-    screens', as before the table, whose only key with Control has Cmd too; the shutter refuses it, as before) nor, off
-    macOS, with Alt (Alt+Space opens the window's own menu there), and none under the Export sheet, the window's own
-    questions (quit, the unsaved project, Stop agents' jobs, Disconnect) or a start's alert on the GPU, which take the
-    pass's keys from the screen under them; the camera's and Bluetooth's questions, drawn in the screen, do not
-    (`TODO.md`, "Plain keys under the camera's questions"). The keymap takes no plain key, so
-    each key reaches one owner.
+    shutter's Space act only with no widget focused, no popup open and no question up (`menu::busy`: a menu's or a combo
+    box's arrows and Space are its own; a question is any `egui::Modal` of the last pass, so the camera's and
+    Bluetooth's, drawn in the screen, hold them too), and never with Cmd held (Ctrl off macOS; `menu::bare`: macOS's
+    Control alone leaves them the screens', as before the table, whose only key with Control has Cmd too; the shutter
+    refuses it, as before) nor, off macOS, with Alt (Alt+Space opens the window's own menu there). The Export sheet, the
+    window's own questions (quit, the unsaved project, Stop agents' jobs, Disconnect) and a start's alert on the GPU
+    also take the pass's keys from the screen under them (`App::ui`). The keymap takes no plain key, so each key reaches
+    one owner.
   - Commands run in a `ui` pass. The keymap's and the popup's picks go onto `App.due`; macOS's bar asks through the
     inbox (`inbox::Ask::Menu { cmd, fronted }`: its `run:` action, `fronted` when `finder::front` restored or unhid
     something first; its Edit responder's, with `fronted` false), which `logic` takes (`App::menu_ask`, by the pure
@@ -2245,8 +2245,9 @@ code uses them.
     command in one item, the app menu's order, one Quit, title case, ellipses, each Cmd/Ctrl key once per OS as
     `Key::matches` tells them apart there), `screen_keys` (the plain keys shown are the screens'; no table key one that
     egui's widgets act on but those handed to them), `plain_keys` (the screens' key functions: alone and with macOS's
-    Control or Option they act, with Cmd (Ctrl, Alt off macOS), a focus or a popup not), `appkit_keys`, `key_text` (Ctrl
-    before Alt off macOS), `matcher` (both modes), `rules`, `kinds`, `state_bits`, `keymap` (on Linux's keys and
+    Control or Option they act, with Cmd (Ctrl, Alt off macOS), a focus, a popup or a question not), `appkit_keys`,
+    `key_text` (Ctrl before Alt off macOS), `matcher` (both modes), `rules`, `kinds`, `state_bits`,
+    `keymap` (on Linux's keys and
     macOS's: exact modifiers, second keys, a disabled command's key taken, AltGr and F10 with any modifier left, the
     digits' order with French, Czech, Swiss, German and US events as egui-winit builds them, winit's menu's keys left on
     macOS, Ctrl+W a field's off macOS, egui's keys and an injected Select All left, plain keys left, the keypad's digits
@@ -2349,7 +2350,7 @@ code uses them.
     Ctrl+Q too, Cmd/Ctrl+N and the popup's Open Project… ask first and Cancel keeps the project; under the quit question
     F10 and Cmd/Ctrl+1 do nothing) and the place keys held under the Disconnect question and a camera's question
     (`disc`), Stop agents' jobs (`headstop`) and the lost GPU alert (`lost`), and run once each is answered (`menudump=`
-    says when).
+    says when); nor does Space play the recording in the Viewer under the camera's question or the alert.
 - What the window shows and asks while it hosts agents (M4 stage 7b; `activity/head.rs`, `confirm.rs`, `press.rs`,
   `App::agents_state` and `App::agents_acts` in main.rs). Each UI pass fills in what the shown place says from `Hosting`
   (unix; nothing on Windows, where the window hosts none). Activity's Agents header (the Agents filter, redrawn each

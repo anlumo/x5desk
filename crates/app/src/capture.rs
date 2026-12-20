@@ -1276,7 +1276,7 @@ impl Capture {
         }
         // the menus' press, if it still does what their item said
         hit |= self.menu_hit(now, can);
-        // the Space bar, unless a field or a button has the keys or a popup is open
+        // the Space bar, unless a field, a button, a popup or a question has the keys (`menu::busy`)
         if can && !crate::menu::busy(ui.ctx()) {
             let space = egui::Key::Space;
             hit |= ui.input_mut(|i| {

@@ -9,12 +9,12 @@
 //! (`Key.egui`); macOS's bar takes those keys while its Edit items are enabled and hands them to egui (a field's Undo,
 //! Redo and Select All injected, Cut, Copy and Paste as egui's `Request…` commands), egui-winit getting the key itself
 //! only while the item is off. The plain keys (Space, S, K, Delete, the arrows) are the screens', which act only with
-//! no widget focused and no popup open (the macOS bar only shows them, while their menu is open). Every command runs in
-//! `App::ui`, before the screens draw (`run.rs`): the keymap's at once, the popup's picks in the next pass, the asks of
-//! the bar's items through the inbox (`inbox::Ask::Menu`), their Mark Highlight in `logic`, as it needs no window. Keys
-//! injected for egui (`INJECT`: Undo, Redo and Select All for a text field, the popup's ↓ after F10, the test hook's
-//! `keys=`) reach it in the next pass, through `App::raw_input_hook`; the keymap never takes those for a text field
-//! (`fresh`).
+//! no widget focused, no popup open and no question up (`busy`; the macOS bar only shows them, while their menu is
+//! open). Every command runs in `App::ui`, before the screens draw (`run.rs`): the keymap's at once, the popup's picks
+//! in the next pass, the asks of the bar's items through the inbox (`inbox::Ask::Menu`), their Mark Highlight in
+//! `logic`, as it needs no window. Keys injected for egui (`INJECT`: Undo, Redo and Select All for a text field, the
+//! popup's ↓ after F10, the test hook's `keys=`) reach it in the next pass, through `App::raw_input_hook`; the keymap
+//! never takes those for a text field (`fresh`).
 
 #[cfg(target_os = "macos")]
 pub mod mac;
@@ -1202,10 +1202,12 @@ impl Default for State {
     }
 }
 
-/// Whether the screens' plain keys wait: a widget has the focus (a text field, a button reached by Tab) or a popup is
-/// open (a menu, a combo box), whose keys they are then.
+/// Whether the screens' plain keys wait: a widget has the focus (a text field, a button reached by Tab), a popup is
+/// open (a menu, a combo box) or a question showed in the last pass (an `egui::Modal`: the camera's and Bluetooth's are
+/// drawn in the screen itself), whose keys they are then.
 pub fn busy(ctx: &egui::Context) -> bool {
-    ctx.memory(|m| m.focused().is_some()) || egui::Popup::is_any_open(ctx)
+    ctx.memory(|m| m.focused().is_some() || m.top_modal_layer().is_some())
+        || egui::Popup::is_any_open(ctx)
 }
 
 /// Whether text is selected in a label (a press anywhere else takes it away).

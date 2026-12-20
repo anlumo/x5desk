@@ -2011,11 +2011,12 @@ format the SD card.
   handler alone not reached, as macOS refuses the test's own quit (the Dock's real Quit is checked by hand, stage 3).
   Fixed on the way: `live::tests::both` compared Syphon's last frame with the plugin's before the plugin's last few had
   arrived (failed 6 of 25 runs, then 0 of 20).
-- [ ] **Plain keys under the camera's questions** (found by reading in the review of 2026-12-20, not run; older than the
-  menus). With the Album's Delete question up, a recording opened from Finder or dropped on the window shows under it,
-  and Space and the arrows play and step it: the camera's and Bluetooth's questions are drawn in the screen, so `asks`
-  (`App::ui`) cannot take the pass's keys without taking theirs, and `menu::busy` knows a focused widget and an open
-  popup, no modal layer (`Memory::top_modal_layer`, the pass before's).
+- [x] **Plain keys under the camera's questions** (found by reading in the review of 2026-12-20; older than the menus;
+  fixed 2026-12-20). With the Album's Delete question up, a recording opened from Finder or dropped on the window shows
+  under it, and Space and the arrows played and stepped it: the camera's and Bluetooth's questions are drawn in the
+  screen, so `asks` (`App::ui`) cannot take the pass's keys without taking theirs. `menu::busy` now also knows a
+  question, any modal layer of the last pass (`Memory::top_modal_layer`); window case `disc`, its run without an
+  agent's recording (`disc-none`), has Sync time…'s over a recording opened meanwhile.
 - [x] **`server::render::tests::polls` was flaky under load** (found in M4 stage 3's review, the same at its base
   7137e6c; fixed 2026-12-15): the poller trimmed once early and the count read 2. Not before the first export (the
   poller starts with the first job) but between the test's own jobs: after the first export the test makes a 3200 ×

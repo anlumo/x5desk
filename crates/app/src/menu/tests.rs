@@ -337,7 +337,7 @@ fn keyed(os: Os, s: &State, events: Vec<Event>) -> (Keymap, Vec<Event>) {
 
 /// The screens' plain keys: each alone acts, on macOS with Control too (as before the table: only Cmd is the menus')
 /// and with Option; with Cmd (Ctrl off macOS) held none does, nor off macOS with Alt, whose Space is the window's menu;
-/// with a widget focused or a popup open (`busy`) none does.
+/// with a widget focused, a popup open or a question up (`busy`) none does.
 #[test]
 fn plain_keys() {
     let ctx = egui::Context::default();
@@ -458,7 +458,7 @@ fn plain_keys() {
             }
         }
     }
-    // busy: a widget with the focus, or a popup open
+    // busy: a widget with the focus, a question drawn in the last pass, or a popup open
     let id = Id::unique("field");
     pass(
         &ctx,
@@ -476,6 +476,22 @@ fn plain_keys() {
         |ui| ui.memory_mut(|m| m.surrender_focus(id)),
     );
     assert!(!busy(&ctx));
+    let ask = |up: bool| {
+        pass(
+            &ctx,
+            vec![],
+            0.0,
+            |_| Keymap::default(),
+            |ui| {
+                if up {
+                    egui::Modal::new(Id::unique("ask")).show(ui.ctx(), |ui| ui.label("?"));
+                }
+            },
+        );
+        busy(&ctx)
+    };
+    assert!(ask(true) && ask(true), "a question up");
+    assert!(!ask(false), "answered");
     egui::Popup::open_id(&ctx, Id::unique("popup"));
     assert!(busy(&ctx));
 }
