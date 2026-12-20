@@ -383,17 +383,16 @@ remove its driver ticked.
 
 ## X6 USB status (experimental)
 
-Run `x5desk --x6-status --watch` before choosing Control with Android.
-The first matching X6 is identified by USB product and a model and firmware
-read. The command prints one JSON object per successful sample to stdout.
-It reports battery and storage as null when absent. Capture state is the
-raw protocol value (0 idle), and elapsed units depend on the shooting mode.
-No settings, clock or capture writes are issued. No window or GPU is needed.
+The window doesn't connect to an Insta360 X6 yet. To read an X6's status over USB, run `x5desk --x6-status --watch`
+before choosing Control with Android on the camera. The first X6 found is identified by its USB product name and the
+model and firmware it reports. The command prints one JSON object per successful reading to stdout: model, firmware,
+battery, storage and capture state. Battery and storage are null when the camera leaves them out. The capture state is
+the camera's raw value (0 is idle), and the unit of its elapsed time depends on the shooting mode. The command changes
+no settings, doesn't set the clock or start a capture, and needs no window or GPU.
 
-Watch mode retries transient disconnects and reports errors on stderr.
-Stop it with Ctrl-C before starting another camera client. Omit `--watch`
-for a single read and close. Exit codes are 0 for success, 1 for camera
-errors and 2 for invalid arguments. The normal X5 worker ignores X6 control.
+Watch mode reconnects after transient disconnects and reports errors on stderr. Stop it with Ctrl-C before starting
+another camera client. Without `--watch` it reads once and closes. Exit codes are 0 for success, 1 for camera errors and
+2 for invalid arguments.
 
 ## Contributors
 

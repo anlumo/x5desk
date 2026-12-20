@@ -10,6 +10,8 @@
 //! `export::agent::Check`) is passed over for the next (`video::Gpu::first`). The window remembers an adapter whose
 //! device it lost beside the settings file (`gpu::Lost`): a start without `--gpu` that would take it comes up on
 //! another adapter and asks (`settings::Settings::alert`); a GPU check that failed is said there too.
+//! `x5desk --x6-status [--watch]` reads an Insta360 X6's status over USB and prints it as JSON lines, before any
+//! window, GPU or test hook (`x6_status.rs`).
 //!
 //! Test hooks: `X5DESK_SHOT=<file.png>` (with `X5DESK_SHOT_AFTER=<s>`, default 1) saves a screenshot once that time has
 //! passed and the player has nothing pending, then exits. `X5DESK_TEST=<tokens>` (comma separated) sets up the first
