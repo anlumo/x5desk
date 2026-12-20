@@ -758,10 +758,11 @@ fn quad_decode(f: &std::path::Path) -> (Vec<u8>, Vec<Vec<u8>>, Vec<f32>, Seen, V
 /// every packet: the same length, > 120 dB per channel, tone k loudest in channel k. This checks each rate's band
 /// tables against another decoder up to the highest band its encoder coded (printed, long and short windows: the
 /// encoder's choice; `top_bands` checks every band against the stock decoder's); over all rates the streams have short
-/// windows, M/S bands, intensity bands and escapes by the hundred (asserted), and a few CPEs of windows of their own
-/// and TNS data (printed: the encoder's choice; `rare_syntax` covers both). Then 3000 damaged AUs of the 48 kHz one.
-/// Last, PNS on (ffmpeg's default) at a low bit rate: the noise positions parse (every packet decodes, the length is
-/// ffmpeg's, each channel's tone is loudest there; the noise itself is each element's own). Skipped without ffmpeg.
+/// windows, intensity bands and escapes (asserted); per-band M/S (none with ffmpeg 9.1), CPEs of windows of their own
+/// and TNS data are printed, the encoder's choice (`rare_syntax` covers all three, its M/S in short windows). Then 3000
+/// damaged AUs of the 48 kHz one. Last, PNS on (ffmpeg's default) at a low bit rate: the noise positions parse (every
+/// packet decodes, the length is ffmpeg's, each channel's tone is loudest there; the noise itself is each element's
+/// own). Skipped without ffmpeg.
 #[test]
 fn quad_matches_ffmpeg() {
     if Command::new("ffmpeg").arg("-version").output().is_err() {
@@ -828,17 +829,18 @@ fn quad_matches_ffmpeg() {
             damaged = Some((asc, aus));
         }
     }
-    // what the encoder chose to write: these by the hundred, any ffmpeg; one or two a rate may be none in another's
+    // what the encoder chose to write: short windows, intensity bands and escapes from any ffmpeg; the rest may be none
     let [shorts, ms, own, intensity, tns, esc] = sum;
     println!(
-        "all rates: {shorts} elements in short windows, {ms} CPEs with M/S bands, {own} CPEs of windows of their own, \
-         {intensity} intensity bands, {tns} TNS data, {esc} escapes"
+        "all rates: {shorts} elements in short windows, {ms} CPEs with per-band M/S, {own} CPEs of windows of their \
+         own, {intensity} intensity bands, {tns} TNS data, {esc} escapes"
     );
-    assert!(
-        [shorts, ms, intensity, esc].iter().all(|&n| n > 0),
-        "{sum:?}"
-    );
-    for (n, what) in [(own, "CPE of windows of its own"), (tns, "TNS data")] {
+    assert!([shorts, intensity, esc].iter().all(|&n| n > 0), "{sum:?}");
+    for (n, what) in [
+        (ms, "CPE with per-band M/S"),
+        (own, "CPE of windows of its own"),
+        (tns, "TNS data"),
+    ] {
         if n == 0 {
             eprintln!("this ffmpeg wrote no {what}: rare_syntax covers it");
         }
