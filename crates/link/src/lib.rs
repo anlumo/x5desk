@@ -12,8 +12,10 @@ mod io;
 #[cfg(feature = "sim")]
 mod sim;
 mod tcp;
+mod ucd2;
 mod usb;
 mod wire;
+pub mod x6;
 
 pub use http::Prog;
 pub use proto as pb;
@@ -337,6 +339,9 @@ pub(crate) enum Msg {
 /// A byte transport carrying the packet stream plus HTTP connections to the camera's server. Readers feed `Msg::Rx`
 /// / `Msg::Http` / `Msg::Gone` into the session's channel.
 pub(crate) trait Link: Send + 'static {
+    fn ucd2(&self) -> bool {
+        false
+    }
     /// One whole packet.
     fn send(&mut self, p: &[u8]) -> std::io::Result<()>;
     fn http_open(&mut self, c: u32, req: &[u8]) -> std::io::Result<()>;

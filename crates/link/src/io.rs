@@ -32,6 +32,7 @@ pub(crate) struct Io<L> {
     rx: Vec<u8>,
     out: Vec<u8>,
     id: u32,
+    seq: u8,
     reqs: Vec<(u32, Instant, Done)>,
     frags: Vec<(u32, Vec<u8>)>,
     xs: Vec<Xfer>,
@@ -59,6 +60,7 @@ pub(crate) fn run<L: Link>(
         Err(e) => return drop(ready.send(Err(e))),
     };
     let now = Instant::now();
+    let l_x6 = l.ucd2();
     let mut s = Io {
         l,
         ch,
@@ -66,7 +68,12 @@ pub(crate) fn run<L: Link>(
         pool,
         rx: vec![],
         out: vec![],
-        id: 0,
+        id: if l_x6 {
+            RandomState::new().hash_one(()) as u32 & 0x3fff_ffff
+        } else {
+            0
+        },
+        seq: 0,
         reqs: vec![],
         frags: vec![],
         xs: vec![],
@@ -111,7 +118,10 @@ impl<L: Link> Io<L> {
 
     /// Sync handshake: drop everything before the marker, frame from the byte after it.
     fn sync(&mut self) -> Result<()> {
-        self.l.send(wire::SYNC)?;
+        // X6 readiness is confirmed by the model read in x6::Session::open.
+        if !self.l.ucd2() {
+            self.l.send(wire::SYNC)?;
+        }
         self.heartbeat()?;
         let end = Instant::now() + Duration::from_secs(30);
         let mut got = 0;
@@ -131,6 +141,16 @@ impl<L: Link> Io<L> {
                     got += v.len();
                     self.rx.extend_from_slice(&v);
                     self.recycle(v);
+                    if self.l.ucd2() {
+                        // A previous download may have left a partial packet on the pipe.
+                        if let Some(i) = self.rx.windows(6).position(|w| w == b"UCD2\x01\x0c") {
+                            self.rx.drain(..i);
+                            self.seen = Instant::now();
+                            return self.parse();
+                        }
+                        self.rx.drain(..self.rx.len().saturating_sub(5));
+                        continue;
+                    }
                     if self.rx.windows(8).any(|w| w == wire::BUSY) {
                         return Err(Error::Busy);
                     }
@@ -157,6 +177,9 @@ impl<L: Link> Io<L> {
 
     fn heartbeat(&mut self) -> Result<()> {
         self.hb = Instant::now();
+        if self.l.ucd2() {
+            return self.send_ucd2(5, &[]);
+        }
         Ok(self.l.send(wire::HB)?)
     }
 
@@ -267,12 +290,22 @@ impl<L: Link> Io<L> {
         Ok(())
     }
 
+    fn send_ucd2(&mut self, kind: u8, body: &[u8]) -> Result<()> {
+        self.seq = crate::ucd2::next_host_seq(self.seq);
+        Ok(self.l.send(&crate::ucd2::encode(kind, self.seq, body))?)
+    }
+
     /// Frames every whole packet in `rx`.
     fn parse(&mut self) -> Result<()> {
         let rx = std::mem::take(&mut self.rx);
         let mut o = 0;
         let r = loop {
-            match wire::next(&rx[o..]) {
+            let packet = if self.l.ucd2() {
+                wire::next_ucd2(&rx[o..])
+            } else {
+                wire::next(&rx[o..])
+            };
+            match packet {
                 Ok(Some((p, n))) => {
                     o += n;
                     if let Err(e) = self.on(p) {
@@ -366,6 +399,12 @@ impl<L: Link> Io<L> {
             _ => {}
         }
         self.reqs.push((self.id, Instant::now() + t, done));
+        if self.l.ucd2() {
+            let mut p = Vec::with_capacity(9 + body.len());
+            p.extend(wire::message_header(code, self.id, true));
+            p.extend_from_slice(body);
+            return self.send_ucd2(4, &p);
+        }
         let n = body.len().div_ceil(wire::FRAG).max(1);
         for i in 0..n {
             self.out.clear();

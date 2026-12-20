@@ -381,6 +381,20 @@ signs it with a certificate it creates and trusts on this computer only, and ins
 Windows' own WinUSB. To undo it, uninstall the camera in Device Manager (while it is in app mode) with the option to
 remove its driver ticked.
 
+## X6 USB status (experimental)
+
+Run `x5desk --x6-status --watch` before choosing Control with Android.
+The first matching X6 is identified by USB product and a model and firmware
+read. The command prints one JSON object per successful sample to stdout.
+It reports battery and storage as null when absent. Capture state is the
+raw protocol value (0 idle), and elapsed units depend on the shooting mode.
+No settings, clock or capture writes are issued. No window or GPU is needed.
+
+Watch mode retries transient disconnects and reports errors on stderr.
+Stop it with Ctrl-C before starting another camera client. Omit `--watch`
+for a single read and close. Exit codes are 0 for success, 1 for camera
+errors and 2 for invalid arguments. The normal X5 worker ignores X6 control.
+
 ## Contributors
 
 Thanks to everyone who has helped build x5desk:
