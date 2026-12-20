@@ -403,6 +403,12 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
   the clips hold almost no plate an export hides either (a pass over all of v635: 5 detections, none hidden), so
   `privacy_parity` compares plate detections only; the M4 figures (1.6 times the span, 160 MB freed by the trim)
   predate our detector.
+- [ ] **The window test's `encoding` failed for a while on 2026-12-20, cause unknown.** Four of four runs between 07:55
+  and 08:01 never said "exportfile: the exports wait for" within 60 s (the window kept drawing at 60 fps; the Viewer
+  never counted as idle); from 08:20 on the same code passed 11 of 11 and a build of 2026-12-16 01:31 5 of 5. In the
+  failed runs the window's GPU check took 0.9–1.0 s against 0.16–0.21 s in cold runs by hand, so GPU or host were slow
+  just then (a guess). The whole window test passed after that (53 cases, 514 s). By hand the line comes 12–16 s after a cold start (debug and release), 2.6 s warm. If it comes
+  back: `target/window-scratch/why-instrument.patch` prints what the Viewer waits for.
 - [ ] **Tests that fail on main.** Fixed 2026-12-16: the app's `live::follow::tests::pick` ("the view 7.9° off the
   subject (0.0° in the window)", full suites under load 12-04, 12-06) took the view's window as the last 23 samples,
   but missing and lost samples weigh nothing in the smoothing and repeat the tracker's last box: with the models held
@@ -1913,10 +1919,14 @@ format the SD card.
   GPU's alert first, the check's once that is answered, none after Try the lost one again. Hook `check=keep|always`
   (`settings::tests::check_alert`, no GPU; `agent::tests::window_failed`). The app's tests on the Radeon after the
   reboot (2026-12-17, main e2a3a50, with the sample clips): 305 unit tests passed, 3 ignored, and `tests/mcp.rs`'s 31.
-  Not run: a window (no display). Hooks `gpu-check-*` drive it (`agent::tests::window_check`, fake children; `target/startcheck-scratch`).
+  In a real window 2026-12-20 (release 212b0cb, COSMIC, `target/window-scratch/alert.sh`, screenshots in its `shots`):
+  each alert's texts and buttons, Keep, Always (the pick written), the lost GPU's alert first and the check's after its
+  Keep; "another GPU" with the Radeon listed twice (two copies of its ICD manifest), so the NVIDIA driver never loaded.
+  Hooks `gpu-check-*` drive it (`agent::tests::window_check`, fake children; `target/startcheck-scratch`).
   On the Radeon +57 ms a start (median; check 67 ms, about 10 ms hidden; the child's 50 ms poll made it 101 ms, now
-  5 ms). A child that hangs holds the window's start up to `CHILD` (20 s) before the next adapter is tried. Not run: a
-  window (no display), the 4090, macOS. On macOS (2026-12-04) wgpu's Metal backend reports vendor 0,
+  5 ms). A child that hangs holds the window's start up to `CHILD` (20 s) before the next adapter is tried. In real
+  windows 2026-12-20 the start waited 30 ms for it (median of 10, the first 169 ms), and 20 s for a hung one. Not run:
+  the 4090, macOS. On macOS (2026-12-04) wgpu's Metal backend reports vendor 0,
   device 0 and no driver for every adapter, so one skipped adapter skipped them all and the host could open one its
   child passed over: the host now tells adapters apart by name too, and burn's cache dir adds the name where both ids
   are 0 (`0000-0000-Apple-M4`); a start whose every adapter crashed, hung or ended without an answer (one alone: every
