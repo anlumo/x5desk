@@ -777,3 +777,52 @@ fn seam_cost() {
         }
     }
 }
+
+/// X6_SAMPLES: a 25 fps proxy opened without its 8K50 main file is posed as the main file at the same instant.
+#[test]
+fn x6_proxy_alone() {
+    let Some(dir) = std::env::var_os("X6_SAMPLES") else {
+        return;
+    };
+    let r = Rig::new();
+    let (st, mut checked) = (still(&r.g, &r.cx), 0);
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if cam::work::ext(&path) != "insv" {
+            continue;
+        }
+        let m = Trailer::open(&path).unwrap().meta;
+        let lrv = cam::work::pair(&path).lrv.expect("matching X6 proxy");
+        let main = r.src(std::slice::from_ref(&path), &m, 3840.0, 0);
+        let want = r.stab(&path, &main, &m, Some(Lock::Horizon));
+        let work = Work {
+            main: vec![],
+            lrv: Some(lrv),
+        };
+        let mut p = Player::open(&r.g, &r.cx, work, &r.ctx, &st, &r.gyro, None).unwrap();
+        let t0 = Instant::now();
+        while !p.stab.ready() {
+            p.stab.tick();
+            assert!(t0.elapsed().as_secs() < 30, "poses");
+            thread::sleep(Duration::from_millis(1));
+        }
+        assert!(p.stab.err.is_none(), "{:?}", p.stab.err);
+        let s = p.s();
+        let worst = (s.v.times.iter())
+            .map(|&t| {
+                let (a, b) = (
+                    p.stab.pose(t, s.v.times[0], s.ff).q,
+                    want.pose(t, main.v.times[0], main.ff).q,
+                );
+                a.angle_between(b).to_degrees()
+            })
+            .fold(0f32, f32::max);
+        eprintln!(
+            "X6 proxy alone: {} frames, at most {worst:.2}° off the main file's pose",
+            s.v.times.len()
+        );
+        assert!(worst < 0.1);
+        checked += 1;
+    }
+    assert!(checked > 0, "no X6 recordings");
+}

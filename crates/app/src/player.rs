@@ -28,7 +28,7 @@ use crate::{
 use eframe::{egui, egui_wgpu::RenderState};
 use media::{
     audio,
-    insv::{Meta, Trailer},
+    insv::{EXPOSURE, Meta, Trailer},
     mp4::{Codec, Mp4},
 };
 use std::{
@@ -1129,8 +1129,15 @@ impl Player {
         gyro: &mpsc::Sender<gyro::Req>,
         test: Option<Test>,
     ) -> Result<Player, String> {
-        let (first, marks, meta) = Player::trailer(&work)?;
+        let (first, marks, tr) = Player::trailer(&work)?;
         let cur = work.main.is_empty() as usize;
+        // A standalone proxy may carry a pose for every main-video frame.
+        let ex = if cur == 1 && tr.meta.camera == "Insta360 X6" {
+            tr.frames(EXPOSURE).unwrap_or_default()
+        } else {
+            vec![]
+        };
+        let meta = tr.meta;
         let files = if cur == 0 {
             work.main.clone()
         } else {
@@ -1140,13 +1147,27 @@ impl Player {
         let s = Src::open(g, cx, &files, &meta, 3840.0, ctx)?;
         let iw = if cur == 0 { s.fr.w as f32 } else { 3840.0 };
         let t = test.as_ref();
+        let times = gyro::posed(&s.v.times, &ex);
+        // The X6 8K50 recording frames lens 1 first. Its side-by-side proxy
+        // has a different stream code, but needs the same initial heading.
+        let x6_proxy = meta.stream == 1
+            && meta.category == 2
+            && meta.dimension == [2048, 1024]
+            && (meta.fps - 25.).abs() < 0.1
+            && times.len() > s.v.times.len()
+            && ((times[times.len() - 1] - times[0]) / (times.len() - 1) as f64 - 0.020).abs()
+                < 0.001;
         let stab = Stab::new(
             gyro,
             first.clone(),
-            s.v.times.clone(),
+            times,
             s.ff,
             // the X5 frames its videos on lens 1, which reversed tracks put first
-            if meta.stream == 4 { 180.0 } else { 0.0 },
+            if meta.stream == 4 || x6_proxy {
+                180.0
+            } else {
+                0.0
+            },
             t.and_then(|t| t.stab).unwrap_or(Some(stab::Lock::Horizon)),
             t.and_then(|t| t.smooth).unwrap_or(gyro::SMOOTH),
             Some((g.clone(), cx.clone())),
@@ -1305,7 +1326,7 @@ impl Player {
 
     /// The first file of `work` and its trailer as [`Player::open`] reads them first: the highlight marks, the
     /// metadata with a lens calibration; why it does not open.
-    fn trailer(work: &Work) -> Result<(PathBuf, Vec<f64>, Meta), String> {
+    fn trailer(work: &Work) -> Result<(PathBuf, Vec<f64>, Trailer), String> {
         let first = (work.main.first().or(work.lrv.as_ref()))
             .ok_or(t("nothing to play"))?
             .clone();
@@ -1313,18 +1334,17 @@ impl Player {
         let marks = tr
             .marks()
             .map_err(|e| format!("{}: {e}", first.display()))?;
-        let meta = tr.meta;
-        if meta.calib.is_empty() {
+        if tr.meta.calib.is_empty() {
             return Err(t("no lens calibration in the trailer").into());
         }
-        Ok((first, marks, meta))
+        Ok((first, marks, tr))
     }
 
     /// Whether `work` opens as far as its trailer and lens calibration say, no decoder made: an agent's open checks it
     /// before the open item goes (`Library::open_agent`). Why not.
     pub fn check(work: &Work) -> Result<(), String> {
-        let (.., meta) = Player::trailer(work)?;
-        Calib::parse(&meta.calib).map(drop)
+        let (.., tr) = Player::trailer(work)?;
+        Calib::parse(&tr.meta.calib).map(drop)
     }
 
     /// Shows the frame at `t` s from the first frame (past the end: the last) as the seek bar does
