@@ -1675,7 +1675,16 @@ fn blur_stuck() {
     let go = Go(go);
     let t0 = Instant::now();
     while !inside.load(Relaxed) {
-        assert!(t0.elapsed() < BOUND, "{:?}", rd.export.q.state(id));
+        // A failed model load ends the job before the prepass can signal entry.
+        let state = rd.export.q.state(id);
+        assert!(
+            t0.elapsed() < BOUND
+                && matches!(
+                    state,
+                    Some(::export::State::Queued | ::export::State::Running(_))
+                ),
+            "{state:?}"
+        );
         thread::sleep(Duration::from_millis(5))
     }
     let seam = |b: &[&str], raft| {

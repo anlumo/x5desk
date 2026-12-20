@@ -1278,15 +1278,16 @@ mod tests {
     #[test]
     fn plays_on_device() {
         let id = |d: &cpal::Device| d.id().unwrap().to_string();
-        let def = id(&device(None).unwrap());
+        let default = cpal::default_host().default_output_device().map(|d| id(&d));
+        assert_eq!(device(None).as_ref().map(id), default);
         assert_eq!(
-            id(&device(Some("x5desk")).unwrap()),
-            def,
+            device(Some("x5desk")).as_ref().map(id),
+            default,
             "an id that does not parse"
         );
         assert_eq!(
-            id(&device(Some("alsa:x5desk-none")).unwrap()),
-            def,
+            device(Some("alsa:x5desk-none")).as_ref().map(id),
+            default,
             "no such device"
         );
         let outs: Vec<String> = cpal::default_host()
@@ -1294,12 +1295,13 @@ mod tests {
             .unwrap()
             .filter_map(|d| d.id().ok().map(|i| i.to_string()))
             .collect();
-        println!("default {def}; outputs {outs:?}");
+        println!("default {default:?}; outputs {outs:?}");
         for o in &outs {
             assert_eq!(&id(&device(Some(o)).unwrap()), o);
         }
         let Some(d) = samples() else { return };
         let f = d.join("v635.insv");
+        let Some(def) = default else { return };
         let p = Player::open_on(&f, device(Some(&def))).unwrap();
         p.volume(0.0);
         let (c, t0) = (p.clock(), Instant::now());
