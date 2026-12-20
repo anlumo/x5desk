@@ -1214,8 +1214,14 @@ pub fn selected(ctx: &egui::Context) -> bool {
     ctx.with_plugin(|s: &mut LabelSelectionState| s.has_selection()) == Some(true)
 }
 
-/// Whether plain key `k` was pressed in input `i` (repeats too) with no Cmd held (Ctrl off macOS; macOS's Control
-/// alone leaves it plain, as before the table, whose keys with Control have Cmd too): with Shift or not.
+/// Whether a key with `m` held is a plain one on `os`: no Cmd (Ctrl off macOS; macOS's Control alone leaves it plain,
+/// as before the table, whose keys with Control have Cmd too), and off macOS no Alt, whose Space opens the window's own
+/// menu there.
+fn plain(m: &Modifiers, os: Os) -> bool {
+    !m.command && (os == Os::Mac || !m.alt)
+}
+
+/// Whether plain key `k` was pressed in input `i` (repeats too; [`plain`]): with Shift or not.
 pub fn bare(i: &egui::InputState, k: K) -> Option<bool> {
     i.events.iter().find_map(|e| match e {
         Event::Key {
@@ -1223,7 +1229,7 @@ pub fn bare(i: &egui::InputState, k: K) -> Option<bool> {
             pressed: true,
             modifiers: m,
             ..
-        } if *key == k && !m.command => Some(m.shift),
+        } if *key == k && plain(m, OS) => Some(m.shift),
         _ => None,
     })
 }

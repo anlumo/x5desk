@@ -2158,8 +2158,12 @@ code uses them.
     player's and the movie's (`editor::keys`, `player::keys`, `movie::keys`, pure functions of a pass's input) and the
     shutter's Space act only with no widget focused and no popup open (`menu::busy`: a menu's or a combo box's arrows
     and Space are its own), and never with Cmd held (Ctrl off macOS; `menu::bare`: macOS's Control alone leaves them the
-    screens', as before the table, whose only key with Control has Cmd too). The keymap takes no plain key, so each key
-    reaches one owner.
+    screens', as before the table, whose only key with Control has Cmd too; the shutter refuses it, as before) nor, off
+    macOS, with Alt (Alt+Space opens the window's own menu there), and none under the Export sheet, the window's own
+    questions (quit, the unsaved project, Stop agents' jobs, Disconnect) or a start's alert on the GPU, which take the
+    pass's keys from the screen under them; the camera's and Bluetooth's questions, drawn in the screen, do not
+    (`TODO.md`, "Plain keys under the camera's questions"). The keymap takes no plain key, so
+    each key reaches one owner.
   - Commands run in a `ui` pass. The keymap's and the popup's picks go onto `App.due`; macOS's bar asks through the
     inbox (`inbox::Ask::Menu { cmd, fronted }`: its `run:` action, `fronted` when `finder::front` restored or unhid
     something first; its Edit responder's, with `fronted` false), which `logic` takes (`App::menu_ask`, by the pure
@@ -2241,7 +2245,7 @@ code uses them.
     command in one item, the app menu's order, one Quit, title case, ellipses, each Cmd/Ctrl key once per OS as
     `Key::matches` tells them apart there), `screen_keys` (the plain keys shown are the screens'; no table key one that
     egui's widgets act on but those handed to them), `plain_keys` (the screens' key functions: alone and with macOS's
-    Control they act, with Cmd (Ctrl off macOS), a focused widget or an open popup not), `appkit_keys`, `key_text` (Ctrl
+    Control or Option they act, with Cmd (Ctrl, Alt off macOS), a focus or a popup not), `appkit_keys`, `key_text` (Ctrl
     before Alt off macOS), `matcher` (both modes), `rules`, `kinds`, `state_bits`, `keymap` (on Linux's keys and
     macOS's: exact modifiers, second keys, a disabled command's key taken, AltGr and F10 with any modifier left, the
     digits' order with French, Czech, Swiss, German and US events as egui-winit builds them, winit's menu's keys left on

@@ -1590,7 +1590,7 @@ format the SD card.
   restored the window, and winit's `Focus` does nothing for a miniaturised one (Cmd-Q on a minimised window with x5desk
   in front did the same, as `quitmin` showed without the fix). Fixed in stage S9d: while work is unfinished the Quit
   handlers restore the window and activate the app before they ask (`finder::close`), and the pass takes AppKit's
-  answer on whether the window is minimised (`App::logic`); window cases `quitmin` and `minidle`. Not yet checked by
+  answer on whether the window is minimised (`App::logic`); window cases `quitmin` and `minidle`. The checks by
   hand with the fix: the stage 9d item below. A logout: the stage 3 item above; restart and shutdown not tried (the
   same reasons' path, `finder::ends`). A quit event from another process is tested only where sending one needs no
   consent prompt (here it would: `AEDeterminePermissionToAutomateTarget` -1744), so the `reroute` case sends the
@@ -1810,9 +1810,9 @@ format the SD card.
   fetch an item's thumbnail again (about 3.7 MB from an X5 clip's trailer) once a listing gives its full size.
 - [ ] **M4 stage 9d left open** (from S9's checks by hand on macOS: a plain Quit on a minimised window, `finder::close`
   and `App::logic`'s read of AppKit's minimise, window cases `quitmin`, `minidle` and `quithand`; `play`'s refusal text;
-  the results recorded in the stage 3, 7a, 7b and 8b items above). The fix itself is not yet checked by hand: the Dock's
-  own Quit on a minimised x5desk with another app in front, and a real Cmd-M before Cmd-Q, are open (only the build
-  before the fix was tried by hand). A plain Quit (the Dock's, Cmd-Q, a script's `quit`) with nothing unfinished closes
+  the results recorded in the stage 3, 7a, 7b and 8b items above). By hand since (the menus' stage 3, below): the Dock's
+  own Quit on a minimised x5desk with another app in front brings it back, in front, and asks. A real Cmd-M before Cmd-Q
+  is open. A plain Quit (the Dock's, Cmd-Q, a script's `quit`) with nothing unfinished closes
   the window unseen, as before S9d (fix round 2: the handler shows the window only while agents' renders or recording,
   read at the quit, or the user's exports, as the window's pass saw them last, are unfinished, and since the menus'
   stage 1 also while a live output runs or the project has unsaved changes; `minidle` checks it); a
@@ -2011,6 +2011,11 @@ format the SD card.
   handler alone not reached, as macOS refuses the test's own quit (the Dock's real Quit is checked by hand, stage 3).
   Fixed on the way: `live::tests::both` compared Syphon's last frame with the plugin's before the plugin's last few had
   arrived (failed 6 of 25 runs, then 0 of 20).
+- [ ] **Plain keys under the camera's questions** (found by reading in the review of 2026-12-20, not run; older than the
+  menus). With the Album's Delete question up, a recording opened from Finder or dropped on the window shows under it,
+  and Space and the arrows play and step it: the camera's and Bluetooth's questions are drawn in the screen, so `asks`
+  (`App::ui`) cannot take the pass's keys without taking theirs, and `menu::busy` knows a focused widget and an open
+  popup, no modal layer (`Memory::top_modal_layer`, the pass before's).
 - [x] **`server::render::tests::polls` was flaky under load** (found in M4 stage 3's review, the same at its base
   7137e6c; fixed 2026-12-15): the poller trimmed once early and the count read 2. Not before the first export (the
   poller starts with the first job) but between the test's own jobs: after the first export the test makes a 3200 ×

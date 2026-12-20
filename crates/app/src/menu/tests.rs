@@ -335,8 +335,9 @@ fn keyed(os: Os, s: &State, events: Vec<Event>) -> (Keymap, Vec<Event>) {
     )
 }
 
-/// The screens' plain keys: each alone acts, on macOS with Control too (as before the table: only Cmd is the menus');
-/// with Cmd (Ctrl off macOS) held none does; with a widget focused or a popup open (`busy`) none does.
+/// The screens' plain keys: each alone acts, on macOS with Control too (as before the table: only Cmd is the menus')
+/// and with Option; with Cmd (Ctrl off macOS) held none does, nor off macOS with Alt, whose Space is the window's menu;
+/// with a widget focused or a popup open (`busy`) none does.
 #[test]
 fn plain_keys() {
     let ctx = egui::Context::default();
@@ -372,9 +373,17 @@ fn plain_keys() {
         Os::Mac => Modifiers::CTRL,
         _ => Modifiers::CTRL | Modifiers::COMMAND,
     };
-    for m in [Modifiers::NONE, cmd(host), control, cmd(host) | shift] {
+    for os in [Os::Mac, Os::Linux, Os::Windows] {
+        let mac = os == Os::Mac;
+        assert!(plain(&Modifiers::NONE, os) && plain(&shift, os), "{os:?}");
+        assert!(!plain(&cmd(os), os), "{os:?}");
+        assert_eq!(plain(&Modifiers::ALT, os), mac, "{os:?}");
+        assert_eq!(plain(&(Modifiers::ALT | shift), os), mac, "{os:?}");
+    }
+    let alt = Modifiers::ALT;
+    for m in [Modifiers::NONE, cmd(host), control, cmd(host) | shift, alt] {
         for busy in [false, true] {
-            let quiet = busy || m.command;
+            let quiet = busy || !plain(&m, host);
             let r = read(vec![us(K::Space, m)], busy);
             let want = (
                 editor::Pressed {

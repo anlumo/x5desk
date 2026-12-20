@@ -37,9 +37,9 @@
 //!   an agent's export is held back until it ended.
 //! - `tiers`: the tiers are `<agents>/mcp`'s: none lists no tools, `read` its tools alone; closed with no client, its
 //!   socket is gone.
-//! - `lost`: the lost GPU alert holds the menus' keys (`keys=`) until Escape keeps this GPU for now; its restart
-//!   (`on_exit`) and egui's panic on a lost device (the window's drop) each end the hosting, an agent's export settled
-//!   as the window's close; a window started again takes over.
+//! - `lost`: the lost GPU alert holds the menus' keys (`keys=`) and the Viewer's Space until Escape keeps this GPU for
+//!   now; its restart (`on_exit`) and egui's panic on a lost device (the window's drop) each end the hosting, an
+//!   agent's export settled as the window's close; a window started again takes over.
 //! - `proxygpu` (R1, issue 17): a headless host that rendered yields to the window; its process (the same pid) then
 //!   holds no GPU device and less memory (its front started itself again), a descriptor it inherited still open (an
 //!   AppImage's keepalive pipe), an `--allow-dir` gone meanwhile only said, and once the window closed it hosts and
@@ -2228,12 +2228,13 @@ mod unix {
     }
 
     /// The lost GPU alert's restart: a GPU lost last time that is not here was the Settings pick, so the alert shows at
-    /// the start (first a window whose alert holds the menus' keys, `keys=`, until Escape keeps this GPU for now, the
-    /// marker kept); its choice `again` once `lostfile` exists (the hook's restart says what it would start): `on_exit`
-    /// ends the hosting while an agent's export runs (settled as the window's close), the endpoint goes back to a front
-    /// within the bound, and a window started again takes over. Then the window's device lost (`gpu-lose`): egui's
-    /// renderer panics out of the event loop (on this Mac before any alert), and the window's drop ends the hosting the
-    /// same way (an agent's export settled as the window's close, not as a host that just died).
+    /// the start (first a window whose alert holds the menus' keys, `keys=`, and the Viewer's Space, a recording open
+    /// under it, until Escape keeps this GPU for now, the marker kept); its choice `again` once `lostfile`
+    /// exists (the hook's restart says what it would start): `on_exit` ends the hosting while an agent's export runs
+    /// (settled as the window's close), the endpoint goes back to a front within the bound, and a window started again
+    /// takes over. Then the window's device lost (`gpu-lose`): egui's renderer panics out of the event loop (on this
+    /// Mac before any alert), and the window's drop ends the hosting the same way (an agent's export settled as the
+    /// window's close, not as a host that just died).
     fn lost() {
         let t = Tmp::new("lost");
         let d = t.d.clone();
@@ -2244,11 +2245,30 @@ mod unix {
         let mark = "name=x5desk test GPU\nvendor=0\ndevice=0\ndriver=test\nat=0\nwhy=a test's\n";
         std::fs::write(t.t.join("gpu-lost"), mark).unwrap();
         // the alert is a modal state of the menus' until answered
-        let more = format!(",prefs={}{}", prefs.display(), holds(&t));
-        let mut w = t.window_with("lost0", &ep, &d, &d, &more);
+        let more = format!(
+            ",stab=off,prefs={},export=flat1080,exportfile={}{}",
+            prefs.display(),
+            t.t.join("never").display(),
+            holds(&t)
+        );
+        let mut w = t.window_at("lost0", Some(&ep), &d, &d, &more, &[&src]);
         assert!(until(60.0, || ep.exists()), "no socket:\n{}", w.out());
+        // a recording open in the Viewer under the alert: Space plays nothing there (once the Library is idle: a
+        // close during the player's first RAFT stitch can outlast the exit's bound)
+        w.said("x5desk: viewer: paused\n", 60.0);
+        w.said("x5desk: exportfile: the exports wait for", 120.0);
+        let plays = "x5desk: viewer: playing\n";
+        keyed(&t, &w, "space");
+        std::thread::sleep(Duration::from_secs(1));
+        assert!(!w.out().contains(plays), "under the alert: {}", w.out());
         held(&t, &w, "view.edit", "cmd+2", || keyed(&t, &w, "escape"));
         w.said("x5desk: tab: editor\n", 10.0);
+        // answered, it does
+        keyed(&t, &w, "cmd+1");
+        let ok = until(10.0, || ran(&w.out(), "view.library") == 1);
+        assert!(ok, "the Library:\n{}", w.out());
+        keyed(&t, &w, "space");
+        w.said(plays, 10.0);
         assert!(w.close().success(), "{}", w.out());
         assert!(t.t.join("gpu-lost").exists(), "Keep leaves the marker");
         let go = t.t.join("go");

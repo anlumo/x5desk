@@ -3164,12 +3164,14 @@ impl eframe::App for App {
                 }
             });
         // the screen under the sheet or a question (the quit question, the unsaved project's while it shows, Stop
-        // agents' jobs, the Disconnect question) takes no keys (the player's Space and arrows, the Capture place's
-        // shutter, the editor's S, K and Delete, typed into the sheet; Escape is the question's)
+        // agents' jobs, the Disconnect question, a start's alert on the GPU) takes no keys (the player's Space and
+        // arrows, the Capture place's shutter, the editor's S, K and Delete, typed into the sheet; Escape is the
+        // question's)
         let asks = self.quit.is_some()
             || self.unsaved.is_some_and(|q| !q.saving)
             || self.stop.is_some()
-            || self.disc.is_some();
+            || self.disc.is_some()
+            || self.set.alerting();
         let keys = (self.exp.sheet_open() || asks)
             .then(|| ctx.input_mut(|i| std::mem::take(&mut i.events)));
         // the Project popup's New and Open… wait for the unsaved project's answer (its Save As too)

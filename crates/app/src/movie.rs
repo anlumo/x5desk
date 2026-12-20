@@ -21,7 +21,7 @@ use stitch::{Ctx, Preview, View};
 use video::Gpu;
 
 /// The movie's plain keys in input `i`, none while `busy` (a widget has the focus or a popup is open) and none with Cmd
-/// (Ctrl off macOS) held: Space plays or pauses, ← and → (with Shift too: a movie has no hop) a frame.
+/// held (off macOS Ctrl, nor Alt there): Space plays or pauses, ← and → (with Shift too: a movie has no hop) a frame.
 pub fn keys(i: &egui::InputState, busy: bool) -> (bool, Option<isize>) {
     use crate::menu::bare;
     use egui::Key as K;

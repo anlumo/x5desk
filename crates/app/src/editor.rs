@@ -591,9 +591,9 @@ pub struct Pressed {
 }
 
 /// The Edit place's plain keys in input `i`, none while `busy` (a widget has the focus or a popup is open) and none
-/// with Cmd (Ctrl off macOS) held (the menus' keys): Space plays or pauses, S splits, Delete deletes the selected clip
-/// (also Backspace on macOS, the key its keyboards label delete; fn+delete is Delete), K adds a reframing key, ← and →
-/// move the playhead a frame, with Shift a second (as Resolve).
+/// with Cmd held (the menus' keys; off macOS Ctrl, nor Alt there): Space plays or pauses, S splits, Delete deletes the
+/// selected clip (also Backspace on macOS, the key its keyboards label delete; fn+delete is Delete), K adds a reframing
+/// key, ← and → move the playhead a frame, with Shift a second (as Resolve).
 pub fn keys(i: &egui::InputState, busy: bool) -> Pressed {
     use crate::menu::bare;
     use egui::Key as K;
