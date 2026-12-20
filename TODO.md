@@ -961,14 +961,29 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
   `export`'s `jpeg_synthetic` (the `djpeg` there wants an output file, it doesn't write to stdout; MSYS2's
   libjpeg-turbo 3.2.1 `djpeg` writes to stdout and passes, PR #3's comments) and `media`'s `music::formats` (ffmpeg's
   DASH muxer wrote `-single_file_name` into its working directory; since 2026-12-17 it runs in the test's dir, the fix
-  that passed on Windows 11 with a Radeon 780M in a comment on PR #3; not run on Windows here). Gated with `cfg(unix)` because Windows has no IANA time
-  zone, so the camera's clock is never set (`cam::camera::clock`; a Windows to IANA zone mapping would lift it):
-  `camera::tests`' clock tests, `mcp`'s `attached::{release,sessions,connect_race}`, `app`'s `clock_row`; and
-  `live::tests::obs_card`, as OBS has no source here. Since PR #10 (squash-merged 2026-12-20 as 51b4009) cam's
-  `unsafe_names`, `delete_unnoted`, `deferred`, `claim_quiet`, `delete_passes` and `commands` run on Windows again:
-  `connected_with_clock` there takes the "camera clock not set" notice (`delete_unnoted` had taken it for the delete's
-  note) and checks that the clock is untouched; 75 camera library tests passed on Windows 11 (the contributor, simulated
-  cameras; not run on Windows here). The MCP tests' long exports are 8-bit on a GPU whose self-test lists no H.265
+  that passed on Windows 11 with a Radeon 780M in a comment on PR #3; not run on Windows here). Gated with
+  `cfg(unix)`: `live::tests::obs_card`, as OBS has no source here. Since PR #10 (squash-merged 2026-12-20 as 51b4009)
+  cam's `unsafe_names`, `delete_unnoted`, `deferred`, `claim_quiet`, `delete_passes` and `commands` run on Windows
+  again; 75 camera library tests passed on Windows 11 (the contributor, simulated cameras; not run on Windows here).
+  Since 2026-12-21 Windows sets the camera's clock too: `cam::camera::clock` takes the IANA name of the system's zone
+  from Windows' calendar (WinRT, `iana-time-zone` 0.1.65, already in the tree through chrono, its Windows crates in the
+  registry cache), the offsets from `GetTimeZoneInformation` as before, and the local time from unix time plus the
+  offset (`camera::stamp`, a date from days since 1970). Without a zone (that call failing) the worker still leaves the
+  clock and says so once (`time` and Sync time decide by the zone now, not by `cfg(unix)`). The clock tests are no
+  longer gated: cam's `connect_time`, `silent_time`, `acting` and the clock parts of `commands` and
+  `connect_no_clock`, `mcp`'s `attached::{release,sessions,connect_race}`, `app`'s `clock_row`; `connected_with_clock`
+  expects the clock set wherever a zone is found. `local_clock` stays unix only (it asks the `date` tool); the new
+  `clock_text` checks everywhere that the zone is an IANA name and the local time is unix time plus the offset;
+  `no_zone` runs where no zone is found and skips itself elsewhere. Checked here: the Windows type-check
+  (`--workspace --all-targets`, offline) with the same 21 warnings as before; cam's `camera::tests` on Linux (45
+  passed; `stamp_dates`, and `stamp_libc` against glibc's `gmtime_r` every 1 000 003 s from 1600 to 2400); mutations:
+  the year carry for January and February in `stamp` (both `stamp` tests fail), `time`'s zone check negated (the
+  clock tests fail), Sync time's negated (`commands`), and an empty zone forced on Linux: `no_zone` and the tests
+  through `connected_with_clock` pass there, `clock_text` and the clock tests fail. Not run on Windows: that its
+  calendar gives the zone (`clock_text`; a `GetTimezoneError` leaves it empty, then `no_zone` runs instead), that the
+  ungated tests pass there, and that a real X5 takes the zone and shows the local time after a connect (the app's Clock
+  row and the note "camera clock set to … (zone)"), DST and a zone without DST alike. The MCP tests' long exports are
+  8-bit on a GPU whose self-test lists no H.265
   Main 10 encode (fd2f5ff; the PR had a switch, `X5_TEST_H265_8BIT`); only the Main 10 side was run here (Radeon 8060S,
   and the 8-bit side forced on it).
 
@@ -1426,8 +1441,8 @@ format the SD card.
   before, attached 0.5 s). Since stage 7b the Settings card reads the tiers file as a host does (`config::Watch::host`,
   R7): a later x5desk's tier name is left off and named on the card, and a switch keeps it at the `tiers` line's end
   (any name it does not know, `all` too). An agent's session is followed by the camera's serial across reconnects; the
-  window's own connect ends it by its clock note, but one whose clock sync fails (or that sets no clock: no IANA zone,
-  Windows) still counts as the agent's. The window's downloads count as verified copies only while the app runs (their
+  window's own connect ends it by its clock note, but one whose clock sync fails (or that sets no clock: no IANA zone
+  found) still counts as the agent's. The window's downloads count as verified copies only while the app runs (their
   sizes are not kept in its queue file). `camera_connect` leaves the album on a card the window shows (one that appeared
   while no camera was connected) and says so in a note; the Library's note (stage 7b) is for an agent's `card_open`
   only (the host's word, `Host::opened`; not a card the camera worker shows by itself), as that card is the window's.
