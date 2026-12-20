@@ -8,7 +8,7 @@ use std::{
     io::{BufRead, BufReader, Read, Write},
     path::{Path, PathBuf},
     process::{Child, ChildStdin, Command, ExitStatus, Stdio},
-    sync::{Arc, Mutex, mpsc},
+    sync::{Arc, Mutex, OnceLock, mpsc},
     time::{Duration, Instant},
 };
 
@@ -1041,15 +1041,35 @@ fn no_video(d: &Path) {
     assert!(left.is_empty(), "{left:?}");
 }
 
-/// A long export of `src`: 360 at 5760 × 2880 in H.265 Main 10 (`pano57`) without RAFT, the whole clip.
+/// A long export of `src`: 360 at 5760 × 2880 in H.265 (`pano57`) without RAFT, the whole clip; Main 10 where the GPU
+/// encodes it ([`main10`]), else Main.
 fn long(src: &Path) -> Value {
     let mut a = json!({ "path": src.to_str().unwrap(), "preset": "pano57", "raft": false, "stabilisation": "off" });
-    // For GPUs reporting H.265 Main but no Main 10. Keep the same
-    // resolution, duration and job lifecycle assertions.
-    if std::env::var("X5_TEST_H265_8BIT").as_deref() == Ok("1") {
+    if !main10() {
         a["ten_bit"] = json!(false);
     }
     a
+}
+
+/// Whether this machine's GPU encodes H.265 Main 10, as the self-test child (`x5desk mcp gpu-check`) reports it; asked
+/// once a run. Where it doesn't, the tests' long exports are 8-bit, at the same size and length. Called under [`gpu`].
+fn main10() -> bool {
+    static MAIN10: OnceLock<bool> = OnceLock::new();
+    *MAIN10.get_or_init(|| {
+        let t = Tmp::new("main10");
+        let mut k = spawn_args(&t, &["mcp", "gpu-check"], &[]);
+        let s = k.wait();
+        assert!(s.success(), "{s}; stderr:\n{}", k.stderr());
+        // its stdout ended with it
+        let last = k.out.iter().last().unwrap();
+        let v: Value = serde_json::from_str(&last).unwrap();
+        let yes = (v["info"]["encode"].as_array().unwrap().iter())
+            .any(|c| c["codec"] == "h265" && c["ten_bit"] == true);
+        if !yes {
+            println!("this GPU encodes no H.265 Main 10: the long exports are 8-bit");
+        }
+        yes
+    })
 }
 
 /// A string as it is, anything else as JSON (for what the tests print).
@@ -1306,8 +1326,7 @@ fn gpu_synthetic() {
         assert!(n.iter().all(|n| n["params"]["total"] == 301.0), "{n:?}");
         assert!(x.windows(2).all(|w| w[0] < w[1]), "{x:?}");
         if qp.is_null() {
-            let ten_bit = std::env::var("X5_TEST_H265_8BIT").as_deref() != Ok("1");
-            assert_eq!(s["ten_bit"], json!(ten_bit), "{v}");
+            assert_eq!(s["ten_bit"], json!(main10()), "{v}");
             assert!(x.len() >= 2, "{n:?}");
         }
     }
@@ -2456,6 +2475,7 @@ fn worker_synth() {
             preset: Some("pano57".into()),
             raft: Some(false),
             stabilisation: Some("off".into()),
+            ten_bit: (!main10()).then_some(false),
             ..Default::default()
         },
     };
@@ -2584,6 +2604,7 @@ fn x5_samples_worker() {
             preset: Some("pano57".into()),
             raft: Some(false),
             stabilisation: Some("off".into()),
+            ten_bit: (!main10()).then_some(false),
             ..Default::default()
         },
     };
