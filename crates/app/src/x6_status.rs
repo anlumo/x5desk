@@ -4,12 +4,6 @@ use serde_json::{Value, json};
 use std::{ffi::OsString, time::Duration};
 
 fn sample(s: &Session) -> link::Result<Value> {
-    // Drain unsolicited notifications between polls during long watches.
-    for event in s.events.try_iter() {
-        if let link::Event::Closed(error) = event {
-            return Err(error);
-        }
-    }
     let (settings, capture) = s.status()?;
     Ok(json!({
         "model": s.model, "firmware": s.firmware,
@@ -33,6 +27,20 @@ fn poll<S>(
         *session = None;
     }
     result
+}
+
+/// What watch mode reconnects after: the camera gone, silent or out of step. Another model or an answer without what
+/// the read needs ends it.
+fn transient(e: &Error) -> bool {
+    matches!(
+        e,
+        Error::Closed
+            | Error::NoDevice
+            | Error::Timeout
+            | Error::Silent(_)
+            | Error::Io(_)
+            | Error::Desync
+    )
 }
 
 pub fn run(args: &[OsString]) -> i32 {
@@ -66,16 +74,7 @@ pub fn run(args: &[OsString]) -> i32 {
                 if last_error.as_ref() != Some(&message) {
                     eprintln!("X6: {message}");
                 }
-                if !watch
-                    || !matches!(
-                        e,
-                        Error::Closed
-                            | Error::NoDevice
-                            | Error::Timeout
-                            | Error::Silent(_)
-                            | Error::Io(_)
-                    )
-                {
+                if !watch || !transient(&e) {
                     return 1;
                 }
                 last_error = Some(message);
@@ -100,4 +99,10 @@ fn reconnect_without_stale_status() {
     assert!(poll(&mut session, || unreachable!(), |_| Err(Error::Closed)).is_err());
     assert!(session.is_none());
     assert_eq!(poll(&mut session, || Ok(2), |n| Ok(json!(n))).unwrap(), 2);
+}
+
+#[test]
+fn desync_is_transient() {
+    assert!(transient(&Error::Desync) && transient(&Error::Closed));
+    assert!(!transient(&Error::Unexpected("no capture status".into())));
 }

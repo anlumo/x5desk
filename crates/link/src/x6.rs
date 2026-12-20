@@ -1,11 +1,14 @@
 //! Read-only X6 control session. Do not expose the full X5 command set:
 //! the camera worker would set the clock and start album and preview jobs.
 use crate::{Camera, Error, Event, Result, pb, start, usb};
-use std::sync::mpsc::Receiver;
+use std::{
+    sync::mpsc::Receiver,
+    time::{Duration, Instant},
+};
 
 pub struct Session {
     camera: Camera,
-    pub events: Receiver<Event>,
+    events: Receiver<Event>,
     pub model: String,
     pub firmware: String,
 }
@@ -23,7 +26,10 @@ impl Session {
             .settings(&[pb::Setting::Model, pb::Setting::Firmware])
             .wait()?;
         if s.model != "Insta360 X6" || s.firmware.trim().is_empty() {
-            return Err(Error::Desync);
+            return Err(Error::Unexpected(format!(
+                "not an X6 that answers: model {:?}, firmware {:?}",
+                s.model, s.firmware
+            )));
         }
         Ok(Self {
             camera,
@@ -33,7 +39,24 @@ impl Session {
         })
     }
 
+    /// Battery, storage and capture status. A session that ended says why, whether it ended between reads or during
+    /// this one: a read it fails only gets `Closed`.
     pub fn status(&self) -> Result<(pb::Settings, pb::CaptureStatus)> {
+        // the notifications since the last read are not needed
+        let closed = |e| match e {
+            Event::Closed(e) => Some(e),
+            _ => None,
+        };
+        if let Some(e) = self.events.try_iter().find_map(closed) {
+            return Err(e);
+        }
+        self.read().map_err(|e| match e {
+            Error::Closed => self.cause(),
+            e => e,
+        })
+    }
+
+    fn read(&self) -> Result<(pb::Settings, pb::CaptureStatus)> {
         let s = self
             .camera
             .settings(&[pb::Setting::Battery, pb::Setting::Storage])
@@ -44,10 +67,24 @@ impl Session {
             .send(crate::code::CAPTURE_STATUS, vec![], crate::T, |b| {
                 crate::dec::<pb::CaptureStatusReply>(b)?
                     .status
-                    .ok_or(Error::Desync)
+                    .ok_or_else(|| Error::Unexpected("no capture status".into()))
             })
             .wait()?;
         Ok((s, capture))
+    }
+
+    /// Why the session ended: its closing event, which the I/O thread sends right after failing the pending requests
+    /// (then it drops the channel), else `Closed`.
+    fn cause(&self) -> Error {
+        let end = Instant::now() + Duration::from_secs(1);
+        while let Some(left) = end.checked_duration_since(Instant::now()) {
+            match self.events.recv_timeout(left) {
+                Ok(Event::Closed(e)) => return e,
+                Ok(_) => {}
+                Err(_) => break,
+            }
+        }
+        Error::Closed
     }
 
     pub fn close(self) -> Result<()> {
@@ -97,6 +134,8 @@ mod tests {
         Unplug,
         BadCrc,
         MissingStatus,
+        /// A corrupt packet after the first whole status read.
+        BadCrcLater,
     }
 
     struct Device {
@@ -113,6 +152,7 @@ mod tests {
             // Count independently of the sender, including interleaved heartbeats.
             assert_eq!(usize::from(b[7]), self.sent % 255 + 1);
             self.sent += 1;
+            let mut then = None;
             let response = match ucd2::decode(b).unwrap() {
                 ucd2::Packet::Heartbeat(_) => {
                     // A stale fragment followed by a split heartbeat.
@@ -179,6 +219,12 @@ mod tests {
                                 .encode(&mut p)
                                 .unwrap();
                             }
+                            if matches!(self.scenario, Scenario::BadCrcLater) {
+                                let mut frame =
+                                    ucd2::encode(4, 2, &wire::message_header(200, 0, true));
+                                frame[7] ^= 1;
+                                then = Some(frame);
+                            }
                         }
                         _ => panic!("unexpected command {method}"),
                     }
@@ -188,6 +234,9 @@ mod tests {
             };
             for part in response.chunks(5) {
                 self.tx.send(Msg::Rx(part.to_vec())).unwrap();
+            }
+            if let Some(frame) = then {
+                self.tx.send(Msg::Rx(frame)).unwrap();
             }
             Ok(())
         }
@@ -224,7 +273,12 @@ mod tests {
 
     #[test]
     fn read_only_session() {
-        assert!(matches!(open(Scenario::WrongModel), Err(Error::Desync)));
+        let wrong = open(Scenario::WrongModel);
+        assert!(
+            matches!(&wrong, Err(Error::Unexpected(s)) if s.contains("\"unknown\"")),
+            "{:?}",
+            wrong.err()
+        );
         let session = open(Scenario::Normal).unwrap();
         assert_eq!(session.firmware, "test");
         // Two requests per status read cross the 255 -> 1 boundary twice.
@@ -237,24 +291,28 @@ mod tests {
     #[test]
     fn missing_is_not_idle() {
         let s = open(Scenario::MissingStatus).unwrap();
-        assert!(matches!(s.status(), Err(Error::Desync)));
+        assert!(matches!(s.status(), Err(Error::Unexpected(_))));
         s.close().unwrap();
     }
 
+    /// A read the session's end fails returns why it ended, as does the next read once it ended between reads.
     #[test]
     fn interrupted_status() {
-        for scenario in [Scenario::Unplug, Scenario::BadCrc] {
+        for scenario in [Scenario::Unplug, Scenario::BadCrc, Scenario::BadCrcLater] {
             let session = open(scenario).unwrap();
-            assert!(matches!(session.status(), Err(Error::Closed)));
-            let event = session
-                .events
-                .recv_timeout(std::time::Duration::from_secs(2))
-                .unwrap();
-            assert!(matches!(
-                (scenario, event),
-                (Scenario::Unplug, Event::Closed(Error::NoDevice))
-                    | (Scenario::BadCrc, Event::Closed(Error::Desync))
-            ));
+            if matches!(scenario, Scenario::BadCrcLater) {
+                session.status().unwrap();
+            }
+            let r = session.status();
+            assert!(
+                matches!(
+                    (scenario, &r),
+                    (Scenario::Unplug, Err(Error::NoDevice))
+                        | (Scenario::BadCrc | Scenario::BadCrcLater, Err(Error::Desync))
+                ),
+                "{:?}",
+                r.err()
+            );
         }
     }
 }

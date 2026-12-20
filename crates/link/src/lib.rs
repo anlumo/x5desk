@@ -95,6 +95,8 @@ pub enum Error {
     Cancelled,
     /// The camera's file changed since the partial download; the partial file was removed.
     Changed,
+    /// The camera answered, but not with what the request needs (another model, a missing field).
+    Unexpected(String),
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -116,6 +118,7 @@ impl fmt::Display for Error {
             Error::Unauthorized(s) => write!(f, "not authorized ({s})"),
             Error::Cancelled => f.write_str("cancelled"),
             Error::Changed => f.write_str("file changed on the camera"),
+            Error::Unexpected(s) => write!(f, "unexpected answer: {s}"),
         }
     }
 }
