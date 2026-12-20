@@ -1301,7 +1301,10 @@ mod tests {
         }
         let Some(d) = samples() else { return };
         let f = d.join("v635.insv");
-        let Some(def) = default else { return };
+        let Some(def) = default else {
+            eprintln!("no default output device: playback not checked");
+            return;
+        };
         let p = Player::open_on(&f, device(Some(&def))).unwrap();
         p.volume(0.0);
         let (c, t0) = (p.clock(), Instant::now());
