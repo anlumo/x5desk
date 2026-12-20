@@ -33,15 +33,6 @@ pub(super) fn next_host_seq(previous: u8) -> u8 {
     previous.wrapping_add(1).max(1)
 }
 
-#[test]
-fn host_counter_skips_zero_on_every_rollover() {
-    let mut seq = 0;
-    for i in 0..1060 {
-        seq = next_host_seq(seq);
-        assert_eq!(usize::from(seq), i % 255 + 1);
-    }
-}
-
 pub(super) fn encode(kind: u8, seq: u8, payload: &[u8]) -> Vec<u8> {
     let mut b = Vec::with_capacity(16 + payload.len());
     b.extend_from_slice(b"UCD2\x01\x0c");
@@ -104,37 +95,51 @@ pub(super) fn decode(b: &[u8]) -> Result<Packet<'_>, &'static str> {
     }
 }
 
-#[test]
-fn generated_notification() {
-    let mut payload = crate::wire::message_header(8198, 123, true).to_vec();
-    payload[6] |= 0x40;
-    payload.extend([8, 7]);
-    let frame = encode(4, 0, &payload);
-    assert_eq!(
-        decode(&frame),
-        Ok(Packet::Message {
-            seq: 0,
-            code: 8198,
-            notification: true,
-            end: true,
-            id: 123,
-            body: &[8, 7],
-        })
-    );
-    assert!(decode(&encode(4, 1, &[0; 8])).is_err());
-    let mut damaged = frame;
-    damaged[7] ^= 1;
-    assert!(decode(&damaged).is_err());
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-#[test]
-fn generated_heartbeat_has_known_check() {
-    let frame = encode(5, 1, &[]);
-    // Independent bitwise calculation over the generated header.
-    assert_eq!(&frame[12..], &0xb2342811u32.to_le_bytes());
-    assert_eq!(decode(&frame), Ok(Packet::Heartbeat(1)));
-    assert!(decode(&frame[..15]).is_err());
-    let mut wrong_length = frame;
-    wrong_length[8] = 1;
-    assert_eq!(decode(&wrong_length), Err("UCD2 length mismatch"));
+    #[test]
+    fn host_counter_skips_zero_on_every_rollover() {
+        let mut seq = 0;
+        for i in 0..1060 {
+            seq = next_host_seq(seq);
+            assert_eq!(usize::from(seq), i % 255 + 1);
+        }
+    }
+
+    #[test]
+    fn generated_notification() {
+        let mut payload = crate::wire::message_header(8198, 123, true).to_vec();
+        payload[6] |= 0x40;
+        payload.extend([8, 7]);
+        let frame = encode(4, 0, &payload);
+        assert_eq!(
+            decode(&frame),
+            Ok(Packet::Message {
+                seq: 0,
+                code: 8198,
+                notification: true,
+                end: true,
+                id: 123,
+                body: &[8, 7],
+            })
+        );
+        assert!(decode(&encode(4, 1, &[0; 8])).is_err());
+        let mut damaged = frame;
+        damaged[7] ^= 1;
+        assert!(decode(&damaged).is_err());
+    }
+
+    #[test]
+    fn generated_heartbeat_has_known_check() {
+        let frame = encode(5, 1, &[]);
+        // Independent bitwise calculation over the generated header.
+        assert_eq!(&frame[12..], &0xb2342811u32.to_le_bytes());
+        assert_eq!(decode(&frame), Ok(Packet::Heartbeat(1)));
+        assert!(decode(&frame[..15]).is_err());
+        let mut wrong_length = frame;
+        wrong_length[8] = 1;
+        assert_eq!(decode(&wrong_length), Err("UCD2 length mismatch"));
+    }
 }

@@ -242,6 +242,7 @@ mod settings;
 mod theme;
 mod viewer;
 mod webcam;
+mod x6_status;
 
 // the camera code without its UI (`cam`): the screens use these as modules of the app's own
 use cam::dirs::mine;
@@ -2936,8 +2937,6 @@ fn gpu_flag(a: &mut Vec<OsString>) -> Result<Option<String>, String> {
         w => Ok(w),
     }
 }
-
-mod x6_status;
 
 fn main() -> eframe::Result {
     let mut args: Vec<OsString> = std::env::args_os().skip(1).collect();

@@ -245,37 +245,37 @@ mod tests {
         let s = hex("01 02 11 00 00 00 06 00 00 73 79 4e 63 65 4e 64 69 6e 53 aa");
         assert_eq!(mark(&s), Some(19));
     }
-}
 
-#[test]
-fn x6_stream_boundaries() {
-    use crate::ucd2::encode;
-    let hb = encode(5, 255, &[]);
-    assert_eq!(hb[12..], 0xd78b4454u32.to_le_bytes());
-    let mut payload = message_header(200, 42, true).to_vec();
-    payload.extend([8, 3]);
-    let msg = encode(4, 0, &payload);
-    for n in 0..msg.len() {
-        assert_eq!(next_ucd2(&msg[..n]), Ok(None));
+    #[test]
+    fn x6_stream_boundaries() {
+        use crate::ucd2::encode;
+        let hb = encode(5, 255, &[]);
+        assert_eq!(hb[12..], 0xd78b4454u32.to_le_bytes());
+        let mut payload = message_header(200, 42, true).to_vec();
+        payload.extend([8, 3]);
+        let msg = encode(4, 0, &payload);
+        for n in 0..msg.len() {
+            assert_eq!(next_ucd2(&msg[..n]), Ok(None));
+        }
+        let mut stream = [hb.as_slice(), &msg].concat();
+        let (pkt, n) = next_ucd2(&stream).unwrap().unwrap();
+        assert_eq!((pkt, n), (Pkt::Other, hb.len()));
+        assert_eq!(
+            next_ucd2(&stream[n..]),
+            Ok(Some((
+                Pkt::Msg {
+                    code: 200,
+                    note: false,
+                    id: 42,
+                    end: true,
+                    body: &[8, 3],
+                },
+                msg.len()
+            )))
+        );
+        stream[n + 15] ^= 1;
+        assert!(next_ucd2(&stream[n..]).is_err());
+        stream[n + 8..n + 12].fill(255);
+        assert!(next_ucd2(&stream[n..n + 12]).is_err());
     }
-    let mut stream = [hb.as_slice(), &msg].concat();
-    let (pkt, n) = next_ucd2(&stream).unwrap().unwrap();
-    assert_eq!((pkt, n), (Pkt::Other, hb.len()));
-    assert_eq!(
-        next_ucd2(&stream[n..]),
-        Ok(Some((
-            Pkt::Msg {
-                code: 200,
-                note: false,
-                id: 42,
-                end: true,
-                body: &[8, 3],
-            },
-            msg.len()
-        )))
-    );
-    stream[n + 15] ^= 1;
-    assert!(next_ucd2(&stream[n..]).is_err());
-    stream[n + 8..n + 12].fill(255);
-    assert!(next_ucd2(&stream[n..n + 12]).is_err());
 }

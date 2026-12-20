@@ -92,34 +92,6 @@ impl Session {
     }
 }
 
-#[test]
-#[ignore = "requires an X6 in USB Android App mode"]
-fn real_x6() {
-    use std::time::{Duration, Instant};
-    eprintln!("Waiting up to 90 seconds for an X6. Select Control with Android now.");
-    let deadline = Instant::now() + Duration::from_secs(90);
-    let session = loop {
-        match Session::open() {
-            Err(Error::NoDevice) if Instant::now() < deadline => {
-                std::thread::sleep(Duration::from_millis(250));
-            }
-            result => break result.unwrap(),
-        }
-    };
-    eprintln!("{} {}", session.model, session.firmware);
-    assert!(!session.firmware.is_empty());
-    for _ in 0..2 {
-        let (s, capture) = session.status().unwrap();
-        eprintln!(
-            "battery {:?}, storage {:?}, capture {:?}",
-            s.battery, s.storage, capture
-        );
-        assert!(s.battery.is_some());
-        std::thread::sleep(Duration::from_millis(1200));
-    }
-    session.close().unwrap();
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -314,5 +286,33 @@ mod tests {
                 r.err()
             );
         }
+    }
+
+    #[test]
+    #[ignore = "requires an X6 in USB Android App mode"]
+    fn real_x6() {
+        use std::time::{Duration, Instant};
+        eprintln!("Waiting up to 90 seconds for an X6. Select Control with Android now.");
+        let deadline = Instant::now() + Duration::from_secs(90);
+        let session = loop {
+            match Session::open() {
+                Err(Error::NoDevice) if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(250));
+                }
+                result => break result.unwrap(),
+            }
+        };
+        eprintln!("{} {}", session.model, session.firmware);
+        assert!(!session.firmware.is_empty());
+        for _ in 0..2 {
+            let (s, capture) = session.status().unwrap();
+            eprintln!(
+                "battery {:?}, storage {:?}, capture {:?}",
+                s.battery, s.storage, capture
+            );
+            assert!(s.battery.is_some());
+            std::thread::sleep(Duration::from_millis(1200));
+        }
+        session.close().unwrap();
     }
 }

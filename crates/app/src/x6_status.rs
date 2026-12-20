@@ -84,25 +84,30 @@ pub fn run(args: &[OsString]) -> i32 {
     }
 }
 
-#[test]
-fn reconnect_without_stale_status() {
-    let mut session = None;
-    assert!(
-        poll(
-            &mut session,
-            || Err(Error::NoDevice),
-            |_: &u8| unreachable!()
-        )
-        .is_err()
-    );
-    assert_eq!(poll(&mut session, || Ok(1), |n| Ok(json!(n))).unwrap(), 1);
-    assert!(poll(&mut session, || unreachable!(), |_| Err(Error::Closed)).is_err());
-    assert!(session.is_none());
-    assert_eq!(poll(&mut session, || Ok(2), |n| Ok(json!(n))).unwrap(), 2);
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-#[test]
-fn desync_is_transient() {
-    assert!(transient(&Error::Desync) && transient(&Error::Closed));
-    assert!(!transient(&Error::Unexpected("no capture status".into())));
+    #[test]
+    fn reconnect_without_stale_status() {
+        let mut session = None;
+        assert!(
+            poll(
+                &mut session,
+                || Err(Error::NoDevice),
+                |_: &u8| unreachable!()
+            )
+            .is_err()
+        );
+        assert_eq!(poll(&mut session, || Ok(1), |n| Ok(json!(n))).unwrap(), 1);
+        assert!(poll(&mut session, || unreachable!(), |_| Err(Error::Closed)).is_err());
+        assert!(session.is_none());
+        assert_eq!(poll(&mut session, || Ok(2), |n| Ok(json!(n))).unwrap(), 2);
+    }
+
+    #[test]
+    fn desync_is_transient() {
+        assert!(transient(&Error::Desync) && transient(&Error::Closed));
+        assert!(!transient(&Error::Unexpected("no capture status".into())));
+    }
 }

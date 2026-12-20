@@ -61,6 +61,7 @@ enum DeviceMode {
     X6,
 }
 
+/// What the camera worker sees: it speaks only the X5's framing, so an X6 in app mode is [`Plug::Other`] to it.
 fn plug(d: &DeviceInfo) -> Plug {
     match device_mode(d) {
         DeviceMode::Legacy(p) => p,
@@ -68,10 +69,13 @@ fn plug(d: &DeviceInfo) -> Plug {
     }
 }
 
-/// The X5 uses variable PIDs. Webcam mode shares the VID without a vendor interface.
-/// On macOS, the X5 and X6 may have no interfaces until Usb::open configures
-/// the device. The X5 returns to disk mode (070a:4027) after about 15 s without
-/// a session. Its product string distinguishes its USB stack from unrelated disks.
+/// The X5's PID is not fixed, so for it only the VID counts; Webcam Mode shares the VID but has no vendor interface. As
+/// a disk the X5 is `070a:4027`, the vendor id of its USB stack, not Insta360's: the product string tells. macOS sets a
+/// device's configuration only for a driver of its own, and none takes the app mode (`2e1a:0002`, the X5's and the
+/// X6's): it stays unconfigured, without interfaces, until [`Usb::open`] configures it. The X5 gives up after about
+/// 15 s without a session ("switching mode failed") and goes back to `070a:4027`. Webcam Mode has its UVC interfaces
+/// there too (the system's composite driver configures it). Only the product string tells an X6 in app mode from an
+/// X5, so [`DeviceMode::X6`] needs it: a host that doesn't show it can't reach an X6.
 fn device_mode(d: &DeviceInfo) -> DeviceMode {
     let app = d
         .interfaces()
@@ -93,23 +97,6 @@ fn classify(vid: u16, pid: u16, product: Option<&str>, app: bool) -> DeviceMode 
         0x070a if product.is_some_and(|s| s.starts_with("Insta360")) => Legacy(Plug::Disk),
         _ => Legacy(Plug::None),
     }
-}
-
-#[test]
-fn x6_selection() {
-    use DeviceMode::{Legacy, X6};
-    let x6 = Some("Insta360 X6");
-    assert_eq!(classify(0x2e1a, 2, x6, true), X6);
-    for name in [Some("Insta360 X5"), None] {
-        assert_eq!(classify(0x2e1a, 2, name, true), Legacy(Plug::App));
-    }
-    assert_eq!(classify(0x2e1a, 2, x6, false), Legacy(Plug::Other));
-    assert_eq!(classify(0x2e1a, 3, x6, true), Legacy(Plug::Other));
-    assert_eq!(classify(0x2e1a, 0x100a, None, true), Legacy(Plug::Other));
-    assert_eq!(
-        classify(0x070a, 0x4027, Some("Insta360 X5"), false),
-        Legacy(Plug::Disk)
-    );
 }
 
 /// The best [`Plug`] state on the bus now.
@@ -365,5 +352,27 @@ impl Link for Usb {
         if let Some(h) = self.rd.take() {
             let _ = h.join();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn x6_selection() {
+        use DeviceMode::{Legacy, X6};
+        let x6 = Some("Insta360 X6");
+        assert_eq!(classify(0x2e1a, 2, x6, true), X6);
+        for name in [Some("Insta360 X5"), None] {
+            assert_eq!(classify(0x2e1a, 2, name, true), Legacy(Plug::App));
+        }
+        assert_eq!(classify(0x2e1a, 2, x6, false), Legacy(Plug::Other));
+        assert_eq!(classify(0x2e1a, 3, x6, true), Legacy(Plug::Other));
+        assert_eq!(classify(0x2e1a, 0x100a, None, true), Legacy(Plug::Other));
+        assert_eq!(
+            classify(0x070a, 0x4027, Some("Insta360 X5"), false),
+            Legacy(Plug::Disk)
+        );
     }
 }

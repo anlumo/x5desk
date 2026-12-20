@@ -342,6 +342,7 @@ pub(crate) enum Msg {
 /// A byte transport carrying the packet stream plus HTTP connections to the camera's server. Readers feed `Msg::Rx`
 /// / `Msg::Http` / `Msg::Gone` into the session's channel.
 pub(crate) trait Link: Send + 'static {
+    /// Whether the stream is framed in UCD2 envelopes (the X6 over USB) instead of the X5's packets.
     fn ucd2(&self) -> bool {
         false
     }

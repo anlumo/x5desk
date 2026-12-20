@@ -60,7 +60,7 @@ pub(crate) fn run<L: Link>(
         Err(e) => return drop(ready.send(Err(e))),
     };
     let now = Instant::now();
-    let l_x6 = l.ucd2();
+    let ucd2 = l.ucd2();
     let mut s = Io {
         l,
         ch,
@@ -68,7 +68,9 @@ pub(crate) fn run<L: Link>(
         pool,
         rx: vec![],
         out: vec![],
-        id: if l_x6 {
+        // UCD2 has no sync marker to drop what the camera still queued for the last session: ids unlike that one's keep
+        // a late answer from completing a request of this one
+        id: if ucd2 {
             RandomState::new().hash_one(()) as u32 & 0x3fff_ffff
         } else {
             0
