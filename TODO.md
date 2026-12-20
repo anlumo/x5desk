@@ -1379,7 +1379,12 @@ format the SD card.
   supersedes #6) squash-merged 2026-12-20 as b546ea9, then on its review: 7cf4932 (a read returns why the session
   ended, between reads or during one; watch mode retries a desync; a wrong model and a missing capture status are
   `Error::Unexpected`, not `Desync`), de12cfe (tests in test modules, the USB plug notes restored), 6be846c (README,
-  main.rs doc). Simulated device only here; a run on an X6 asked of the contributor. Done 2026-12-20: an X6 in app
+  main.rs doc). Simulated device only here; the contributor ran `--x6-status --watch` on an X6 (v1.4.165, macOS,
+  b08addd, 2026-12-20): unplugged while it polled, it printed `unknown (error 0xe00002ed)` (macOS's error for a read
+  pending at the unplug, which nusb doesn't name `Disconnected`; kept as an I/O error, the window still saying the
+  camera disconnected), then `no camera in USB app mode`, and resumed by itself 15.4 s after the first error; five
+  readings after it, a single read closing cleanly and `x6::tests::real_x6` passed. The camera was idle; corrupt
+  packets only offline. Done 2026-12-20: an X6 in app
   mode is `Plug::X6` (36b5bcd), named as such in the window's bar, header and not-connected screen and in MCP
   `status`, where it was "another USB mode", wrong for a camera in the mode the X5 needs; the I/O thread frames packets
   through one seam, `link::framing::Framing` (2cc1631), instead of `ucd2()` checks in five places. Checked: link 31,
