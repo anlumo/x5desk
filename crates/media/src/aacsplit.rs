@@ -22,12 +22,16 @@ use symphonia::{
 #[cfg(test)]
 pub(crate) mod tests;
 
-/// Counts a syntax feature the parser met, or keeps the largest of a value, in tests only (which ones a test stream
-/// exercised).
+/// Counts a syntax feature the parser met (once, or `n` times), or keeps the largest of a value, in tests only (which
+/// ones a test stream exercised).
 macro_rules! seen {
     ($f:ident) => {
         #[cfg(test)]
         tests::SEEN.with_borrow_mut(|s| s.$f += 1)
+    };
+    ($f:ident += $n:expr) => {
+        #[cfg(test)]
+        tests::SEEN.with_borrow_mut(|s| s.$f += $n)
     };
     ($f:ident max $v:expr) => {
         #[cfg(test)]
@@ -454,7 +458,11 @@ fn spans(
                         match r.u(2)? {
                             1 => {
                                 seen!(ms);
+                                seen!(ms_short += i.short as usize);
                                 r.skip(i.ng * i.max_sfb)? // ms_used
+                            }
+                            2 => {
+                                seen!(ms_all);
                             }
                             3 => return Err(bad("AAC ms_mask_present 3")),
                             _ => {}

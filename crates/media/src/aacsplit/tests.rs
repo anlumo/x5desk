@@ -7,12 +7,15 @@ use crate::{
 };
 use std::{cell::RefCell, f32::consts::TAU, process::Command, time::Instant};
 
-/// Syntax features the parser met on this thread (`seen!`): CPEs with M/S bands chosen per band, CPEs of two windows
-/// of their own, intensity bands, channels with noise bands, pulse data, TNS data (all, and in short windows), book 11
-/// escapes, escaped DSE and FIL counts; the largest max_sfb of long and of short windows.
+/// Syntax features the parser met on this thread (`seen!`): CPEs with M/S bands chosen per band (all, and in short
+/// windows), CPEs with M/S on every band, CPEs of two windows of their own, intensity bands (per group), channels with
+/// noise bands, pulse data, TNS data (all, and in short windows), book 11 escapes, escaped DSE and FIL counts; the
+/// largest max_sfb of long and of short windows.
 #[derive(Default, Debug, Clone, Copy)]
 pub(super) struct Seen {
     pub(super) ms: usize,
+    pub(super) ms_short: usize,
+    pub(super) ms_all: usize,
     pub(super) own_windows: usize,
     pub(super) intensity: usize,
     pub(super) noise: usize,
@@ -471,13 +474,26 @@ fn ffmpeg(pre: &[&str], f: &std::path::Path) -> Option<Vec<f32>> {
     )
 }
 
+/// `aus` of channel configuration `cc` (AAC-LC, 48 kHz) to `f` as ADTS.
+fn write_adts(f: &std::path::Path, aus: &[Vec<u8>], cc: u8) {
+    let mut b = vec![];
+    for au in aus {
+        let n = au.len() + 7;
+        b.extend_from_slice(&[0xff, 0xf1, 0x4c | cc >> 2, (cc & 3) << 6 | (n >> 11) as u8]);
+        b.extend_from_slice(&[(n >> 3) as u8, ((n & 7) << 5 | 0x1f) as u8, 0xfc]);
+        b.extend_from_slice(au);
+    }
+    std::fs::write(f, b).unwrap();
+}
+
 /// The workspace encoder's mono and stereo elements joined into AUs of configurations 3–7 (S having short windows,
 /// the LFE an SCE's syntax under id 3; DSEs and FILs between them): one decoder gives each plane bit-exact as its part
 /// decoded alone, in ffmpeg's order, each carrying its own tone. With the ffmpeg CLI, the same AUs as ADTS decode in
 /// ffmpeg to the same planes (> 120 dB per channel), which checks the order and the joins against another decoder;
 /// configuration 7 in that order only where ffprobe calls it 7.1, as ffmpeg 8.1 does (an ffmpeg that labels it
 /// otherwise, such as 7.1(wide) with the first CPE on FLC FRC, maps the pairs elsewhere): else each plane matches one
-/// channel of ffmpeg's, in any order. Prints the decode's cost.
+/// channel of ffmpeg's, in any order. The pairs carry M/S chosen per band, in long windows above all (the parser's
+/// count is the encoder's, asserted), so ffmpeg checks it whatever its own encoder writes. Prints the decode's cost.
 #[test]
 fn joined_elements() {
     let parts = parts();
@@ -495,9 +511,36 @@ fn joined_elements() {
         assert_eq!((a.ch as usize, a.rate), (ch, 48000), "configuration {cc}");
         let e = Aac::new(&asc(cc)).err().map(|e| e.kind());
         assert_eq!(e, Some(io::ErrorKind::Other), "Aac::new on {ch} channels");
+        // the pairs' M/S as the encoder wrote it: per band in long windows, in short ones, on every band
+        let mut want = [0; 3];
+        for &(j, _, _) in els.iter().filter(|e| e.1 == CPE) {
+            for au in &parts[j].0.aus {
+                match ms_mode(au) {
+                    (false, 1) => want[0] += 1,
+                    (true, 1) => want[1] += 1,
+                    (_, 2) => want[2] += 1,
+                    _ => {}
+                }
+            }
+        }
+        SEEN.take();
         let t0 = Instant::now();
         let got = decode(&mut a, &aus);
         let ms = t0.elapsed().as_secs_f64() * 1e3 / SECS as f64;
+        let seen = SEEN.take();
+        let met = [seen.ms - seen.ms_short, seen.ms_short, seen.ms_all];
+        assert_eq!(
+            met, want,
+            "configuration {cc}: CPEs with M/S (per band long, short, all bands)"
+        );
+        assert!(
+            want[0] > 0,
+            "configuration {cc}: no per-band M/S in long windows"
+        );
+        let msn = format!(
+            "{} and {} CPEs with per-band M/S in long and short windows",
+            want[0], want[1]
+        );
         for (p, &(j, c)) in planes.iter().enumerate() {
             let pch = parts[j].0.ch;
             let same = (got.iter().skip(p).step_by(ch))
@@ -517,20 +560,13 @@ fn joined_elements() {
         }
         // the same AUs as ADTS in ffmpeg
         let adts = fixtures().join(format!("joined-{cc}-{}.aac", std::process::id()));
-        let mut b = vec![];
-        for au in &aus {
-            let n = au.len() + 7;
-            b.extend_from_slice(&[0xff, 0xf1, 0x4c | cc >> 2, (cc & 3) << 6 | (n >> 11) as u8]);
-            b.extend_from_slice(&[(n >> 3) as u8, ((n & 7) << 5 | 0x1f) as u8, 0xfc]);
-            b.extend_from_slice(au);
-        }
-        std::fs::write(&adts, b).unwrap();
+        write_adts(&adts, &aus, cc);
         let ff = ffmpeg(&[], &adts);
         let lay = layout(&adts);
         std::fs::remove_file(&adts).unwrap();
         let Some(ff) = ff else {
             println!(
-                "configuration {cc}: {ch} planes bit-exact, {ms:.2} ms per s; no ffmpeg: not compared"
+                "configuration {cc}: {ch} planes bit-exact, {msn}, {ms:.2} ms per s; no ffmpeg: not compared"
             );
             continue;
         };
@@ -538,7 +574,8 @@ fn joined_elements() {
         if cc == 7 && lay.as_deref() != Some("7.1") {
             let m = matched(&ff, &got, ch);
             println!(
-                "configuration 7: ffmpeg's layout {lay:?}, not 7.1: each plane's channel and SNR in its decode {m:.1?}"
+                "configuration 7 ({msn}): ffmpeg's layout {lay:?}, not 7.1: each plane's channel and SNR in its decode \
+                 {m:.1?}"
             );
             let mut c: Vec<usize> = m.iter().map(|m| m.0).collect();
             c.sort();
@@ -551,7 +588,7 @@ fn joined_elements() {
         }
         let s = snrs(&ff, &got, ch);
         println!(
-            "configuration {cc}: {ch} planes bit-exact, {ms:.2} ms per s; against ffmpeg {s:.1?} dB"
+            "configuration {cc}: {ch} planes bit-exact, {msn}, {ms:.2} ms per s; against ffmpeg {s:.1?} dB"
         );
         assert!(s.iter().all(|&s| s > 120.0), "configuration {cc}");
     }
@@ -696,6 +733,14 @@ fn short_elements(aus: &[Vec<u8>], layout: &[(u8, [u8; 2])], bands: (&[u16], &[u
     n
 }
 
+/// The workspace encoder's CPE `au` (from its id): whether in eight short windows, and its ms_mask_present.
+fn ms_mode(au: &[u8]) -> (bool, u32) {
+    // after id, tag and common_window (always 1): the reserved bit, window_sequence, window_shape, then max_sfb in 4
+    // bits and the grouping in 7 (short), or max_sfb in 6 and the prediction bit (long)
+    let short = peek(au, 9) >> 30 == 2;
+    (short, peek(au, if short { 23 } else { 19 }) >> 30)
+}
+
 /// ffmpeg's 4.0 AAC at `rate` Hz, `secs` long, encoded with `opts`, to `f` (four signals: tones; noise bursts shared by
 /// the pair, for M/S and intensity; faster ones, for TNS; a tone burst train, for short windows; `noise`: steady noise
 /// on each, for PNS); their tones.
@@ -758,11 +803,13 @@ fn quad_decode(f: &std::path::Path) -> (Vec<u8>, Vec<Vec<u8>>, Vec<f32>, Seen, V
 /// every packet: the same length, > 120 dB per channel, tone k loudest in channel k. This checks each rate's band
 /// tables against another decoder up to the highest band its encoder coded (printed, long and short windows: the
 /// encoder's choice; `top_bands` checks every band against the stock decoder's); over all rates the streams have short
-/// windows, intensity bands and escapes (asserted); per-band M/S (none with ffmpeg 9.1), CPEs of windows of their own
-/// and TNS data are printed, the encoder's choice (`rare_syntax` covers all three, its M/S in short windows). Then 3000
-/// damaged AUs of the 48 kHz one. Last, PNS on (ffmpeg's default) at a low bit rate: the noise positions parse (every
-/// packet decodes, the length is ffmpeg's, each channel's tone is loudest there; the noise itself is each element's
-/// own). Skipped without ffmpeg.
+/// windows, intensity bands and escapes (asserted); M/S bits per band (ffmpeg turns M/S off above three channels: 8.1
+/// sets them on intensity bands alone, inverting them, 9.1 sets none), CPEs of windows of their own and TNS data are
+/// printed, the encoder's choice (`joined_elements` compares M/S with ffmpeg and `mid_side_matches_ffmpeg` the mask
+/// over intensity bands, whatever its encoder writes; `rare_syntax` covers the other two). Then 3000 damaged AUs of the
+/// 48 kHz one. Last, PNS on (ffmpeg's default) at a low bit rate: the noise positions parse (every packet decodes, the
+/// length is ffmpeg's, each channel's tone is loudest there; the noise itself is each element's own). Skipped without
+/// ffmpeg.
 #[test]
 fn quad_matches_ffmpeg() {
     if Command::new("ffmpeg").arg("-version").output().is_err() {
@@ -836,13 +883,17 @@ fn quad_matches_ffmpeg() {
          own, {intensity} intensity bands, {tns} TNS data, {esc} escapes"
     );
     assert!([shorts, intensity, esc].iter().all(|&n| n > 0), "{sum:?}");
-    for (n, what) in [
-        (ms, "CPE with per-band M/S"),
-        (own, "CPE of windows of its own"),
-        (tns, "TNS data"),
+    for (n, what, who) in [
+        (
+            ms,
+            "CPE with per-band M/S",
+            "joined_elements and mid_side_matches_ffmpeg cover",
+        ),
+        (own, "CPE of windows of its own", "rare_syntax covers"),
+        (tns, "TNS data", "rare_syntax covers"),
     ] {
         if n == 0 {
-            eprintln!("this ffmpeg wrote no {what}: rare_syntax covers it");
+            eprintln!("this ffmpeg wrote no {what}: {who} it");
         }
     }
     let (asc, aus) = damaged.unwrap();
@@ -1432,58 +1483,81 @@ fn rare_ics(w: &mut Bw, q: usize) {
     w.code(huff::CB[1][67]); // band 4
 }
 
-/// The window groups of `short_ics`: 1, 3, 2, 1 and 1 windows (scale_factor_grouping 0110100).
+/// The window groups of the hand-made short windows (`rare_syntax`, `ms_au`): 1, 3, 2, 1 and 1 windows
+/// (scale_factor_grouping 0110100).
 const GROUPS: [u32; 5] = [1, 3, 2, 1, 1];
 
-/// One channel of a common-window CPE in eight short windows at 48 kHz (max_sfb 4, `GROUPS`): sections of books 1, 5,
-/// 7 and 0 in each group, a scalefactor per coded band, no pulse data, TNS on the windows of `tns` (window, coef_res,
-/// length, order, coef_compress: coefficients of 2, 3 or 4 bits), spectral values and signs from `seed`.
-fn short_ics(w: &mut Bw, tns: &[(u32, u32, u32, u32, u32)], seed: &mut u32) {
-    const SECTIONS: [&[(u32, u32)]; 5] = [
-        &[(1, 2), (5, 2)],
-        &[(7, 1), (0, 1), (1, 2)],
-        &[(0, 4)],
-        &[(5, 4)],
-        &[(7, 2), (1, 2)],
-    ];
+/// The sections of each of `GROUPS` (book, bands) in `rare_syntax`'s short windows: books 1, 5, 7 and 0.
+const SECTIONS: [&[(u32, u32)]; 5] = [
+    &[(1, 2), (5, 2)],
+    &[(7, 1), (0, 1), (1, 2)],
+    &[(0, 4)],
+    &[(5, 4)],
+    &[(7, 2), (1, 2)],
+];
+
+/// A TNS filter of `ics_data`: window, coef_res, length, order, coef_compress.
+type Tns = (u32, u32, u32, u32, u32);
+
+/// The sections of each window group (book, bands).
+type Secs<'a> = &'a [&'a [(u32, u32)]];
+
+/// One channel of a common-window CPE at 48 kHz after the ics_info, its bands each of 4 coefficients a window: in eight
+/// short windows if `short`, else a long one; sections `secs` (book, bands: 0, 1, 5, 7 or intensity, 14 or 15) of the
+/// window groups of `glen` windows, a scalefactor (or intensity position) per band not of book 0, no pulse data, TNS
+/// on the short windows of `tns` (coefficients of 2, 3 or 4 bits), spectral values and signs from `seed`.
+fn ics_data(
+    w: &mut Bw,
+    short: bool,
+    secs: Secs,
+    glen: &[u32],
+    tns: Option<&[Tns]>,
+    seed: &mut u32,
+) {
     let mut rnd = |m: u32| {
         *seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
         (*seed >> 8) % m
     };
+    let sb = if short { 3 } else { 5 };
     w.put(100, 8); // global_gain
-    for g in SECTIONS {
-        for &(c, n) in g {
-            w.put(c << 3 | n, 4 + 3);
+    for g in secs {
+        for &(c, n) in *g {
+            w.put(c << sb | n, 4 + sb);
         }
     }
-    for g in SECTIONS {
+    for g in secs {
         for _ in g.iter().filter(|s| s.0 != 0).flat_map(|s| 0..s.1) {
             w.code(huff::SCF[59 + rnd(3) as usize]);
         }
     }
     w.put(0, 1); // no pulse data
-    w.put(1, 1); // TNS data: n_filt in 1 bit per window, length in 4, order in 3
-    for win in 0..8 {
-        let Some(&(_, res, len, order, compress)) = tns.iter().find(|t| t.0 == win) else {
-            w.put(0, 1);
-            continue;
-        };
-        w.put(1, 1);
-        w.put(res, 1);
-        w.put(len, 4);
-        w.put(order, 3);
-        if order > 0 {
-            w.put(win & 1, 1); // direction
-            w.put(compress, 1);
-            for _ in 0..order {
-                let b = 3 + res - compress;
-                w.put(rnd(1 << b), b);
+    if let Some(tns) = tns {
+        assert!(short);
+        w.put(1, 1); // TNS data: n_filt in 1 bit per window, length in 4, order in 3
+        for win in 0..8 {
+            let Some(&(_, res, len, order, compress)) = tns.iter().find(|t| t.0 == win) else {
+                w.put(0, 1);
+                continue;
+            };
+            w.put(1, 1);
+            w.put(res, 1);
+            w.put(len, 4);
+            w.put(order, 3);
+            if order > 0 {
+                w.put(win & 1, 1); // direction
+                w.put(compress, 1);
+                for _ in 0..order {
+                    let b = 3 + res - compress;
+                    w.put(rnd(1 << b), b);
+                }
             }
         }
+    } else {
+        w.put(0, 1);
     }
     w.put(0, 1); // no gain control
-    for (g, gl) in SECTIONS.into_iter().zip(GROUPS) {
-        for &(c, n) in g.iter().filter(|s| s.0 != 0) {
+    for (g, &gl) in secs.iter().zip(glen) {
+        for &(c, n) in g.iter().filter(|s| matches!(s.0, 1 | 5 | 7)) {
             // n bands of 4 coefficients a window, gl windows: quads (book 1) or pairs
             for _ in 0..n * gl * if c == 1 { 1 } else { 2 } {
                 let v = rnd(huff::CB[c as usize].len() as u32);
@@ -1506,7 +1580,7 @@ fn short_ics(w: &mut Bw, tns: &[(u32, u32, u32, u32, u32)], seed: &mut u32) {
 #[test]
 fn rare_syntax() {
     let qs = [40, 41, 67, 13, 50, 31, 80, 0];
-    let tns: [&[(u32, u32, u32, u32, u32)]; 2] = [
+    let tns: [&[Tns]; 2] = [
         &[
             (0, 1, 12, 3, 0),
             (2, 0, 13, 2, 1),
@@ -1549,8 +1623,8 @@ fn rare_syntax() {
             w.put(1, 2); // ms_mask_present: a bit per group and band
             w.put((0x96a5b ^ k as u32 * 0x1234) & 0xf_ffff, 5 * 4);
             let mut seed = k as u32;
-            short_ics(w, tns[0], &mut seed);
-            short_ics(w, tns[1], &mut seed);
+            ics_data(w, true, &SECTIONS, &GROUPS, Some(tns[0]), &mut seed);
+            ics_data(w, true, &SECTIONS, &GROUPS, Some(tns[1]), &mut seed);
         }
         joined.push(j.end());
         sce.push(s.end());
@@ -1610,5 +1684,176 @@ fn rare_syntax() {
             got.iter().skip(p).step_by(5).any(|&x| x != 0.0),
             "plane {p} silent"
         );
+    }
+}
+
+/// `ms_au`'s sections (book, bands), left and right: in a long window (max_sfb 8) the left of books 1 (four bands), 5
+/// and 7 (two each), the right of books 1, 15, 14 and 1 (two each).
+const MS_LONG: [[&[(u32, u32)]; 1]; 2] = [
+    [&[(1, 4), (5, 2), (7, 2)]],
+    [&[(1, 2), (15, 2), (14, 2), (1, 2)]],
+];
+
+/// … in eight short windows (`GROUPS`, max_sfb 4): the left of books 1, 5 and 7 throughout; the right's intensity
+/// bands of both books among bands of book 1, a group of intensity alone, one of books 1 and 5 alone, one with bands
+/// of book 0.
+const MS_SHORT: [[&[(u32, u32)]; 5]; 2] = [
+    [
+        &[(1, 2), (5, 2)],
+        &[(7, 4)],
+        &[(1, 4)],
+        &[(5, 1), (7, 3)],
+        &[(1, 4)],
+    ],
+    [
+        &[(15, 1), (1, 1), (14, 2)],
+        &[(1, 1), (14, 1), (15, 2)],
+        &[(15, 4)],
+        &[(1, 2), (5, 2)],
+        &[(14, 2), (0, 2)],
+    ],
+];
+
+/// An AU of configuration 4 (silent SCEs around a CPE: C, the pair, S, as the X5 writes 4.0) and the same CPE alone:
+/// a common window at 48 kHz, eight short ones if `short`, else a long one; ms_mask_present `msp`, `mask` its bits when
+/// 1 (a bit per group and band, the first band's highest); `MS_LONG`'s or `MS_SHORT`'s sections, `swap` exchanging the
+/// right's intensity books 14 and 15; spectral values from `seed`.
+fn ms_au(short: bool, msp: u32, mask: u32, swap: bool, seed: &mut u32) -> (Vec<u8>, Vec<u8>) {
+    let (secs, glen): ([Secs; 2], &[u32]) = if short {
+        ([&MS_SHORT[0], &MS_SHORT[1]], &GROUPS)
+    } else {
+        ([&MS_LONG[0], &MS_LONG[1]], &[1])
+    };
+    let right: Vec<Vec<(u32, u32)>> = secs[1]
+        .iter()
+        .map(|g| {
+            g.iter()
+                .map(|&(c, n)| (if swap && c >= 14 { 29 - c } else { c }, n))
+                .collect()
+        })
+        .collect();
+    let right: Vec<&[(u32, u32)]> = right.iter().map(|g| &g[..]).collect();
+    let (cpe, n) = bits(|w| {
+        w.put(1 << 5 | 1, 8); // CPE, tag 0, common window
+        if short {
+            w.put(4, 4); // reserved bit, EIGHT_SHORT, window shape
+            w.put(4, 4); // max_sfb
+            w.put(0b0110100, 7);
+        } else {
+            w.put(0, 4); // reserved bit, ONLY_LONG, window shape
+            w.put(8, 6); // max_sfb
+            w.put(0, 1); // no prediction
+        }
+        w.put(msp, 2);
+        if msp == 1 {
+            w.put(mask, if short { 5 * 4 } else { 8 });
+        }
+        ics_data(w, short, secs[0], glen, None, seed);
+        ics_data(w, short, &right, glen, None, seed);
+    });
+    let (mut four, mut two) = (Bw::default(), Bw::default());
+    for tag in 0..2 {
+        four.put(tag, 3 + 4); // SCE: no bands
+        long(&mut four, 0);
+        four.put(0, 3);
+        if tag == 0 {
+            four.copy(&cpe, 0, n);
+        }
+    }
+    two.copy(&cpe, 0, n);
+    (four.end(), two.end())
+}
+
+/// The M/S mask over ordinary and intensity bands, in configuration 4 against ffmpeg's decode whatever its encoder
+/// writes: a long window and grouped short ones under each ms_mask_present (`ms_au`). Per band (1), M/S applies to the
+/// bands whose bit is set but intensity ones, and a set bit inverts an intensity band (ISO/IEC 14496-3, 4.6.8.2.3:
+/// invert_intensity); on every band (2), it inverts none, as symphonia, FAAD2 and FDK AAC decode it: the same as every
+/// bit set with books 14 and 15 exchanged (bit-exact, asserted), whose ffmpeg decode is the one compared there, as
+/// ffmpeg inverts them all (8.1 and its source of December 2026 read 2 as every bit set). The pair is bit-exact with
+/// the CPE decoded alone, the SCEs silent, the parser's counts exact; without ffmpeg only those run.
+#[test]
+fn mid_side_matches_ffmpeg() {
+    const N: usize = 8;
+    let cases = [
+        (false, 0, 0),
+        (false, 1, 0b1010_0110),
+        (false, 2, 0),
+        (true, 0, 0),
+        // groups (1, 3, 2, 1, 1 windows): 1001 1101 0110 1010 1010
+        (true, 1, 0x9d6aa),
+        (true, 2, 0),
+    ];
+    for (short, msp, mask) in cases {
+        let what = format!(
+            "{}, ms_mask_present {msp}",
+            if short {
+                "short windows"
+            } else {
+                "long window"
+            }
+        );
+        // and under M/S on every band, every bit set with books 14 and 15 exchanged: the same, as the standard has it
+        let all = if short { 0xfffff } else { 0xff };
+        let (mut four, mut two, mut same) = (vec![], vec![], vec![]);
+        for k in 0..N {
+            let (f, t) = ms_au(short, msp, mask, false, &mut (k as u32));
+            four.push(f);
+            two.push(t);
+            same.push(ms_au(short, 1, all, true, &mut (k as u32)).0);
+        }
+        SEEN.take();
+        let got = decode(&mut Aac::any(&asc(4)).unwrap(), &four);
+        let seen = SEEN.take();
+        let want = [
+            N * (msp == 1) as usize,
+            N * (msp == 1 && short) as usize,
+            N * (msp == 2) as usize,
+            N * if short { 12 } else { 4 },
+        ];
+        let met = [seen.ms, seen.ms_short, seen.ms_all, seen.intensity];
+        assert_eq!(met, want, "{what}: {seen:?}");
+        let alone = decode(&mut Aac::new(&[0x11, 0x90]).unwrap(), &two);
+        for p in 0..4 {
+            let mut plane = got.iter().skip(p).step_by(4);
+            if p < 2 {
+                let bit_exact = (plane.clone().zip(alone.iter().skip(p).step_by(2)))
+                    .all(|(x, y)| x.to_bits() == y.to_bits());
+                assert!(bit_exact, "{what}: plane {p}");
+                assert!(plane.any(|&x| x != 0.0), "{what}: plane {p} silent");
+            } else {
+                assert!(plane.all(|&x| x == 0.0), "{what}: plane {p}");
+            }
+        }
+        if msp == 2 {
+            let e = decode(&mut Aac::any(&asc(4)).unwrap(), &same);
+            let bit_exact = got.iter().zip(&e).all(|(x, y)| x.to_bits() == y.to_bits());
+            assert!(
+                bit_exact,
+                "{what}: not as every bit set with books 14 and 15 exchanged"
+            );
+        }
+        let ff = |aus: &[Vec<u8>]| {
+            let f = fixtures().join(format!("ms-{}.aac", std::process::id()));
+            write_adts(&f, aus, 4);
+            let ff = ffmpeg(&[], &f);
+            std::fs::remove_file(&f).unwrap();
+            let ff = ff?;
+            assert_eq!(ff.len(), got.len(), "{what}: ffmpeg's length");
+            Some([snr(&ff, 0, &got, 0, 4), snr(&ff, 1, &got, 1, 4)])
+        };
+        let Some(s) = ff(if msp == 2 { &same } else { &four }) else {
+            println!("{what}: the pair bit-exact, {seen:?}; no ffmpeg: not compared");
+            continue;
+        };
+        if msp == 2 {
+            let d = ff(&four).unwrap();
+            println!(
+                "{what}: against ffmpeg's decode of every bit set, books exchanged {s:.1?} dB; of the AUs as they \
+                 are {d:.1?} dB"
+            );
+        } else {
+            println!("{what}: against ffmpeg {s:.1?} dB");
+        }
+        assert!(s.iter().all(|&s| s > 120.0), "{what}");
     }
 }
