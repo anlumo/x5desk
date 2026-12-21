@@ -1,6 +1,7 @@
 use super::*;
 pub(super) use crate::ai::tests::no_cf_home;
 use crate::gpu::Engine;
+use child::Only;
 
 /// A host program the app starts under the AppImage's AppRun gets the host's environment back: the values AppRun saved,
 /// none of AppRun's where the host had none, no markers; without AppRun its environment is the app's, untouched.
@@ -1929,6 +1930,7 @@ fn photo() {
 /// Frame `k` of a video as RGB24, decoded by FFmpeg (a test tool).
 pub(super) fn ff_frame(p: &Path, k: usize) -> Vec<u8> {
     let o = std::process::Command::new("ffmpeg")
+        .stdio_only()
         .args(["-v", "error", "-i"])
         .arg(p)
         .args([
@@ -2393,7 +2395,11 @@ fn denoise() {
     let (off, on) = (run(None, None), run(Some(1.0), None));
     let (wo, bo) = (run(None, Some(1.0)), run(Some(1.0), Some(1.0)));
     let tool = |cmd: &str, a: &[&str]| {
-        let o = std::process::Command::new(cmd).args(a).output().expect(cmd);
+        let o = std::process::Command::new(cmd)
+            .stdio_only()
+            .args(a)
+            .output()
+            .expect(cmd);
         assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
         o.stdout
     };

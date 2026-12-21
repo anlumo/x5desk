@@ -1,4 +1,5 @@
 use super::*;
+use child::Only;
 
 /// A directory of the test's in the temp dir: dropping it removes it with what it holds, also when the test fails.
 struct Rm(PathBuf);
@@ -37,7 +38,7 @@ fn built(b: &Path, short: &str, build: &str) {
 }
 
 fn tool(cmd: &str, args: &[&str]) -> std::process::Output {
-    let o = Command::new(cmd).args(args).output().unwrap();
+    let o = Command::new(cmd).stdio_only().args(args).output().unwrap();
     assert!(
         o.status.success(),
         "{cmd} {args:?}: {}",

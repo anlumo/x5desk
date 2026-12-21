@@ -67,6 +67,8 @@ proto.workspace = true
 cam = { workspace = true, features = ["sim"] }
 # `x5desk mcp`: the MCP server, dispatched first thing in `main`
 mcp.workspace = true
+# every child process starts with its stdio and what the window inherited only (the tests' too)
+child.workspace = true
 # `sim`: the simulated camera that replays a recorded live preview (the `replay=` hook, the capture tests)
 link = { workspace = true, features = ["sim"] }
 prost.workspace = true

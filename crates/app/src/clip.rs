@@ -510,6 +510,7 @@ fn run(
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use child::Only;
     use std::{path::Path, time::Instant};
 
     #[test]
@@ -687,6 +688,7 @@ pub(crate) mod tests {
     /// FFmpeg's NV12 (P010 when `deep`) of frame `k` (presentation order) of video stream `t` (test tool).
     fn ffmpeg(p: &Path, t: usize, k: usize, deep: bool) -> Vec<u8> {
         let o = std::process::Command::new("ffmpeg")
+            .stdio_only()
             .args(["-v", "error", "-i"])
             .arg(p)
             .args([
@@ -804,6 +806,7 @@ pub(crate) mod tests {
         );
         // the digits are for people (`number` reads the bits): Homebrew's ffmpeg has no drawtext
         let text = std::process::Command::new("ffmpeg")
+            .stdio_only()
             .args(["-hide_banner", "-filters"])
             .output()
             .is_ok_and(|o| {
@@ -817,6 +820,7 @@ pub(crate) mod tests {
             eprintln!("ffmpeg has no drawtext: the clip's numbers are in binary only");
         }
         let why = match std::process::Command::new("ffmpeg")
+            .stdio_only()
             .args([
                 "-v",
                 "error",
@@ -959,6 +963,7 @@ pub(crate) mod tests {
     /// FFmpeg's frames of `p`, all of them, as NV12 (test tool).
     fn ffmpeg_all(p: &Path) -> Vec<u8> {
         let o = std::process::Command::new("ffmpeg")
+            .stdio_only()
             .args(["-v", "error", "-i"])
             .arg(p)
             .args(["-fps_mode", "passthrough", "-f", "rawvideo"])
@@ -1082,6 +1087,7 @@ pub(crate) mod tests {
             // the cut: its first sample is frame a, its leading frames samples after it shown before it
             let c = dir.0.join(format!("{name}-cut.mp4"));
             let o = std::process::Command::new("ffmpeg")
+                .stdio_only()
                 .args(["-v", "error", "-y", "-ss"])
                 .arg(format!("{}", a as f64 / 25.0))
                 .arg("-i")

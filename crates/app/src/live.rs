@@ -4348,6 +4348,7 @@ impl Drop for Outs {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use child::Only;
     #[cfg(target_os = "linux")]
     use std::os::fd::AsRawFd;
 
@@ -4777,7 +4778,11 @@ mod tests {
     }
 
     fn tool(cmd: &str, args: &[&str]) -> Option<String> {
-        let o = std::process::Command::new(cmd).args(args).output().ok()?;
+        let o = std::process::Command::new(cmd)
+            .stdio_only()
+            .args(args)
+            .output()
+            .ok()?;
         assert!(
             o.status.success(),
             "{cmd}: {}",
@@ -4800,6 +4805,7 @@ mod tests {
     /// The audio of a file decoded to mono f32 at 8 kHz (ffmpeg, test tool).
     fn pcm8k(f: &Path) -> Vec<f32> {
         let o = std::process::Command::new("ffmpeg")
+            .stdio_only()
             .args(["-v", "error", "-i"])
             .arg(f)
             .args(["-map", "0:a", "-ac", "1", "-ar", "8000", "-f", "f32le", "-"])
@@ -4968,6 +4974,7 @@ mod tests {
         assert!(c > 0.8 && off.abs() < 5.0, "{off} ms, {c}");
         // the colours, in order
         let raw = std::process::Command::new("ffmpeg")
+            .stdio_only()
             .args(["-v", "error", "-i", f, "-map", "0:v"])
             // one picture per packet, none repeated into the gaps
             .args(["-fps_mode", "passthrough"])
@@ -5007,6 +5014,7 @@ mod tests {
         let url = format!("rtmp://127.0.0.1:{port}/live/test");
         let mut ff = Kid::new(
             std::process::Command::new("sh")
+                .stdio_only()
                 .args(["-c", "read _ && exec \"$0\" \"$@\" </dev/null", "ffmpeg"])
                 .args([
                     "-hide_banner",
@@ -5062,6 +5070,7 @@ mod tests {
                 .any(|l| l.len() > 9 && l[1] == hex && l[3] == "0A" && own(l[9]));
         }
         std::process::Command::new("lsof")
+            .stdio_only()
             .args(["-nP", "-a", "-p", &pid.to_string()])
             .args([
                 format!("-iTCP@127.0.0.1:{port}"),
@@ -5325,6 +5334,7 @@ mod tests {
             // the encoder's priming frame (1024 samples before sample 0); both differenced (the room's rumble left
             // out of the match)
             let o = std::process::Command::new("ffmpeg")
+                .stdio_only()
                 .args([
                     "-v", "error", "-i", f, "-map", "0:a", "-ac", "1", "-f", "f32le", "-",
                 ])

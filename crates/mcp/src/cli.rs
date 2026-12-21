@@ -1083,40 +1083,9 @@ fn handover_file(h: &Handover) -> std::io::Result<File> {
     Ok(f)
 }
 
-/// A descriptor and its file's identity (device, inode), as [`inherited`] found it.
+// what the process inherited, found as the children of `child::stdio_only` keep it
 #[cfg(unix)]
-pub(crate) type Fd = (i32, (u64, u64));
-
-/// The descriptors open now.
-#[cfg(unix)]
-fn fds() -> Vec<i32> {
-    let d = std::fs::read_dir("/dev/fd").into_iter().flatten().flatten();
-    d.filter_map(|e| e.file_name().to_str()?.parse().ok())
-        .collect()
-}
-
-/// Descriptor `n`'s file's identity, if it is open (fstat(2) alone: also between a fork and an exec).
-#[cfg(unix)]
-pub(crate) fn ident(n: i32) -> Option<(u64, u64)> {
-    // SAFETY: a zeroed stat is a valid value; fstat(2) only writes into ours
-    unsafe {
-        let mut st: libc::stat = std::mem::zeroed();
-        (libc::fstat(n, &mut st) == 0).then_some((st.st_dev as u64, st.st_ino as u64))
-    }
-}
-
-/// The descriptors above stdio open now without FD_CLOEXEC, each with its file: as [`serve`] finds them before it
-/// opens anything, what the process inherited (std, tokio and this crate open with CLOEXEC), such as an AppImage
-/// runtime's keepalive pipe (its FUSE daemon ends at the read end's close, the mount with it) and mount dir.
-#[cfg(unix)]
-pub(crate) fn inherited() -> Vec<Fd> {
-    // SAFETY: F_GETFD only reads descriptor `n`'s flags
-    let plain = |n: i32| unsafe { libc::fcntl(n, libc::F_GETFD) } == 0;
-    (fds().into_iter())
-        .filter(|&n| n > 2 && plain(n))
-        .filter_map(|n| Some((n, ident(n)?)))
-        .collect()
-}
+use child::{Fd, fds, ident, inherited};
 
 /// Marks every descriptor above stdio FD_CLOEXEC but `keep` and those of `kept` that still are the same file: an exec
 /// closes what the process opened itself (a GPU driver's too, also one opened without CLOEXEC), not what it inherited.

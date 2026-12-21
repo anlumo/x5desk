@@ -4,6 +4,7 @@
 // wgpu's types nest deeper than 128 when checked for Send / Sync (rust-lang/rust#159228)
 #![recursion_limit = "256"]
 
+use child::Only;
 use export::{Cut, Dest, Edit, Enc, Fx, Hook, Job, Out, Pre, Progress, Queue, Seg, State};
 use media::part;
 use std::{
@@ -62,6 +63,7 @@ fn out(name: &str) -> PathBuf {
 /// A tool's stdout; panics with its stderr when it fails.
 fn tool(cmd: &str, args: &[&str]) -> Vec<u8> {
     let o = Command::new(cmd)
+        .stdio_only()
         .args(args)
         .stdin(Stdio::null())
         .output()
@@ -519,6 +521,7 @@ fn flat_h264() {
     let fr = ff_frame(&path, 150, "rgb24");
     let png = out("v606_flat_1080p_pan_150.png");
     let mut c = Command::new("ffmpeg")
+        .stdio_only()
         .args([
             "-v",
             "error",
@@ -1500,6 +1503,7 @@ fn timeline() {
         f(st[1], "start_time") + f(st[1], "duration"),
     );
     let o = Command::new("ffmpeg")
+        .stdio_only()
         .args([
             "-v",
             "error",

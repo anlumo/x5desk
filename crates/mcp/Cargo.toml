@@ -26,6 +26,8 @@ prost.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
+# its children start with their stdio only (`child::stdio_only`), as the window's do
+child.workspace = true
 
 # the stdout guard (SetStdHandle) and the endpoint's named pipe: its DACL, the user's SID, the server's owner (the
 # version tokio and nusb use)
