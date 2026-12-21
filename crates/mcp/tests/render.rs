@@ -685,6 +685,11 @@ impl Render for Fake {
     }
 
     fn start(&self, s: &Start) -> Result<GpuInfo, String> {
+        // once per process, as the trait's: a start of a GPU that is up only answers (a job reserved as the last start
+        // ended starts again, which the count of starts must not take for a second one)
+        if let GpuSt::Ready(_) = *self.st.lock().unwrap() {
+            return Ok(self.info());
+        }
         self.starts.fetch_add(1, Relaxed);
         let (ms, fails, p) = {
             let k = self.k.lock().unwrap();
@@ -1433,8 +1438,10 @@ async fn timed() {
     assert_eq!(r["capturing"], true, "{r}");
     for t in ["export", "render_still"] {
         let e = err(&c, t, json!({ "path": p })).await;
+        // under load the camera may not have begun yet: refused all the same, saying so
         assert!(
-            e.starts_with("the camera records until ")
+            (e.starts_with("the camera records until ")
+                || e.starts_with("a timed recording of this host's waits for the camera to begin"))
                 && e.ends_with(" (capture_record, seconds): render after it ends"),
             "{e}"
         );
