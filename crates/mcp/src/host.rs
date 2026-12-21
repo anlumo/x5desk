@@ -177,11 +177,13 @@ const GONE: &str =
 /// A camera write refused once the host's end began ([`Shared::ending`]).
 pub(crate) const SHUTTING: &str = "the host is shutting down: nothing sent to the camera";
 
-/// How long x5desk's window's wait to take over a busy host lasts without another ask of its ([`Lease`]).
+/// How long x5desk's window's wait to take over a busy host lasts without another ask of its ([`Lease`]). The test
+/// build's leaves its window's asks ([`RETRY`]) 3 s for a delay, as a stall of the whole test process under load took
+/// 2 s (the app's leaves 10 s).
 #[cfg(not(test))]
 pub const LEASE: Duration = Duration::from_secs(15);
 #[cfg(test)]
-pub const LEASE: Duration = Duration::from_millis(2500);
+pub const LEASE: Duration = Duration::from_secs(4);
 
 /// How often a waiting window asks a busy host again (its answer says so): well within [`LEASE`].
 #[cfg(not(test))]

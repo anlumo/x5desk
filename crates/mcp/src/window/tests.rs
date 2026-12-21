@@ -1125,9 +1125,16 @@ async fn lent_then_now() {
         log.find("endpoint 2 connected").is_none_or(|i| i > at),
         "{log}"
     );
-    // asked again with the same token, its wait lasts: still lent well past a wait's length
-    let tok = h.sh.leased().expect("a wait").token;
-    tokio::time::sleep(LEASE * 3).await;
+    // asked again with the same token, its wait lasts: still lent once the window's asks carried it a whole wait's
+    // length past the end it had here
+    let first = h.sh.leased().expect("a wait");
+    let (tok, past) = (first.token, first.until + LEASE);
+    let till = || h.sh.lease.lock().unwrap().as_ref().map(|l| l.until);
+    assert!(
+        until(30.0, || till().is_none_or(|u| u >= past)).await,
+        "{:?}",
+        hs.state()
+    );
     assert!(lent(), "{:?}", hs.state());
     assert_eq!(conn(&h), Link::Off, "still lent");
     let e = call(&c, "camera_connect", json!({})).await.unwrap_err();
@@ -1526,8 +1533,8 @@ async fn lease_reserve() {
     h.shutdown().await;
 }
 
-/// The window's wait counts from the host's answer: a lend that waited for a camera write in flight for most of a wait
-/// leaves the window a whole one, and its next ask on time finds the camera still lent.
+/// The window's wait counts from the host's answer: a lend that waited for a camera write in flight leaves the window
+/// a whole wait from the answer, not from the ask, and its next ask finds the camera still lent.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn lease_from_answer() {
     let d = Dir::new("lfa");
@@ -1540,16 +1547,22 @@ async fn lease_from_answer() {
     let g = h.sh.act.lock().await;
     let p = d.sock();
     let t = tokio::spawn(async move { take(&p, ask("a", false, true)).await });
-    tokio::time::sleep(LEASE - RETRY).await;
+    // the wait began, its lend waiting for the write: held a while (well within the lend's ACT)
+    assert!(until(10.0, || h.sh.leased().is_some()).await, "{}", d.log());
+    tokio::time::sleep(RETRY / 2).await;
+    let held = Instant::now();
     drop(g);
     let Take::Busy(b) = t.await.unwrap() else {
         panic!("busy")
     };
     assert!(b.lent, "{b:?}");
     let l = h.sh.leased().expect("the wait lasts");
-    let left = l.until.saturating_duration_since(Instant::now());
-    assert!(left > LEASE - RETRY, "{left:?}");
-    tokio::time::sleep(RETRY).await;
+    assert!(
+        l.until >= held + LEASE,
+        "a whole wait from the answer: {:?} short",
+        (held + LEASE) - l.until
+    );
+    // an ask within that wait (the window's next, due a `retry` after the answer) finds the camera still lent
     let Take::Busy(b) = take(&d.sock(), ask("a", false, true)).await else {
         panic!("busy")
     };
@@ -1864,14 +1877,46 @@ async fn lent_refused() {
     assert!(done);
 }
 
+/// A lend whose own connect the window can't make (the camera still held) tries it for the host's whole `retry`: the
+/// next ask is still due `retry` after the host's answer. Counted from the claim's end it came two `retry`s after the
+/// answer: two thirds of the app's wait, half of the test build's.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn lent_asks_on_time() {
+    let d = Dir::new("lontime");
+    let f = fake();
+    *f.gpu.lock().unwrap() = GpuSt::Ready(info());
+    let h = headless(&d, Some(&f)).await;
+    let c = client(&h).await;
+    call(&c, "camera_connect", json!({})).await.unwrap();
+    export(&c, &d, &f).await;
+    let w = Win::new(&d, true).await;
+    w.sim.held.store(true, SeqCst);
+    let hs = start(&d, &w);
+    let lent = || matches!(hs.state(), HostSt::Waiting { busy } if busy.lent);
+    assert!(until(10.0, lent).await, "{:?}", hs.state());
+    // each answer sets the wait's end a wait after it (the ask's decision too, a moment before): the ends' step is
+    // at most the answers'
+    let till = || h.sh.lease.lock().unwrap().as_ref().map(|l| l.until);
+    let first = till().expect("a wait");
+    assert!(until(10.0, || till() != Some(first)).await, "asked again");
+    let Some(next) = till() else {
+        panic!("the wait lapsed: {}", d.log())
+    };
+    assert!(
+        next - first < RETRY * 2,
+        "the next ask {:?} after the lend's answer",
+        next - first
+    );
+    assert_eq!(w.conn(), Link::Off, "its connect refused");
+    w.sim.held.store(false, SeqCst);
+    let (done, _) = end(hs, END).await;
+    assert!(done);
+}
+
 /// A lend that gave up waiting for a camera write (the camera kept) answers [`ACT`] after the wait began: the wait
-/// counts from the answer, so the window's next ask on time finds it its own still.
+/// counts from the answer, so it ends a whole wait after that, and the window's next ask finds it its own still.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn lease_at_answer() {
-    assert!(
-        ACT < LEASE && LEASE < ACT + RETRY,
-        "the test needs {ACT:?} < {LEASE:?} < ACT + RETRY"
-    );
     let d = Dir::new("lans");
     let f = fake();
     *f.gpu.lock().unwrap() = GpuSt::Ready(info());
@@ -1880,12 +1925,23 @@ async fn lease_at_answer() {
     call(&c, "camera_connect", json!({})).await.unwrap();
     export(&c, &d, &f).await;
     let g = h.sh.act.lock().await;
-    let Take::Busy(b) = take(&d.sock(), ask("a", false, true)).await else {
+    let p = d.sock();
+    let t = tokio::spawn(async move { take(&p, ask("a", false, true)).await });
+    // the end the wait got when it began, before the lend waited
+    let till = || h.sh.lease.lock().unwrap().as_ref().map(|l| l.until);
+    assert!(until(10.0, || till().is_some()).await, "{}", d.log());
+    let began = till().unwrap();
+    let Take::Busy(b) = t.await.unwrap() else {
         panic!("busy")
     };
     assert!(!b.lent, "the lend gave up: {b:?}");
+    let answered = till().expect("the wait lasts");
+    assert!(
+        answered >= began + ACT,
+        "renewed at the answer: {:?} after it began",
+        answered - began
+    );
     drop(g);
-    tokio::time::sleep(RETRY).await;
     let Take::Busy(b) = take(&d.sock(), ask("a", false, true)).await else {
         panic!("busy")
     };
