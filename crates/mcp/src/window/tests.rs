@@ -851,6 +851,27 @@ async fn window_refuses() {
     h.shutdown().await;
 }
 
+/// A host attached to x5desk's window whose camera is on knows it so from its attach's return, before its pump reads
+/// the window's reports: its first call is no "not connected" (an agent's capture right after a host attached was
+/// refused so under load).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn attach_sees_camera() {
+    let d = Dir::new("attseen");
+    let w = Win::new(&d, false).await;
+    let h = Host::attach(wopts(&d), w.attach()).await.unwrap();
+    let c = client(&h).await;
+    call(&c, "camera_connect", json!({})).await.unwrap();
+    drop(c);
+    h.shutdown().await;
+    assert!(until(10.0, || w.conn() == Link::On).await, "{:?}", w.conn());
+    for _ in 0..5 {
+        let h = Host::attach(wopts(&d), w.attach()).await.unwrap();
+        let conn = h.sh.st.lock().unwrap().info.conn;
+        assert_eq!(conn, Link::On);
+        h.shutdown().await;
+    }
+}
+
 /// An rmcp server without the yield (an older x5desk mcp) answers METHOD_NOT_FOUND: [`Take::Old`].
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn older() {
@@ -897,11 +918,8 @@ async fn stale() {
     let t = take(&d.sock(), ask("a", false, false)).await;
     assert!(matches!(t, Take::Bound(..)), "{t:?}");
     assert!(d.sock().exists());
-    // no child between fork and exec holding the lock's copy, so the drop gets the lock and removes the socket
-    {
-        let _f = crate::remote::no_forks();
-        drop(t);
-    }
+    // its drop with no child between its fork and its exec holding the lock's copy (`remote::FORKS`)
+    drop(t);
     assert!(!d.sock().exists(), "removed with its listener");
 }
 
@@ -1564,11 +1582,8 @@ async fn end_in_answer() {
             let _ = w.write_all(format!("{a}\n").as_bytes()).await;
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
-        // no child between its fork and its exec holding a copy of the listener or of the election's lock
-        {
-            let _f = crate::remote::no_forks();
-            drop(l);
-        }
+        // no child between its fork and its exec holding a copy of the listener (its drop waits for those)
+        drop(l);
         drop(w);
         gave_up
     });
@@ -1644,26 +1659,26 @@ async fn dropped() {
 }
 
 /// The window lets go of the election's lock once it held it for `HOLD`, also across hosts that drop the yield: an
-/// elector waiting meanwhile is not stalled longer.
+/// elector waiting meanwhile gets in while the takeover goes on (a takeover that kept the lock would let it in only at
+/// its end, after its three tries). Not timed: a loaded test run stretches each step.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn hold_tries() {
     let d = Dir::new("holdt");
-    dropping(&d).await;
+    let n = dropping(&d).await;
     let p = d.sock();
-    let t0 = Instant::now();
-    let w = tokio::spawn(async move { take(&p, ask("a", false, false)).await });
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    let w = tokio::task::spawn_blocking(move || {
+        let t = endpoint::take(&p, &ask("a", false, false));
+        (t, Instant::now())
+    });
+    // the takeover holds the lock: it asked
+    assert!(until(10.0, || n.load(SeqCst) >= 1).await);
     let Role::Proxy(..) = endpoint::elect(&d.sock()).await.unwrap() else {
         panic!("a proxy of the host")
     };
-    let e = t0.elapsed();
-    assert!(
-        e < endpoint::HOLD + Duration::from_millis(500),
-        "the lock held past {:?}: {e:?}",
-        endpoint::HOLD
-    );
-    let t = w.await.unwrap();
+    let got = Instant::now();
+    let (t, ended) = w.await.unwrap();
     assert!(matches!(t, Take::Dropped), "{t:?}");
+    assert!(got < ended, "the elector got in only at the takeover's end");
 }
 
 /// A socket that still takes connections a moment after the yielding host's connection ended is another host's: the
@@ -3166,8 +3181,6 @@ async fn claim_lets_go() {
 /// its bind) still lets the deferral go: the window's camera connects on its own (as the plug); its socket is gone and
 /// no longer said to be the window's (its other threads use the endpoint again), its state says why it hosts none.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-// the hold of `remote::FORKS` spans the task on purpose: only other tests' spawns take it, never this task's
-#[allow(clippy::await_holding_lock)]
 async fn drive_panics() {
     let d = Dir::new("dpanic");
     let w = Win::deferring(&d).await;
@@ -3177,12 +3190,8 @@ async fn drive_panics() {
         panic!("poisoned on purpose")
     }));
     assert!(p.is_err());
-    // no child between its fork and its exec holding a copy of the election's lock: the listener's drop removes the
-    // socket only with that lock
-    let f = crate::remote::no_forks();
     let t = tokio::spawn(drive(me.clone(), wopts(&d), w.attach(), d.sock()));
     assert!(t.await.is_err_and(|e| e.is_panic()), "it panicked");
-    drop(f);
     assert!(!d.sock().exists(), "its socket gone with its listener");
     let x = Local {
         me: Arc::downgrade(&me),

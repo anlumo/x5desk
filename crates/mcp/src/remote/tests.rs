@@ -278,8 +278,8 @@ impl Render for Auto {
 /// The worker child: this test binary run again with `X5_MCP_WORKER` set (else nothing), the loop `x5desk mcp
 /// render-worker` runs over [`Auto`], idle after `idle=<ms>` (a minute by default); `leave-on-request`: its first
 /// request but a trim finds the idle exit decided (`worker::LEAVE`); `linger=<s>`: a grandchild holds its protocol's
-/// pipe open for that long (its end not seen meanwhile, as a teardown hanging in the driver hides it); `ok-at-eof`:
-/// [`by_hand`] instead.
+/// pipe open for that long (its end not seen meanwhile, as a teardown hanging in the driver hides it); `ok-at-eof`,
+/// `bye-at-request`: [`by_hand`] instead.
 #[test]
 fn worker() {
     let Ok(m) = std::env::var("X5_MCP_WORKER") else {
@@ -298,8 +298,8 @@ fn worker() {
         )
         .unwrap();
     }
-    if on("ok-at-eof") {
-        by_hand(out)
+    if on("ok-at-eof") || on("bye-at-request") {
+        by_hand(out, on("bye-at-request"))
     }
     crate::worker::LEAVE.store(on("leave-on-request"), Relaxed);
     let r: Arc<dyn Render> = Arc::new(Auto::new(&m));
@@ -308,11 +308,17 @@ fn worker() {
 }
 
 /// A worker by hand (`ok-at-eof`), for a race the loop does not make at will: a start answered with the fake's info, a
-/// submit said on stderr and answered only at stdin's end, just before it ends; anything else answered `ok`.
-fn by_hand(mut out: std::fs::File) -> ! {
+/// submit said on stderr and answered only at stdin's end, just before it ends; anything else answered `ok`. With
+/// `bye` (`bye-at-request`) its first request goes unanswered: a log line, then the idle exit's `bye`, and it ends.
+fn by_hand(mut out: std::fs::File, bye: bool) -> ! {
     let mut input = std::io::stdin().lock();
     let mut l = String::new();
     while input.read_line(&mut l).is_ok_and(|n| n > 0) {
+        if bye {
+            let _ = writeln!(out, "{}", json!({ "v": V, "log": "by hand: leaving" }));
+            let _ = writeln!(out, "{}", json!({ "v": V, "bye": "idle" }));
+            crate::cli::quit(0)
+        }
         let v: Value = serde_json::from_str(&l).unwrap_or_default();
         l.clear();
         let ok = match v["call"].as_str() {
@@ -1101,7 +1107,8 @@ async fn encoder() {
         .await
         .unwrap();
     assert_eq!(s["state"], "done", "a still renders meanwhile: {s}");
-    // past the watchdog's quiet and grace periods (test values: 1 s each)
+    // past the watchdog's quiet and grace periods (its test period for it, 1 s, and 1 s)
+    h.sh.watch_quick(&x["job"], true);
     tokio::time::sleep(Duration::from_millis(2500)).await;
     let v = call(&c, "job_status", json!({ "job": x["job"] }))
         .await
@@ -1124,6 +1131,8 @@ async fn encoder() {
     assert_eq!(v["state"], "cancelled", "{v}");
     assert!(t.elapsed() < Duration::from_secs(1), "{:?}", t.elapsed());
     assert!(left(&v).is_empty(), "{:?}", left(&v));
+    // its run at the app's quiet period: a loaded machine holds a healthy one's steps up past a second
+    h.sh.watch_quick(&x["job"], false);
     *flag.lock().unwrap() = None;
     status(&c, &x["job"], 10.0, |v| !held(v)).await;
     let u = h.unfinished();
@@ -1314,7 +1323,11 @@ async fn hand_back_waiting() {
     let pid = r.pid().unwrap();
     drop((c, h));
     let (done, took) = end(hs, END).await;
-    assert!(done && took < crate::host::RENDERS, "{took:?}");
+    assert!(done && took < END, "{took:?}");
+    // settled by the sweep, not by the wind-down at `host::RENDERS` (the end's other steps take their own time, which
+    // load stretches past that)
+    let l = d.log();
+    assert!(!l.contains("at the host's end"), "{l}");
     assert!(gone(pid), "the worker is gone with the end");
     let (k, _) = Renders::load(d.state().join("mcp-renders")).unwrap();
     let e = (k.v.iter().find(|j| j.h == x["job"]))
@@ -1545,6 +1558,7 @@ async fn stuck() {
     let x = call(&c, "export", json!({ "path": rec(&d) }))
         .await
         .unwrap();
+    h.sh.watch_quick(&x["job"], true);
     let pid = r.pid().expect("its worker");
     let v = status(&c, &x["job"], 10.0, |v| v["finished"] == true).await;
     let e = v["error"].as_str().unwrap_or_default();
@@ -1615,6 +1629,7 @@ async fn wedged_waits() {
     let s = call(&c, "render_still", json!({ "path": rec(&d), "wait_s": 0 }))
         .await
         .unwrap();
+    h.sh.watch_quick(&s["job"], true);
     let v = status(&c, &s["job"], 10.0, |v| v["finished"] == true).await;
     let e = v["error"].as_str().unwrap_or_default();
     assert!(
@@ -1883,6 +1898,25 @@ fn lingers() {
     assert!(gone(pid));
 }
 
+/// A worker that dies while a grandchild holds its protocol's pipe open (`linger`): its reader reads what it left and
+/// ends then, not once the grandchild lets go of the pipe (6 s later), nor at `DRAIN`; its run fails with its end.
+#[test]
+fn reader_ends() {
+    let d = Dir::new("rreader");
+    let (r, _) = remote("stall,linger=6");
+    let (run, pid) = direct(&r, &d, "x", 0);
+    let k = r.me.slot.lock().unwrap().kid.clone().unwrap();
+    // SAFETY: kill(2) on the test's own child, not reaped yet (its watch reaps it)
+    assert_eq!(unsafe { libc::kill(pid as i32, libc::SIGKILL) }, 0);
+    let end = Instant::now() + DRAIN;
+    while !k.eof.load(Relaxed) {
+        assert!(Instant::now() < end, "its reader still waits on the pipe");
+        std::thread::sleep(Duration::from_millis(10))
+    }
+    assert!(k.wait(DRAIN), "its end told");
+    assert_eq!(run.state(), RunSt::Failed(ended("signal 9, SIGKILL")));
+}
+
 /// A trim does not hold the worker's idle exit off: a slow one (800 ms) within the idle period (1.5 s), and the worker
 /// still ends a period after its last answer, not a period after the trim.
 #[test]
@@ -1980,6 +2014,32 @@ fn leave_race() {
     assert_eq!(r.check(&req).map(|p| p.frames), Ok(1));
     assert_eq!(n.load(SeqCst), 2);
     assert!(!matches!(r.gpu(), GpuSt::Failed { .. }), "{:?}", r.gpu());
+    let l = said.lock().unwrap().join("\n");
+    assert_eq!(l.matches("ended, idle").count(), 1, "{l}");
+    assert!(!l.contains("ended (exit"), "{l}");
+}
+
+/// The idle exit's `bye` read late (the reader held up 1.5 s in the log line before it, as a loaded machine holds a
+/// thread up, past the half second the exit alone was once given): the call it left unread still goes to the next
+/// worker, nothing fails, one line for the idle end.
+#[test]
+fn bye_late() {
+    let (r, n) = remote_by(|n| if n == 0 { "bye-at-request" } else { "" }.into());
+    let said = Arc::new(Mutex::new(vec![]));
+    let s2 = said.clone();
+    r.log(Some(Arc::new(move |l: String| {
+        if l == "by hand: leaving" {
+            std::thread::sleep(Duration::from_millis(1500))
+        }
+        s2.lock().unwrap().push(l)
+    })));
+    let req = Req {
+        kind: Kind::Still,
+        files: vec!["/v/x.insv".into()],
+        want: Want::default(),
+    };
+    assert_eq!(r.check(&req).map(|p| p.frames), Ok(1));
+    assert_eq!(n.load(SeqCst), 2);
     let l = said.lock().unwrap().join("\n");
     assert_eq!(l.matches("ended, idle").count(), 1, "{l}");
     assert!(!l.contains("ended (exit"), "{l}");
@@ -2381,6 +2441,7 @@ async fn lost_beside() {
     let s = call(&c, "render_still", json!({ "path": rec(&d), "wait_s": 0 }))
         .await
         .unwrap();
+    h.sh.watch_quick(&s["job"], true);
     let v = status(&c, &s["job"], 10.0, |v| v["finished"] == true).await;
     let e = v["error"].as_str().unwrap_or_default();
     assert!(
@@ -2451,6 +2512,7 @@ async fn stuck_timed() {
     let x = call(&c, "export", json!({ "path": rec(&d) }))
         .await
         .unwrap();
+    h.sh.watch_quick(&x["job"], true);
     let v = status(&c, &x["job"], 10.0, |v| v["finished"] == true).await;
     let e = v["error"].as_str().unwrap_or_default();
     assert!(
