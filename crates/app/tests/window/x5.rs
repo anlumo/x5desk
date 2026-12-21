@@ -76,7 +76,7 @@
 //! reaching what it was to show fails it, and where the simulated camera cannot show a real-only fact it checks the
 //! closest thing and says so: its refusal text carries 0xe00002c5 on every OS, its clock is the simulated camera's
 //! (the log of its clock writes, `camlog`, says more), it streams no preview (the Camera place shown instead), its
-//! files are no recordings (the player tools on synth's striped recording, a link to it named as an `.lrv` the proxy
+//! files are no recordings (the player tools on synth's patterned recording, a link to it named as an `.lrv` the proxy
 //! alone), its clips are files of one chunk (x5resume downloads the simulated card's own 1 MB recording instead, slowed
 //! by its rate tokens, and checks the window's GETs: none of a file A finished, the cut one's from where A left it;
 //! its first try ends before the takeover on purpose, so the retry runs; its rate probe runs, its value unused).
@@ -3347,13 +3347,13 @@ fn x5_player(r: &Rig) {
             ext("insv").unwrap_or_else(|| panic!("no .insv: {got:?}")),
             ext("lrv"),
         ),
-        // the simulated camera's files are no recordings: synth's striped one stands in (H.264), its copy named as an
-        // `.lrv` for the proxy alone
+        // the simulated camera's files are no recordings: synth's patterned one stands in (H.264), its copy named as
+        // an `.lrv` for the proxy alone
         Cam::Sim => {
             println!(
-                "  the simulated camera's clip is no recording: synth's striped one stands in"
+                "  the simulated camera's clip is no recording: synth's patterned one stands in"
             );
-            let s = striped(&r.d);
+            let s = patterned(&r.d);
             (s.clone(), Some(s))
         }
     };

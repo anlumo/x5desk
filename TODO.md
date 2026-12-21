@@ -1750,8 +1750,16 @@ format the SD card.
   between the read and the change, which then lands on that file, as asked.
   Nothing measures that `view_frame` keeps the player's lock off during its readback (it reads back after the lock,
   `player::Drawn`). synth's lens pictures are one grey each, which the stitch's colour fit evens out into one grey all
-  round, so the `player` and `playermin` cases patch its I_PCM samples into stripes for views that differ (`striped` in
-  tests/window.rs); a structured synthetic recording in crate export (`export::synth`) would serve other tests too.
+  round; the `player` and `playermin` cases (and `x5player`'s dry run) now open synth's patterned recording
+  (`export::synth::insv_as` with `Look::Pattern`: lens 0's grey in bands 8 rows high, lens 1's in 8 × 8 squares, the
+  other grey 100 levels away; `Look::Grey`, `insv` and `damaged` write what they wrote before, `video::check::flat`
+  now `picture` of one level), so the window test's `striped` patch of its I_PCM samples is gone. Tested by export's
+  `synth_pattern` (GPU, through the stitch with colour matching on): a 60° view ahead shows bands (steps one way
+  only, 3.6 a pixel against 0.2), one behind squares (3.7 both ways), the two 50 levels apart; the grey look's two
+  views are flat and alike (0 apart; 100 with colour matching off). It fails with the lenses' patterns swapped, with
+  both lenses banded, with `Pattern` drawn grey and with `insv` patterned. Left: `player` and `playermin` on the
+  patterned recording under a display (only built here: `cargo test --no-run -p app --test window`); lens 0's bands
+  are the old stripes, lens 1's squares new.
 - [ ] **M4 stage 9a left open** (the opt-in real-X5 run of the window hosting agents, app's `tests/window/x5.rs`; its
   dry run on the simulated camera, `X5_WINDOW_CASES=x5`). Written and dry-run only: never run against the X5 in stage
   9a. To be run by S9's real-X5 run on macOS, the X5 plugged in, Android App chosen on its USB menu, idle in plain Video
