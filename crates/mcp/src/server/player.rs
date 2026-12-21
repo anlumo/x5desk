@@ -507,7 +507,8 @@ impl Conn {
         }
     }
 
-    /// The player and the recording it shows, for a tool that changes it: refused while a live output streams it.
+    /// The player and the recording it shows, for a tool that changes it: refused while a live output streams it. The
+    /// change names that recording's path ([`Player::seek`]), so the app refuses it if another open replaced it since.
     async fn changing(&self) -> Result<(Seat, Open), String> {
         let p = self.the_player()?;
         let st = state(&p).await?;
@@ -605,7 +606,8 @@ impl Conn {
             ));
         }
         let (p, o) = self.changing().await?;
-        on(&p, self.go("seek", false), move |p| p.seek(t)).await?;
+        let sought = o.path.clone();
+        on(&p, self.go("seek", false), move |p| p.seek(&sought, t)).await?;
         let n = self.now(&p).await?;
         // the length as the player has it now, if it still shows the file sought in
         let len = if n.path == o.path {
@@ -621,24 +623,27 @@ impl Conn {
     }
 
     pub(super) async fn play(&self) -> Result<CallToolResult, String> {
-        let (p, _) = self.changing().await?;
+        let (p, o) = self.changing().await?;
         if !self.shown() {
             return Err(HIDDEN.into());
         }
-        on(&p, self.go("play", true), |p| p.play()).await?;
+        on(&p, self.go("play", true), move |p| p.play(&o.path)).await?;
         ok(shows(&self.now(&p).await?))
     }
 
     pub(super) async fn pause(&self) -> Result<CallToolResult, String> {
-        let (p, _) = self.changing().await?;
-        on(&p, self.go("pause", false), |p| p.pause()).await?;
+        let (p, o) = self.changing().await?;
+        on(&p, self.go("pause", false), move |p| p.pause(&o.path)).await?;
         ok(shows(&self.now(&p).await?))
     }
 
     pub(super) async fn set_view(&self, a: ViewArgs) -> Result<CallToolResult, String> {
         let aim = aim(&a)?;
-        let (p, _) = self.changing().await?;
-        on(&p, self.go("set_view", false), move |p| p.view(&aim)).await?;
+        let (p, o) = self.changing().await?;
+        on(&p, self.go("set_view", false), move |p| {
+            p.view(&o.path, &aim)
+        })
+        .await?;
         let mut v = shows(&self.now(&p).await?);
         let got = v["view"]["fov_deg"].as_f64();
         if let (Some(f), Some(g)) = (a.fov_deg, got)

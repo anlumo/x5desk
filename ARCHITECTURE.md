@@ -1878,7 +1878,8 @@ code uses them.
   the user opens x5desk, then call again" (every headless host), or, a window's host without one, that it gives none.
   Pause and the quit's hold refuse them as any new call. The window hands its host an `Arc<dyn Player>`
   (`Attach::player`: `agent::Viewer`, below); the host calls it on blocking threads only (`state`, `open` with the files
-  it checked, canonical, as a `cam::work::Work`, `seek`, `play`, `pause`, `view`, `settle`, `frame`; `Error`: nothing
+  it checked, canonical, as a `cam::work::Work`, `seek`, `play`, `pause`, `view`, each naming the file it read from
+  `state` so the app refuses a change once another open replaced it, `settle`, `frame`; `Error`: nothing
   open, busy, late, closing, failed), each answered within a bound of the host's whatever the window does (2 s for the
   quick ones, "x5desk's window's player is busy …; call again", `status` then `{available: true, note}`; an open 25 s;
   a frame's draw 10 s; each step of a wait within the wait, a step still going counting as not settled): past it the
@@ -1920,7 +1921,8 @@ code uses them.
   under test, their full values checked in `full_waits`): the lists on each host kind, the refusals elsewhere, the
   tier off or narrowed out on a window's host with a player (`consent`), each tool's path, each refusal, the stitch
   wait, every bound (`bounded`), the calls under way (`seats`, `late_seat`), Pause or hiding while a call waits for a
-  seat (`rechecked`), open_file's answers once opened (`opened_then`), another open meanwhile (`replaced_meanwhile`),
+  seat (`rechecked`), open_file's answers once opened (`opened_then`), another open meanwhile (`replaced_meanwhile`,
+  and before a change reaches the player, `changed_meanwhile`),
   Pause, the paths (a proxy beside its recording and alone), the player's errors and a panic; `config::tests::player`,
   `older` (what this x5desk writes with `player`, as a frozen copy of M4a's host reading takes it: the others on).
 - Player for agents (M4 stage 8b; the app's `library/agent.rs`, `Library::open_agent`, `player.rs`'s agents' part).
@@ -1936,9 +1938,12 @@ code uses them.
   the pass that pressed Go live on, and RTMP, OBS or the camera still stopping, never Syphon's servers kept across Stop;
   `Error::Busy`) or once another open (the user's, another agent's) has replaced the player since the call read the slot
   (read again under the player's lock: `Error::Failed` "shows another file now", `Error::Nothing` when nothing is shown;
-  the Library swaps players without that lock, so one replaced just past the check was changed a moment before it went;
-  mcp checking one file and the user opening another before the change reaches the player is not caught: the trait
-  carries no path), then the window's next pass asked for (`Player::wake`: only a pass ticks the player and draws the
+  the Library swaps players without that lock, so one replaced just past the check was changed a moment before it went)
+  or when that player is not the recording of the file mcp checked (each change carries its `Open::path`: compared
+  with the recording's first main file and `.lrv` under the player's lock, so mcp checking one file and the user
+  opening another before the change reaches the player refuses it too, `Error::Failed` with `mcp::player::ANOTHER`;
+  `server::player::tests::changed_meanwhile`, `library::tests::agent_open`), then the window's next pass asked for
+  (`Player::wake`: only a pass ticks the player and draws the
   Viewer; a playing one asks for its own); `settle` (`tick(false)`, then `Player::settled`: a frame shown with its
   stabilisation and, paused, its RAFT stitch; not `idle`, which also waits for tracking runs and the hook's) and `frame`
   (`Player::picture`: `live::Source::draw` into an `Rgba8Unorm` texture, submitted under the player's lock with

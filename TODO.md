@@ -1706,9 +1706,18 @@ format the SD card.
   Grab still of the player shown, one of another recording not; `live::tests::picked`: only outputs on the player's
   source stream the Viewer); only the race between mcp's check from `state` and the app's under the player's lock (an
   output or a run beginning in between) has no test. A change reaches only the player the slot still names under that
-  lock (`Viewer::change_on`: another open since the call read the slot refuses it); the other order is not caught: mcp's
-  `changing` reads file A, the user opens B, and the agent's `seek`, `play`, `pause` or `set_view` then changes B (the
-  trait's change methods carry no path to compare; they would need the `Open::path` mcp checked, crate mcp's to add).
+  lock (`Viewer::change_on`: another open since the call read the slot refuses it), and only if that player plays the
+  file mcp read: the other order (mcp's `changing` reads file A, the user opens B, then the agent's `seek`, `play`,
+  `pause` or `set_view` reaches B) is now refused too. The trait's change methods carry the `Open::path` mcp checked
+  (`seek(on, t)`, `play(on)`, `pause(on)`, `view(on, aim)`), and `change_on` compares it under the player's lock with
+  the recording's files (its first main file or its `.lrv`, so a proxy switch meanwhile still counts as the same
+  recording): another file answers `Error::Failed` with `mcp::player::ANOTHER`, the existing "shows another file now
+  …; call again", nothing changed. Tested: mcp's `server::player::tests::changed_meanwhile` (the fake's Viewer swapped
+  to B right after `changing`'s read: each of the four refused, made and B untouched) and the app's
+  `library::tests::agent_open` (each of the four naming another file while one is open: refused, nothing changed);
+  each fails with the comparison dropped (mcp: the fake's check removed, or `changing`'s path replaced by a fresh
+  read's; app: `change_on`'s check removed). Not caught: the user opening A again (a new player of the same file)
+  between the read and the change, which then lands on that file, as asked.
   Nothing measures that `view_frame` keeps the player's lock off during its readback (it reads back after the lock,
   `player::Drawn`). synth's lens pictures are one grey each, which the stitch's colour fit evens out into one grey all
   round, so the `player` and `playermin` cases patch its I_PCM samples into stripes for views that differ (`striped` in

@@ -1079,7 +1079,8 @@ mod tests {
     /// does not open is refused with the user's recording left open and no error shown; an open given up at its bound
     /// is never carried out by the window's pass that takes it later; a recording opens in its place through that pass,
     /// exactly the files given (its `.lrv` beside it not paired), marked, not in the recents; changing it asks for the
-    /// window's pass (`Player::wake`: a request of the calling thread's); its frame drawn and read back is the
+    /// window's pass (`Player::wake`: a request of the calling thread's); a change naming another file than the one
+    /// shown is refused, nothing changed; its frame drawn and read back is the
     /// synthetic grey; a seek past the end shows the last frame; a zoom or a preset keeps a view following a subject,
     /// a yaw takes over from it; the GPU lock held past its bound reads as not settled for `settle` and fails `frame`
     /// (a lock of the Viewer's own in GATE's place: GATE held so long would stall the other tests' GPU work in this
@@ -1182,9 +1183,9 @@ mod tests {
             ..Aim::default()
         };
         let changes: [(&str, &dyn Fn() -> Result<(), Error>); 3] = [
-            ("view", &|| v.view(&yaw)),
-            ("seek", &|| v.seek(0.5)),
-            ("pause", &|| v.pause()),
+            ("view", &|| v.view(&theirs, &yaw)),
+            ("seek", &|| v.seek(&theirs, 0.5)),
+            ("pause", &|| v.pause(&theirs)),
         ];
         for (n, f) in changes {
             asked.store(0, std::sync::atomic::Ordering::Relaxed);
@@ -1192,6 +1193,19 @@ mod tests {
             let k = asked.load(std::sync::atomic::Ordering::Relaxed);
             assert!(k > 0, "{n}: no pass asked for");
         }
+        // a change naming another file than the one shown (mcp read it, then an open replaced it before the call read
+        // the slot): refused under the player's lock, nothing changed
+        let was = v.state().open;
+        let another = || Err(Error::Failed(mcp::player::ANOTHER.into()));
+        let turn = Aim {
+            yaw: Some(200.0),
+            ..Aim::default()
+        };
+        assert_eq!(v.seek(&mine, 0.9), another());
+        assert_eq!(v.play(&mine), another());
+        assert_eq!(v.pause(&mine), another());
+        assert_eq!(v.view(&mine, &turn), another());
+        assert_eq!(v.state().open, was, "theirs untouched");
         // its frame, drawn and read back once the player is let go: synth's grey, not a cleared texture
         let t0 = Instant::now();
         let f = loop {
@@ -1210,9 +1224,9 @@ mod tests {
         assert_eq!((f.path, f.look.yaw, f.frame), (theirs.clone(), 90.0, 15));
         // by time from the first frame, as the seek bar: past the end the last frame
         let at = |v: &agent::Viewer| v.state().open.map(|o| o.frame);
-        v.seek(100.0).unwrap();
+        v.seek(&theirs, 100.0).unwrap();
         assert_eq!(at(&v), Some(29));
-        v.seek(0.45).unwrap();
+        v.seek(&theirs, 0.45).unwrap();
         assert_eq!(at(&v), Some(13));
         // a zoom or a preset keeps a view following a subject (tracking, auto framing); a yaw takes over, as a drag
         let p = l.player.clone().unwrap();
@@ -1235,13 +1249,16 @@ mod tests {
             },
         ];
         for a in aims {
-            v.view(&a).unwrap();
+            v.view(&theirs, &a).unwrap();
             assert_eq!(follows(), (true, true), "{a:?}: still following");
         }
-        v.view(&Aim {
-            yaw: Some(10.0),
-            ..Aim::default()
-        })
+        v.view(
+            &theirs,
+            &Aim {
+                yaw: Some(10.0),
+                ..Aim::default()
+            },
+        )
         .unwrap();
         assert_eq!(follows(), (false, false), "a yaw: taken over");
         drop(p);
@@ -1268,10 +1285,10 @@ mod tests {
             yaw: Some(200.0),
             ..Aim::default()
         };
-        assert_eq!(out.seek(0.9), busy());
-        assert_eq!(out.play(), busy());
-        assert_eq!(out.pause(), busy());
-        assert_eq!(out.view(&turn), busy());
+        assert_eq!(out.seek(&theirs, 0.9), busy());
+        assert_eq!(out.play(&theirs), busy());
+        assert_eq!(out.pause(&theirs), busy());
+        assert_eq!(out.view(&theirs, &turn), busy());
         assert_eq!(out.state().open, was);
         // a tracking run on it, then auto framing's analysis: an open refused in the window's pass until over
         let refused = |l: &mut Library, why: &str| {
@@ -1327,7 +1344,10 @@ mod tests {
         let other = "x5desk's Viewer shows another file now (the user or another agent opened it meanwhile): nothing \
                      changed; call again";
         let play = |p: &mut Player| p.play();
-        assert_eq!(v.change_on(&old, play), Err(Error::Failed(other.into())));
+        assert_eq!(
+            v.change_on(&old, &theirs, play),
+            Err(Error::Failed(other.into()))
+        );
         assert!(!old.lock().unwrap().shows().playing, "not played");
         // a recording's .lrv alone: its proxy plays, its path as given
         let lrv = Work {
@@ -1342,9 +1362,9 @@ mod tests {
         l.open(&pic);
         assert!(l.photo.is_some() && l.player.is_none());
         assert_eq!(v.state().open, None);
-        assert_eq!(v.seek(1.0), Err(Error::Nothing));
+        assert_eq!(v.seek(&theirs, 1.0), Err(Error::Nothing));
         assert_eq!(v.frame(160), Err(Error::Nothing));
-        assert_eq!(v.change_on(&old, play), Err(Error::Nothing));
+        assert_eq!(v.change_on(&old, &theirs, play), Err(Error::Nothing));
         drop((old, l));
         std::fs::remove_dir_all(&d).unwrap();
     }
