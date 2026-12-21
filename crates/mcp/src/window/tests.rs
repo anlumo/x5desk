@@ -39,6 +39,12 @@ pub(crate) struct Dir(pub(crate) PathBuf);
 
 impl Dir {
     pub(crate) fn new(name: &str) -> Dir {
+        // tests run at once in one process: two on one dir remove each other's sockets and files
+        static NAMES: Mutex<Vec<String>> = Mutex::new(Vec::new());
+        let mut n = NAMES.lock().unwrap_or_else(PoisonError::into_inner);
+        assert!(!n.iter().any(|x| x == name), "another test's dir: {name}");
+        n.push(name.into());
+        drop(n);
         let d = std::env::temp_dir().join(format!("x5t-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
@@ -234,6 +240,17 @@ fn clocked(s: &sim::Sim) -> bool {
                     .any(|t| q.keys.contains(&(*t as i32)))
             })
     })
+}
+
+/// The window's camera as its takeover read it last from the worker's reports: what it decided to serve on. The test's
+/// own copy ([`Win::conn`]) comes through a thread of the test's, which load holds back.
+fn seen(hs: &Hosting) -> Link {
+    hs.me.info.lock().unwrap().conn
+}
+
+/// Window `w`'s camera on, as the test reads it, and its clock set (the connect sends the clock after it says On).
+fn on(w: &Win) -> bool {
+    w.conn() == Link::On && clocked(&w.sim)
 }
 
 /// x5desk's window as the test plays it: its camera worker and capture worker on a simulated X5 of its own, plugged in
@@ -1124,7 +1141,15 @@ async fn lent_then_now() {
     assert!(until(10.0, || w.conn() == Link::On).await);
     let s = tokio::net::UnixStream::connect(d.sock()).await.unwrap();
     let a = ().serve(s).await.unwrap();
-    let st = call(&a, "status", json!({})).await.unwrap();
+    // its host has the camera from the worker's reports on a thread of its own: On a moment after the test's copy
+    let mut st = Value::Null;
+    for _ in 0..50 {
+        st = call(&a, "status", json!({})).await.unwrap();
+        if st["camera"]["connection"] == "on" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await
+    }
     assert_eq!(
         (&st["host"]["kind"], &st["camera"]["connection"]),
         (&json!("window"), &json!("on")),
@@ -1539,7 +1564,11 @@ async fn end_in_answer() {
             let _ = w.write_all(format!("{a}\n").as_bytes()).await;
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
-        drop(l);
+        // no child between its fork and its exec holding a copy of the listener or of the election's lock
+        {
+            let _f = crate::remote::no_forks();
+            drop(l);
+        }
         drop(w);
         gave_up
     });
@@ -1553,8 +1582,10 @@ async fn end_in_answer() {
         host.await.unwrap(),
         "its connection closed before an answer"
     );
+    // its file may stay: the host's listener can close while the window's given-up takeover still holds the election's
+    // lock (a listener's drop does not wait for it); nobody listens there
     tokio::time::sleep(Duration::from_millis(300)).await;
-    assert!(!d.sock().exists(), "nothing bound");
+    assert!(net::UnixStream::connect(d.sock()).is_err(), "nothing bound");
 }
 
 /// A host at the dir's endpoint that reads each connection's line and closes it without an answer, its listener kept:
@@ -2620,8 +2651,8 @@ async fn split() {
     w.w.tx.send(Cmd::Connect { clock: true }).unwrap();
     let hosting = || matches!(hs.state(), HostSt::Hosting { .. });
     assert!(until(10.0, hosting).await, "{:?}", hs.state());
-    assert_eq!(w.conn(), Link::On, "connected before it serves");
-    assert!(clocked(&w.sim), "with the clock");
+    assert_eq!(seen(&hs), Link::On, "connected before it serves");
+    assert!(until(5.0, || on(&w)).await, "with the clock");
     assert_eq!(w.sessions(), 1);
     let s = tokio::net::UnixStream::connect(d.sock()).await.unwrap();
     let a = ().serve(s).await.unwrap();
@@ -2662,8 +2693,8 @@ async fn deferred() {
     let hosting = || matches!(hs.state(), HostSt::Hosting { .. });
     assert!(until(30.0, hosting).await, "{:?}", hs.state());
     assert!(!w.deferred());
-    assert_eq!(w.conn(), Link::On, "connected before it serves");
-    assert!(clocked(&w.sim), "with the clock");
+    assert_eq!(seen(&hs), Link::On, "connected before it serves");
+    assert!(until(5.0, || on(&w)).await, "with the clock");
     let (done, _) = end(hs, END).await;
     assert!(done);
 }
@@ -2699,7 +2730,7 @@ async fn deferred_client() {
 /// no split said.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn claim_again() {
-    let d = Dir::new("again");
+    let d = Dir::new("claim");
     // a host without the window's camera, which yields
     let h = headless(&d, None).await;
     let w = Win::deferring(&d).await;
@@ -2709,7 +2740,9 @@ async fn claim_again() {
     assert!(until(15.0, started).await, "{}", d.log());
     tokio::time::sleep(Duration::from_millis(1000)).await;
     assert!(h.is_closed(), "it yielded");
-    assert!(w.info.lock().unwrap().tries >= 2, "tried again");
+    // the test's copy of the worker's reports comes a moment after the window's
+    let again = || w.info.lock().unwrap().tries >= 2;
+    assert!(until(3.0, again).await, "tried again");
     assert_eq!(w.refusals(), 0, "quietly");
     assert!(matches!(hs.state(), HostSt::Starting), "{:?}", hs.state());
     // its host kept, not serving yet: its other threads use its own connection, which answers
@@ -2727,8 +2760,8 @@ async fn claim_again() {
     w.sim.held.store(false, SeqCst);
     let hosting = || matches!(hs.state(), HostSt::Hosting { .. });
     assert!(until(15.0, hosting).await, "{:?}", hs.state());
-    assert_eq!(w.conn(), Link::On);
-    assert!(clocked(&w.sim), "with the clock");
+    assert_eq!(seen(&hs), Link::On);
+    assert!(until(5.0, || on(&w)).await, "with the clock");
     let log = d.log();
     assert!(!log.contains("does not host"), "{log}");
     let (done, _) = end(hs, END).await;
@@ -2809,8 +2842,8 @@ async fn split_here() {
     let hosting = || matches!(hs.state(), HostSt::Hosting { .. });
     assert!(until(20.0, hosting).await, "{:?}", hs.state());
     assert!(h.is_closed(), "it yielded");
-    assert_eq!(w.conn(), Link::On);
-    assert!(clocked(&w.sim), "with the clock");
+    assert_eq!(seen(&hs), Link::On);
+    assert!(until(5.0, || on(&w)).await, "with the clock");
     drop(c);
     let (done, _) = end(hs, END).await;
     assert!(done);
@@ -3133,6 +3166,8 @@ async fn claim_lets_go() {
 /// its bind) still lets the deferral go: the window's camera connects on its own (as the plug); its socket is gone and
 /// no longer said to be the window's (its other threads use the endpoint again), its state says why it hosts none.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+// the hold of `remote::FORKS` spans the task on purpose: only other tests' spawns take it, never this task's
+#[allow(clippy::await_holding_lock)]
 async fn drive_panics() {
     let d = Dir::new("dpanic");
     let w = Win::deferring(&d).await;
@@ -3142,8 +3177,12 @@ async fn drive_panics() {
         panic!("poisoned on purpose")
     }));
     assert!(p.is_err());
+    // no child between its fork and its exec holding a copy of the election's lock: the listener's drop removes the
+    // socket only with that lock
+    let f = crate::remote::no_forks();
     let t = tokio::spawn(drive(me.clone(), wopts(&d), w.attach(), d.sock()));
     assert!(t.await.is_err_and(|e| e.is_panic()), "it panicked");
+    drop(f);
     assert!(!d.sock().exists(), "its socket gone with its listener");
     let x = Local {
         me: Arc::downgrade(&me),

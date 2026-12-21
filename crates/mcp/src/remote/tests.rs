@@ -1301,19 +1301,22 @@ async fn stuck() {
             && e.contains("the GPU's export lane is off"),
         "{v}"
     );
-    let l = d.log();
+    // the probe's lines come once it answers: under load after the run was settled at its grace's end
+    let probed = || {
+        let l = d.log();
+        l.contains("gpu: fake: probed") && l.contains("the GPU's probe passed")
+    };
+    assert!(until(5.0, probed).await, "{}", d.log());
+    // its end said once it is reaped, a moment after it is gone
+    let said = "ended (exit code 0): another took its place";
     assert!(
-        l.contains("gpu: fake: probed") && l.contains("the GPU's probe passed"),
-        "{l}"
-    );
-    assert!(
-        until(5.0, || gone(pid)).await,
+        until(5.0, || gone(pid) && d.log().contains(said)).await,
         "the worker with the stuck lane ends by itself"
     );
     let l = d.log();
     assert!(
         l.contains("gpu: x5desk's GPU worker for agents has a stuck lane (export): it ends")
-            && l.contains("ended (exit code 0): another took its place"),
+            && l.contains(said),
         "{l}"
     );
     let y = call(&c, "export", json!({ "path": rec(&d) }))
@@ -1658,7 +1661,11 @@ fn trim_idle() {
 #[test]
 fn restarted_submit() {
     let d = Dir::new("rresub");
-    let (r, n) = remote("idle=300");
+    // the first workers end idle, the submit's does not: under load a worker can end idle before a request reached it,
+    // which then goes to the next one (`leave_race`)
+    let late = Arc::new(AtomicBool::new(false));
+    let l2 = late.clone();
+    let (r, n) = remote_by(move |_| if l2.load(SeqCst) { "" } else { "idle=300" }.into());
     let said = Arc::new(Mutex::new(vec![]));
     let s2 = said.clone();
     r.start(&Start {
@@ -1680,6 +1687,8 @@ fn restarted_submit() {
         assert!(Instant::now() < end, "it ends idle");
         std::thread::sleep(Duration::from_millis(20))
     }
+    late.store(true, SeqCst);
+    let first = n.load(SeqCst);
     let dst = d.0.join("x.mp4");
     let part = media::part::create(&dst).unwrap();
     let run = r.submit(req(), &p, &dst, part, Lane::Export).unwrap();
@@ -1694,7 +1703,7 @@ fn restarted_submit() {
         run.state()
     );
     assert!(dst.is_file());
-    assert_eq!(n.load(SeqCst), 2);
+    assert_eq!(n.load(SeqCst), first + 1, "one worker for the submit");
     let up = said
         .lock()
         .unwrap()
@@ -1976,6 +1985,8 @@ async fn release_none() {
         until(5.0, || r.pid().is_none() && gone(pid)).await,
         "it ends idle"
     );
+    // under load one can end idle before the export's first request reached it, which went to the next (`leave_race`)
+    let first = n.load(SeqCst);
     done.store(true, SeqCst);
     let v = status(&c, &x["job"], 5.0, |v| v["finished"] == true).await;
     assert_eq!(v["state"], "cancelled", "{v}");
@@ -1984,7 +1995,7 @@ async fn release_none() {
     assert!(!l.contains("x5desk's window no longer encodes"), "{l}");
     assert_eq!(
         (n.load(SeqCst), r.pid()),
-        (1, None),
+        (first, None),
         "no worker for nothing"
     );
     drop(c);

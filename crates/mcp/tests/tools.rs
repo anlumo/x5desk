@@ -1508,6 +1508,7 @@ async fn held_up() {
         let a = a.clone();
         async move { a.shutdown().await }
     });
+    // 8 MB/s a connection: the resumed download is done in under a second, also at a load average of 150 here
     let b = Host::new(o(8_000_000)).await.unwrap();
     let took = asked.elapsed();
     end.await.unwrap();
@@ -1532,7 +1533,9 @@ async fn held_up() {
     assert_eq!((size(), opens()), (had, o1), "the old worker kept off");
     ok(&c, "camera_connect", json!({})).await;
     let w = ok(&c, "job_wait", json!({ "job": j["job"], "wait_s": 50 })).await;
-    assert_eq!(w["state"], "done", "{w}");
+    // the hosts' log says what held the download up, should it not finish
+    let log = std::fs::read_to_string(&b.sim().unwrap().log).unwrap_or_default();
+    assert_eq!(w["state"], "done", "{w}\n{log}");
     same(b.sim().unwrap(), &w["files"]);
     b.shutdown().await;
     drop(a);
