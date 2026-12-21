@@ -710,13 +710,15 @@ mod unix {
         Nobody,
         /// a host: x5desk's window's, or a headless one; whether it holds the camera (a session, or one opening)
         Host { window: bool, camera: bool },
-        /// a host that does not say: an older x5desk mcp (METHOD_NOT_FOUND), one that does not answer within
-        /// [`SEEN`] or closes the connection
+        /// a host that does not say: an older x5desk mcp (METHOD_NOT_FOUND), one that closes the connection
         Unknown,
+        /// a host that did not answer within [`SEEN`]: a slow one (a busy machine) says later; not one that cannot
+        /// say, which a yield would make let go of a camera it may not hold
+        Silent,
     }
 
     /// How long [`seen`] waits for a host's answer.
-    const SEEN: Duration = Duration::from_secs(2);
+    pub const SEEN: Duration = Duration::from_secs(2);
 
     /// What hosts at `p` (blocking; no election, as [`client`]): asked with [`super::LOOK`], which yields nothing.
     pub fn seen(p: &Path, stop: &AtomicBool) -> io::Result<Seen> {
@@ -735,6 +737,7 @@ mod unix {
                 window: v["kind"] == "window",
                 camera: v["camera"] == true,
             },
+            Heard::Silent => Seen::Silent,
             _ => Seen::Unknown,
         })
     }

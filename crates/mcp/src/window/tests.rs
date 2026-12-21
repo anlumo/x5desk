@@ -2864,6 +2864,56 @@ async fn split_here() {
     assert!(done);
 }
 
+/// Split, then a host of the window's endpoint answers the window's look only after `endpoint::SEEN` (a busy machine;
+/// it holds no camera): looked at again, never asked to yield, which would make an idle headless one let go of its
+/// agents for nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn split_slow() {
+    let d = Dir::new("sslow");
+    let w = Win::deferring(&d).await;
+    w.sim.held.store(true, SeqCst);
+    let hs = start(&d, &w);
+    let split = || matches!(hs.state(), HostSt::Client { why } if why.starts_with(SPLIT));
+    assert!(until(15.0, split).await, "{:?}", hs.state());
+    let Role::Host(mut l) = endpoint::elect(&d.sock()).await.unwrap() else {
+        panic!("it hosts")
+    };
+    // each connection's first request's method; a look answered late, as a headless host without the camera
+    let asked = Arc::new(Mutex::new(Vec::<String>::new()));
+    let a = asked.clone();
+    let host = tokio::spawn(async move {
+        while let Ok((r, mut o)) = l.accept().await {
+            let a = a.clone();
+            tokio::spawn(async move {
+                let mut s = String::new();
+                let _ = BufReader::new(r).read_line(&mut s).await;
+                let v: Value = serde_json::from_str(&s).unwrap_or_default();
+                let m = v["method"].as_str().unwrap_or_default().to_string();
+                a.lock().unwrap().push(m.clone());
+                if m == endpoint::LOOK {
+                    tokio::time::sleep(endpoint::SEEN + Duration::from_millis(500)).await;
+                    let x =
+                        r#"{"jsonrpc":"2.0","id":1,"result":{"kind":"headless","camera":false}}"#;
+                    let _ = o.write_all(format!("{x}\n").as_bytes()).await;
+                }
+                // a yield is never answered: the connection kept open meanwhile
+                tokio::time::sleep(Duration::from_secs(10)).await;
+            });
+        }
+    });
+    let looks = || asked.lock().unwrap().len() >= 2;
+    assert!(until(15.0, looks).await, "{:?}", asked.lock().unwrap());
+    assert!(
+        asked.lock().unwrap().iter().all(|m| m == endpoint::LOOK),
+        "only looked at: {:?}",
+        asked.lock().unwrap()
+    );
+    assert!(split(), "{:?}", hs.state());
+    host.abort();
+    let (done, _) = end(hs, END).await;
+    assert!(done);
+}
+
 /// Split, then another window hosts the window's endpoint: the window is its client as at first (that window's
 /// refusal its reason), and no longer looks at the camera itself.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
