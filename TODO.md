@@ -1976,6 +1976,16 @@ format the SD card.
   5 of 5), the rate over the run's time (`blur_status`), no cancel of a run whose submit returned after the cancel
   (`cancel`); `refusals` and `timed` changed only what they accept, not mutation-checked. Left: the window's lease
   tests under load (t_4a21b8db).
+
+  Final check (t_d269facb, 2026-12-21), on main 054feb3, which has the three items below (`Seen::Silent`, the lease
+  tests on the host's deadline, the rare flakes): `cargo test -p mcp --lib -- window:: remote::` beside 24 busy loops
+  passed 120 of 120 consecutive runs (logs `target/scratch/logs/final-*.log`), 11 to 12 s each. The load average
+  was 30 to 34 once the burners had warmed up (12 to 30 in the first 15 runs): the machine was otherwise quiet, well
+  under the 85 to 180 at which the flakes above were seen, so this shows no regression rather than that a load of
+  100 or more is safe. The full `cargo test -p mcp` without burners at a load average of 3 to 5 passed (246 unit,
+  attached 31, camera 2, capture 19, render 28, tools 11) in 2 min 32 s wall, against main 9b6ef58's 3 min 20 s at
+  about 80: the suite's binaries run one after another and their times are mostly fixed waits (capture alone 61 s).
+  Left: a run at a load of 100 or more, when the machine is that busy again.
 - [x] **A split window made an idle headless host yield for nothing when the host answered slowly** (found by
   `split_here` under load; fixed 2026-12-21). `window::tests::split_here` failed 2 of 90 runs of `window:: remote::`
   beside 24 burners (load average 65 and 98; logs `mcp-load-flakes-2/target/scratch/logs/{base-48,new-19}.log`). The
