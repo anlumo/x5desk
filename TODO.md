@@ -1840,10 +1840,56 @@ format the SD card.
   `remote::stdio_only`, `remote::tests::stdio_alone`, `inherited_stay`, which ends a copy that outlived the exec; a
   child still holds one from its fork to its exec, so mcp's tests start every child under a shared hold of
   `remote::FORKS` and close the checked descriptors under it alone, fix round 3: `remote:: endpoint::` failed 9 of 10
-  runs without the hold, none of 15 with it), and, still open, `tests/tools.rs` `held_up` (its download at 0.4 MB/s
-  not done within `job_wait`'s 50 s, on a busy Mac). Also open: the window's other children (ffmpeg probes, `lsof`,
-  `open` or `xdg-open`, `plutil`, `ditto`) still start with whatever is open, so on macOS a socket another thread makes
-  just then (the endpoint's listener, a client's connection) goes with them for their short lives.
+  runs without the hold, none of 15 with it), and `tests/tools.rs` `held_up` (its download not done within `job_wait`'s
+  50 s, on a busy Mac; not reproduced here, see the next item). Also open: the window's other children (ffmpeg probes,
+  `lsof`, `open` or `xdg-open`, `plutil`, `ditto`) still start with whatever is open, so on macOS a socket another
+  thread makes just then (the endpoint's listener, a client's connection) goes with them for their short lives.
+- [x] **mcp's window-hosting tests failed under heavy load** (OBSERVED 2026-12-16; fixed 2026-12-21). `cargo test -p
+  mcp --lib window:: remote::` beside 24 busy-loop threads, other workers' jobs on the machine too (load average 115 to
+  180 on its 32 threads), failed 6 of 12 runs, and once without the burners at a load average of 60. None was a fault
+  of the takeover itself; one product race turned up beside them:
+  - `restarts` and `claim_again` shared one test dir (`Dir::new("again")`): run at once, each removed the other's
+    socket and files. `claim_again`'s is `claim` now, and `Dir::new` panics on a name another test took.
+  - `deferred`, `split_here`, `claim_again` (and `split`) read the window's camera through the test's own thread that
+    drains the worker's reports, which load holds back: Off while the window had seen it On and served. They read what
+    the window decided on now (`seen`, its `Me::info`), then wait for the test's copy and for the clock, which the
+    connect sends after it says On. `lent_then_now` waits the same way for its host's status, `claim_again` for the
+    test's count of the worker's tries.
+  - `end_in_answer` ("nothing bound": the socket's file still there) and `drive_panics`: a listener's drop removes
+    its file only under the election's lock, without waiting for it, and a child another test was starting held a
+    copy of that lock from its fork to its exec (the given-up takeover can still hold it, too). Their listeners close
+    under `remote::no_forks`; `end_in_answer` checks that nobody listens rather than that the file is gone.
+  - `remote::tests::stuck` read the log as soon as the job finished and the worker was gone: the probe's lines come
+    once it answers (under load after the run was settled at its grace's end), the worker's end once it is reaped. It
+    waits for both lines.
+  - `restarted_submit` and `release_none`: a GPU worker with the test's short idle period can end idle before its
+    first request reaches it, which goes to the next one (`leave_race`): one worker more than counted.
+    `restarted_submit`'s worker for the submit has the default idle period, and both count from the moment the first
+    ended.
+  - Product race, found by `can_retry`: `Hosting::can_retry` said yes from the moment the state said Hosting until the
+    takeover's task had ended. It is false once the host serves; `served_no_retry` shows it.
+
+  `held_up` (from the item above): its second host downloads at 8 MB/s a connection, and the resumed download took 0.6
+  to 0.8 s at a load average of 150; the first host's 0.4 MB/s is only the part it must not finish. 20 runs alone and
+  10 of the whole `tests/tools.rs` at that load passed. Its failure now prints the hosts' log, for the next Mac run.
+  It failed once in another spot, in a full run at a load average of 60 to 85: "the old worker kept off" found the
+  `.part` one 128 KiB chunk longer (2 655 360 to 2 786 432 bytes, the second connection's range) between the next
+  host's start and 12 s after the ask, no GET opened meanwhile. Not explained yet: the first host's end had told the
+  transfer to stop, and the link's I/O thread checks that after each message it handles.
+  Checked: 20 consecutive runs of `window:: remote::` beside the 24 burners at a load average of 124 to 146, each of
+  the tests above passing all 20 (an earlier round at 118 to 183 too, before `claim_again`'s count of tries, which
+  failed it once); the full `cargo test -p mcp` at the machine's own load of 60 to 135, four runs: the lib passed in
+  all four, `tests/tools.rs` in two of the three that got to it. Mutations: the old dir name (`restarts` panics),
+  `can_retry` without the fix (`served_no_retry` fails), no claim before serving (`deferred` fails at "connected
+  before it serves"), the fake host's listener kept (`end_in_answer` fails), the worker's end not said (`stuck`
+  fails). Left, each failing once or twice in 60 runs under that load: `hand_back_waiting` (1.06 s against a 1 s
+  bound), `hold_tries` (the lock held 2.1 s against 1 s), `leave_race`, and `encoder`, `encoder_idle`, `hand_back`,
+  `lost_submitting`, `lost_submit_window`, `lost_beside`, `wedged_waits`, `remote::tests::tools` (the test build's
+  1 s stuck watchdog fired on a healthy render); `end_in_runtime` (its socket's file, as `end_in_answer`'s), and
+  about 15 more `!d.sock().exists()` checks after an end can meet the same held lock. Outside the lib, in the full
+  runs: `tests/attached.rs` `asks_across_hosts` failed 2 of 4 (a host attached a moment before says the window's
+  connected camera is not connected), `tests/render.rs` 2 of 3 (`cancel`: a run not there yet; `blur_status`,
+  `backend_panics`).
 - [x] **A headless host never cancelled the run of a submit under way at a device loss** (found in M4 stage 4b's fix
   round, the same since M3; fixed 2026-12-15): `Shared::lost` marked the job, so it was settled failed with the loss
   `GRACE` after, but no cancel reached the run its submit then returned (the runs already on their lanes are
