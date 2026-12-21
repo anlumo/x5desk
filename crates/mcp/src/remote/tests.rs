@@ -988,6 +988,7 @@ async fn dies_at_once() {
     }
     assert_eq!(n.load(SeqCst), 1, "no loop");
     tokio::time::sleep(RETRY[0]).await;
+    let t = Instant::now();
     assert_eq!(check().await.unwrap(), Err(e.clone()));
     assert_eq!(n.load(SeqCst), 2);
     let w = check().await.unwrap().unwrap_err();
@@ -995,10 +996,13 @@ async fn dies_at_once() {
         w.starts_with(&format!("{e}, 2 times in a row; started again in ")),
         "{w}"
     );
+    // RETRY[1] from the second failure, which came after `t`: what is left of it, with what went since `t`, is at
+    // least RETRY[1] (RETRY[0]'s schedule fell short of it however late the read came)
+    let g = r.gpu();
+    let since = t.elapsed();
     assert!(
-        matches!(r.gpu(), GpuSt::Failed { retry_in: Some(t), .. } if t > RETRY[0] && t <= RETRY[1]),
-        "{:?}",
-        r.gpu()
+        matches!(g, GpuSt::Failed { retry_in: Some(x), .. } if x <= RETRY[1] && x + since >= RETRY[1]),
+        "{g:?} {since:?}"
     );
     assert_eq!(n.load(SeqCst), 2);
     drop(c);
