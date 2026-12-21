@@ -1890,6 +1890,50 @@ format the SD card.
   runs: `tests/attached.rs` `asks_across_hosts` failed 2 of 4 (a host attached a moment before says the window's
   connected camera is not connected), `tests/render.rs` 2 of 3 (`cancel`: a run not there yet; `blur_status`,
   `backend_panics`).
+
+  The rest, second round (t_dc0de3f7, 2026-12-21): each was looked at for test timing or a product race.
+  - Product race, `leave_race` (and `encoder_idle`, `release_none`, which failed the same way, "ended (exit code
+    0)"): a worker's end was told 500 ms after its exit was seen, its reader done or not; a reader held up that long
+    missed the idle exit's `bye`, so the call it left unread failed instead of going to the next worker. Once the exit
+    is seen, `remote::Gated` ends the reader when it read the pipe empty (a grandchild may still hold it), and the
+    wait is a 5 s backstop for a reader stuck in a line. `bye_late` (the reader held 1.5 s in the line before the
+    `bye`) and `reader_ends` (a grandchild holding the pipe: the reader ends at once, not at the backstop) show it.
+  - Product race, `asks_across_hosts`: the window's camera worker puts its newest report into a new tee before it
+    acks the lane, but an attached host read it only once its pump got to it; a call right after the attach saw the
+    default, "not connected". `Host::launch` applies what the tee holds before the host serves (`attach_sees_camera`).
+  - Product race, `held_up`'s late chunk: the link's I/O thread looked at a cancel only after each message, so the
+    message that came next (one 128 KiB chunk, up to a heartbeat after the cancel) was still written, after the
+    host's end had handed the download on. Data for a cancelled transfer now fails it unwritten (`link`
+    `cancel_waiting`). The late bytes were the file's own at their offset, so a resume read them right (reasoned from
+    the code; not tested).
+  - Test timing, the 1 s watchdog: under load a healthy render went a second without a step its host saw (whole runs
+    failed together with it, at load averages of 85 to 100). Renders are watched at the app's periods in the test
+    build too; a test that means a run to stall marks that job for 1 s (`Shared::watch_quick`).
+  - Test timing, the socket's file after an end (`end_in_runtime` and the other `!d.sock().exists()` checks): a
+    listener's drop now holds `remote::no_forks` in this crate's tests, so no other test's child holds the election's
+    lock then (`drop_waits_forks`); the hand-made holds in `end_in_answer`, `drive_panics` and `stale` are gone.
+  - Test timing, bounds of wall time: `hand_back_waiting` checks the log has no wind-down line (the waiting export was
+    settled by the sweep) and the end within `END`; `hold_tries` that the elector got in while the takeover went on;
+    render.rs `cancel` waits for the fake's submit to begin (the cancel had come before it, so the job never reached
+    its lane: correct, and no run(2)); `blur_status` checks the rate is the frames' over the run's time less the pass
+    (the fake ran at 31 fps against `> 55`; no GPU is used, so the Radeon lock is not the cause); `backend_panics`
+    renders 30 frames held until the job failed, not 300 against a 10 s wait. Beside them in the render loop:
+    `refusals` counted a second start of a GPU that was already up (a job reserved as the first start ended), which
+    the trait's start answers at once: the fake does too now; `timed` accepts the refusal said while the camera has
+    not begun yet.
+  Checked, beside 24 busy loops: `window:: remote::` 30 runs at a load average of 54 to 99, every named test passed
+  all 30 (one run failed on `lent_then_now`, `lease_at_answer`, `lease_from_answer`, `split_here`; main failed 7 of
+  60 such runs, those among them); `tests/render.rs` 20 runs at 44 to 112, `cancel`, `blur_status` and
+  `backend_panics` all 20 (`refusals` 3 and `timed` 1; after their fixes 20 more at 56 to 128, all passed);
+  `tests/attached.rs` 20 runs at 101 to 132, all passed; `held_up` alone 20 runs at 118 to 131, all passed; the full
+  `cargo test -p mcp` at the machine's own load of 74 to 95 and `-p link --features sim` passed. Mutations: the
+  500 ms back (`bye_late` fails), the reader not ending at the exit (`reader_ends`), no pre-read of the tee
+  (`attach_sees_camera`), the drop without the hold (`drop_waits_forks`), the sweep leaving waiting exports
+  (`hand_back_waiting`), the lock not let go at `HOLD` (`hold_tries`), the quick period ignored (`stuck`,
+  `stuck_timed`, `wedged_waits`, `lost_beside`, `watchdog`, `blur_runs`), the link's check removed (`cancel_waiting`,
+  5 of 5), the rate over the run's time (`blur_status`), no cancel of a run whose submit returned after the cancel
+  (`cancel`); `refusals` and `timed` changed only what they accept, not mutation-checked. Left: the window's lease
+  tests under load (t_4a21b8db).
 - [x] **A headless host never cancelled the run of a submit under way at a device loss** (found in M4 stage 4b's fix
   round, the same since M3; fixed 2026-12-15): `Shared::lost` marked the job, so it was settled failed with the loss
   `GRACE` after, but no cancel reached the run its submit then returned (the runs already on their lanes are
