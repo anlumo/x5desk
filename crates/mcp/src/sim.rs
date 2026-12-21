@@ -116,6 +116,8 @@ pub struct Sim {
     /// another process holds the camera's USB interface: a connect fails as nusb's does on macOS ([`in_use`]), also
     /// without `usb.lock`
     pub held: Arc<AtomicBool>,
+    /// the next this many connects fail as [`Sim::held`]'s: a claim let go of at a moment of the sim's, not the test's
+    pub refuse: Arc<AtomicU32>,
     /// the dir is the caller's ([`Opts::dir`]): it stays
     keep: bool,
     /// `usb.lock` while a session of this one holds it
@@ -176,6 +178,7 @@ impl Sim {
             card,
             agent,
             held: Arc::default(),
+            refuse: Arc::default(),
             keep: o.dir.is_some(),
             lock: Arc::default(),
             shared: o.share.then(Arc::default),
@@ -187,8 +190,13 @@ impl Sim {
     pub fn connect(&self) -> Connect {
         let (f, rate, held) = (self.fake.clone(), self.rate, self.held.clone());
         let (dir, lock, shared) = (self.dir.clone(), self.lock.clone(), self.shared.clone());
+        let refuse = self.refuse.clone();
         Box::new(move || {
-            let claim = match held.load(Relaxed) {
+            let refused = held.load(Relaxed)
+                || refuse
+                    .try_update(Relaxed, Relaxed, |n| n.checked_sub(1))
+                    .is_ok();
+            let claim = match refused {
                 true => Err(in_use()),
                 false => claim(&dir, &lock),
             };

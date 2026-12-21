@@ -2026,6 +2026,55 @@ format the SD card.
   (`lease_from_answer` fails), an ask that keeps the wait's end (`lent_then_now` fails at "still lent"), the
   window's sleep a whole `retry` after the claim (`lent_asks_on_time` fails, 2.00 s, 3 of 3). Not done: a stall of
   the test process longer than 3 s would still lapse a wait; the app's 10 s margin was not tested under load.
+- [x] **Rare mcp load flakes on main** (seen once each in 60 runs of `window:: remote::` beside 24 burners on bafa497,
+  none in 30 on `kanban/mcp-load-flakes-2`; fixed 2026-12-21 on `kanban/mcp-rare-flakes`, first on that branch, then
+  rebased onto main once main had it). Verdicts: (a) fixed by `kanban/mcp-load-flakes-2`, (b) test timing, (c) a
+  product race. None was (c).
+
+  | Test (`window::` but last)   | Failure on bafa497                         | Verdict  | Change                     |
+  |-------------------------------|--------------------------------------------|----------|----------------------------|
+  | `lent_again`                  | "tried again while it waits"               | (b)      | `Sim::refuse`              |
+  | `split`                       | not hosting 10 s after the user's Connect  | (b)      | 30 s wait, more said       |
+  | `unplugged`                   | `assert!(done)` after `end(hs, END)`       | (b)      | `end(hs, ENDS)`; watched   |
+  | `yield_stuck`                 | `assert!(done)` after `end(hs, END)`       | (b)      | `end(hs, ENDS)`            |
+  | `end_in_attach`               | "the socket went with the attach" (1 s)    | (a), (b) | 10 s wait; end in END      |
+  | `timed_unbegun`               | Busy, recording since 8.05 s, until 119.95 | (b)      | sim capture's `held`       |
+  | `remote::tests::dies_at_once` | `retry_in` 1.32 s, not over `RETRY[0]`     | (b)      | checked against time since |
+
+  - `lent_again`: the test lifted the sim's claim after a 400 ms sleep, under load after the lend's claim (the host's
+    1 s `RETRY`) and its last plain connect had gone; a lend is claimed once, by design. `Sim::refuse` refuses the
+    next n connects instead: the first claim is refused, the next goes through, whenever they come.
+  - `split`, `unplugged`, `yield_stuck`: all in run 60, with `encoder_idle` and `lost_submit_window`, whose fake
+    renders went 3 to 8 times slow then. `end_blocking` kept its bound (the helper's 10 s check passed); only the end
+    task was not done within END's 7 s, and `yield_stuck`'s end has nothing to wait for (the takeover aborted, no
+    host): its runtime did not get to run, no end deadline was overrun. The two end with `ENDS` (30 s; the end has to
+    finish, END's bound is not what they test), the helper allows 10 s past any bound, and `split` waits 30 s for
+    Hosting, as the file's other waits do, printing the camera's state and notes if not.
+  - `unplugged`, too (in review, once, at a load of 90 to 120): after a fixed `RETRY * 3` sleep it asserted one look at
+    `Waiting { !lent }`, but a re-ask past `endpoint::ANSWER` (3 s) under load leaves the window `Client { "did not
+    answer within 3 s" }` until its next ask after `AGAIN`, which is ordinary behaviour. The test now watches the whole
+    `RETRY * 3`: each look is `Waiting { !lent }` or that `Client`, the host's lease is never lent, and the host's and
+    window's connections stay `(On, Off)`. Take over now counts only while `Waiting`, so it is pressed again until the
+    window hosts.
+  - `end_in_attach`: a listener's drop left the socket's file for good when a fork held a copy of the election's lock
+    (034a9b1 waits for forks now), or 1 s was short. The kept files stay locked meanwhile, so 10 s still fails an
+    attach that waits for them; its end is bounded by END, not 1 s.
+  - `timed_unbegun`: the fake camera began at its fixed 8 s lag before the busy answer came (the start's 5 s wait, then
+    3 s), and the host counted correctly from the begin. cam's `sim::Capt::held` lets the camera begin when the test
+    says; the check allows for `host::LATE`, past which `until_s` shortens.
+  - `dies_at_once`: `retry_in` counts down, and was read 1.7 s after the second failure. The check is that `retry_in`
+    and the time since the second check began add up to at least `RETRY[1]`.
+
+  Checked: the 7 tests (`--exact`) 60 runs beside 24 burners at a load average of 109 to 134 (other workers' jobs
+  too), all passed; 15 runs of all of `window:: remote::` at 112 to 131 passed too, with a probe in the tests' scope
+  that saw no wake 300 ms late, and no end in them took over 1.6 s, so that stall was not reproduced. Mutations, each
+  failing its test: a lend's claim not tried again (`lent_again`), an unbegun recording counted from its ask
+  (`timed_unbegun`), the sim's `held` ignored (`timed_unbegun`, capturing at once), the second failure scheduled at
+  `RETRY[0]` (`dies_at_once`), the window asking with `want_camera: true` (`unplugged`: caught by its state check, and
+  by "never lent" with the state check disabled). After the rebase onto main 9b6ef58, the 7 tests 60 runs beside 24
+  burners (load 32 to 52) and 60 beside 48 (35 to 57; the machine was otherwise quieter than before), all passed.
+  Left: what slowed run 60 is not known; other `assert!(done)` after
+  `end(hs, END)` in `window/tests.rs` share that exposure.
 - [x] **A headless host never cancelled the run of a submit under way at a device loss** (found in M4 stage 4b's fix
   round, the same since M3; fixed 2026-12-15): `Shared::lost` marked the job, so it was settled failed with the loss
   `GRACE` after, but no cancel reached the run its submit then returned (the runs already on their lanes are

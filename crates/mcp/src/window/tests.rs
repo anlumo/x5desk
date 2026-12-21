@@ -376,8 +376,8 @@ fn start(d: &Dir, w: &Win) -> Hosting {
     Hosting::start(wopts(d), w.attach(), d.sock()).unwrap()
 }
 
-/// Ends `hs` with `bound` off the runtime's threads: whether it came within it, and how long it took (within 10 s, or
-/// the test fails instead of hanging).
+/// Ends `hs` with `bound` off the runtime's threads: whether it came within it, and how long it took (within 10 s past
+/// the bound, or the test fails instead of hanging).
 pub(crate) async fn end(hs: Hosting, bound: Duration) -> (bool, Duration) {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
@@ -385,11 +385,16 @@ pub(crate) async fn end(hs: Hosting, bound: Duration) -> (bool, Duration) {
         let r = hs.end_blocking(bound);
         let _ = tx.send((r, t.elapsed()));
     });
-    tokio::task::spawn_blocking(move || rx.recv_timeout(Duration::from_secs(10)))
+    tokio::task::spawn_blocking(move || rx.recv_timeout(bound + Duration::from_secs(10)))
         .await
         .unwrap()
-        .expect("end_blocking returned within 10 s")
+        .expect("end_blocking returned within 10 s past its bound")
 }
+
+/// A bound for an end that a test only needs to finish (not [`END`]'s: `end_blocking` keeps that, done or not): under
+/// load an end with nothing to wait for (`yield_stuck`'s) once missed END, in a run whose fake renders went 3 to 8
+/// times slow.
+const ENDS: Duration = Duration::from_secs(30);
 
 /// A front's client on 2025-11-25 (it initializes once), by its lines.
 struct Stdio {
@@ -791,9 +796,9 @@ async fn recording() {
     h.shutdown().await;
 }
 
-/// A timed recording the camera has not begun yet (it begins 8 s after the start, past the start's 5 s wait): busy,
-/// its busy answer's `until_s` all its seconds (they count from the camera's begin); stopped meanwhile, it stops once
-/// the camera begins, and the host yields.
+/// A timed recording the camera has not begun yet (it begins once the test lets it, past the start's 5 s wait): busy,
+/// its busy answer's `until_s` all its seconds (they count from the camera's begin; from `host::LATE` past the start
+/// fewer); stopped meanwhile, it stops once the camera begins, and the host yields.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn timed_unbegun() {
     let d = Dir::new("tub");
@@ -804,7 +809,12 @@ async fn timed_unbegun() {
         .await
         .unwrap();
     let cam = &h.sim().unwrap().fake;
-    cam.lock().unwrap().capture.as_mut().unwrap().lag = Some(Duration::from_secs(8));
+    {
+        let mut g = cam.lock().unwrap();
+        let k = g.capture.as_mut().unwrap();
+        // held, not timed: under load the busy answer came 8 s after the start, the camera begun by then
+        (k.lag, k.held) = (Some(Duration::ZERO), true);
+    }
     let r = call(
         &c,
         "capture_record",
@@ -816,11 +826,23 @@ async fn timed_unbegun() {
     let Take::Busy(b) = take(&d.sock(), ask("a", false, false)).await else {
         panic!("busy")
     };
-    assert_eq!(b.recording.map(|r| r.1), Some(Some(120.0)), "{b:?}");
-    cam.lock().unwrap().capture.as_mut().unwrap().lag = None;
+    let (since, left) = b.recording.expect("recording");
+    let left = left.expect("timed");
+    // `since` counts from the start's ask, the bound from its answer (later): within LATE of the ask all its seconds
+    let late = crate::host::LATE.as_secs_f64();
+    if since < late - 0.5 {
+        assert_eq!(left, 120.0, "{b:?}");
+    } else {
+        assert!(left <= 120.0 && left >= 120.0 + late - since - 0.5, "{b:?}");
+    }
     call(&c, "capture_record", json!({ "action": "stop" }))
         .await
         .unwrap();
+    {
+        let mut g = cam.lock().unwrap();
+        let k = g.capture.as_mut().unwrap();
+        (k.lag, k.held) = (None, false);
+    }
     assert!(until(20.0, || h.with(|s| s.rec.is_none())).await);
     let t = take(&d.sock(), ask("a", false, false)).await;
     assert!(matches!(t, Take::Bound(..)), "{t:?}");
@@ -2049,8 +2071,9 @@ async fn end_in_attach() {
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(hs.state(), HostSt::Starting, "waits for the kept files");
     hs.end_async();
+    // the kept files' lock is held until after this: an attach that waited for them would keep the socket for good
     assert!(
-        until(1.0, || !d.sock().exists()).await,
+        until(10.0, || !d.sock().exists()).await,
         "the socket went with the attach"
     );
     drop(k);
@@ -2058,8 +2081,8 @@ async fn end_in_attach() {
     let k = crate::config::lock_file(&kf).unwrap();
     assert!(k.try_lock().is_ok(), "no attach left took the kept files");
     drop(k);
-    let (done, took) = end(hs, Duration::from_secs(1)).await;
-    assert!(done && took < Duration::from_millis(1500), "{took:?}");
+    let (done, took) = end(hs, END).await;
+    assert!(done, "{took:?}");
     assert!(!d.sock().exists());
 }
 
@@ -2078,21 +2101,35 @@ async fn unplugged() {
     let hs = start(&d, &w);
     let waits = || matches!(hs.state(), HostSt::Waiting { .. });
     assert!(until(10.0, waits).await, "{:?}", hs.state());
-    tokio::time::sleep(RETRY * 3).await;
-    assert!(
-        matches!(hs.state(), HostSt::Waiting { busy } if !busy.lent),
-        "{:?}",
-        hs.state()
-    );
-    assert_eq!((conn(&h), w.conn()), (Link::On, Link::Off));
-    hs.take_now();
+    // RETRY * 3 of asks again, watched throughout: none lends the camera, the host keeps it, the window connects none
+    // of its own. A re-ask past ANSWER under load leaves the window Client ("did not answer") until its next ask after
+    // AGAIN finds the host busy again: not a lend, so passed over.
+    let t = Instant::now();
+    while t.elapsed() < RETRY * 3 {
+        let st = hs.state();
+        assert!(
+            matches!(st, HostSt::Waiting { ref busy } if !busy.lent)
+                || matches!(st, HostSt::Client { ref why } if why.contains("did not answer")),
+            "{st:?}"
+        );
+        assert!(!h.sh.leased().is_some_and(|l| l.lent), "never lent");
+        assert_eq!((conn(&h), w.conn()), (Link::On, Link::Off));
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    // "Take over now" counts only while Waiting (a silent re-ask drops it): pressed again until it hosts
     let hosting = || matches!(hs.state(), HostSt::Hosting { .. });
-    assert!(until(30.0, hosting).await, "{:?}", hs.state());
+    let pressed = || {
+        if waits() {
+            hs.take_now()
+        }
+        hosting()
+    };
+    assert!(until(30.0, pressed).await, "{:?}", hs.state());
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert_eq!(w.conn(), Link::Off, "no connect of the window's own");
     assert!(!clocked(&w.sim));
-    let (done, _) = end(hs, END).await;
-    assert!(done);
+    let (done, took) = end(hs, ENDS).await;
+    assert!(done, "{took:?}");
 }
 
 /// A recording whose call passed its first look before the window's wait began, then waited for the camera's turn, is
@@ -2676,8 +2713,8 @@ async fn yield_stuck() {
         "{:?}",
         hs.state()
     );
-    let (done, _) = end(hs, END).await;
-    assert!(done);
+    let (done, took) = end(hs, ENDS).await;
+    assert!(done, "{took:?}");
 }
 
 /// Bound with nobody of its endpoint holding the camera, the window's own connect is refused as another process's claim
@@ -2721,7 +2758,13 @@ async fn split() {
     // the user's Connect: hosted without waiting for the next look
     w.w.tx.send(Cmd::Connect { clock: true }).unwrap();
     let hosting = || matches!(hs.state(), HostSt::Hosting { .. });
-    assert!(until(10.0, hosting).await, "{:?}", hs.state());
+    assert!(
+        until(30.0, hosting).await,
+        "{:?} {:?} {:?}",
+        hs.state(),
+        w.conn(),
+        w.notes.lock().unwrap()
+    );
     assert_eq!(seen(&hs), Link::On, "connected before it serves");
     assert!(until(5.0, || on(&w)).await, "with the clock");
     assert_eq!(w.sessions(), 1);
@@ -3325,17 +3368,23 @@ async fn lent_again() {
     call(&c, "camera_connect", json!({})).await.unwrap();
     export(&c, &d, &f).await;
     let w = Win::deferring(&d).await;
-    w.sim.held.store(true, SeqCst);
+    // the host's claim outlasts its answer by the window's first connect: let go of at the sim's moment, as a real one
+    // is (a test's sleep, then a release, missed the claim's window under load)
+    w.sim.refuse.store(1, SeqCst);
     let hs = start(&d, &w);
     let lent = || matches!(hs.state(), HostSt::Waiting { busy } if busy.lent);
     assert!(until(10.0, lent).await, "{:?}", hs.state());
-    tokio::time::sleep(Duration::from_millis(400)).await;
-    assert_eq!(w.conn(), Link::Off, "still refused");
-    w.sim.held.store(false, SeqCst);
-    // within the host's retry (RETRY), the window's next ask then keeping its wait
+    // tried again within the claim's window (the host's RETRY), the window's next ask then keeping its wait
     assert!(
-        until(RETRY.as_secs_f64(), || w.conn() == Link::On).await,
+        until(10.0, || w.conn() == Link::On).await,
         "tried again while it waits"
+    );
+    assert_eq!(w.sim.refuse.load(SeqCst), 0, "refused first");
+    let log = std::fs::read_to_string(w.sim.dir.join(sim::CAMLOG)).unwrap_or_default();
+    assert_eq!(
+        log.lines().filter(|l| l.ends_with(" in use")).count(),
+        1,
+        "{log}"
     );
     assert!(lent(), "{:?}", hs.state());
     assert!(until(5.0, || clocked(&w.sim)).await, "with the clock");
