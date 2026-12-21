@@ -948,6 +948,35 @@ async fn replaced_meanwhile() {
     w.end().await;
 }
 
+/// Another open (the user's, another agent's) between a change's read of what the Viewer shows and the change: the
+/// change names the file it read, so the player refuses it ([`crate::player::ANOTHER`]) and the file open now is
+/// left as it was (each change set to alter it: paused for play, playing for pause).
+#[tokio::test(flavor = "multi_thread")]
+async fn changed_meanwhile() {
+    let d = Dir::new("changed");
+    let f = Arc::new(Fake::new());
+    let w = window(&d, "read,player", Some(f.clone())).await;
+    let c = &w.c;
+    let theirs = d.0.join("in").join("VID_20260117_150000_00_636.insv");
+    for (n, call) in [
+        ("seek", "seek"),
+        ("play", "play"),
+        ("pause", "pause"),
+        ("set_view", "view"),
+    ] {
+        f.st.lock().unwrap().open = Some(open(&d.rec(), true));
+        let mut b = open(&theirs, false);
+        b.playing = n == "pause";
+        *f.swap.lock().unwrap() = Some(("state", Some(b.clone())));
+        let e = err(c, n, args(n, &d)).await;
+        assert_eq!(e, crate::player::ANOTHER, "{n}");
+        let last = f.calls().last().cloned().unwrap_or_default();
+        assert!(last.starts_with(call), "{n}: made, and refused: {last}");
+        assert_eq!(f.st.lock().unwrap().open, Some(b), "{n}: theirs untouched");
+    }
+    w.end().await;
+}
+
 /// A call that gets no seat within [`SEAT`] is not made, though one frees well within its bound: it would run with
 /// little of its bound left, after its tool answered; `go` is looked at once it has a seat, the call not made if it
 /// says no.
@@ -965,15 +994,22 @@ async fn late_seat() {
         drop(all)
     });
     let t0 = Instant::now();
-    let r = within(&s, QUICK, ready, |p| p.seek(2.0)).await;
+    let x = Path::new("/x/VID.insv");
+    let r = within(&s, QUICK, ready, move |p| p.seek(x, 2.0)).await;
     assert_eq!(r, Err(No::Crowded));
     assert!(t0.elapsed() >= SEAT, "{:?}", t0.elapsed());
     t.await.unwrap();
     // a seat free at once; the call made only if `go` lets it
-    let r = within(&s, QUICK, || Err("held off".into()), |p| p.seek(3.0)).await;
+    let r = within(
+        &s,
+        QUICK,
+        || Err("held off".into()),
+        move |p| p.seek(x, 3.0),
+    )
+    .await;
     assert_eq!(r, Ok(Err("held off".to_string())));
     assert_eq!(f.calls(), Vec::<String>::new());
-    let r = within(&s, QUICK, ready, |p| p.seek(4.0)).await;
+    let r = within(&s, QUICK, ready, move |p| p.seek(x, 4.0)).await;
     assert_eq!(r, Ok(Ok(())));
     assert_eq!(f.calls(), ["seek 4"]);
     assert_eq!(s.free.available_permits(), CALLS);
