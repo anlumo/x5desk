@@ -2305,6 +2305,90 @@ fn stop_at_end() {
     }
 }
 
+/// A 256² still of `src` at 1 s (GOP 1's IDR) through the stitch, a view 60° wide aimed `yaw` degrees round: each
+/// pixel's level (the mean of its RGB), row by row.
+fn aimed(g: &Gpu, cx: &Ctx, src: &Path, yaw: f32, name: &str) -> Vec<f64> {
+    let path = out(name);
+    let view = View {
+        yaw,
+        fov: 60.0,
+        ..View::default()
+    };
+    let job = Job {
+        out: Out::Flat {
+            w: 256,
+            h: 256,
+            view: Some(Box::new(move |_| view)),
+        },
+        enc: Enc::Jpeg(95, 0.0),
+        // the player's colour matching: the one frame's fit in full
+        colour: Some(1.0),
+        ..flat_job(src, [1.0, 1.0], &path)
+    };
+    let stop = AtomicBool::new(false);
+    run(g, cx, job, Dest::default(), &stop, &mut |_| {}).unwrap();
+    let mut px = vec![];
+    let size =
+        (media::mjpeg::Mjpeg::default().rgba(&std::fs::read(&path).unwrap(), &mut px)).unwrap();
+    assert_eq!(size, (256, 256));
+    (px.chunks(4))
+        .map(|p| p[..3].iter().map(|&c| c as f64).sum::<f64>() / 3.0)
+        .collect()
+}
+
+/// A 256² picture's (`aimed`) mean step between neighbours: along its rows, along its columns.
+fn steps(a: &[f64]) -> [f64; 2] {
+    let (n, mut s) = (256, [0.0; 2]);
+    for r in 0..n - 1 {
+        for c in 0..n - 1 {
+            let v = a[r * n + c];
+            s[0] += (a[r * n + c + 1] - v).abs();
+            s[1] += (a[(r + 1) * n + c] - v).abs();
+        }
+    }
+    s.map(|x| x / ((n - 1) * (n - 1)) as f64)
+}
+
+/// `synth::Look::Pattern` through the stitch: a view aimed ahead (lens 0, at the panorama's centre) shows its bands
+/// (steps one way only), one aimed behind (lens 1) its squares (steps both ways alike), and the two views differ.
+/// synth's own grey look (`synth::insv`) shows neither: both views flat and alike, its two lens greys evened out
+/// by the colour fit.
+#[test]
+fn synth_pattern() {
+    let (_l, g, cx) = gpu();
+    let apart = |a: &[f64], b: &[f64]| {
+        a.iter().zip(b).map(|(x, y)| (x - y).abs()).sum::<f64>() / a.len() as f64
+    };
+    let src = out("synth_pattern.insv");
+    export::synth::insv_as(&src, 60, 256, export::synth::Look::Pattern).unwrap();
+    let (ahead, behind) = (
+        aimed(&g, &cx, &src, 0.0, "synth_ahead.jpg"),
+        aimed(&g, &cx, &src, 180.0, "synth_behind.jpg"),
+    );
+    let (s0, s1, d) = (steps(&ahead), steps(&behind), apart(&ahead, &behind));
+    eprintln!("pattern: ahead steps {s0:.2?}, behind {s1:.2?}, {d:.1} apart");
+    let lo_hi = |s: [f64; 2]| (s[0].min(s[1]), s[0].max(s[1]));
+    // a 100-level edge every 8 lens pixels, about 24 view pixels at this width: 3.6 a pixel each way it crosses
+    let (lo, hi) = lo_hi(s0);
+    assert!(hi > 2.0 && lo < hi / 4.0, "lens 0's bands ahead: {s0:?}");
+    let (lo, hi) = lo_hi(s1);
+    assert!(lo > 2.0 && hi < lo * 2.0, "lens 1's squares behind: {s1:?}");
+    assert!(d > 10.0, "another aim, another picture: {d}");
+    let src = out("synth_grey.insv");
+    export::synth::insv(&src, 60, 256).unwrap();
+    let (ahead, behind) = (
+        aimed(&g, &cx, &src, 0.0, "synth_grey_ahead.jpg"),
+        aimed(&g, &cx, &src, 180.0, "synth_grey_behind.jpg"),
+    );
+    let (s0, s1, d) = (steps(&ahead), steps(&behind), apart(&ahead, &behind));
+    eprintln!("grey: ahead steps {s0:.2?}, behind {s1:.2?}, {d:.1} apart");
+    assert!(
+        lo_hi(s0).1 < 1.0 && lo_hi(s1).1 < 1.0,
+        "flat: {s0:?} {s1:?}"
+    );
+    assert!(d < 3.0, "grey all round: {d}");
+}
+
 /// `read_exact_at` of a file, on either platform.
 fn read_at(f: &std::fs::File, mut b: &mut [u8], mut at: u64) -> std::io::Result<()> {
     #[cfg(unix)]

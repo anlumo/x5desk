@@ -2,7 +2,7 @@
 //! hand-made H.264 High stream (`pcm`), whether the X5's H.265 decodes at its size (`h265`), what the device decodes
 //! and encodes per profile (`caps`), and one picture through each encoder (`encode`). The test streams (`sets`,
 //! `flat`, `skip`, `broken`) are I_PCM pictures of one luma value each, so every picture decodes exactly; crate
-//! export's synthetic recording and the concealment tests use them too.
+//! export's synthetic recording (with `picture`'s patterns too) and the concealment tests use them as well.
 #[cfg(any(target_os = "linux", windows))]
 use crate::decode;
 #[cfg(target_os = "macos")]
@@ -80,10 +80,17 @@ fn idr(id: u32) -> W {
 
 /// An IDR (`idr_pic_id` `id`) whose luma is `y` all over, chroma 128.
 pub fn flat(side: u32, id: u32, y: u8) -> Vec<u8> {
+    picture(side, id, |_, _| y)
+}
+
+/// An IDR (`idr_pic_id` `id`) whose luma at column x, row y is `y(x, y)`, chroma 128.
+pub fn picture(side: u32, id: u32, y: impl Fn(u32, u32) -> u8) -> Vec<u8> {
     let mut w = idr(id);
-    for _ in 0..(side / 16) * (side / 16) {
+    let mbs = side / 16;
+    for m in 0..mbs * mbs {
+        let (x0, y0) = (m % mbs * 16, m / mbs * 16);
         w.ue(25).align();
-        (0..256).for_each(|_| _ = w.u(8, y as u32));
+        (0..256).for_each(|i| _ = w.u(8, y(x0 + i % 16, y0 + i / 16) as u32));
         (0..128).for_each(|_| _ = w.u(8, 128));
     }
     w.nal()
