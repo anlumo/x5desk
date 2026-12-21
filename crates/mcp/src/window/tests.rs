@@ -1659,26 +1659,26 @@ async fn dropped() {
 }
 
 /// The window lets go of the election's lock once it held it for `HOLD`, also across hosts that drop the yield: an
-/// elector waiting meanwhile is not stalled longer.
+/// elector waiting meanwhile gets in while the takeover goes on (a takeover that kept the lock would let it in only at
+/// its end, after its three tries). Not timed: a loaded test run stretches each step.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn hold_tries() {
     let d = Dir::new("holdt");
-    dropping(&d).await;
+    let n = dropping(&d).await;
     let p = d.sock();
-    let t0 = Instant::now();
-    let w = tokio::spawn(async move { take(&p, ask("a", false, false)).await });
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    let w = tokio::task::spawn_blocking(move || {
+        let t = endpoint::take(&p, &ask("a", false, false));
+        (t, Instant::now())
+    });
+    // the takeover holds the lock: it asked
+    assert!(until(10.0, || n.load(SeqCst) >= 1).await);
     let Role::Proxy(..) = endpoint::elect(&d.sock()).await.unwrap() else {
         panic!("a proxy of the host")
     };
-    let e = t0.elapsed();
-    assert!(
-        e < endpoint::HOLD + Duration::from_millis(500),
-        "the lock held past {:?}: {e:?}",
-        endpoint::HOLD
-    );
-    let t = w.await.unwrap();
+    let got = Instant::now();
+    let (t, ended) = w.await.unwrap();
     assert!(matches!(t, Take::Dropped), "{t:?}");
+    assert!(got < ended, "the elector got in only at the takeover's end");
 }
 
 /// A socket that still takes connections a moment after the yielding host's connection ended is another host's: the

@@ -1175,7 +1175,11 @@ async fn hand_back_waiting() {
     let pid = r.pid().unwrap();
     drop((c, h));
     let (done, took) = end(hs, END).await;
-    assert!(done && took < crate::host::RENDERS, "{took:?}");
+    assert!(done && took < END, "{took:?}");
+    // settled by the sweep, not by the wind-down at `host::RENDERS` (the end's other steps take their own time, which
+    // load stretches past that)
+    let l = d.log();
+    assert!(!l.contains("at the host's end"), "{l}");
     assert!(gone(pid), "the worker is gone with the end");
     let (k, _) = Renders::load(d.state().join("mcp-renders")).unwrap();
     let e = (k.v.iter().find(|j| j.h == x["job"]))
