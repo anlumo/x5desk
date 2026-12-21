@@ -8,7 +8,7 @@ use std::{
     iter,
     os::fd::{AsRawFd, RawFd},
     ptr,
-    sync::{Arc, OnceLock},
+    sync::{Arc, OnceLock, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard},
     time::{Duration, Instant},
 };
 use video::Gpu;
@@ -17,6 +17,21 @@ use wgpu_hal::api::Vulkan as Vk;
 pub(crate) fn gpu() -> &'static Arc<Gpu> {
     static G: OnceLock<Arc<Gpu>> = OnceLock::new();
     G.get_or_init(|| Arc::new(Gpu::new().expect("GPU")))
+}
+
+/// Who is on [`gpu`]'s one queue: every test that uses it holds [`beside`] or [`alone`] throughout, taken once and
+/// first (a second `beside` in the same test can deadlock with a waiting `alone`). A failed test's poison doesn't fail
+/// the next.
+static QUEUE: RwLock<()> = RwLock::new(());
+
+/// For a test that may share the queue with others.
+fn beside() -> RwLockReadGuard<'static, ()> {
+    QUEUE.read().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// For a test that draws [`slow`] frames, which hold up everyone else's, or that needs its quick ones done in time.
+fn alone() -> RwLockWriteGuard<'static, ()> {
+    QUEUE.write().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// The test's own path in `$XDG_RUNTIME_DIR`, `<name>-<pid><ext>`; dropping it removes it with what it holds, also
@@ -326,6 +341,7 @@ pub(crate) fn ino(fd: RawFd) -> u64 {
 
 #[test]
 fn probe() {
+    let _q = beside();
     let g = gpu();
     for f in [Fmt::Rgba, Fmt::Bgra, Fmt::Nv12] {
         let m = modifiers(g, f, crate::pw::USAGE, 3840, 1920);
@@ -356,6 +372,7 @@ const CS: &str = r#"
 /// `out`) and a copy of an NV12 buffer in the stitcher's layout (pitch = width, Y rows then CbCr rows).
 #[test]
 fn writers() {
+    let _q = beside();
     let (g, pat) = (gpu(), Pat::new(gpu()));
     let (w, h, u) = (3840, 1920, crate::pw::USAGE);
     let d = &g.device;
@@ -493,6 +510,7 @@ fn writers() {
 /// path leaves the image in COPY_SRC) and a frame dropped unqueued (COLOR_TARGET); then a frame goes out.
 #[test]
 fn retrack() {
+    let _q = beside();
     let (g, pat) = (gpu(), Pat::new(gpu()));
     let (w, h, u) = (1920, 1080, crate::pw::USAGE);
     let out = g.device.create_buffer(&wgpu::BufferDescriptor {
@@ -548,6 +566,7 @@ fn retrack() {
 /// fence on the DMA-BUF while a slow frame renders.
 #[test]
 fn linear() {
+    let _q = beside();
     let (g, pat) = (gpu(), Pat::new(gpu()));
     let (w, h) = (1920, 1080);
     for fmt in [Fmt::Rgba, Fmt::Bgra, Fmt::Nv12] {
@@ -861,6 +880,7 @@ fn readback(g: &Gpu, t: &wgpu::Texture, vi: vk::Image, fam: u32) -> Vec<(Vec<u8>
 /// plane layout, read it back, compare.
 #[test]
 fn tiled() {
+    let _q = beside();
     let (g, pat) = (gpu(), Pat::new(gpu()));
     let (w, h) = (1920, 1080);
     for fmt in [Fmt::Rgba, Fmt::Bgra, Fmt::Nv12] {
@@ -905,6 +925,7 @@ fn tiled() {
 #[test]
 fn obs_dmabuf() {
     use crate::obs::*;
+    let _q = beside();
     let (g, pat) = (gpu(), Pat::new(gpu()));
     let d = Run::new("x5desk-dmabuf", "");
     let p = d.0.join("obs.sock");
@@ -1007,6 +1028,7 @@ fn obs_dmabuf() {
 #[test]
 fn obs_mods() {
     use crate::obs::*;
+    let _q = beside();
     let (g, pat) = (gpu(), Pat::new(gpu()));
     let d = Run::new("x5desk-mods", "");
     let p = d.0.join("obs.sock");
@@ -1305,12 +1327,9 @@ impl Sink {
     }
 
     fn with<R>(&self, f: impl FnOnce(&mut SinkSt) -> R) -> R {
-        unsafe {
-            pw::pw_thread_loop_lock(self.tl);
-            let r = f(&mut *self.st);
-            pw::pw_thread_loop_unlock(self.tl);
-            r
-        }
+        // a guard: a check that fails in `f` must not leave the loop locked, or `drop` waits for it forever
+        let _l = pw::Lock::new(self.tl);
+        f(unsafe { &mut *self.st })
     }
 }
 
@@ -1381,6 +1400,7 @@ fn dump(id: u32) -> Option<String> {
 /// pw-dump shows the node's properties and the negotiated format.
 #[test]
 fn pw_linear() {
+    let _q = beside();
     let (g, pat) = (gpu(), Pat::new(gpu()));
     let cam = Cam::new(g.clone(), "X5 test linear", &pw::SIZES, 30).unwrap();
     let id = node(&cam);
@@ -1445,6 +1465,7 @@ fn pw_linear() {
 /// every one with the pattern of the frame its pts names.
 #[test]
 fn pw_two() {
+    let _q = beside();
     let (g, pat) = (gpu(), Pat::new(gpu()));
     let cam = Cam::new(g.clone(), "X5 test two", &pw::SIZES, 30).unwrap();
     node(&cam);
@@ -1485,6 +1506,7 @@ fn pw_two() {
 /// the pattern.
 #[test]
 fn pw_tiled() {
+    let _q = beside();
     let (g, pat) = (gpu(), Pat::new(gpu()));
     let (w, h) = (3840, 1920);
     let cam = Cam::new(g.clone(), "X5 test tiled", &pw::SIZES, 30).unwrap();
@@ -1540,6 +1562,7 @@ fn pw_tiled() {
 /// A consumer without DMA-BUF: MemFd buffers with the frame copied through the CPU, BGRx and NV12.
 #[test]
 fn pw_memfd() {
+    let _q = beside();
     let (g, pat) = (gpu(), Pat::new(gpu()));
     for (fmt, name) in [
         (Fmt::Bgra, "X5 test memfd bgrx"),
@@ -1566,11 +1589,105 @@ fn pw_memfd() {
     }
 }
 
+/// The `spin` with which a 1080p frame of the pattern keeps the GPU busy for at least 0.4 s.
+fn slow(g: &Gpu, pat: &Pat) -> u32 {
+    let img = Image::new(g, Fmt::Rgba, 1920, 1080, U, &[LINEAR]).unwrap();
+    let mut spin = 1000;
+    loop {
+        img.acquire().unwrap();
+        pat.draw(g, &img.tex, 0, spin);
+        let sf = img.release().unwrap();
+        let t = Instant::now();
+        assert!(readable(sf.as_raw_fd(), 5000), "spin {spin}: over 5 s");
+        if t.elapsed() >= Duration::from_millis(400) {
+            println!("spin {spin}: {:?}", t.elapsed());
+            return spin;
+        }
+        spin *= 2;
+    }
+}
+
+/// A tick at 30 fps, and the half of it after which the live outputs count a frame in flight as late.
+const TICK: Duration = Duration::from_millis(33);
+const HALF: Duration = Duration::from_micros(16_500);
+
+/// [`Image::late`], the live outputs' sign of a GPU short of time: a slow frame still in flight at the next tick is
+/// late, not one just released, nor once it is done, nor a quick one; nor a done frame whose DMA-BUF carries another
+/// unsignalled write fence (a reader's).
+#[test]
+fn late() {
+    let _q = alone();
+    let (g, pat) = (gpu(), Pat::new(gpu()));
+    let spin = slow(g, &pat);
+    let new = || Image::new(g, Fmt::Rgba, 1920, 1080, U, &[LINEAR]).unwrap();
+    let (img, other) = (new(), new());
+    let frame = |i: &Image, spin| {
+        i.acquire().unwrap();
+        pat.draw(g, &i.tex, 0, spin);
+        i.release().unwrap()
+    };
+    assert!(!img.late(Duration::ZERO), "nothing released yet");
+    let sf = frame(&img, spin);
+    assert!(!img.late(Duration::from_secs(60)), "just released");
+    std::thread::sleep(TICK);
+    assert!(img.late(HALF), "in flight at the next tick");
+    assert!(readable(sf.as_raw_fd(), 5000));
+    assert!(!img.late(Duration::ZERO), "done");
+    let sf = frame(&img, 0);
+    assert!(readable(sf.as_raw_fd(), 5000));
+    assert!(!img.late(Duration::ZERO), "quick");
+    let sf = frame(&other, spin);
+    attach(img.fd.as_raw_fd(), sf.as_raw_fd()).unwrap();
+    assert!(!readable(img.fd.as_raw_fd(), 0), "the DMA-BUF is busy");
+    assert!(!img.late(Duration::ZERO), "its frame is done");
+    assert!(other.late(Duration::ZERO));
+}
+
+/// [`Cam::late`] on both paths, DMA-BUF and MemFd: a slow frame still in flight at the next tick is late until the GPU
+/// is done with it; a quick one isn't.
+#[test]
+fn pw_late() {
+    let _q = alone();
+    let (g, pat) = (gpu(), Pat::new(gpu()));
+    let spin = slow(g, &pat);
+    for (name, mods) in [
+        ("X5 test late dmabuf", Some(&[LINEAR][..])),
+        ("X5 test late memfd", None),
+    ] {
+        let cam = Cam::new(g.clone(), name, &pw::SIZES, 30).unwrap();
+        node(&cam);
+        let target = format!("x5desk.{}", name.to_lowercase().replace(' ', "-"));
+        let _sink = Sink::new(&target, Fmt::Rgba, 1920, 1080, mods, false);
+        for spin in [0, spin, 0] {
+            let t = Instant::now();
+            let f = loop {
+                if let Some(f) = cam.dequeue().unwrap() {
+                    break f;
+                }
+                assert!(t.elapsed() < Duration::from_secs(10), "{name}: no buffer");
+                std::thread::sleep(Duration::from_millis(5));
+            };
+            assert_eq!(f.mode.modifier, mods.map(|m| m[0]));
+            pat.draw(g, &f.img.tex, 0, spin);
+            f.queue(0).unwrap();
+            assert!(!cam.late(Duration::from_secs(60)), "{name}: just queued");
+            std::thread::sleep(TICK);
+            assert_eq!(cam.late(HALF), spin > 0, "{name}: spin {spin}");
+            let t = Instant::now();
+            while cam.late(Duration::ZERO) {
+                assert!(t.elapsed() < Duration::from_secs(5), "{name}: never done");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+    }
+}
+
 /// GStreamer's pipewiresrc as a third-party consumer: NV12 1080p over MemFd into a file (every frame checked), and
 /// RGBx 3840 × 1920 as DMA-BUF in the device's preferred (DCC) modifier into fakesink.
 #[test]
 fn pw_gst() {
     use std::{io::Read, process::Command};
+    let _q = beside();
     if Command::new("gst-launch-1.0")
         .stdio_only()
         .arg("--version")
@@ -1656,6 +1773,7 @@ fn pw_gst() {
 #[test]
 #[ignore]
 fn pw_hold() {
+    let _q = beside();
     let (g, pat) = (gpu(), Pat::new(gpu()));
     let s: u64 = std::env::var("X5_HOLD")
         .ok()

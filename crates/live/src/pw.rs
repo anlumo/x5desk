@@ -19,8 +19,9 @@ use std::{
     mem::size_of,
     os::fd::{AsRawFd, FromRawFd, OwnedFd},
     ptr, slice,
-    sync::{Arc, Mutex, Once, mpsc},
+    sync::{Arc, Mutex, Once, Weak, mpsc},
     thread,
+    time::{Duration, Instant},
 };
 use video::{Error, Gpu};
 
@@ -659,16 +660,18 @@ pub struct Cam {
     /// MemFd path: readback buffers not in use, the copy thread
     rb: Arc<Mutex<Vec<wgpu::Buffer>>>,
     cp: Option<(mpsc::Sender<Job>, thread::JoinHandle<()>)>,
+    /// MemFd path: when each readback copy was submitted, and its mapping's callback (gone once it ran)
+    copies: Mutex<Vec<(Instant, Weak<()>)>>,
 }
 
 // every access to `st` and the stream holds the thread loop's lock
 unsafe impl Send for Cam {}
 unsafe impl Sync for Cam {}
 
-struct Lock(*mut ThreadLoop);
+pub(crate) struct Lock(*mut ThreadLoop);
 
 impl Lock {
-    fn new(tl: *mut ThreadLoop) -> Lock {
+    pub(crate) fn new(tl: *mut ThreadLoop) -> Lock {
         unsafe { pw_thread_loop_lock(tl) };
         Lock(tl)
     }
@@ -744,6 +747,7 @@ impl Cam {
                 g,
                 rb: Default::default(),
                 cp: None,
+                copies: Default::default(),
             };
             let (tx, rx) = mpsc::channel();
             let (p, g, rb) = (Ptr(tl, st), cam.g.clone(), cam.rb.clone());
@@ -805,6 +809,18 @@ impl Cam {
         (s == spa::ERROR && !e.is_null())
             .then(|| unsafe { CStr::from_ptr(e) }.to_string_lossy().into_owned())
             .or_else(|| unsafe { (*self.st).err.clone() })
+    }
+
+    /// Whether the GPU still hasn't finished a frame queued at least `by` ago (MemFd: its copy for the CPU).
+    pub fn late(&self, by: Duration) -> bool {
+        let c = self.copies.lock().unwrap();
+        if (c.iter()).any(|(t, w)| t.elapsed() >= by && w.strong_count() > 0) {
+            return true;
+        }
+        drop(c);
+        let _l = self.lock();
+        let bufs = unsafe { &(*self.st).bufs };
+        bufs.iter().flatten().any(|b| b.img.late(by))
     }
 
     /// The next buffer's image, acquired for rendering (`dmabuf::Image::acquire`), while a consumer streams and a
@@ -905,7 +921,7 @@ fn copier(p: Ptr, g: Arc<Gpu>, rx: mpsc::Receiver<Job>, pool: Arc<Mutex<Vec<wgpu
     let Ptr(tl, st) = p;
     for j in rx {
         let m = loop {
-            match j.map.recv_timeout(std::time::Duration::from_millis(1)) {
+            match j.map.recv_timeout(Duration::from_millis(1)) {
                 Ok(r) => break r.map_err(|e| e.to_string()),
                 Err(Timeout) => {
                     if let Err(e) = g.device.poll(wgpu::PollType::Poll) {
@@ -1069,7 +1085,17 @@ impl Frame<'_> {
         }
         g.queue.submit([e.finish()]);
         let (mt, map) = mpsc::sync_channel(1);
-        rb.map_async(wgpu::MapMode::Read, .., move |r| drop(mt.send(r)));
+        // dropped with the callback, whether wgpu calls it or not (see `copier`)
+        let wait = Arc::new(());
+        {
+            let mut c = cam.copies.lock().unwrap();
+            c.retain(|x| x.1.strong_count() > 0);
+            c.push((Instant::now(), Arc::downgrade(&wait)));
+        }
+        rb.map_async(wgpu::MapMode::Read, .., move |r| {
+            let _ = mt.send(r);
+            drop(wait);
+        });
         let n = planes.len();
         let tx = &cam.cp.as_ref().unwrap().0;
         tx.send(Job { rb, map, o, lay, n }).map_err(|x| {
