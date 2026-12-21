@@ -22,7 +22,8 @@
 //! another app holds the camera): the window does not serve ([`SPLIT`]: its host ended, the socket removed) and tries
 //! the camera itself no more: once its camera is connected (the user's Connect, a replug's auto-connect) it hosts, and
 //! every [`AGAIN`] it looks at its endpoint: a host there that holds the camera, or a window's, is asked as at first
-//! (the yield makes a headless one let go of the camera; a window refuses). Its end hands the endpoint back within a
+//! (the yield makes a headless one let go of the camera; a window refuses); one that does not answer the look in time
+//! is looked at again, not asked. Its end hands the endpoint back within a
 //! bound: calls refused, the socket removed, the connections ended (the fronts elect again; one hosts headless and
 //! waits for the kept files), the attached end, the runtime ended with `shutdown_timeout` (on a thread of its own when
 //! the end is called on a runtime's thread). The window's other threads reach its state and its own connection
@@ -841,16 +842,19 @@ async fn claim_off(me: &Arc<Me>, a: &Attach, f: For) -> Result<(), String> {
     (tokio::task::spawn_blocking(move || claim(&me, &a, f)).await).unwrap_or(Ok(()))
 }
 
-/// While split: whether the window waits for its own camera before it binds, as nobody hosts at its endpoint or a
-/// headless host without the camera does there (the camera another process's: no yield for nothing); not when a host
-/// there holds the camera, is a window's or does not say (asked as at first: the yield makes a headless one let go of
-/// the camera, a window refuses), nor when the look fails (the takeover says why).
+/// While split: whether the window waits for its own camera before it binds, as nobody hosts at its endpoint, a
+/// headless host without the camera does there (the camera another process's: no yield for nothing) or a host there
+/// did not answer within `endpoint::SEEN` (a slow one, looked at again: a yield asked now would make an idle one let go
+/// of its agents for nothing); not when a host there holds the camera, is a window's or cannot say (asked as at first:
+/// the yield makes a headless one let go of the camera, a window refuses), nor when the look fails (the takeover says
+/// why).
 async fn looks(me: &Arc<Me>, ep: &std::path::Path) -> bool {
     let (p, halt) = (ep.to_path_buf(), me.halt.clone());
     let s = tokio::task::spawn_blocking(move || endpoint::seen(&p, &halt)).await;
     matches!(
         s,
         Ok(Ok(Seen::Nobody
+            | Seen::Silent
             | Seen::Host {
                 window: false,
                 camera: false

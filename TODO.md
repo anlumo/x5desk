@@ -1890,6 +1890,31 @@ format the SD card.
   runs: `tests/attached.rs` `asks_across_hosts` failed 2 of 4 (a host attached a moment before says the window's
   connected camera is not connected), `tests/render.rs` 2 of 3 (`cancel`: a run not there yet; `blur_status`,
   `backend_panics`).
+- [x] **A split window made an idle headless host yield for nothing when the host answered slowly** (found by
+  `split_here` under load; fixed 2026-12-21). `window::tests::split_here` failed 2 of 90 runs of `window:: remote::`
+  beside 24 burners (load average 65 and 98; logs `mcp-load-flakes-2/target/scratch/logs/{base-48,new-19}.log`). The
+  test's `camera_connect` got "x5desk moves into its window; call again in a few seconds", which means the host had
+  been asked to yield before the call began, while it held no camera. Verdict: a product race, not test timing. A
+  split window looks at its endpoint every `AGAIN` (`endpoint::seen`), and a host that did not answer within `SEEN`
+  (2 s) counted as one that cannot say, like an older `x5desk mcp`. So the window asked it to yield as at first. A
+  yield then gets `ANSWER` (20 s; 3 s in tests), and an idle headless host gave it: its agents' calls were refused,
+  its downloads stopped, and the window then found the camera still another process's and split again. On a machine
+  slow enough this could repeat every `AGAIN`, against the split's rule of no yield for nothing. Now a look nobody
+  answers in time is `Seen::Silent` and is looked at again at the next `AGAIN`; only an older host
+  (METHOD_NOT_FOUND) or one that closes the connection is still asked. A wedged host that holds the camera is now
+  shown as split ("in use by another process") rather than "did not answer"; the window doesn't host either way.
+  The lease and `RETRY` timing is not involved: an idle host yields at once (no `Busy`, no lease). The lease tests
+  failed in the same two runs only because the same stall hit them. Checked: a 3.5 s stall of the test's runtime
+  right after the headless host starts (all four workers blocked) failed `split_here` in 6 of 6 runs before (the
+  look `Unknown` after 2.08 s, the window then took over) and passed 3 of 3 after. The new `split_slow`, a host
+  that answers the look 0.5 s past `SEEN`, gets no yield. Mutations: `Seen::Silent` not waited on in `looks`, and
+  `seen` mapping silence to `Unknown`; each fails `split_slow` with "only looked at: [look, yield]". Under load:
+  `split_here`, `split_slow` and `split` passed all 30 consecutive runs of `window:: remote::` beside 24 burners
+  (load average 62 to 129, other workers' burners too). Three other tests failed there once each and belong to
+  sibling cards: `remote::tests::idle`, `timed_unbegun` and `lent_then_now`. The unfixed branch had passed
+  `split_here` in 60 of 60 such runs (load average 81 to 131), so the flake is too rare to show the fix by
+  counting. The deterministic stall above is the evidence. This fix is based on `kanban/mcp-load-flakes-2`
+  (t_dc0de3f7), which is not in main yet.
 - [x] **A headless host never cancelled the run of a submit under way at a device loss** (found in M4 stage 4b's fix
   round, the same since M3; fixed 2026-12-15): `Shared::lost` marked the job, so it was settled failed with the loss
   `GRACE` after, but no cancel reached the run its submit then returned (the runs already on their lanes are
