@@ -211,8 +211,11 @@ fn lost(why: &str) -> String {
     format!("the GPU device was lost ({why})")
 }
 
-/// How long a child that exited is given for its reader to take the lines it left before it is told ended anyway.
-const DRAIN: Duration = Duration::from_millis(500);
+/// How long a child that exited is given for its reader to take the lines it left before it is told ended anyway. Its
+/// reader ends once it read the pipe empty, whoever else holds it ([`Gated`]); this bounds only a reader held up in a
+/// line's handling, which a loaded machine can hold up for a second (its `bye`, read late, made an idle exit a failed
+/// call when this was 500 ms).
+const DRAIN: Duration = Duration::from_secs(5);
 
 /// An exit as [`ended`] says it: `signal 9, SIGKILL`, `exit code 3`.
 fn exit(s: ExitStatus) -> String {
@@ -340,6 +343,8 @@ struct Kid {
     proto: Mutex<Option<String>>,
     /// its reader saw its stdout's end ([`watch`] leaves the rest to it)
     eof: AtomicBool,
+    /// [`watch`] saw it exit: its reader ends once it read the pipe empty ([`Gated`])
+    exited: AtomicBool,
     /// its end told ([`over`], once)
     over: AtomicBool,
     /// why it ended, once it did (`done` set after its runs and calls were told)
@@ -531,6 +536,7 @@ impl Remote {
             buried: AtomicBool::new(false),
             proto: Mutex::default(),
             eof: AtomicBool::new(false),
+            exited: AtomicBool::new(false),
             over: AtomicBool::new(false),
             end: Mutex::default(),
             done: (Mutex::new(false), Condvar::new()),
@@ -827,10 +833,12 @@ fn feed(rx: mpsc::Receiver<String>, mut i: ChildStdin) {
 }
 
 /// Child `k`'s stdout: the answers to their calls, the runs' states into their mirrors, the GPU's state, the log
-/// lines; anything else to the log. At its end the process reaped and everything it had told ([`over`]).
+/// lines; anything else to the log. At its end (or once it read what an exited child left, [`Gated`]) the process
+/// reaped and everything it had told ([`over`]).
 fn read(me: Weak<Me>, k: Arc<Kid>, out: Option<std::process::ChildStdout>) {
     if let Some(o) = out {
-        for l in BufReader::new(o).split(b'\n').map_while(Result::ok) {
+        let g = Gated { o, k: &k };
+        for l in BufReader::new(g).split(b'\n').map_while(Result::ok) {
             let l = String::from_utf8_lossy(&l);
             let l = l.trim();
             if l.is_empty() {
@@ -885,9 +893,46 @@ fn why_ended(k: &Kid, st: Option<ExitStatus>) -> String {
     p.unwrap_or_else(|| ended(&st.map_or("no status".into(), exit)))
 }
 
+/// A child's stdout as its reader reads it: once [`watch`] saw the child exit, the pipe read empty is its end, though
+/// another process still holds it open (everything the child wrote was in it before its exit could be seen). So the
+/// reader has handled each line the child left, an idle exit's `bye` too, before it tells the child's end; a wait of
+/// [`watch`]'s for that is no race with a reader held up meanwhile.
+struct Gated<'a> {
+    o: std::process::ChildStdout,
+    k: &'a Kid,
+}
+
+impl std::io::Read for Gated<'_> {
+    fn read(&mut self, b: &mut [u8]) -> std::io::Result<usize> {
+        use std::os::fd::AsRawFd;
+        loop {
+            // read before the look at the pipe: set, the child's last bytes are in it
+            let exited = self.k.exited.load(Relaxed);
+            let mut p = libc::pollfd {
+                fd: self.o.as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            };
+            // SAFETY: poll(2) on one pollfd of ours, naming the pipe this reader owns
+            match unsafe { libc::poll(&mut p, 1, if exited { 0 } else { 50 }) } {
+                n if n > 0 => return std::io::Read::read(&mut self.o, b),
+                0 if exited => return Ok(0),
+                0 => {}
+                _ => {
+                    let e = std::io::Error::last_os_error();
+                    if e.kind() != std::io::ErrorKind::Interrupted {
+                        return Err(e);
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// Child `k`'s end looked for apart from its stdout, every 50 ms until its reader sees that end: another process may
 /// hold the pipe open (a fork elsewhere in the window inherits it before it is marked close-on-exec, a grandchild),
-/// so its exit alone tells what it had ([`over`]), once its reader had [`DRAIN`] for the lines it left.
+/// so once it exited its reader ends when it read the pipe empty ([`Gated`]) and tells what it had ([`over`]); this
+/// tells it after [`DRAIN`] should the reader not get there.
 fn watch(me: Weak<Me>, k: Arc<Kid>) {
     let st = loop {
         std::thread::sleep(Duration::from_millis(50));
@@ -902,6 +947,7 @@ fn watch(me: Weak<Me>, k: Arc<Kid>) {
             Err(_) => break None,
         }
     };
+    k.exited.store(true, Relaxed);
     let t = Instant::now() + DRAIN;
     while !k.eof.load(Relaxed) && Instant::now() < t {
         std::thread::sleep(Duration::from_millis(10))

@@ -239,8 +239,8 @@ impl Render for Auto {
 /// The worker child: this test binary run again with `X5_MCP_WORKER` set (else nothing), the loop `x5desk mcp
 /// render-worker` runs over [`Auto`], idle after `idle=<ms>` (a minute by default); `leave-on-request`: its first
 /// request but a trim finds the idle exit decided (`worker::LEAVE`); `linger=<s>`: a grandchild holds its protocol's
-/// pipe open for that long (its end not seen meanwhile, as a teardown hanging in the driver hides it); `ok-at-eof`:
-/// [`by_hand`] instead.
+/// pipe open for that long (its end not seen meanwhile, as a teardown hanging in the driver hides it); `ok-at-eof`,
+/// `bye-at-request`: [`by_hand`] instead.
 #[test]
 fn worker() {
     let Ok(m) = std::env::var("X5_MCP_WORKER") else {
@@ -259,8 +259,8 @@ fn worker() {
         )
         .unwrap();
     }
-    if on("ok-at-eof") {
-        by_hand(out)
+    if on("ok-at-eof") || on("bye-at-request") {
+        by_hand(out, on("bye-at-request"))
     }
     crate::worker::LEAVE.store(on("leave-on-request"), Relaxed);
     let r: Arc<dyn Render> = Arc::new(Auto::new(&m));
@@ -269,11 +269,17 @@ fn worker() {
 }
 
 /// A worker by hand (`ok-at-eof`), for a race the loop does not make at will: a start answered with the fake's info, a
-/// submit said on stderr and answered only at stdin's end, just before it ends; anything else answered `ok`.
-fn by_hand(mut out: std::fs::File) -> ! {
+/// submit said on stderr and answered only at stdin's end, just before it ends; anything else answered `ok`. With
+/// `bye` (`bye-at-request`) its first request goes unanswered: a log line, then the idle exit's `bye`, and it ends.
+fn by_hand(mut out: std::fs::File, bye: bool) -> ! {
     let mut input = std::io::stdin().lock();
     let mut l = String::new();
     while input.read_line(&mut l).is_ok_and(|n| n > 0) {
+        if bye {
+            let _ = writeln!(out, "{}", json!({ "v": V, "log": "by hand: leaving" }));
+            let _ = writeln!(out, "{}", json!({ "v": V, "bye": "idle" }));
+            crate::cli::quit(0)
+        }
         let v: Value = serde_json::from_str(&l).unwrap_or_default();
         l.clear();
         let ok = match v["call"].as_str() {
@@ -1630,6 +1636,25 @@ fn lingers() {
     assert!(gone(pid));
 }
 
+/// A worker that dies while a grandchild holds its protocol's pipe open (`linger`): its reader reads what it left and
+/// ends then, not once the grandchild lets go of the pipe (6 s later), nor at `DRAIN`; its run fails with its end.
+#[test]
+fn reader_ends() {
+    let d = Dir::new("rreader");
+    let (r, _) = remote("stall,linger=6");
+    let (run, pid) = direct(&r, &d, "x", 0);
+    let k = r.me.slot.lock().unwrap().kid.clone().unwrap();
+    // SAFETY: kill(2) on the test's own child, not reaped yet (its watch reaps it)
+    assert_eq!(unsafe { libc::kill(pid as i32, libc::SIGKILL) }, 0);
+    let end = Instant::now() + DRAIN;
+    while !k.eof.load(Relaxed) {
+        assert!(Instant::now() < end, "its reader still waits on the pipe");
+        std::thread::sleep(Duration::from_millis(10))
+    }
+    assert!(k.wait(DRAIN), "its end told");
+    assert_eq!(run.state(), RunSt::Failed(ended("signal 9, SIGKILL")));
+}
+
 /// A trim does not hold the worker's idle exit off: a slow one (800 ms) within the idle period (1.5 s), and the worker
 /// still ends a period after its last answer, not a period after the trim.
 #[test]
@@ -1727,6 +1752,32 @@ fn leave_race() {
     assert_eq!(r.check(&req).map(|p| p.frames), Ok(1));
     assert_eq!(n.load(SeqCst), 2);
     assert!(!matches!(r.gpu(), GpuSt::Failed { .. }), "{:?}", r.gpu());
+    let l = said.lock().unwrap().join("\n");
+    assert_eq!(l.matches("ended, idle").count(), 1, "{l}");
+    assert!(!l.contains("ended (exit"), "{l}");
+}
+
+/// The idle exit's `bye` read late (the reader held up 1.5 s in the log line before it, as a loaded machine holds a
+/// thread up, past the half second the exit alone was once given): the call it left unread still goes to the next
+/// worker, nothing fails, one line for the idle end.
+#[test]
+fn bye_late() {
+    let (r, n) = remote_by(|n| if n == 0 { "bye-at-request" } else { "" }.into());
+    let said = Arc::new(Mutex::new(vec![]));
+    let s2 = said.clone();
+    r.log(Some(Arc::new(move |l: String| {
+        if l == "by hand: leaving" {
+            std::thread::sleep(Duration::from_millis(1500))
+        }
+        s2.lock().unwrap().push(l)
+    })));
+    let req = Req {
+        kind: Kind::Still,
+        files: vec!["/v/x.insv".into()],
+        want: Want::default(),
+    };
+    assert_eq!(r.check(&req).map(|p| p.frames), Ok(1));
+    assert_eq!(n.load(SeqCst), 2);
     let l = said.lock().unwrap().join("\n");
     assert_eq!(l.matches("ended, idle").count(), 1, "{l}");
     assert!(!l.contains("ended (exit"), "{l}");
