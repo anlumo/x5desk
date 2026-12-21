@@ -1890,6 +1890,32 @@ format the SD card.
   runs: `tests/attached.rs` `asks_across_hosts` failed 2 of 4 (a host attached a moment before says the window's
   connected camera is not connected), `tests/render.rs` 2 of 3 (`cancel`: a run not there yet; `blur_status`,
   `backend_panics`).
+- [x] **The window's wait to take over a busy host lapsed in tests under load** (OBSERVED 2026-12-21; fixed
+  2026-12-21). `window::tests::lent_then_now` ("still lent": the host's camera Connecting), `lease_from_answer` and
+  `lease_at_answer` ("no longer waits" in the host's log) failed in 4 of 60 runs of `window:: remote::` beside 24
+  busy loops at a load average of 85 to 98 on main, and together in 1 of 30 on `kanban/mcp-load-flakes-2`. Probes in
+  the host's yield and the window's ask loop, 29 runs at a load average of 84 to 131, decided each:
+  - All three: test timing. `lent_then_now`'s window asked every 1.0 to 1.1 s (1.4 s of the test build's 2.5 s
+    wait to spare); the other two ask a fixed `RETRY` after the host's answer (1.5 s to spare). In the failed run on
+    the branch the host logged each test's ask connecting, then 2 s later the lapse and the answer, all three in the
+    same second: the whole test process stalled longer than the wait left, the asks already in hand. The test
+    build's `host::LEASE` is 4 s now (3 s to spare; the app's 15 s leave 10). `lease_from_answer` and
+    `lease_at_answer` check the host's deadline instead of racing it (LEASE after the held write was let go; at least
+    `ACT` past the wait's start after a lend that gave up) and ask again at once; `lent_then_now` waits for the asks
+    to carry the wait a whole `LEASE` past the end it had, not a 3 x `LEASE` sleep.
+  - Product race beside them, in `lent_refused`'s asks: after a lend the window tried its own connect for up to the
+    host's `retry`, then slept a whole `retry`, so its next ask came two `retry`s after the answer the wait counts
+    from (0.48 to 0.50 s of 2.5 s to spare in every run; in the app 5 of 15 s). A delay past that lapses the wait
+    while the window waits: the host takes the camera back and connects under it. The window now waits only the rest
+    of the `retry` after the claim. `lent_asks_on_time` (claim refused for the whole `retry`) reads the steps of the
+    host's deadline: under two `retry`s.
+
+  Checked: the four tests passed all 40 consecutive runs of `window:: remote::` beside 24 busy loops, other workers'
+  jobs on the machine too, at a load average of 49 to 130 (one run failed in `remote::tests::dies_at_once` and
+  `encoder_idle`, outside this item). Mutations: no renewal at the answer (`lease_at_answer` fails), nor at the lend
+  (`lease_from_answer` fails), an ask that keeps the wait's end (`lent_then_now` fails at "still lent"), the
+  window's sleep a whole `retry` after the claim (`lent_asks_on_time` fails, 2.00 s, 3 of 3). Not done: a stall of
+  the test process longer than 3 s would still lapse a wait; the app's 10 s margin was not tested under load.
 - [x] **A headless host never cancelled the run of a submit under way at a device loss** (found in M4 stage 4b's fix
   round, the same since M3; fixed 2026-12-15): `Shared::lost` marked the job, so it was settled failed with the loss
   `GRACE` after, but no cancel reached the run its submit then returned (the runs already on their lanes are
