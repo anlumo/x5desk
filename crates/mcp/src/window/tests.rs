@@ -2302,6 +2302,25 @@ async fn can_retry() {
     assert!(done);
 }
 
+/// Its takeover's task ends a moment after it began serving (and `state` says it hosts): from that start on there is
+/// nothing to retry, also while the task has not ended yet.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn served_no_retry() {
+    let me = me();
+    let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+    *me.driver.lock().unwrap() = Some(tokio::spawn(async move {
+        let _ = rx.await;
+    }));
+    let hs = Hosting {
+        rt: None,
+        me: me.clone(),
+    };
+    assert!(hs.can_retry(), "its task runs");
+    me.serving.store(true, Relaxed);
+    assert!(!hs.can_retry(), "it serves");
+    drop(tx);
+}
+
 /// The window's other threads' way to its hosting ([`Local`], the window's Activity's): from another thread, while it
 /// takes over (the election's lock held) its state, the endpoint's way and no connection; bound with its host not there
 /// yet (the kept files' lock held), the way to wait (nobody would read the socket's connections) and no connection;

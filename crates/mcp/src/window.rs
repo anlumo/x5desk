@@ -289,7 +289,9 @@ impl Hosting {
     /// Whether [`Hosting::retry`] can do anything: its takeover's task still runs (not once its host served, as a
     /// `Failed` after the host ended with its camera worker; not after a panic of that task, nor once the end began).
     pub fn can_retry(&self) -> bool {
-        (self.me.driver.lock().unwrap().as_ref()).is_some_and(|d| !d.is_finished())
+        // its task ends a moment after it began serving, which `Hosting::state` says at once
+        !self.me.serving.load(Relaxed)
+            && (self.me.driver.lock().unwrap().as_ref()).is_some_and(|d| !d.is_finished())
     }
 
     /// `f` called (on a thread of the hosting's) each time its state changes, as [`Hosting::state`] gives it, but
