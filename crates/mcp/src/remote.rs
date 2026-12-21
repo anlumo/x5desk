@@ -133,13 +133,18 @@ pub(crate) fn no_forks() -> std::sync::RwLockWriteGuard<'static, ()> {
 
 /// [`stdio_only`], the descriptors of `keep` left open at the exec while each is still the same file.
 fn keeping(c: &mut Command, keep: Vec<crate::cli::Fd>) -> &mut Command {
+    keeping_by(c, keep, close_range)
+}
+
+/// [`keeping`] with `range` as close_range(2): a test's fails as a kernel's before 5.11 does, so the `fcntl` loop runs.
+fn keeping_by(c: &mut Command, keep: Vec<crate::cli::Fd>, range: Range) -> &mut Command {
     use std::os::unix::process::CommandExt;
     let max = bound();
     // SAFETY: the closure runs in the child between its fork and its exec and calls only close_range(2), fstat(2) and
     // fcntl(2), all async-signal-safe; it allocates nothing (`keep` was made before the fork) and takes no lock
     unsafe {
         c.pre_exec(move || {
-            cloexec_above(2, max);
+            cloexec_above(2, max, range);
             for &(n, id) in &keep {
                 if crate::cli::ident(n) == Some(id) {
                     libc::fcntl(n, libc::F_SETFD, 0);
@@ -178,22 +183,34 @@ fn bound() -> i32 {
     }
 }
 
-/// Marks every descriptor above `lo` and under `max` close-on-exec (in a child between its fork and its exec).
-fn cloexec_above(lo: i32, max: i32) {
-    #[cfg(target_os = "linux")]
-    {
-        // SAFETY: close_range(2) on this process's own descriptor table, with a flag that only marks them
-        let r = unsafe {
-            libc::syscall(
-                libc::SYS_close_range,
-                (lo + 1) as libc::c_uint,
-                libc::c_uint::MAX,
-                libc::CLOSE_RANGE_CLOEXEC,
-            )
-        };
-        if r == 0 {
-            return;
-        }
+/// close_range(2) marking every descriptor from the one given up close-on-exec: 0, else -1 (errno says why).
+type Range = fn(libc::c_uint) -> libc::c_long;
+
+/// [`Range`] by the kernel: Linux 5.11 and later (ENOSYS before).
+#[cfg(target_os = "linux")]
+fn close_range(lo: libc::c_uint) -> libc::c_long {
+    // SAFETY: close_range(2) on this process's own descriptor table, with a flag that only marks them
+    unsafe {
+        libc::syscall(
+            libc::SYS_close_range,
+            lo,
+            libc::c_uint::MAX,
+            libc::CLOSE_RANGE_CLOEXEC,
+        )
+    }
+}
+
+/// [`Range`] where there is none to call: the `fcntl` loop always runs.
+#[cfg(not(target_os = "linux"))]
+fn close_range(_: libc::c_uint) -> libc::c_long {
+    -1
+}
+
+/// Marks every descriptor above `lo` close-on-exec (in a child between its fork and its exec): all of them by `range`,
+/// else those under `max`.
+fn cloexec_above(lo: i32, max: i32, range: Range) {
+    if range((lo + 1) as libc::c_uint) == 0 {
+        return;
     }
     for n in lo + 1..max {
         // SAFETY: F_SETFD on a descriptor number changes only whether an exec closes it (EBADF for one not open)

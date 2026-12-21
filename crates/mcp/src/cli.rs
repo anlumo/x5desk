@@ -1208,7 +1208,7 @@ fn exec_again(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// A stopped reader takes nothing more off its descriptor: the lines it cut that nobody took and the line under
@@ -1421,9 +1421,10 @@ mod tests {
         }
     }
 
-    /// The tests that mark this process's descriptors CLOEXEC (`closing`), one at a time.
+    /// The tests that mark this process's descriptors CLOEXEC (`closing`), one at a time, and apart from those that
+    /// need an inheritable one of theirs left so (`remote::tests::reach`).
     #[cfg(unix)]
-    static FDS: Mutex<()> = Mutex::new(());
+    pub(crate) static FDS: Mutex<()> = Mutex::new(());
 
     /// A start again whose exec failed leaves SIGPIPE as it was (Rust's start ignores it), not as std sets it for the
     /// new image (SIG_DFL), so a write to a client's closed stdout fails instead of killing the process; the protocol's
