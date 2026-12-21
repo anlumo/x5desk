@@ -52,7 +52,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Child, ChildStdin, Command, ExitStatus, Stdio},
     sync::{
-        Arc, Condvar, Mutex, OnceLock, Weak,
+        Arc, Condvar, Mutex, Weak,
         atomic::{AtomicBool, AtomicU64, Ordering::Relaxed},
         mpsc,
     },
@@ -79,32 +79,10 @@ const REAP: Duration = Duration::from_secs(2);
 /// What a call that needs a child gets after [`Remote::end`] (until [`Remote::reopen`]).
 pub const ENDED: &str = "x5desk's GPU worker for agents ended with its host";
 
-/// What this process inherited, as [`inherit`] noted it at its start.
-static INHERITED: OnceLock<Vec<crate::cli::Fd>> = OnceLock::new();
-
-/// Notes the descriptors this process inherited, before it opens anything of its own (`cli`'s: open without
-/// close-on-exec above stdio, each with its file): [`stdio_only`]'s children keep those while each is still the same
-/// file, such as an AppImage runtime's keepalive pipe and mount dir (its FUSE daemon unmounts at the pipe's last
-/// close: a child running from the mount, a render worker that outlives a crashed window, keeps it), as `x5desk mcp`'s
-/// start again does. x5desk's window calls it first in its main, `x5desk mcp` at its serve's start (after the hand-over
-/// of a start again, whose descriptors are its own) and the render worker at its own (for its gpu-check child); the
-/// first call counts.
-pub fn inherit() {
-    let _ = INHERITED.set(crate::cli::inherited());
-}
-
-/// `c`'s child gets its stdio only: every other descriptor of this process is closed at its exec, marked
-/// close-on-exec between its fork and its exec (Linux `close_range(CLOSE_RANGE_CLOEXEC)`, else `fcntl` on each up to
-/// [`bound`]: async-signal-safe, no allocation, no lock), but for what the process inherited ([`inherit`]). macOS
-/// makes std's sockets, socket pairs and pipes close-on-exec only after it made them (`FIOCLEX`), so a child spawned
-/// on another thread at that moment kept such one for its life: x5desk's window's endpoint listener, which then stayed
-/// connectable after the window closed it, or one end of a pair, whose peer then never saw its end. Linux makes them
-/// so at once (`SOCK_CLOEXEC`, `O_CLOEXEC`); the same cleanup runs there. With it std forks for the spawn (no
-/// `posix_spawn`). What it ends is a copy past the exec: until then the child holds a copy of every descriptor, as
-/// any spawn's does (`posix_spawn`'s too, in the kernel), for that moment only ([`FORKS`]).
-pub fn stdio_only(c: &mut Command) -> &mut Command {
-    keeping(c, INHERITED.get().cloned().unwrap_or_default())
-}
+// every child of the window's starts so (crate `child`), the worker too: it keeps what the process inherited (an
+// AppImage runtime's keepalive pipe and mount dir: a worker that outlives a crashed window keeps the mount), nothing
+// else past its exec; until then it holds a copy of every descriptor, as any spawn's does (`FORKS`)
+pub use child::{inherit, stdio_only};
 
 /// In this crate's tests every child starts under a shared hold of this ([`spawn`]), and a test that checks that a
 /// descriptor it closed is closed everywhere (a socket nobody listens on, the election's lock free) closes it under
@@ -129,93 +107,6 @@ pub(crate) fn no_forks() -> std::sync::RwLockWriteGuard<'static, ()> {
     FORKS
         .write()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
-}
-
-/// [`stdio_only`], the descriptors of `keep` left open at the exec while each is still the same file.
-fn keeping(c: &mut Command, keep: Vec<crate::cli::Fd>) -> &mut Command {
-    keeping_by(c, keep, close_range)
-}
-
-/// [`keeping`] with `range` as close_range(2): a test's fails as a kernel's before 5.11 does, so the `fcntl` loop runs.
-fn keeping_by(c: &mut Command, keep: Vec<crate::cli::Fd>, range: Range) -> &mut Command {
-    use std::os::unix::process::CommandExt;
-    let max = bound();
-    // SAFETY: the closure runs in the child between its fork and its exec and calls only close_range(2), fstat(2) and
-    // fcntl(2), all async-signal-safe; it allocates nothing (`keep` was made before the fork) and takes no lock
-    unsafe {
-        c.pre_exec(move || {
-            cloexec_above(2, max, range);
-            for &(n, id) in &keep {
-                if crate::cli::ident(n) == Some(id) {
-                    libc::fcntl(n, libc::F_SETFD, 0);
-                }
-            }
-            Ok(())
-        })
-    }
-}
-
-/// Descriptor numbers past the highest open that other threads may take while a child starts (the lowest free
-/// number is handed out first).
-const ROOM: i32 = 1024;
-
-/// One past the highest descriptor a child may get: the highest open now (`/dev/fd`) and [`ROOM`], within the soft
-/// `RLIMIT_NOFILE` (a terminal's may be 2^20: a loop to it takes about 0.1 s); that limit (at most 2^20) when
-/// `/dev/fd` can't be listed.
-fn bound() -> i32 {
-    // SAFETY: a zeroed rlimit is a valid value; getrlimit(2) writes only into ours
-    let mut r: libc::rlimit = unsafe { std::mem::zeroed() };
-    let lim: libc::rlim_t = match unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut r) } {
-        0 => r.rlim_cur,
-        _ => 1 << 16,
-    };
-    let lim = lim.min(1 << 20) as i32;
-    let top = (std::fs::read_dir("/dev/fd").ok()).map(|d| {
-        d.flatten()
-            .filter_map(|e| e.file_name().to_str()?.parse::<i32>().ok())
-            .max()
-            .unwrap_or(2)
-    });
-    match top {
-        // one open above a lowered limit too
-        Some(t) => (t + 1 + ROOM).min(lim).max(t + 1),
-        None => lim,
-    }
-}
-
-/// close_range(2) marking every descriptor from the one given up close-on-exec: 0, else -1 (errno says why).
-type Range = fn(libc::c_uint) -> libc::c_long;
-
-/// [`Range`] by the kernel: Linux 5.11 and later (ENOSYS before).
-#[cfg(target_os = "linux")]
-fn close_range(lo: libc::c_uint) -> libc::c_long {
-    // SAFETY: close_range(2) on this process's own descriptor table, with a flag that only marks them
-    unsafe {
-        libc::syscall(
-            libc::SYS_close_range,
-            lo,
-            libc::c_uint::MAX,
-            libc::CLOSE_RANGE_CLOEXEC,
-        )
-    }
-}
-
-/// [`Range`] where there is none to call: the `fcntl` loop always runs.
-#[cfg(not(target_os = "linux"))]
-fn close_range(_: libc::c_uint) -> libc::c_long {
-    -1
-}
-
-/// Marks every descriptor above `lo` close-on-exec (in a child between its fork and its exec): all of them by `range`,
-/// else those under `max`.
-fn cloexec_above(lo: i32, max: i32, range: Range) {
-    if range((lo + 1) as libc::c_uint) == 0 {
-        return;
-    }
-    for n in lo + 1..max {
-        // SAFETY: F_SETFD on a descriptor number changes only whether an exec closes it (EBADF for one not open)
-        unsafe { libc::fcntl(n, libc::F_SETFD, libc::FD_CLOEXEC) };
-    }
 }
 
 /// What a run of a child that ended reads, and a call waiting for it: why.

@@ -3,6 +3,7 @@
 //! on macOS `CFFIXED_USER_HOME`, which Core ML's cache follows), driven over its stdio with the JSON-RPC lines of a
 //! 2025-11-25 client. Every child is killed and reaped when its guard drops, also when a test fails.
 
+use child::Only;
 use serde_json::{Value, json};
 use std::{
     io::{BufRead, BufReader, Read, Write},
@@ -68,7 +69,8 @@ impl Drop for Tmp {
 /// `x5desk <args>` with the test's dirs and endpoint.
 fn x5desk(t: &Tmp, args: &[&str]) -> Command {
     let mut c = Command::new(env!("CARGO_BIN_EXE_x5desk"));
-    c.args(args)
+    c.stdio_only()
+        .args(args)
         .env("X5DESK_MCP_ENDPOINT", t.endpoint())
         .env("HOME", t.d.join("home"))
         .env("CFFIXED_USER_HOME", t.d.join("home"))
@@ -331,6 +333,7 @@ fn again_afresh() {
     for v in ["$$:0:1", "$$:1:2", "$$:97:98", "x", "1:3:4"] {
         let x = x5desk(&t, &[]);
         let mut c = Command::new("/bin/sh");
+        c.stdio_only();
         for (k, val) in x.get_envs() {
             match val {
                 Some(val) => c.env(k, val),
@@ -381,6 +384,7 @@ fn again_refused() {
     std::fs::write(&f, h.to_string()).unwrap();
     let x = x5desk(&t, &[]);
     let mut c = Command::new("/bin/sh");
+    c.stdio_only();
     for (k, val) in x.get_envs() {
         match val {
             Some(val) => c.env(k, val),
@@ -2056,6 +2060,7 @@ impl Rgb {
     /// The first `n` frames of `p` at `w` × `h`.
     fn open(p: &Path, [w, h]: [u32; 2], n: usize) -> Rgb {
         let c = Command::new("ffmpeg")
+            .stdio_only()
             .args(["-v", "error", "-i"])
             .arg(p)
             .args([

@@ -3,6 +3,7 @@
 //! tiled DMA-BUF).
 use crate::dmabuf::*;
 use ash::vk;
+use child::Only;
 use std::{
     iter,
     os::fd::{AsRawFd, RawFd},
@@ -1368,6 +1369,7 @@ fn node(cam: &Cam) -> u32 {
 /// `pw-dump <id>` without whitespace, or None without pw-dump.
 fn dump(id: u32) -> Option<String> {
     let o = std::process::Command::new("pw-dump")
+        .stdio_only()
         .arg(id.to_string())
         .output()
         .ok()?;
@@ -1570,6 +1572,7 @@ fn pw_memfd() {
 fn pw_gst() {
     use std::{io::Read, process::Command};
     if Command::new("gst-launch-1.0")
+        .stdio_only()
         .arg("--version")
         .output()
         .is_err()
@@ -1601,6 +1604,7 @@ fn pw_gst() {
     for (tail, m) in runs {
         let mut c = Kid::new(
             Command::new("gst-launch-1.0")
+                .stdio_only()
                 .args([
                     "-v",
                     "pipewiresrc",

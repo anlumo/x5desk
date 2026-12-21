@@ -3,6 +3,7 @@ use crate::{
     live::{Hook, Live, Pick, live_line},
     webcam::{Input, Webcam},
 };
+use child::Only;
 use std::{path::PathBuf, sync::mpsc};
 use track::State::*;
 
@@ -608,6 +609,7 @@ fn measure(name: &str, g: &Arc<Gpu>, s: Src, mut cap: Option<crate::capture::Cap
     // killed and reaped when dropped, also when the test fails: it would hold the GPU lock's descriptor on (a listener
     // left by a failed run held it for an hour); 5 minutes at most anyway
     let _ff = Ff(std::process::Command::new("timeout")
+        .stdio_only()
         .args([
             "300",
             "ffmpeg",

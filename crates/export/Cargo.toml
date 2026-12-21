@@ -24,3 +24,5 @@ synth = []
 [dev-dependencies]
 # the tests' synthetic recording
 export = { path = ".", features = ["synth"] }
+# the tests' ffmpeg starts with its stdio only, as the app's children do
+child.workspace = true

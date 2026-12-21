@@ -67,6 +67,7 @@ fn wanted(a: Vec<String>) -> bool {
 
 #[cfg(target_os = "macos")]
 mod mac {
+    use child::Only;
     use live::syphon::{self, Client, Desc, Dir, Heard, Image, Server};
     use std::{
         io::{BufRead, BufReader, Lines, Write},
@@ -229,7 +230,8 @@ mod mac {
             let log = self.d.join(format!("{run}.log"));
             let f = std::fs::File::create(&log).unwrap();
             let mut c = Command::new(&bin);
-            c.arg(&self.rec)
+            c.stdio_only()
+                .arg(&self.rec)
                 .env("X5DESK_TEST", format!("{tokens},syname={}{run}", self.sfx))
                 .env("HOME", self.d.join("home"))
                 .env("CFFIXED_USER_HOME", self.d.join("home"))
@@ -477,7 +479,8 @@ mod mac {
         fn pattern(&mut self, t: &Tmp) {
             let name = t.name("pattern", "");
             let mut c = Command::new(std::env::current_exe().unwrap());
-            c.env("X5_SYPHON_PUB", &name)
+            c.stdio_only()
+                .env("X5_SYPHON_PUB", &name)
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped());
             let mut k = Kid {

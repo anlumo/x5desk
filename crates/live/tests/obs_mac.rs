@@ -6,6 +6,7 @@
 
 mod mach;
 
+use child::Only;
 use live::{
     iosurf::{self, Ring},
     obs::{Client, Format, Frame, HOLD, Msg, Port, Server},
@@ -153,6 +154,7 @@ fn obs_mac() {
         },
     );
     let mut child = Command::new(std::env::current_exe().unwrap())
+        .stdio_only()
         .args(["child", "--exact", "--nocapture", "--test-threads=1"])
         .env(ENV, &name)
         .env(ENV_ID, r.imgs[0].surf.id().to_string())

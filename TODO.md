@@ -1673,7 +1673,7 @@ format the SD card.
   Not in 8a: `view_frame` takes no `blur` (frames are the picture without the user's privacy preview; a blurred still
   is `render_still`'s); its name has the stem of the file playing (the `.lrv`'s while the proxy plays); `x5desk mcp
   enable --tiers player` in a terminal does not warn about older `x5desk mcp`s (only the card does); the worker's
-  descriptor cleanup marks descriptors up to the highest open one plus 1024 (`remote::ROOM`) where it loops with
+  descriptor cleanup marks descriptors up to the highest open one plus 1024 (`child::ROOM`) where it loops with
   `fcntl` (no `close_range`): one made at a number above that between its look and the fork (an explicit `dup2` there,
   a burst of over 1024) would still go with it (`remote::tests::cloexec_fallback` shows it; `close_range` has no top).
   The host's bounds on player calls (fix round 1) answer the agent, but a call past its bound stays on its blocking
@@ -1684,13 +1684,13 @@ format the SD card.
   and the open is still opened (the same race as `file_info`'s and `render_still`'s checks). `status` stays in the read
   tier (fix round 3): a client with `player` alone, which the card allows, has the six tools but no `status`; the
   instructions say it is in the read tier, and the texts that point to it name `view_frame` beside it.
-  Stage 9 on Linux: both paths of `remote::cloexec_above` ran on 2026-12-21 on Linux 7.3.8 (Arch), `cargo test -p
+  Stage 9 on Linux: both paths of `child::cloexec_above` ran on 2026-12-21 on Linux 7.3.8 (Arch), `cargo test -p
   mcp --lib remote::`, 44 passed. `close_range(CLOSE_RANGE_CLOEXEC)` is the one taken there (5.11 and later):
   `remote::tests::cloexec_range` starts a shell through the cleanup with inheritable pipe ends open, one kept, one
   not, a copy far up under the loop's bound, and one made past that bound after it was taken; only stdio and the kept
   one reach the shell, not even the last of the others, which the `fcntl` loop would leave (no strace on this host:
   that descriptor tells the paths apart). The `fcntl` loop, the path before 5.11, runs in
-  `remote::tests::cloexec_fallback` through a `close_range` that fails with ENOSYS (`remote::keeping_by`): the same,
+  `remote::tests::cloexec_fallback` through a `close_range` that fails with ENOSYS (`child::keeping_by`): the same,
   but for the one past the bound, which reaches the child as the item above says. Mutation-checked: the loop marking
   nothing, stopping at 200, or the failing `close_range` ignored fails `cloexec_fallback`; a `close_range` that fails
   (EINVAL) fails `cloexec_range`. Both hold `cli`'s descriptor lock and raise the soft `RLIMIT_NOFILE` to 65536
@@ -1856,9 +1856,28 @@ format the SD card.
   child still holds one from its fork to its exec, so mcp's tests start every child under a shared hold of
   `remote::FORKS` and close the checked descriptors under it alone, fix round 3: `remote:: endpoint::` failed 9 of 10
   runs without the hold, none of 15 with it), and `tests/tools.rs` `held_up` (its download not done within `job_wait`'s
-  50 s, on a busy Mac; not reproduced here, see the next item). Also open: the window's other children (ffmpeg probes,
-  `lsof`, `open` or `xdg-open`, `plutil`, `ditto`) still start with whatever is open, so on macOS a socket another
-  thread makes just then (the endpoint's listener, a client's connection) goes with them for their short lives.
+  50 s, on a busy Mac; not reproduced here, see the next item). The window's other children (ffmpeg probes, `lsof`,
+  `open` or `xdg-open`, `plutil`, `ditto`), which still started with whatever was open, so that on macOS a socket
+  another thread made just then (the endpoint's listener, a client's connection) went with them for their short lives,
+  start so too (fixed 2026-12-21): the cleanup moved into a crate of its own, `child` (`stdio_only`, `inherit`, and
+  `Only::stdio_only` for a command built in one chain; mcp re-exports both as before; `keeping_by` with its injectable
+  `close_range`, `Range`, too), and every `Command::new` of the app, mcp, export and live crates goes through it, the
+  tests' too: the window's (`open` / `xdg-open` / `explorer`, `plutil`, `ditto`, `lsappinfo`, `pgrep`, the gpu-check
+  child, the lost-GPU restart's exec), the app's unit and process tests' (ffmpeg, `lsof`, `ps`, `ioreg`, `footprint`,
+  x5desk itself), export's and live's (ffmpeg, ffprobe, `lsof`, `pw-dump`, `gst-launch-1.0`). Left as they are: mcp's
+  `exec_again` (it marks its own before the exec, `cli::closing`), the render worker's command (`Remote` applies it),
+  commands never started (`export::tests::host_env`) and `build.rs`. `remote::tests::cloexec_range` and
+  `cloexec_fallback` stay in mcp (they hold `cli::tests::FDS` apart from `cli::closing`) and call `child::keeping_by`.
+  New test `child::tests::other_thread`: a thread makes a socket without close-on-exec and holds it so while this
+  thread starts a child that counts its sockets, three times; the plain child gets it (the setup's check), the one
+  through `stdio_only` does not. Mutations: `stdio_only` returning the command untouched fails it (1 socket); the
+  close_range that `keeping` passes failing (the `fcntl` loop macOS runs) passes, and fails with the loop's range
+  emptied too; that loop marking nothing still fails `cloexec_fallback`.
+  Run: `child`, the full `cargo test -p mcp`, the app's `export::agent::tests::kid*`, `host_env`, `restart_args`,
+  `tests/mcp.rs` `again_afresh`, `again_refused`, `nohup`, live's `tests/rtmp.rs`; clippy on the five crates. Only a
+  macOS run can show: the macOS-only call sites build (`live/plugin.rs`, `reveal`'s `open`, the Syphon and `obs_mac`
+  tests: not compiled here), the `fcntl` loop doing on macOS what it did here, and whether `client_only` and
+  `election` stay green over repeated full `cargo test -p mcp` runs and the app's suites.
 - [x] **mcp's window-hosting tests failed under heavy load** (OBSERVED 2026-12-16; fixed 2026-12-21). `cargo test -p
   mcp --lib window:: remote::` beside 24 busy-loop threads, other workers' jobs on the machine too (load average 115 to
   180 on its 32 threads), failed 6 of 12 runs, and once without the burners at a load average of 60. None was a fault

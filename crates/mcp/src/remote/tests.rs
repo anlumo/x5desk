@@ -18,6 +18,7 @@ use crate::{
         tests::{Cli, Dir, Win, client, end, until, wopts},
     },
 };
+use child::{ROOM, Range, bound, close_range, keeping, keeping_by};
 use rmcp::model::CallToolRequestParams;
 use serde_json::{Value, json};
 use std::sync::{
@@ -446,7 +447,7 @@ fn inherited_stay() {
     };
     let ((mut ra, wa), (mut rb, wb), (mut rc, wc)) = (pipe(), pipe(), pipe());
     let (a, b, c) = (wa.as_raw_fd(), wb.as_raw_fd(), wc.as_raw_fd());
-    let id = |n| crate::cli::ident(n).unwrap();
+    let id = |n| child::ident(n).unwrap();
     let mut cmd = Command::new("/bin/sh");
     cmd.arg("-c")
         .arg(format!("echo a >&{a}; echo b >&{b}; echo c >&{c}"))
@@ -511,7 +512,7 @@ fn reach(range: Range) -> ((String, String, String), bool) {
     let b0 = bound();
     let h = copy(u, (b0 - ROOM - 1 + 700).clamp(3, b0 - 1)).unwrap();
     let mut sh = Command::new("/bin/sh");
-    keeping_by(&mut sh, vec![(k, crate::cli::ident(k).unwrap())], range);
+    keeping_by(&mut sh, vec![(k, child::ident(k).unwrap())], range);
     // past the bound just taken even if other tests closed their highest since: the bound then was at most `ROOM`
     // above theirs, which is under ours now plus `ROOM`
     let p = copy(u, bound() + ROOM);
@@ -626,7 +627,7 @@ fn inherited_noted() {
         });
     }
     // none of this process's other descriptors: the child's own startup finds `at` alone
-    keeping(&mut c, vec![(at, crate::cli::ident(wfd).unwrap())])
+    keeping(&mut c, vec![(at, child::ident(wfd).unwrap())])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());

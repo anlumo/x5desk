@@ -2726,6 +2726,7 @@ mod verify;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use child::Only;
 
     /// macOS: the outputs' strained ticks step RAFT back once per second with a tenth of its ticks strained: a burst of
     /// 5 (going live, a catch-up) one step, not the 5 that turned RAFT off at 29.97 fps; 3 a second for 5 s, 5 steps.
@@ -2958,6 +2959,7 @@ mod tests {
             .map_or_else(std::env::temp_dir, PathBuf::from)
             .join(format!("x5desk-six-{}.mp4", std::process::id()));
         let o = std::process::Command::new("ffmpeg")
+            .stdio_only()
             .args(["-v", "error", "-y", "-f", "lavfi", "-i", "sine=f=440:d=1"])
             .args(["-ac", "6", "-c:a", "aac"])
             .arg(&f)
@@ -2990,6 +2992,7 @@ mod tests {
             .map_or_else(std::env::temp_dir, PathBuf::from)
             .join(format!("x5desk-noaudio-{}.mp4", std::process::id()));
         let o = std::process::Command::new("ffmpeg")
+            .stdio_only()
             .args(["-v", "error", "-y", "-i"])
             .arg(d.join("v635.lrv"))
             .args(["-map", "0:v", "-c", "copy"])

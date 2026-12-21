@@ -435,11 +435,13 @@ impl Drop for Movie {
 mod tests {
     use super::*;
     use crate::export::{Exp, Set, Spec};
+    use child::Only;
     use std::time::Instant;
 
     /// FFmpeg's decode of frame `k`: luma and the interleaved chroma, as codes in 8-bit units (10-bit codes / 4).
     fn ffmpeg(p: &Path, k: usize, deep: bool) -> Vec<f64> {
         let o = std::process::Command::new("ffmpeg")
+            .stdio_only()
             .args(["-v", "error", "-i"])
             .arg(p)
             .args(["-vf", &format!("select=eq(n\\,{k})")])

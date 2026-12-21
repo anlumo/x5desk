@@ -230,6 +230,7 @@ mod unix {
     /// The real-X5 run (`X5_CAMERA_WINDOW`) and its dry run on the simulated camera, in a file of its own.
     mod x5;
 
+    use child::Only;
     use serde_json::{Value, json};
     use std::{
         io::{BufRead, BufReader, Read, Write},
@@ -421,7 +422,8 @@ mod unix {
         /// `x5desk` with the case's dirs and endpoint `ep`; its `X5DESK_TEST` `test`.
         fn cmd(&self, ep: &Path, test: &str) -> Command {
             let mut c = Command::new(env!("CARGO_BIN_EXE_x5desk"));
-            c.env("X5DESK_MCP_ENDPOINT", ep)
+            c.stdio_only()
+                .env("X5DESK_MCP_ENDPOINT", ep)
                 .env("X5DESK_TEST", test)
                 .env("HOME", self.t.join("home"))
                 .env("CFFIXED_USER_HOME", self.t.join("home"))
@@ -947,6 +949,7 @@ mod unix {
     /// Process `pid`'s parent, by `ps`.
     fn ppid(pid: u32) -> Option<u32> {
         let o = Command::new("ps")
+            .stdio_only()
             .args(["-o", "ppid=", "-o", "stat=", "-p", &pid.to_string()])
             .output()
             .ok()?;
@@ -960,6 +963,7 @@ mod unix {
     /// Process `pid`'s resident memory, MB, by `ps`.
     fn rss(pid: u32) -> f64 {
         let o = Command::new("ps")
+            .stdio_only()
             .args(["-o", "rss=", "-p", &pid.to_string()])
             .output()
             .unwrap();
@@ -977,6 +981,7 @@ mod unix {
         #[cfg(target_os = "macos")]
         {
             let o = Command::new("ioreg")
+                .stdio_only()
                 .args(["-r", "-c", "IOUserClient", "-d", "1", "-l", "-w0"])
                 .output()
                 .unwrap();
@@ -1024,6 +1029,7 @@ mod unix {
             return format!("RSS {:.0} MB", rss(pid));
         }
         let o = Command::new("footprint")
+            .stdio_only()
             .args(["-p", &pid.to_string()])
             .output();
         let s = o
@@ -1044,6 +1050,7 @@ mod unix {
     /// Process `pid`'s command line, by `ps`.
     fn args(pid: u32) -> String {
         let o = Command::new("ps")
+            .stdio_only()
             .args(["-o", "args=", "-p", &pid.to_string()])
             .output()
             .unwrap();
