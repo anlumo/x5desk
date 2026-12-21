@@ -32,6 +32,12 @@ comparison page <https://claude.ai/artifact/WzKEEXqGvqmLj1ojXMq9p8>). Their figu
   synthetic trailers; then the correction from a table by model and guard state, checked on a second body or scene.
   Field 68 is read since PR #8 (squash-merged 2026-12-20 as 51516cb): `media::insv::Meta::guard_code`, the raw value,
   not interpreted (the contributor's clips: X6 0 bare and 5 guarded, X5 0 bare on two clips at v1.14.21, X4 6 bare).
+  The X6's correction is in since PR #9 (squash-merged 2026-12-21 as f842757; `export::calibration`): chosen by optics
+  alone (the camera, guard code 5, lens type 193, calibration version 6, the calibration side and the crop), not by
+  firmware, resolution or frame rate. Checked on that tree: effects, stitch, export (all but `segments`, the Radeon's
+  rate control, below) and the app's unit tests. Open: the live USB preview stays uncorrected (the camera sends no
+  guard code there); the nadir got worse in 49 of the contributor's 60 frames; a second guarded X6 body would test the
+  fit.
   Unknown: what the X5 writes with guards. The user has X5 lens guards, stored away (2026-12-17): a pair of X5 clips
   with and without them comes later.
 - [ ] **Score colour matching against the Insta360 app's export.** golblick found lens balancing worse than none against
@@ -1405,7 +1411,8 @@ format the SD card.
   through one seam, `link::framing::Framing` (2cc1631), instead of `ucd2()` checks in five places. Checked: link 31,
   cam 81, mcp 326, the app's 308 unit tests (no samples) and 31 MCP tests on the Radeon, the Windows type check; not
   the window test (no display), nothing on an X6. Open: the USB tunnel's packets (`Link::http_*`) are still the X5's,
-  so X6 downloads need them in the seam too. #9 (draft, guard projection) builds on #8's field 68 (lens guards, above).
+  so X6 downloads need them in the seam too. #9 (guard projection, merged as f842757) builds on #8's field 68 (lens
+  guards, above).
 - [x] **Live preview and downloads at once.** On 2026-12-04 the user's X5 left Android App mode "due to an error"
   (its own screen) during a download with the live view open, and came back as a USB disk. The Insta360 app never
   does both: opening its capture screen pauses all downloads, the album closes the preview, and it fetches one file at
