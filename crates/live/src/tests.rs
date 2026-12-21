@@ -8,7 +8,7 @@ use std::{
     iter,
     os::fd::{AsRawFd, RawFd},
     ptr,
-    sync::{Arc, OnceLock},
+    sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError},
     time::{Duration, Instant},
 };
 use video::Gpu;
@@ -1566,6 +1566,13 @@ fn pw_memfd() {
     }
 }
 
+/// Held for the whole of each test that draws [`slow`] frames: they share [`gpu`]'s queue, so one's slow frame would
+/// make the other's quick one late. A failed test's poison doesn't fail the next.
+fn slow_alone() -> MutexGuard<'static, ()> {
+    static M: Mutex<()> = Mutex::new(());
+    M.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 /// The `spin` with which a 1080p frame of the pattern keeps the GPU busy for at least 0.4 s.
 fn slow(g: &Gpu, pat: &Pat) -> u32 {
     let img = Image::new(g, Fmt::Rgba, 1920, 1080, U, &[LINEAR]).unwrap();
@@ -1593,6 +1600,7 @@ const HALF: Duration = Duration::from_micros(16_500);
 /// unsignalled write fence (a reader's).
 #[test]
 fn late() {
+    let _alone = slow_alone();
     let (g, pat) = (gpu(), Pat::new(gpu()));
     let spin = slow(g, &pat);
     let new = || Image::new(g, Fmt::Rgba, 1920, 1080, U, &[LINEAR]).unwrap();
@@ -1623,6 +1631,7 @@ fn late() {
 /// is done with it; a quick one isn't.
 #[test]
 fn pw_late() {
+    let _alone = slow_alone();
     let (g, pat) = (gpu(), Pat::new(gpu()));
     let spin = slow(g, &pat);
     for (name, mods) in [
