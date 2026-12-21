@@ -737,7 +737,8 @@ mod tests {
     }
 
     /// Whole AAC track through our demuxer and decoder (any channel count), and FFmpeg's decode of every packet of the
-    /// same file (its edit list ignored, as ours ignores it; X5 audio has none); the channel count.
+    /// same file (its edit list ignored, as ours ignores it: X5 audio has none, some X6 originals' cut 3 frames); the
+    /// channel count.
     fn decode_both(name: &str) -> (Vec<f32>, Vec<f32>, usize) {
         let p = samples().unwrap().join(name);
         let m = Mp4::open(&p).unwrap();
