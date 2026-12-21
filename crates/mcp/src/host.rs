@@ -2834,6 +2834,14 @@ impl Host {
             e
         };
         let s4 = sh.clone();
+        // what a tee of the window's holds already, before the host serves: the camera worker put its newest report in
+        // when it took the tee, before it acked the lane, so the first call sees the window's camera as it is (not
+        // the default's "not connected" until the pump got to it)
+        if let Feed::Tee(r) = &feed {
+            while let Ok(u) = r.try_recv() {
+                sh.apply(u)
+            }
+        }
         let ch = std::thread::Builder::new()
             .name("x5-mcp-cap".into())
             .spawn(move || cap_pump(s4, cf))

@@ -851,6 +851,27 @@ async fn window_refuses() {
     h.shutdown().await;
 }
 
+/// A host attached to x5desk's window whose camera is on knows it so from its attach's return, before its pump reads
+/// the window's reports: its first call is no "not connected" (an agent's capture right after a host attached was
+/// refused so under load).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn attach_sees_camera() {
+    let d = Dir::new("attseen");
+    let w = Win::new(&d, false).await;
+    let h = Host::attach(wopts(&d), w.attach()).await.unwrap();
+    let c = client(&h).await;
+    call(&c, "camera_connect", json!({})).await.unwrap();
+    drop(c);
+    h.shutdown().await;
+    assert!(until(10.0, || w.conn() == Link::On).await, "{:?}", w.conn());
+    for _ in 0..5 {
+        let h = Host::attach(wopts(&d), w.attach()).await.unwrap();
+        let conn = h.sh.st.lock().unwrap().info.conn;
+        assert_eq!(conn, Link::On);
+        h.shutdown().await;
+    }
+}
+
 /// An rmcp server without the yield (an older x5desk mcp) answers METHOD_NOT_FOUND: [`Take::Old`].
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn older() {
