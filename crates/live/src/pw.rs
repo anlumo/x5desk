@@ -668,10 +668,10 @@ pub struct Cam {
 unsafe impl Send for Cam {}
 unsafe impl Sync for Cam {}
 
-struct Lock(*mut ThreadLoop);
+pub(crate) struct Lock(*mut ThreadLoop);
 
 impl Lock {
-    fn new(tl: *mut ThreadLoop) -> Lock {
+    pub(crate) fn new(tl: *mut ThreadLoop) -> Lock {
         unsafe { pw_thread_loop_lock(tl) };
         Lock(tl)
     }

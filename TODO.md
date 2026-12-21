@@ -966,6 +966,12 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
        seam: the GPU can't keep up while playing" and the source show more frames than with `<old>`.
     3. The same with one plain scene item, `<new>` only, 60 s: the player's chip must still say "Flow seams" (no false
        strain).
+  - The camera over MemFd: under a slow GPU a consumer can read a buffer that already holds a later frame. Seen twice in
+    40 parallel runs of live's lib tests while the back-off's tests kept the shared GPU queue busy for 0.4 s and more a
+    frame (2026-12-22, Radeon): `pw_memfd`'s consumer found frame 18 from row 56 on in the buffer of frame 14 (BGRx),
+    and frame 7 from row 980 on in frame 3's (NV12), so the buffer was written again while it was read. Not seen in 40
+    runs without those tests, nor looked for there under the same load. Open: whether the test's consumer or `pw.rs`
+    (`copier`, `put`) is at fault. The tests no longer run side by side (`alone`, `beside`), so they don't show it now.
   - If cargo-packager learns to fill Contents/PlugIns, the plugin moves there from Contents/Resources (the app looks in
     PlugIns first).
   - The checklists with the X5 (ARCHITECTURE.md, macOS: OBS plugin, then Syphon output): Install in OBS from the dmg's
