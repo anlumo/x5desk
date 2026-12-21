@@ -31,10 +31,14 @@ fn num(m: &str, k: &str) -> Option<u64> {
 }
 
 /// The worker child's fake backend, its mode from `X5_MCP_WORKER` (`frames=<n>`, `ms=<n>`, `submit-ms=<n>`,
-/// `trim-ms=<n>`, `probe-fail`, `lose`, `lose-still`, `stall`, `stall-still`, `start-dies`): plans as the host's
-/// fake's (a still one frame, an export `frames`, 10 by default); a start that comes up in 50 ms, said in its log (its
-/// cache dir too) and on stderr (`start-dies`: the process ends there, exit code 5); a submit said on stderr, answered
-/// after `submit-ms` (0); runs that make a frame every `ms` (50) into their `.part` and publish it (a still as a JPEG),
+/// `trim-ms=<n>`, `probe-fail`, `lose`, `lose-still`, `stall`, `stall-still`, `start-dies`, `start-held`, `no-raft`,
+/// `gate=<dir>`): plans as the host's fake's (a still one frame, an export `frames`, 10 by default), each check said on
+/// stderr with its RAFT wish; a start that comes up in 50 ms, said in its log (its cache dir too) and on stderr
+/// (`start-dies`: the process ends there, exit code 5; `start-held`: the first waits up to 10 s for its halt, which it
+/// says in its log and fails with, else comes up; `no-raft`: its GPU without RAFT; `gate`: it waits up to 10 s for
+/// `<dir>/start`); a submit
+/// said on stderr with its file, answered after `submit-ms` (0; `gate`: once `<dir>/submit` is there, up to 10 s);
+/// runs that make a frame every `ms` (50) into their `.part` and publish it (a still as a JPEG),
 /// stopped at the next frame by a cancel (an export with `lose`, a still with `lose-still`, fails as a lost device
 /// after 2 frames or its one, an export with `stall` or a still with `stall-still` makes none and takes no cancel);
 /// probes and trims (after `trim-ms`, 0) said in the log (a probe with `probe-fail` fails and the device reads dead);
@@ -50,6 +54,10 @@ struct Auto {
     stall: bool,
     stall_still: bool,
     dies: bool,
+    /// `start-held`, until its first start
+    held: AtomicBool,
+    no_raft: bool,
+    gate: Option<PathBuf>,
     gpu: Mutex<GpuSt>,
     log: Mutex<Option<Say>>,
 }
@@ -68,8 +76,20 @@ impl Auto {
             stall: on("stall"),
             stall_still: on("stall-still"),
             dies: on("start-dies"),
+            held: AtomicBool::new(on("start-held")),
+            no_raft: on("no-raft"),
+            gate: (m.split(',')).find_map(|w| Some(PathBuf::from(w.strip_prefix("gate=")?))),
             gpu: Mutex::new(GpuSt::Off),
             log: Mutex::default(),
+        }
+    }
+
+    /// Waits up to 10 s for `<gate>/<f>` (no gate: nothing to wait for).
+    fn pass(&self, f: &str) {
+        let Some(g) = &self.gate else { return };
+        let end = Instant::now() + Duration::from_secs(10);
+        while !g.join(f).exists() && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(10))
         }
     }
 
@@ -103,6 +123,7 @@ impl Render for Auto {
         cat()
     }
     fn check(&self, r: &Req) -> Result<Plan, String> {
+        eprintln!("fake: check raft={:?}", r.want.raft);
         let still = r.kind == Kind::Still;
         let stem = r.files[0].file_stem().unwrap().to_str().unwrap();
         Ok(Plan {
@@ -127,6 +148,18 @@ impl Render for Auto {
         if self.dies {
             crate::cli::quit(5)
         }
+        if self.held.swap(false, Relaxed) {
+            (s.log)("fake: start held".into());
+            let end = Instant::now() + Duration::from_secs(10);
+            while !s.halt.load(Relaxed) && Instant::now() < end {
+                std::thread::sleep(Duration::from_millis(10))
+            }
+            if s.halt.load(Relaxed) {
+                (s.log)("fake: start halted".into());
+                return Err("fake: the start halted".into());
+            }
+        }
+        self.pass("start");
         std::thread::sleep(Duration::from_millis(50));
         *self.log.lock().unwrap() = Some(s.log.clone());
         (s.log)("fake: up".into());
@@ -134,8 +167,12 @@ impl Render for Auto {
             (s.log)(format!("fake: cubecl {c:?}"))
         }
         eprintln!("fake: on stderr");
-        *self.gpu.lock().unwrap() = GpuSt::Ready(info());
-        Ok(info())
+        let mut i = info();
+        if self.no_raft {
+            i.raft = Some("fake: no RAFT".into())
+        }
+        *self.gpu.lock().unwrap() = GpuSt::Ready(i.clone());
+        Ok(i)
     }
     fn gpu(&self) -> GpuSt {
         self.gpu.lock().unwrap().clone()
@@ -160,7 +197,8 @@ impl Render for Auto {
         part: media::part::Part,
         _: Lane,
     ) -> Result<Arc<dyn Run>, String> {
-        eprintln!("fake: submitting");
+        eprintln!("fake: submitting {}", dst.display());
+        self.pass("submit");
         std::thread::sleep(Duration::from_millis(self.submit));
         let run = Arc::new(ARun {
             st: Mutex::new(RunSt::Queued),
@@ -1340,6 +1378,111 @@ fn eof() {
     assert!(took < crate::host::WORKER, "{took:?}");
     assert!(gone(pid));
     assert_eq!(run.state(), RunSt::Cancelled);
+}
+
+/// A start under way halted (the host's end while the GPU starts): the halt reaches the worker's start, which ends
+/// there and is answered as halted, the GPU still off, well before the fake's own 10 s; the same worker then starts
+/// its GPU and renders an export to its end.
+#[test]
+fn halted() {
+    let d = Dir::new("rhalt");
+    let (r, n) = remote("start-held,frames=3");
+    let said = Arc::new(Mutex::new(Vec::<String>::new()));
+    let s2 = said.clone();
+    let halt = Arc::new(AtomicBool::new(false));
+    let s = Start {
+        cubecl: None,
+        child: None,
+        log: Arc::new(move |l| s2.lock().unwrap().push(l)),
+        halt: halt.clone(),
+    };
+    let r2 = r.clone();
+    let t = std::thread::spawn(move || r2.start(&s));
+    let has = |x: &str| said.lock().unwrap().iter().any(|l| l == x);
+    let end = Instant::now() + Duration::from_secs(10);
+    while !has("fake: start held") {
+        assert!(Instant::now() < end, "{:?}", said.lock().unwrap());
+        std::thread::sleep(Duration::from_millis(10))
+    }
+    let pid = r.pid().unwrap();
+    let at = Instant::now();
+    halt.store(true, Relaxed);
+    let got = t.join().unwrap();
+    let took = at.elapsed();
+    assert!(took < Duration::from_secs(5), "{took:?}");
+    assert_eq!(got.map(|_| ()), Err("fake: the start halted".into()));
+    assert!(has("fake: start halted"), "{:?}", said.lock().unwrap());
+    assert!(!matches!(r.gpu(), GpuSt::Ready(_)), "{:?}", r.gpu());
+    let (run, again) = direct(&r, &d, "x", 1);
+    assert_eq!((again, n.load(SeqCst)), (pid, 1), "the same worker");
+    let end = Instant::now() + Duration::from_secs(10);
+    while !matches!(run.state(), RunSt::Done { frames: 3, .. }) {
+        assert!(Instant::now() < end, "{:?}", run.state());
+        std::thread::sleep(Duration::from_millis(20))
+    }
+}
+
+/// On a host of x5desk's window, a job cancelled while the parked jobs are submitted one after another (its own submit
+/// not begun) ends cancelled without the plan's check again that a GPU without RAFT would have made it go through
+/// (RAFT left to its default); the job submitted before it checked again and rendered.
+#[tokio::test(flavor = "multi_thread")]
+async fn cancel_unchecked() {
+    let d = Dir::new("rcutck");
+    let g = d.0.join("gate");
+    std::fs::create_dir_all(&g).unwrap();
+    let (r, _) = remote(&format!("no-raft,frames=3,gate={}", g.display()));
+    let w = Win::new(&d, false).await;
+    let h = Host::attach(wremote(&d, &r), w.attach()).await.unwrap();
+    std::fs::create_dir_all(h.agent()).unwrap();
+    let c = client(&h).await;
+    // both parked behind the GPU's start, which waits for the gate
+    let mut x = vec![];
+    for _ in 0..2 {
+        x.push(
+            call(&c, "export", json!({ "path": rec(&d) }))
+                .await
+                .unwrap(),
+        );
+    }
+    std::fs::write(g.join("start"), b"").unwrap();
+    let sub = "gpu: render-worker: fake: submitting ";
+    assert!(until(10.0, || d.log().contains(sub)).await, "{}", d.log());
+    // the one whose submit waits in the worker goes on; the other, taken out to be submitted after it, is cancelled
+    let l = d.log();
+    let first = l.lines().find_map(|l| Some(l.split_once(sub)?.1)).unwrap();
+    let first = Path::new(first).file_name().unwrap();
+    let name = |v: &Value| {
+        PathBuf::from(v["path"].as_str().unwrap())
+            .file_name()
+            .unwrap()
+            .to_owned()
+    };
+    let (a, b) = match name(&x[0]) == *first {
+        true => (&x[0], &x[1]),
+        false => (&x[1], &x[0]),
+    };
+    assert_eq!(name(a), *first, "{x:?}");
+    let open = async {
+        let v = status(&c, &b["job"], 5.0, |v| v["cancel_requested"] == true).await;
+        assert_eq!(v["cancel_requested"], true, "{v}");
+        std::fs::write(g.join("submit"), b"").unwrap();
+    };
+    let (v, ()) = tokio::join!(call(&c, "job_cancel", json!({ "job": b["job"] })), open);
+    v.unwrap();
+    let v = status(&c, &b["job"], 10.0, |v| v["finished"] == true).await;
+    assert!(v["state"] == "cancelled" && v["error"].is_null(), "{v}");
+    assert!(left(&v).is_empty(), "{:?}", left(&v));
+    let v = status(&c, &a["job"], 10.0, |v| v["finished"] == true).await;
+    assert_eq!(v["state"], "done", "{v}");
+    // each export's check at its call, the first's again without RAFT; none for the cancelled one
+    let l = d.log();
+    let n = |x: &str| {
+        l.matches(&format!("gpu: render-worker: fake: check raft={x}\n"))
+            .count()
+    };
+    assert_eq!((n("None"), n("Some(false)")), (2, 1), "{l}");
+    drop(c);
+    h.shutdown().await;
 }
 
 /// A device lost in the worker: a run failing as a lost one makes the host probe it there; the probe fails, the host

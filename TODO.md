@@ -1498,9 +1498,13 @@ format the SD card.
   read cancelled; its reader thread then looks for the reaping every 50 ms for as long as the teardown hangs (one thread
   per such worker, nothing else waits on it). A worker's end is seen apart from its stdout too (a thread per worker
   looks for its exit every 50 ms), so `lingers`, whose grandchild holds that pipe, no longer reaches `REAP`'s path: no
-  test covers it (nothing makes a killed process unreapable on demand). Its halt of a start under way, and the earlier
-  look at a window host's cancel before the RAFT re-check (it only saves a check), are not covered by tests of their
-  own. The yielded headless proxy's GPU device (R1) was measured in stage 6 and goes with its process, which starts
+  test covers it (nothing makes a killed process unreapable on demand). Its halt of a start under way has a test of its
+  own (`remote::tests::halted`: the fake's start waits for its halt, which ends it at once; the same worker then
+  starts and renders), and so has the earlier look at a window host's cancel before the RAFT re-check
+  (`remote::tests::cancel_unchecked`: two exports parked behind a gated start on a GPU without RAFT, the second
+  cancelled while the first's submit waits in the worker, ends cancelled with no check again). Each failed with its
+  path broken (the halt line not sent, or not acted on in the worker; the early look skipped). The yielded headless
+  proxy's GPU device (R1) was measured in stage 6 and goes with its process, which starts
   again (stage 6's item). `Remote` is unix-only, as the window's hosting; the worker's loop builds on Windows.
 - [ ] **M4 stage 5 left open** (the window hosts: `main::hosting`, the deferred connect, the split endpoint, `on_exit`,
   the hooks `msim=`, `close=`, `mcp-sim-dir=<dir>`; Activity over the window's own connection, Settings' line, stage
