@@ -429,6 +429,115 @@ fn inherited_stay() {
     );
 }
 
+/// What a shell started through [`keeping_by`] with `range` finds of this process's inheritable descriptors (pipe
+/// write ends): `k` kept, `u` not, `h` a copy of `u` far up under the bound the cleanup took, and `p` one made past
+/// that bound after it was taken (as another thread may while a child starts: [`ROOM`]; none where the limit leaves no
+/// room). The shell writes the names of the unkept ones it finds open to its stdout, `e` to its stderr and `k` to `k`:
+/// what each got, and whether there was a `p`.
+fn reach(range: Range) -> ((String, String, String), bool) {
+    use std::{
+        fs::File,
+        io::Read,
+        os::fd::{AsRawFd, FromRawFd},
+    };
+    let pipe = || {
+        let mut p = [0; 2];
+        // SAFETY: pipe(2) writes two descriptors into ours, each owned by a File below; inheritable, as inherited are
+        assert_eq!(unsafe { libc::pipe(p.as_mut_ptr()) }, 0);
+        // SAFETY: the descriptors just made, ours alone
+        unsafe { (File::from_raw_fd(p[0]), File::from_raw_fd(p[1])) }
+    };
+    // a copy of `u` from `at` up, inheritable (F_DUPFD), owned; None past the limit
+    let copy = |u: i32, at: i32| {
+        // SAFETY: F_DUPFD copies our descriptor to the lowest free number from `at`; the copy is the File's alone
+        let n = unsafe { libc::fcntl(u, libc::F_DUPFD, at) };
+        (n >= at).then(|| unsafe { File::from_raw_fd(n) })
+    };
+    // nothing marks them close-on-exec meanwhile (cli's start again)
+    let _l = crate::cli::tests::FDS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let ((mut rk, wk), (_ru, wu)) = (pipe(), pipe());
+    let (k, u) = (wk.as_raw_fd(), wu.as_raw_fd());
+    // SAFETY: a zeroed rlimit is a valid value; getrlimit(2) writes only into ours
+    let mut r: libc::rlimit = unsafe { std::mem::zeroed() };
+    assert_eq!(unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut r) }, 0);
+    if r.rlim_cur < 1 << 16 && r.rlim_cur < r.rlim_max {
+        // room for `p` above other tests' high copies (`stdio_alone`'s): a soft limit of 1024 or 4096 leaves little;
+        // other tests' bound is the highest open number's while that is under this limit
+        r.rlim_cur = r.rlim_max.min(1 << 16);
+        // SAFETY: setrlimit(2) with a soft limit under the hard one, for this process; where it fails (macOS past
+        // kern.maxfilesperproc) `p` may find no room, which only Linux's tests need
+        unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &r) };
+    }
+    let b0 = bound();
+    let h = copy(u, (b0 - ROOM - 1 + 700).clamp(3, b0 - 1)).unwrap();
+    let mut sh = Command::new("/bin/sh");
+    keeping_by(&mut sh, vec![(k, crate::cli::ident(k).unwrap())], range);
+    // past the bound just taken even if other tests closed their highest since: the bound then was at most `ROOM`
+    // above theirs, which is under ours now plus `ROOM`
+    let p = copy(u, bound() + ROOM);
+    let (h, pn) = (h.as_raw_fd(), p.as_ref().map_or(-1, |f| f.as_raw_fd()));
+    // each probe in a subshell of its own: a redirection the shell itself undoes later first saves the descriptor it
+    // replaces at the lowest free number from 10, which may be a probed one that is closed
+    let probe = |n: i32, s: &str| format!("(exec 2>/dev/null; exec >&{n}) && echo {s}; ");
+    let mut s = format!(
+        "echo k >&{k}; echo e >&2; {}{}",
+        probe(u, "u"),
+        probe(h, "h")
+    );
+    if p.is_some() {
+        s += &probe(pn, "p");
+    }
+    // whatever the last probe found
+    s += "exit 0";
+    sh.args(["-c", &s]).stdin(Stdio::null());
+    let o = spawn(sh.stdout(Stdio::piped()).stderr(Stdio::piped()))
+        .and_then(|k| k.wait_with_output())
+        .unwrap();
+    assert!(o.status.success(), "{o:?}");
+    drop((wk, wu, p));
+    // what the shell wrote is there now; a copy of `k` another test's child took would keep the pipe from its end
+    // SAFETY: F_SETFL on our own descriptor
+    assert_eq!(
+        unsafe { libc::fcntl(rk.as_raw_fd(), libc::F_SETFL, libc::O_NONBLOCK) },
+        0
+    );
+    let mut x = [0u8; 16];
+    let n = rk.read(&mut x).unwrap_or(0);
+    let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
+    ((text(&o.stdout), text(&o.stderr), text(&x[..n])), pn >= 0)
+}
+
+/// On Linux 5.11 and later the cleanup is close_range(2)'s: what it marks has no top, so even a descriptor made past
+/// the `fcntl` loop's bound after it was taken reaches no child.
+#[cfg(target_os = "linux")]
+#[test]
+fn cloexec_range() {
+    let (got, p) = reach(close_range);
+    assert!(p, "no room past the bound");
+    assert_eq!(got, (String::new(), "e\n".into(), "k\n".into()));
+}
+
+/// Where close_range(2) fails (ENOSYS before Linux 5.11; none outside Linux) the `fcntl` loop does the same up to the
+/// bound: only stdio and the kept descriptor reach the child, but for one made past that bound after it was taken
+/// (which tells this path from close_range(2)'s).
+#[test]
+fn cloexec_fallback() {
+    fn old(_: libc::c_uint) -> libc::c_long {
+        // SAFETY: errno is this thread's
+        #[cfg(target_os = "linux")]
+        unsafe {
+            *libc::__errno_location() = libc::ENOSYS
+        };
+        -1
+    }
+    let (got, p) = reach(old);
+    assert!(p || !cfg!(target_os = "linux"), "no room past the bound");
+    let out = if p { "p\n" } else { "" };
+    assert_eq!(got, (out.into(), "e\n".into(), "k\n".into()));
+}
+
 /// [`stdio_only`] keeps what [`inherit`] noted at the start: this test binary run again (`X5_MCP_INHERIT` naming the
 /// descriptor) with a pipe's write end inheritable there, as a process inherits one (an AppImage's keepalive), notes
 /// it and starts a shell through `stdio_only` that writes to it. Run again: [`inherit`] counts once per process.

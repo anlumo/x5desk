@@ -1669,8 +1669,9 @@ format the SD card.
   Not in 8a: `view_frame` takes no `blur` (frames are the picture without the user's privacy preview; a blurred still
   is `render_still`'s); its name has the stem of the file playing (the `.lrv`'s while the proxy plays); `x5desk mcp
   enable --tiers player` in a terminal does not warn about older `x5desk mcp`s (only the card does); the worker's
-  descriptor cleanup marks descriptors up to the highest open one plus 1024 (`remote::ROOM`): one made at a number
-  above that between its look and the fork (an explicit `dup2` there, a burst of over 1024) would still go with it.
+  descriptor cleanup marks descriptors up to the highest open one plus 1024 (`remote::ROOM`) where it loops with
+  `fcntl` (no `close_range`): one made at a number above that between its look and the fork (an explicit `dup2` there,
+  a burst of over 1024) would still go with it (`remote::tests::cloexec_fallback` shows it; `close_range` has no top).
   The host's bounds on player calls (fix round 1) answer the agent, but a call past its bound stays on its blocking
   thread until the app returns: a window whose player is stuck for good keeps up to `server::player::CALLS` (4) such
   threads, after which every player tool answers busy until one returns (fix round 2), so 8b's implementation must
@@ -1679,10 +1680,20 @@ format the SD card.
   and the open is still opened (the same race as `file_info`'s and `render_still`'s checks). `status` stays in the read
   tier (fix round 3): a client with `player` alone, which the card allows, has the six tools but no `status`; the
   instructions say it is in the read tier, and the texts that point to it name `view_frame` beside it.
-  Stage 9 on Linux: `cargo test -p mcp --lib remote::` (the `close_range(CLOSE_RANGE_CLOEXEC)` path of
-  `remote::cloexec_above`, never run so far, and its `fcntl` loop on a kernel without it, before 5.11); the window
-  started from an AppImage with an agent's render, checking that the render worker keeps the runtime's keepalive pipe
-  and gets nothing else (`/proc/<pid>/fd`); the Player row and the six tools there.
+  Stage 9 on Linux: both paths of `remote::cloexec_above` ran on 2026-12-21 on Linux 7.3.8 (Arch), `cargo test -p
+  mcp --lib remote::`, 44 passed. `close_range(CLOSE_RANGE_CLOEXEC)` is the one taken there (5.11 and later):
+  `remote::tests::cloexec_range` starts a shell through the cleanup with inheritable pipe ends open, one kept, one
+  not, a copy far up under the loop's bound, and one made past that bound after it was taken; only stdio and the kept
+  one reach the shell, not even the last of the others, which the `fcntl` loop would leave (no strace on this host:
+  that descriptor tells the paths apart). The `fcntl` loop, the path before 5.11, runs in
+  `remote::tests::cloexec_fallback` through a `close_range` that fails with ENOSYS (`remote::keeping_by`): the same,
+  but for the one past the bound, which reaches the child as the item above says. Mutation-checked: the loop marking
+  nothing, stopping at 200, or the failing `close_range` ignored fails `cloexec_fallback`; a `close_range` that fails
+  (EINVAL) fails `cloexec_range`. Both hold `cli`'s descriptor lock and raise the soft `RLIMIT_NOFILE` to 65536
+  (within the hard limit) for room past the bound.
+  Left: the window started from an AppImage with an agent's render, checking that the render worker keeps the
+  runtime's keepalive pipe and gets nothing else (`/proc/<pid>/fd`; needs a display: the window tests' card); the
+  Player row and the six tools there.
 - [ ] **M4 stage 8b left open** (the app's player for agents, `library::agent::Viewer`, `Library::open_agent`, the
   Viewer's "Opened by an agent"; window cases `player`, `playermin`, `playerlib`, `playerout`). Stage 9 by hand: a
   window covered by others on macOS (AppKit all covered: no UI pass ticks the player, agents' `settle` does; `play` is
