@@ -918,11 +918,8 @@ async fn stale() {
     let t = take(&d.sock(), ask("a", false, false)).await;
     assert!(matches!(t, Take::Bound(..)), "{t:?}");
     assert!(d.sock().exists());
-    // no child between fork and exec holding the lock's copy, so the drop gets the lock and removes the socket
-    {
-        let _f = crate::remote::no_forks();
-        drop(t);
-    }
+    // its drop with no child between its fork and its exec holding the lock's copy (`remote::FORKS`)
+    drop(t);
     assert!(!d.sock().exists(), "removed with its listener");
 }
 
@@ -1585,11 +1582,8 @@ async fn end_in_answer() {
             let _ = w.write_all(format!("{a}\n").as_bytes()).await;
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
-        // no child between its fork and its exec holding a copy of the listener or of the election's lock
-        {
-            let _f = crate::remote::no_forks();
-            drop(l);
-        }
+        // no child between its fork and its exec holding a copy of the listener (its drop waits for those)
+        drop(l);
         drop(w);
         gave_up
     });
@@ -3187,8 +3181,6 @@ async fn claim_lets_go() {
 /// its bind) still lets the deferral go: the window's camera connects on its own (as the plug); its socket is gone and
 /// no longer said to be the window's (its other threads use the endpoint again), its state says why it hosts none.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-// the hold of `remote::FORKS` spans the task on purpose: only other tests' spawns take it, never this task's
-#[allow(clippy::await_holding_lock)]
 async fn drive_panics() {
     let d = Dir::new("dpanic");
     let w = Win::deferring(&d).await;
@@ -3198,12 +3190,8 @@ async fn drive_panics() {
         panic!("poisoned on purpose")
     }));
     assert!(p.is_err());
-    // no child between its fork and its exec holding a copy of the election's lock: the listener's drop removes the
-    // socket only with that lock
-    let f = crate::remote::no_forks();
     let t = tokio::spawn(drive(me.clone(), wopts(&d), w.attach(), d.sock()));
     assert!(t.await.is_err_and(|e| e.is_panic()), "it panicked");
-    drop(f);
     assert!(!d.sock().exists(), "its socket gone with its listener");
     let x = Local {
         me: Arc::downgrade(&me),
