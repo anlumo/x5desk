@@ -959,7 +959,8 @@ async fn encoder() {
         .await
         .unwrap();
     assert_eq!(s["state"], "done", "a still renders meanwhile: {s}");
-    // past the watchdog's quiet and grace periods (test values: 1 s each)
+    // past the watchdog's quiet and grace periods (its test period for it, 1 s, and 1 s)
+    h.sh.watch_quick(&x["job"], true);
     tokio::time::sleep(Duration::from_millis(2500)).await;
     let v = call(&c, "job_status", json!({ "job": x["job"] }))
         .await
@@ -982,6 +983,8 @@ async fn encoder() {
     assert_eq!(v["state"], "cancelled", "{v}");
     assert!(t.elapsed() < Duration::from_secs(1), "{:?}", t.elapsed());
     assert!(left(&v).is_empty(), "{:?}", left(&v));
+    // its run at the app's quiet period: a loaded machine holds a healthy one's steps up past a second
+    h.sh.watch_quick(&x["job"], false);
     *flag.lock().unwrap() = None;
     status(&c, &x["job"], 10.0, |v| !held(v)).await;
     let u = h.unfinished();
@@ -1298,6 +1301,7 @@ async fn stuck() {
     let x = call(&c, "export", json!({ "path": rec(&d) }))
         .await
         .unwrap();
+    h.sh.watch_quick(&x["job"], true);
     let pid = r.pid().expect("its worker");
     let v = status(&c, &x["job"], 10.0, |v| v["finished"] == true).await;
     let e = v["error"].as_str().unwrap_or_default();
@@ -1368,6 +1372,7 @@ async fn wedged_waits() {
     let s = call(&c, "render_still", json!({ "path": rec(&d), "wait_s": 0 }))
         .await
         .unwrap();
+    h.sh.watch_quick(&s["job"], true);
     let v = status(&c, &s["job"], 10.0, |v| v["finished"] == true).await;
     let e = v["error"].as_str().unwrap_or_default();
     assert!(
@@ -2179,6 +2184,7 @@ async fn lost_beside() {
     let s = call(&c, "render_still", json!({ "path": rec(&d), "wait_s": 0 }))
         .await
         .unwrap();
+    h.sh.watch_quick(&s["job"], true);
     let v = status(&c, &s["job"], 10.0, |v| v["finished"] == true).await;
     let e = v["error"].as_str().unwrap_or_default();
     assert!(
@@ -2249,6 +2255,7 @@ async fn stuck_timed() {
     let x = call(&c, "export", json!({ "path": rec(&d) }))
         .await
         .unwrap();
+    h.sh.watch_quick(&x["job"], true);
     let v = status(&c, &x["job"], 10.0, |v| v["finished"] == true).await;
     let e = v["error"].as_str().unwrap_or_default();
     assert!(

@@ -4403,17 +4403,20 @@ pub(crate) mod tests {
         let x = call(&c, "export", json!({ "path": p, "name": "x" }))
             .await
             .unwrap();
+        h.sh.watch_quick(&x["job"], true);
         f.run(0).stuck.store(true, Relaxed);
         f.run(0).set(running(Phase::Frames, 3));
         // a still that does not move in its setup, stopped by a cancel
         let y = call(&c, "render_still", json!({ "path": p, "wait_s": 0 }))
             .await
             .unwrap();
+        h.sh.watch_quick(&y["job"], true);
         f.run(1).set(running(Phase::Setup, 0));
         // finishing its file
         let z = call(&c, "export", json!({ "path": p, "name": "z" }))
             .await
             .unwrap();
+        h.sh.watch_quick(&z["job"], true);
         f.run(2).set(running(Phase::Finishing, 10));
         let s = reads(&c, &y["job"], "failed").await;
         assert_eq!(s["error"], "stuck in setup: nothing for 1 s");
@@ -4494,6 +4497,7 @@ pub(crate) mod tests {
         let x = call(&c, "export", json!({ "path": p, "blur": "faces" }))
             .await
             .unwrap();
+        h.sh.watch_quick(&x["job"], true);
         let n = x["note"].as_str().unwrap();
         assert!(
             n.ends_with(
@@ -4582,6 +4586,7 @@ pub(crate) mod tests {
             "{n}"
         );
         // a pass that stops searching
+        h.sh.watch_quick(&y["job"], true);
         f.run(1).set(pass(3));
         let s = reads(&c, &y["job"], "failed").await;
         assert_eq!(s["error"], "stuck in detecting: nothing for 1 s");
