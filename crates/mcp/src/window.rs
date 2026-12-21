@@ -676,7 +676,8 @@ enum For {
     /// its socket was stale), whose USB claim can outlast its end a moment
     Bound { after: bool },
     /// a busy host lent it the camera: its session closed, its USB claim let go of a moment later; tried within this
-    /// (the host's `retry`, at most [`CLAIM`]), so the next ask comes before the host's wait lapses
+    /// (the host's `retry`, at most [`CLAIM`]): the next ask is due `retry` after the host's answer, the claim's time
+    /// included
     Lent(Duration),
 }
 
@@ -1034,13 +1035,16 @@ async fn drive(me: Arc<Me>, o: Opts, a: Attach, ep: PathBuf) {
                 }
             }
             Ok(Take::Busy(b)) => {
+                // the host's wait counts from its answer: the next ask is due `retry` after it, a claim after a lend
+                // included (a claim of a whole `retry` and then `retry` used two thirds of the app's wait)
+                let at = Instant::now();
                 let (r, lend) = (b.retry, b.lent && !lent);
                 me.set(HostSt::Waiting { busy: b });
                 if lend {
                     lent = true;
                     let _ = claim_off(&me, &a, For::Lent(r)).await;
                 }
-                Some(r)
+                Some(r.saturating_sub(at.elapsed()))
             }
             Ok(t @ (Take::Refused { .. } | Take::Old | Take::Silent { .. } | Take::Dropped)) => {
                 (lent, on) = (false, false);

@@ -1877,6 +1877,42 @@ async fn lent_refused() {
     assert!(done);
 }
 
+/// A lend whose own connect the window can't make (the camera still held) tries it for the host's whole `retry`: the
+/// next ask is still due `retry` after the host's answer. Counted from the claim's end it came two `retry`s after the
+/// answer: two thirds of the app's wait, half of the test build's.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn lent_asks_on_time() {
+    let d = Dir::new("lontime");
+    let f = fake();
+    *f.gpu.lock().unwrap() = GpuSt::Ready(info());
+    let h = headless(&d, Some(&f)).await;
+    let c = client(&h).await;
+    call(&c, "camera_connect", json!({})).await.unwrap();
+    export(&c, &d, &f).await;
+    let w = Win::new(&d, true).await;
+    w.sim.held.store(true, SeqCst);
+    let hs = start(&d, &w);
+    let lent = || matches!(hs.state(), HostSt::Waiting { busy } if busy.lent);
+    assert!(until(10.0, lent).await, "{:?}", hs.state());
+    // each answer sets the wait's end a wait after it (the ask's decision too, a moment before): the ends' step is
+    // at most the answers'
+    let till = || h.sh.lease.lock().unwrap().as_ref().map(|l| l.until);
+    let first = till().expect("a wait");
+    assert!(until(10.0, || till() != Some(first)).await, "asked again");
+    let Some(next) = till() else {
+        panic!("the wait lapsed: {}", d.log())
+    };
+    assert!(
+        next - first < RETRY * 2,
+        "the next ask {:?} after the lend's answer",
+        next - first
+    );
+    assert_eq!(w.conn(), Link::Off, "its connect refused");
+    w.sim.held.store(false, SeqCst);
+    let (done, _) = end(hs, END).await;
+    assert!(done);
+}
+
 /// A lend that gave up waiting for a camera write (the camera kept) answers [`ACT`] after the wait began: the wait
 /// counts from the answer, so it ends a whole wait after that, and the window's next ask finds it its own still.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
