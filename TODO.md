@@ -415,8 +415,9 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
   and 08:01 never said "exportfile: the exports wait for" within 60 s (the window kept drawing at 60 fps; the Viewer
   never counted as idle); from 08:20 on the same code passed 11 of 11 and a build of 2026-12-16 01:31 5 of 5. In the
   failed runs the window's GPU check took 0.9–1.0 s against 0.16–0.21 s in cold runs by hand, so GPU or host were slow
-  just then (a guess). The whole window test passed after that (53 cases, 514 s). By hand the line comes 12–16 s after a cold start (debug and release), 2.6 s warm. If it comes
-  back: `target/window-scratch/why-instrument.patch` prints what the Viewer waits for.
+  just then (a guess). The whole window test passed after that (53 cases, 514 s), and again on 2026-12-21 (fbac1d2,
+  545 s). By hand the line comes 12–16 s after a cold start (debug and release), 2.6 s warm. If it comes back:
+  `target/window-scratch/why-instrument.patch` prints what the Viewer waits for.
 - [ ] **Tests that fail on main.** Fixed 2026-12-16: the app's `live::follow::tests::pick` ("the view 7.9° off the
   subject (0.0° in the window)", full suites under load 12-04, 12-06) took the view's window as the last 23 samples,
   but missing and lost samples weigh nothing in the smoothing and repeat the tracker's last box: with the models held
@@ -1409,10 +1410,10 @@ format the SD card.
   mode is `Plug::X6` (36b5bcd), named as such in the window's bar, header and not-connected screen and in MCP
   `status`, where it was "another USB mode", wrong for a camera in the mode the X5 needs; the I/O thread frames packets
   through one seam, `link::framing::Framing` (2cc1631), instead of `ucd2()` checks in five places. Checked: link 31,
-  cam 81, mcp 326, the app's 308 unit tests (no samples) and 31 MCP tests on the Radeon, the Windows type check; not
-  the window test (no display), nothing on an X6. Open: the USB tunnel's packets (`Link::http_*`) are still the X5's,
-  so X6 downloads need them in the seam too. #9 (guard projection, merged as f842757) builds on #8's field 68 (lens
-  guards, above).
+  cam 81, mcp 326, the app's 308 unit tests (no samples) and 31 MCP tests on the Radeon, the Windows type check, and
+  on 2026-12-21 the window test (53 cases, fbac1d2); nothing on an X6. Open: the USB tunnel's packets (`Link::http_*`)
+  are still the X5's, so X6 downloads need them in the seam too. #9 (guard projection, merged as f842757) builds on
+  #8's field 68 (lens guards, above).
 - [x] **Live preview and downloads at once.** On 2026-12-04 the user's X5 left Android App mode "due to an error"
   (its own screen) during a download with the live view open, and came back as a USB disk. The Insta360 app never
   does both: opening its capture screen pauses all downloads, the album closes the preview, and it fetches one file at
@@ -1565,11 +1566,11 @@ format the SD card.
   takes over). `Info::held` is cleared when a Wi-Fi connect begins too, untested (that test would open a network
   connection). Not covered by a test: a real logout reaching `on_exit` (stage 7a's `reroute` sends the window a logout's
   quit event, which does; Cmd-Q's key itself, pressed through the menu item by `askquit=`), a window covered or on
-  another Space while it hosts, App Nap (stage 9's runs; a minimised one is stage 7a's `hidden`), the window tests on
-  Linux (type-checked only here), the split's detection on a real X5 (nusb's `Busy` behind `link::Error::in_use`:
-  `nusb::Error` has no public constructor, so `link::tests::in_use` covers the simulated camera's `ResourceBusy` only;
-  stage 9: two processes, one holding the X5, the second's connect gives `Info::held` on macOS,
-  `kIOReturnExclusiveAccess` 0xe00002c5, and on Linux, `EBUSY`, and a window on a split endpoint refuses to host; run
+  another Space while it hosts, App Nap (stage 9's runs; a minimised one is stage 7a's `hidden`), the split's
+  detection on a real X5 (nusb's `Busy` behind `link::Error::in_use`: `nusb::Error` has no public constructor, so
+  `link::tests::in_use` covers the simulated camera's `ResourceBusy` only; stage 9: two processes, one holding the X5,
+  the second's connect gives `Info::held` on macOS, `kIOReturnExclusiveAccess` 0xe00002c5, and on Linux, `EBUSY`, and
+  a window on a split endpoint refuses to host; run
   by S9's real-X5 run, its case `x5held`, `X5_CAMERA_WINDOW=<scratch dir> X5_WINDOW_CASES=x5held cargo test -p app
   --test window`; macOS done on 2026-12-13: the real X5's text "could not open interface for exclusive access (error
   0xe00002c5)", the window hosted nobody, and after the release its Connect connected and it hosted in 0.6 s; Linux's
@@ -1605,13 +1606,15 @@ format the SD card.
   times faster would fail it there, not pass it wrongly. Not covered: the window lease variant with SIGSTOP (a stopped
   window keeps its USB claim, so the host's reconnect at the lapse is refused "in use", as the stage 3 item says of a
   client window), a 2026-07-28 client's `subscriptions/listen` again after a switch (the merged design's "B's
-  re-listen"), and the switch tests on Linux (type-checked only; `window.rs`' `devices` reads `/proc/<pid>/fd` there,
-  and `proxygpu` and `noexec` skip their device checks, said, where a software Vulkan opens no device file).
+  re-listen"), and, on Linux, the device checks of `proxygpu` and `noexec` where a software Vulkan opens no device
+  file (skipped, said; on the Radeon the switch tests passed whole on 2026-12-21, `window.rs`' `devices` reading
+  `/proc/<pid>/fd`).
 - [ ] **M4 stage 7a left open** (the window's `logic` pass, its inbox, the quit question, macOS's Quit rerouted). The
   question shows only while the window draws (a covered window is raised by `Focus`, which an X11 window manager may
   refuse; Wayland cannot un-minimise a window, so there it shows once the user brings the window back; on macOS a hidden
-  app is unhidden and the app activated, and a restored window focused again once it shows), and Linux runs none of it
-  here (type-checked only). Not seen here (the screen locked through every stage 7a run): that the Dock's Quit on a
+  app is unhidden and the app activated, and a restored window focused again once it shows), and the
+  window test's cases for it pass on Linux through XWayland only (2026-12-21; the test removes `WAYLAND_DISPLAY`), so
+  native Wayland is untried. Not seen here (the screen locked through every stage 7a run): that the Dock's Quit on a
   minimised x5desk, another app in front, brings the restored window to the front with the question
   (`activateIgnoringOtherApps` and the second `Focus`; the `hidden` case checks only that the second `Focus` is sent):
   stage 9 by hand. Not tried: a real logout, restart or shutdown (System Events' `log out` would quit the user's apps):
@@ -1703,7 +1706,7 @@ format the SD card.
   (EINVAL) fails `cloexec_range`. Both hold `cli`'s descriptor lock and raise the soft `RLIMIT_NOFILE` to 65536
   (within the hard limit) for room past the bound.
   Left: the window started from an AppImage with an agent's render, checking that the render worker keeps the
-  runtime's keepalive pipe and gets nothing else (`/proc/<pid>/fd`; needs a display: the window tests' card); the
+  runtime's keepalive pipe and gets nothing else (`/proc/<pid>/fd`; needs a display and a current AppImage); the
   Player row and the six tools there.
 - [ ] **M4 stage 8b left open** (the app's player for agents, `library::agent::Viewer`, `Library::open_agent`, the
   Viewer's "Opened by an agent"; window cases `player`, `playermin`, `playerlib`, `playerout`). Stage 9 by hand: a
@@ -1764,9 +1767,9 @@ format the SD card.
   `synth_pattern` (GPU, through the stitch with colour matching on): a 60° view ahead shows bands (steps one way
   only, 3.6 a pixel against 0.2), one behind squares (3.7 both ways), the two 50 levels apart; the grey look's two
   views are flat and alike (0 apart; 100 with colour matching off). It fails with the lenses' patterns swapped, with
-  both lenses banded, with `Pattern` drawn grey and with `insv` patterned. Left: `player` and `playermin` on the
-  patterned recording under a display (only built here: `cargo test --no-run -p app --test window`); lens 0's bands
-  are the old stripes, lens 1's squares new.
+  both lenses banded, with `Pattern` drawn grey and with `insv` patterned. `player` and `playermin` pass on
+  the patterned recording under a display too (2026-12-21, the Radeon), the RAFT stitch and the turned equirect's
+  `d4 < 4` with them.
 - [ ] **M4 stage 9a left open** (the opt-in real-X5 run of the window hosting agents, app's `tests/window/x5.rs`; its
   dry run on the simulated camera, `X5_WINDOW_CASES=x5`). Written and dry-run only: never run against the X5 in stage
   9a. To be run by S9's real-X5 run on macOS, the X5 plugged in, Android App chosen on its USB menu, idle in plain Video
