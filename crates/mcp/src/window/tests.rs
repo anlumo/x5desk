@@ -2045,16 +2045,30 @@ async fn unplugged() {
     let hs = start(&d, &w);
     let waits = || matches!(hs.state(), HostSt::Waiting { .. });
     assert!(until(10.0, waits).await, "{:?}", hs.state());
-    tokio::time::sleep(RETRY * 3).await;
-    assert!(
-        matches!(hs.state(), HostSt::Waiting { busy } if !busy.lent),
-        "{:?}",
-        hs.state()
-    );
-    assert_eq!((conn(&h), w.conn()), (Link::On, Link::Off));
-    hs.take_now();
+    // RETRY * 3 of asks again, watched throughout: none lends the camera, the host keeps it, the window connects none
+    // of its own. A re-ask past ANSWER under load leaves the window Client ("did not answer") until its next ask after
+    // AGAIN finds the host busy again: not a lend, so passed over.
+    let t = Instant::now();
+    while t.elapsed() < RETRY * 3 {
+        let st = hs.state();
+        assert!(
+            matches!(st, HostSt::Waiting { ref busy } if !busy.lent)
+                || matches!(st, HostSt::Client { ref why } if why.contains("did not answer")),
+            "{st:?}"
+        );
+        assert!(!h.sh.leased().is_some_and(|l| l.lent), "never lent");
+        assert_eq!((conn(&h), w.conn()), (Link::On, Link::Off));
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    // "Take over now" counts only while Waiting (a silent re-ask drops it): pressed again until it hosts
     let hosting = || matches!(hs.state(), HostSt::Hosting { .. });
-    assert!(until(30.0, hosting).await, "{:?}", hs.state());
+    let pressed = || {
+        if waits() {
+            hs.take_now()
+        }
+        hosting()
+    };
+    assert!(until(30.0, pressed).await, "{:?}", hs.state());
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert_eq!(w.conn(), Link::Off, "no connect of the window's own");
     assert!(!clocked(&w.sim));
