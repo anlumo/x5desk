@@ -767,9 +767,9 @@ impl Seam {
     }
 }
 
-/// macOS: a strained tick at `now` counted in `w` (the second since the first strained tick in it, and their count);
-/// true at the tick that makes them a tenth of a second's frames at `fps`, once per such second.
-#[cfg(target_os = "macos")]
+/// Linux and macOS: a strained tick at `now` counted in `w` (the second since the first strained tick in it, and their
+/// count); true at the tick that makes them a tenth of a second's frames at `fps`, once per such second.
+#[cfg(unix)]
 fn strain(w: &mut Option<(Instant, u32)>, now: Instant, fps: f64) -> bool {
     let (t0, n) = w.get_or_insert((now, 0));
     if now - *t0 >= Duration::from_secs(1) {
@@ -1077,8 +1077,9 @@ pub struct Player {
     /// the RAFT seam option: RAFT on played frames too; its state for the source playing
     pub flow: bool,
     seam: Option<Seam>,
-    /// macOS: the outputs' strained ticks ([`crate::live::Source::strained`]) in the second since the first of them
-    #[cfg(target_os = "macos")]
+    /// Linux and macOS: the outputs' strained ticks ([`crate::live::Source::strained`]) in the second since the first
+    /// of them
+    #[cfg(unix)]
     strain: Option<(Instant, u32)>,
     stats: Stats,
     show_stats: bool,
@@ -1193,7 +1194,7 @@ impl Player {
             pano: None,
             flow: true,
             seam: None,
-            #[cfg(target_os = "macos")]
+            #[cfg(unix)]
             strain: None,
             stats: Stats::new(),
             show_stats: false,
@@ -2679,7 +2680,7 @@ impl crate::live::Source for Player {
     /// RAFT seams back off as for a late frame (in time they give up), once per second in which a tenth of the ticks
     /// or more were strained: the outputs need the GPU they take. A short burst (a catch-up, going live) costs one
     /// step, which frames on time undo.
-    #[cfg(target_os = "macos")]
+    #[cfg(unix)]
     fn strained(&mut self) {
         let s = self.src[self.cur].as_ref().unwrap();
         let (id, fps) = (s.id, s.v.times.len() as f64 / s.v.end.max(1e-3));
@@ -2728,9 +2729,10 @@ mod tests {
     use super::*;
     use child::Only;
 
-    /// macOS: the outputs' strained ticks step RAFT back once per second with a tenth of its ticks strained: a burst of
-    /// 5 (going live, a catch-up) one step, not the 5 that turned RAFT off at 29.97 fps; 3 a second for 5 s, 5 steps.
-    #[cfg(target_os = "macos")]
+    /// Linux and macOS: the outputs' strained ticks step RAFT back once per second with a tenth of its ticks strained: a
+    /// burst of 5 (going live, a catch-up) one step, not the 5 that turned RAFT off at 29.97 fps; 3 a second for 5 s, 5
+    /// steps.
+    #[cfg(unix)]
     #[test]
     fn strain_steps() {
         let (t0, fps) = (Instant::now(), 30000.0 / 1001.0);
@@ -3280,6 +3282,168 @@ mod tests {
         }
         assert_eq!(runs, 3);
         s.v.release(&g, &p);
+    }
+
+    /// Linux: the player as the outputs see it, `back` false keeping their strained ticks from it (no back-off).
+    #[cfg(target_os = "linux")]
+    struct Strain {
+        p: Player,
+        back: bool,
+        strained: u32,
+        steps: u32,
+    }
+
+    #[cfg(target_os = "linux")]
+    impl crate::live::Source for Strain {
+        fn name(&self) -> &str {
+            crate::live::Source::name(&self.p)
+        }
+
+        /// The player's own back-off (its frames late) left out: it depends on the phase of the clip's clock against the
+        /// outputs', another each run.
+        fn tick(&mut self, at: u64) {
+            let was = self.p.seam.as_ref().map(|f| (f.n, f.off));
+            crate::live::Source::tick(&mut self.p, at);
+            if let (Some(f), Some(w)) = (&mut self.p.seam, was)
+                && f.n > w.0
+            {
+                (f.n, f.off) = w;
+            }
+        }
+
+        fn ready(&self) -> bool {
+            self.p.ready()
+        }
+
+        fn draw(&mut self, t: &wgpu::TextureView, size: [u32; 2], pano: bool) {
+            crate::live::Source::draw(&mut self.p, t, size, pano)
+        }
+
+        fn asc(&mut self) -> Option<&[u8]> {
+            None
+        }
+
+        fn audio(&mut self, _: &mut dyn FnMut(u64, &[u8])) {}
+
+        fn strained(&mut self) {
+            self.strained += 1;
+            if self.back {
+                let n = self.p.seam.as_ref().map(|f| f.n);
+                self.p.strained();
+                self.steps += (self.p.seam.as_ref().map(|f| f.n) != n) as u32;
+            }
+        }
+    }
+
+    /// A measurement (Linux): v635 playing with the RAFT seam option into both OBS sources for 20 s, without the
+    /// back-off and with it: the strained ticks, the frames between RAFT runs at the end (`off`: it gave up), and when
+    /// the GPU finished the view's frames after their tick. `cargo test --release -p app raft_outputs -- --ignored
+    /// --nocapture`.
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore]
+    fn raft_outputs() {
+        use crate::live::{Hook, Live, Src};
+        use live::obs::{Client, Msg};
+        use std::{
+            os::fd::{AsFd, AsRawFd},
+            sync::atomic::AtomicBool,
+        };
+        let d = PathBuf::from(std::env::var_os("X5_SAMPLES").expect("X5_SAMPLES"));
+        let _e = crate::gpu::Engine::busy();
+        let g = Arc::new(Gpu::new().unwrap());
+        let cx = Ctx::new(&g.device, &g.queue);
+        let ctx = egui::Context::default();
+        let run =
+            std::env::var_os("XDG_RUNTIME_DIR").map_or_else(std::env::temp_dir, PathBuf::from);
+        for back in [false, true] {
+            let w = crate::library::pair(&d.join("v635.insv"));
+            let mut p =
+                Player::open(&g, &cx, w, &ctx, &still(&g, &cx), &gyro::worker(), None).unwrap();
+            (p.looping, p.flow, p.view.yaw) = (true, true, 90.0);
+            p.play();
+            let src = Arc::new(Mutex::new(Strain {
+                p,
+                back,
+                strained: 0,
+                steps: 0,
+            }));
+            let sock = run.join(format!(
+                "x5desk-raft-{}-{back}/obs.sock",
+                std::process::id()
+            ));
+            let hook = Hook {
+                obs: true,
+                fps: Some(60),
+                sock: Some(sock.clone()),
+                ..Default::default()
+            };
+            let mut l = Live::new(&g, &cx, &ctx, Some(hook));
+            l.tick(Some(src.clone() as Src));
+            let stop = Arc::new(AtomicBool::new(false));
+            // the view's frames: ms from their tick to the GPU done with them
+            let ms = Arc::new(Mutex::new(vec![]));
+            let th = [1, 2].map(|id| {
+                let (mut c, stop) = (Client::connect(&sock, 0, &[]).unwrap(), stop.clone());
+                let ms = ms.clone();
+                thread::spawn(move || {
+                    while !stop.load(Relaxed) {
+                        match c.recv(Some(Duration::from_millis(5))) {
+                            Ok(Msg::Hello(_)) => c.select(id).unwrap(),
+                            Ok(Msg::Frame { src, f, sync, .. }) => {
+                                let mut pf = libc::pollfd {
+                                    fd: sync.as_ref().unwrap().as_fd().as_raw_fd(),
+                                    events: libc::POLLIN,
+                                    revents: 0,
+                                };
+                                assert_eq!(unsafe { libc::poll(&mut pf, 1, 5000) }, 1);
+                                if id == 2 {
+                                    let t = (crate::live::mono() - f.ts) as f64 / 1e6;
+                                    ms.lock().unwrap().push(t);
+                                }
+                                c.done(src, f.buf).unwrap();
+                            }
+                            _ => {}
+                        }
+                    }
+                })
+            });
+            // from the first flow on (it compiles kernels first)
+            let t0 = Instant::now();
+            while !src.lock().unwrap().p.seam.as_ref().is_some_and(|f| f.has) {
+                assert!(t0.elapsed().as_secs() < 120, "no flow");
+                thread::sleep(Duration::from_millis(10));
+            }
+            let (a, i) = (src.lock().unwrap().strained, ms.lock().unwrap().len());
+            let mut ns = vec![];
+            for _ in 0..20 {
+                thread::sleep(Duration::from_secs(1));
+                let s = src.lock().unwrap();
+                let f = s.p.seam.as_ref().unwrap();
+                ns.push(if f.off { 0 } else { f.n });
+            }
+            let (k, steps) = {
+                let s = src.lock().unwrap();
+                (s.strained - a, s.steps)
+            };
+            stop.store(true, Relaxed);
+            th.into_iter().for_each(|t| t.join().unwrap());
+            drop(l);
+            let _ = std::fs::remove_dir(sock.parent().unwrap());
+            let mut ms = ms.lock().unwrap().split_off(i);
+            ms.sort_by(f64::total_cmp);
+            let q = |x: f64| ms[((ms.len() - 1) as f64 * x) as usize];
+            println!(
+                "back-off {back}: {k} strained ticks in 20 s, {steps} steps, frames between RAFT runs each second \
+                 (0: given up) {ns:?}; {} frames done after ms p50 {:.1} p90 {:.1} p99 {:.1} max {:.1}, {} over 17 ms",
+                ms.len(),
+                q(0.5),
+                q(0.9),
+                q(0.99),
+                q(1.0),
+                ms.iter().filter(|&&x| x > 17.0).count()
+            );
+        }
     }
 
     /// The RAFT seam option while playing v635 (drawn as the live output draws, 640 × 360, across the seam): off, a

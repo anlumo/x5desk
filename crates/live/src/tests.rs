@@ -1566,6 +1566,97 @@ fn pw_memfd() {
     }
 }
 
+/// The `spin` with which a 1080p frame of the pattern keeps the GPU busy for at least 0.4 s.
+fn slow(g: &Gpu, pat: &Pat) -> u32 {
+    let img = Image::new(g, Fmt::Rgba, 1920, 1080, U, &[LINEAR]).unwrap();
+    let mut spin = 1000;
+    loop {
+        img.acquire().unwrap();
+        pat.draw(g, &img.tex, 0, spin);
+        let sf = img.release().unwrap();
+        let t = Instant::now();
+        assert!(readable(sf.as_raw_fd(), 5000), "spin {spin}: over 5 s");
+        if t.elapsed() >= Duration::from_millis(400) {
+            println!("spin {spin}: {:?}", t.elapsed());
+            return spin;
+        }
+        spin *= 2;
+    }
+}
+
+/// A tick at 30 fps, and the half of it after which the live outputs count a frame in flight as late.
+const TICK: Duration = Duration::from_millis(33);
+const HALF: Duration = Duration::from_micros(16_500);
+
+/// [`Image::late`], the live outputs' sign of a GPU short of time: a slow frame still in flight at the next tick is
+/// late, not one just released, nor once it is done, nor a quick one; nor a done frame whose DMA-BUF carries another
+/// unsignalled write fence (a reader's).
+#[test]
+fn late() {
+    let (g, pat) = (gpu(), Pat::new(gpu()));
+    let spin = slow(g, &pat);
+    let new = || Image::new(g, Fmt::Rgba, 1920, 1080, U, &[LINEAR]).unwrap();
+    let (img, other) = (new(), new());
+    let frame = |i: &Image, spin| {
+        i.acquire().unwrap();
+        pat.draw(g, &i.tex, 0, spin);
+        i.release().unwrap()
+    };
+    assert!(!img.late(Duration::ZERO), "nothing released yet");
+    let sf = frame(&img, spin);
+    assert!(!img.late(Duration::from_secs(60)), "just released");
+    std::thread::sleep(TICK);
+    assert!(img.late(HALF), "in flight at the next tick");
+    assert!(readable(sf.as_raw_fd(), 5000));
+    assert!(!img.late(Duration::ZERO), "done");
+    let sf = frame(&img, 0);
+    assert!(readable(sf.as_raw_fd(), 5000));
+    assert!(!img.late(Duration::ZERO), "quick");
+    let sf = frame(&other, spin);
+    attach(img.fd.as_raw_fd(), sf.as_raw_fd()).unwrap();
+    assert!(!readable(img.fd.as_raw_fd(), 0), "the DMA-BUF is busy");
+    assert!(!img.late(Duration::ZERO), "its frame is done");
+    assert!(other.late(Duration::ZERO));
+}
+
+/// [`Cam::late`] on both paths, DMA-BUF and MemFd: a slow frame still in flight at the next tick is late until the GPU
+/// is done with it; a quick one isn't.
+#[test]
+fn pw_late() {
+    let (g, pat) = (gpu(), Pat::new(gpu()));
+    let spin = slow(g, &pat);
+    for (name, mods) in [
+        ("X5 test late dmabuf", Some(&[LINEAR][..])),
+        ("X5 test late memfd", None),
+    ] {
+        let cam = Cam::new(g.clone(), name, &pw::SIZES, 30).unwrap();
+        node(&cam);
+        let target = format!("x5desk.{}", name.to_lowercase().replace(' ', "-"));
+        let _sink = Sink::new(&target, Fmt::Rgba, 1920, 1080, mods, false);
+        for spin in [0, spin, 0] {
+            let t = Instant::now();
+            let f = loop {
+                if let Some(f) = cam.dequeue().unwrap() {
+                    break f;
+                }
+                assert!(t.elapsed() < Duration::from_secs(10), "{name}: no buffer");
+                std::thread::sleep(Duration::from_millis(5));
+            };
+            assert_eq!(f.mode.modifier, mods.map(|m| m[0]));
+            pat.draw(g, &f.img.tex, 0, spin);
+            f.queue(0).unwrap();
+            assert!(!cam.late(Duration::from_secs(60)), "{name}: just queued");
+            std::thread::sleep(TICK);
+            assert_eq!(cam.late(HALF), spin > 0, "{name}: spin {spin}");
+            let t = Instant::now();
+            while cam.late(Duration::ZERO) {
+                assert!(t.elapsed() < Duration::from_secs(5), "{name}: never done");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+    }
+}
+
 /// GStreamer's pipewiresrc as a third-party consumer: NV12 1080p over MemFd into a file (every frame checked), and
 /// RGBx 3840 × 1920 as DMA-BUF in the device's preferred (DCC) modifier into fakesink.
 #[test]

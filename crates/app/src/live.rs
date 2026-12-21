@@ -96,11 +96,11 @@ pub trait Source {
     fn asc(&mut self) -> Option<&[u8]>;
     /// The AAC packets heard since the last call, each with the mono ns it started playing at.
     fn audio(&mut self, f: &mut dyn FnMut(u64, &[u8]));
-    /// macOS: the outputs are short of GPU time this tick (a watched plugin source's frame still waits for its GPU
-    /// work a tick on, [`gpu_bound`], or RTMP's encoder is full while a frame waits for its GPU copy, [`copy_bound`]):
-    /// optional GPU work backs off (the player's RAFT seams). Not when OBS holds the slots or VideoToolbox the frames:
-    /// the GPU is not what they wait for.
-    #[cfg(target_os = "macos")]
+    /// Linux and macOS: the outputs are short of GPU time this tick (a frame for the plugin, or on Linux the PipeWire
+    /// camera, still waits for its GPU work a tick on, or RTMP's encoder is full while a frame waits for its GPU copy,
+    /// [`copy_bound`]): optional GPU work backs off (the player's RAFT seams). Not when OBS holds the slots or the
+    /// video encoder the frames: the GPU is not what they wait for.
+    #[cfg(unix)]
     fn strained(&mut self) {}
     /// A live 360° source's own view (what the flat outputs show), the number of the picture it holds (each new one a
     /// new number, 0 before the first) and the picture's size: following a person draws that picture as an equirect
@@ -728,12 +728,12 @@ fn gpu_bound(pend: &VecDeque<Pend>, period: Duration) -> bool {
     pend.iter().any(|p| p.t.elapsed() >= period / 2)
 }
 
-/// macOS: whether RTMP's full encoder waits for the GPU, so [`Source::strained`]: of the `f` frames handed to it, one
-/// before the last (on a catch-up tick that one had no time yet) still waits for its GPU copy (`filled` of them have
-/// it). Else VideoToolbox holds them back, which the GPU can't help.
-#[cfg(target_os = "macos")]
+/// Linux and macOS: whether RTMP's full encoder waits for the GPU, so [`Source::strained`]: of the `f` frames handed to
+/// it, one before the last (on a catch-up tick that one had no time yet) still waits for its GPU copy (`filled` of them
+/// have it). Else the video encoder (VideoToolbox, Vulkan's encode queue) holds them back, which the GPU can't help.
+#[cfg(unix)]
 fn copy_bound(filled: u64, f: u64) -> bool {
-    filled + 1 < f
+    filled < f.saturating_sub(1)
 }
 
 /// A Syphon server (macOS) and its state; it publishes the size's scratch, which the plugin shares.
@@ -3815,16 +3815,22 @@ impl Outs {
         // preview, the test hook's grabs
         let mut tg: [Option<(wgpu::TextureView, [u32; 2], bool)>; 7] = Default::default();
         let (mut rt, mut ob, mut cf) = (None, [None; 2], None);
-        // macOS: per size, Syphon publishes the scratch this tick; an output skipped this tick (`Source::strained`)
+        // macOS: per size, Syphon publishes the scratch this tick
         #[cfg(target_os = "macos")]
-        let (mut sk, mut strained) = ([false; 2], false);
+        let mut sk = [false; 2];
+        // an output short of GPU time this tick (`Source::strained`)
+        #[cfg(unix)]
+        let mut strained = false;
+        // Linux: how long after its submit a frame still in flight counts as late, as macOS's `gpu_bound`
+        #[cfg(target_os = "linux")]
+        let half = Duration::from_nanos(period / 2);
         if due.is_some() {
             if let Some(t) = tx.as_mut() {
                 match t.f - t.done.load(Relaxed) < video::encode::SLOTS as u64 {
                     true => (tg[0], rt) = (Some((t.pv.clone(), [t.w, t.h], t.pano)), Some(t)),
                     false => {
                         t.skip += 1;
-                        #[cfg(target_os = "macos")]
+                        #[cfg(unix)]
                         {
                             strained |= copy_bound(t.input.filled(), t.f);
                         }
@@ -3839,6 +3845,10 @@ impl Outs {
                     let Some((r, v, _)) = &mut o.ring else {
                         continue;
                     };
+                    #[cfg(target_os = "linux")]
+                    {
+                        strained |= r.imgs.iter().any(|i| i.late(half));
+                    }
                     let Some(i) = r.next(|i| s.busy(*id, i as u32)) else {
                         o.s.skip += 1;
                         continue;
@@ -3884,6 +3894,10 @@ impl Outs {
                 ..
             }) = cam.as_mut().filter(|_| *was)
             {
+                #[cfg(target_os = "linux")]
+                {
+                    strained |= c.late(half);
+                }
                 match c.dequeue() {
                     Ok(Some(fr)) => {
                         let m = fr.mode;
@@ -3953,7 +3967,7 @@ impl Outs {
                     *asc = a.map(<[u8]>::to_vec);
                     ac = true;
                 }
-                #[cfg(target_os = "macos")]
+                #[cfg(unix)]
                 if strained {
                     s.strained();
                 }
@@ -5821,6 +5835,256 @@ mod tests {
         }
     }
 
+    /// A source whose every draw keeps the GPU busy by `spin` rounds a pixel; how often the outputs called it strained.
+    #[cfg(target_os = "linux")]
+    struct Load {
+        g: Arc<Gpu>,
+        pipe: wgpu::RenderPipeline,
+        bg: wgpu::BindGroup,
+        u: wgpu::Buffer,
+        spin: u32,
+        strained: u32,
+    }
+
+    #[cfg(target_os = "linux")]
+    impl Load {
+        fn new(g: &Arc<Gpu>) -> Load {
+            const S: &str = r#"
+@group(0) @binding(0) var<uniform> spin: vec4u;
+@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+    return vec4f(f32(i & 1u) * 4.0 - 1.0, f32(i & 2u) * 2.0 - 1.0, 0.0, 1.0);
+}
+@fragment fn fs(@builtin(position) q: vec4f) -> @location(0) vec4f {
+    var h = (u32(q.x) * 65599u + u32(q.y)) | 1u;
+    for (var k = 0u; k < spin.x; k++) { h *= 747796405u; }
+    return vec4f(select(1.0, 0.0, h == 0u));
+}"#;
+            let d = &g.device;
+            let m = d.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: None,
+                source: wgpu::ShaderSource::Wgsl(S.into()),
+            });
+            let pipe = d.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: None,
+                layout: None,
+                vertex: wgpu::VertexState {
+                    module: &m,
+                    entry_point: Some("vs"),
+                    compilation_options: Default::default(),
+                    buffers: &[],
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &m,
+                    entry_point: Some("fs"),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::TextureFormat::Rgba8Unorm.into())],
+                }),
+                primitive: Default::default(),
+                depth_stencil: None,
+                multisample: Default::default(),
+                multiview_mask: None,
+                cache: None,
+            });
+            let u = d.create_buffer(&wgpu::BufferDescriptor {
+                label: None,
+                size: 16,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            let bg = d.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: None,
+                layout: &pipe.get_bind_group_layout(0),
+                entries: &[wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: u.as_entire_binding(),
+                }],
+            });
+            Load {
+                g: g.clone(),
+                pipe,
+                bg,
+                u,
+                spin: 0,
+                strained: 0,
+            }
+        }
+
+        /// The `spin` whose 1080p draw takes the GPU 50 ms or more, longer than a tick at 30 fps: the quickest of 8 in a
+        /// row, as an idle GPU clocks up first.
+        fn slow(&mut self) -> u32 {
+            let t = tex(&self.g, 1920, 1080, wgpu::TextureFormat::Rgba8Unorm);
+            let v = t.create_view(&Default::default());
+            self.spin = 1000;
+            loop {
+                let dt = (0..8)
+                    .map(|_| {
+                        let t = Instant::now();
+                        self.draw(&v, [1920, 1080], false);
+                        let w = wgpu::PollType::wait_indefinitely();
+                        self.g.device.poll(w).unwrap();
+                        t.elapsed()
+                    })
+                    .min()
+                    .unwrap();
+                if dt >= Duration::from_millis(50) {
+                    println!("spin {}: {dt:?} a draw", self.spin);
+                    return std::mem::take(&mut self.spin);
+                }
+                self.spin = self.spin * 3 / 2;
+            }
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    impl Source for Load {
+        fn name(&self) -> &str {
+            "load"
+        }
+
+        fn tick(&mut self, _: u64) {}
+
+        fn ready(&self) -> bool {
+            true
+        }
+
+        fn draw(&mut self, t: &wgpu::TextureView, _: [u32; 2], _: bool) {
+            let g = &self.g;
+            let b = [self.spin, 0, 0, 0].map(u32::to_ne_bytes).concat();
+            g.queue.write_buffer(&self.u, 0, &b);
+            let mut e = g.device.create_command_encoder(&Default::default());
+            {
+                let mut p = e.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: t,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    ..Default::default()
+                });
+                p.set_pipeline(&self.pipe);
+                p.set_bind_group(0, &self.bg, &[]);
+                p.draw(0..3, 0..1);
+            }
+            g.queue.submit([e.finish()]);
+        }
+
+        fn asc(&mut self) -> Option<&[u8]> {
+            None
+        }
+
+        fn audio(&mut self, _: &mut dyn FnMut(u64, &[u8])) {}
+
+        fn strained(&mut self) {
+            self.strained += 1;
+        }
+    }
+
+    /// Linux: each output alone (RTMP, the OBS plugin, the PipeWire camera) calls its source strained
+    /// ([`Source::strained`]) while the GPU takes longer than a tick for a frame, often enough for a RAFT back-off (a
+    /// tenth of the ticks), and not while it keeps up, before or after.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn strained() {
+        // timed, and it starves the GPU: not beside the footage tests
+        let _e = crate::gpu::Engine::alone();
+        let g = Arc::new(Gpu::new().unwrap());
+        let cx = stitch::Ctx::new(&g.device, &g.queue);
+        let spin = Load::new(&g).slow();
+        for what in ["rtmp", "obs", "camera"] {
+            let need = match what {
+                "rtmp" => Some(("ffmpeg", "-version")),
+                "camera" => Some(("gst-launch-1.0", "--version")),
+                _ => None,
+            };
+            if let Some((c, _)) = need.filter(|(c, v)| tool(c, &[v]).is_none()) {
+                eprintln!("no {c}: {what} skipped");
+                continue;
+            }
+            let mut hook = Hook::default();
+            let (mut _kid, mut _dir) = (None, None);
+            let sock = match what {
+                "rtmp" => {
+                    let (k, url, _) = serve(&out("live-strained.flv"));
+                    (_kid, hook.rtmp, hook.kbps) = (Some(k), Some(url), Some(4000));
+                    None
+                }
+                "obs" => {
+                    let (d, s) = obs_addr("strained");
+                    (_dir, hook.obs, hook.sock) = (d, true, Some(s.clone()));
+                    Some(s)
+                }
+                _ => {
+                    hook.cam = true;
+                    None
+                }
+            };
+            let mut l = Live::new(&g, &cx, &egui::Context::default(), Some(hook));
+            let p = Arc::new(Mutex::new(Load::new(&g)));
+            l.tick(Some(p.clone() as Src));
+            if what == "camera" {
+                let t = Instant::now();
+                while last(&l).cam.is_none_or(|c| c.node.is_none()) {
+                    assert!(t.elapsed() < Duration::from_secs(5), "no camera node");
+                    thread::sleep(Duration::from_millis(10));
+                }
+                let mut c = std::process::Command::new("gst-launch-1.0");
+                c.stdio_only().args([
+                    "-q",
+                    "pipewiresrc",
+                    "target-object=x5desk.x5-camera--x5desk-",
+                    "!",
+                    "video/x-raw,format=NV12,width=1920,height=1080",
+                    "!",
+                    "fakesink",
+                ]);
+                _kid = Some(Kid::new(&mut c, &out("live-strained-camera")));
+            }
+            let mut c = sock.map(|s| obs::Client::connect(&s, 0, &[]).unwrap());
+            let sent = |l: &Live| {
+                let s = l.sh.lock().unwrap();
+                match what {
+                    "rtmp" => s.st.rtmp.as_ref().map_or(0, |t| t.f),
+                    "obs" => s.st.obs.as_ref().map_or(0, |o| o[1].sent),
+                    _ => s.st.cam.as_ref().map_or(0, |c| c.sent),
+                }
+            };
+            // the OBS client takes the view and gives each frame back at once
+            let mut run = |secs: f64| {
+                let t = Instant::now();
+                while t.elapsed().as_secs_f64() < secs {
+                    while let Some(c) = &mut c {
+                        match c.recv(Some(Duration::ZERO)) {
+                            Ok(obs::Msg::Hello(_)) => c.select(2).unwrap(),
+                            Ok(obs::Msg::Frame { src, f, .. }) => c.done(src, f.buf).unwrap(),
+                            Ok(_) => {}
+                            Err(_) => break,
+                        }
+                    }
+                    thread::sleep(Duration::from_millis(2));
+                }
+            };
+            let t = Instant::now();
+            while sent(&l) < 10 {
+                assert!(t.elapsed() < Duration::from_secs(10), "{what}: no frames");
+                run(0.05);
+            }
+            // strained calls and frames sent over 2 s of 60 ticks: the GPU keeping up, not, again
+            let n = [0, spin, 0].map(|spin| {
+                p.lock().unwrap().spin = spin;
+                run(1.0);
+                let a = (p.lock().unwrap().strained, sent(&l));
+                run(2.0);
+                (p.lock().unwrap().strained - a.0, sent(&l) - a.1)
+            });
+            println!("{what}: strained calls, frames sent in 2 s: {n:?}");
+            assert!(n[0].0 < 6 && n[1].0 >= 12 && n[2].0 < 6, "{what}: {n:?}");
+        }
+    }
+
     /// macOS: the plugin's slot ([`slot`]) in a ring for a client holding HOLD: never one the client holds nor one
     /// whose frame is pending (a frame's GPU work takes about 1 ms, so `obs` can't catch this), round robin over the
     /// rest; none when each is one or the other (the tick skips). A strain on the GPU ([`gpu_bound`]) when a frame's
@@ -6066,8 +6330,8 @@ mod tests {
         }))
     }
 
-    /// macOS: the outputs' state as the thread's last pass handed it over.
-    #[cfg(target_os = "macos")]
+    /// Linux and macOS: the outputs' state as the thread's last pass handed it over.
+    #[cfg(unix)]
     fn last(l: &Live) -> Stat {
         l.sh.lock().unwrap().st.clone()
     }

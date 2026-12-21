@@ -404,14 +404,20 @@ code uses them.
     and what dead processes' installs left goes first. OBS loads plugins at its start: one that ran during the install
     (`lsappinfo` by bundle id, `pgrep -x OBS`) gets "restart OBS to load it" until it is gone. About's macOS table
     lists the plugin with its GPL text.
-  - Outputs short of GPU time (`Source::strained`, macOS, kept by the user's call, 2026-12-06): a watched plugin
-    source's frame whose GPU work is still pending half a period after its submit (`gpu_bound`: late work reaches OBS
-    bunched and costs frames there before any slot runs out), or RTMP's full encoder while a frame before the last
-    still lacks its GPU copy (`copy_bound`; VideoToolbox holding frames back is no strain). The player's RAFT seams
-    then back off as for a late frame: `strain` counts strained ticks per one-second window and steps once in a window
-    whose strained ticks reach a tenth of the clip's rate (3 at 29.97 fps); a step doubles RAFT's interval, 64 frames
-    on time undo one, and after about 5 such seconds it goes off for the session ("RAFT seam: the GPU can't keep up
-    while playing"). A burst (going live, a catch-up, a loop's seek) costs one step. Linux has no back-off.
+  - Outputs short of GPU time (`Source::strained`, macOS and since 2026-12-21 Linux, kept by the user's call,
+    2026-12-06): a watched plugin source's frame whose GPU work is still pending half a period after its submit
+    (`gpu_bound`: late work reaches OBS bunched and costs frames there before any slot runs out), or RTMP's full encoder
+    while a frame before the last still lacks its GPU copy (`copy_bound`; VideoToolbox holding frames back is no strain).
+    On Linux a frame goes to OBS at once with its sync_file, so `dmabuf::Image::late` asks that sync_file at the next
+    tick (not the DMA-BUF, where a reader's submits can leave write fences); the PipeWire camera counts too (`Cam::late`:
+    the same per image, on the MemFd path the readback's mapping), and RTMP reads the encoder's `filled` timeline
+    (`Input::filled`). The player's RAFT seams then back off as for a late frame: `strain` counts strained ticks per
+    one-second window and steps once in a window whose strained ticks reach a tenth of the clip's rate (3 at 29.97 fps);
+    a step doubles RAFT's interval, 64 frames on time undo one, and after about 5 such seconds it goes off for the
+    session ("RAFT seam: the GPU can't keep up while playing"). A burst (going live, a catch-up, a loop's seek) costs
+    one step. Windows has no back-off. Tests on
+    Linux: live's `late` and `pw_late`, the app's `strained` (each output alone under a GPU load) and `strain_steps`;
+    `raft_outputs` (ignored) measures RAFT against the OBS sources with and without the back-off.
   - Tests: live's `--lib obs_mach` (the transport: rights freed after a timed-out send, a dead destination, a full S,
     a client dead before its accept, a connection to itself, odd lengths, bad messages, a long name), `--lib iosurf`
     (`ring`, `done_wakes`, `done_order`), `tests/obs.rs` and `obs_stall.rs` on both OSes (here IOSurface and plain
