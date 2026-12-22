@@ -1183,6 +1183,10 @@ struct SinkSt {
     got: Vec<Got>,
     /// keep a dup of each DMA-BUF (tiled frames are checked by re-import afterwards)
     keep: bool,
+    /// buffers to ask for; None: 4, any number will do
+    nbuf: Option<u32>,
+    /// how long it holds each buffer before it reads it
+    nap: Duration,
 }
 
 struct Sink {
@@ -1199,8 +1203,11 @@ unsafe extern "C" fn sink_param(d: *mut c_void, id: u32, p: *const pw::Pod) {
     let Some((.., m)) = st.mode else { return };
     let mut b = pw::B::default();
     b.obj(spa::OBJ_BUFFERS, spa::BUFFERS, |b| {
-        b.prop(spa::B_BUFFERS, 0)
-            .choice(spa::RANGE, spa::INT, 4, pw::raw(&[4u32, 1, 16]));
+        b.prop(spa::B_BUFFERS, 0);
+        match st.nbuf {
+            Some(n) => b.int(n),
+            None => b.choice(spa::RANGE, spa::INT, 4, pw::raw(&[4u32, 1, 16])),
+        };
         let t = if m.is_some() { spa::DMABUF } else { spa::MEMFD };
         b.prop(spa::B_DATATYPE, 0)
             .choice(spa::FLAGS, spa::INT, 4, pw::raw(&[1u32 << t]));
@@ -1226,6 +1233,7 @@ unsafe extern "C" fn sink_process(d: *mut c_void) {
                 .iter()
                 .find(|x| x.ty == spa::META_HEADER)
                 .map_or(u64::MAX, |x| (*x.data.cast::<pw::Header>()).pts as u64);
+            std::thread::sleep(st.nap);
             let planes: Vec<Plane> = datas
                 .iter()
                 .map(|d| Plane {
@@ -1285,6 +1293,21 @@ impl Sink {
     /// A consumer of node `target` (its node.name) for `fmt` at `w` × `h`; `mods`: DMA-BUF with these
     /// modifiers, None: MemFd.
     fn new(target: &str, fmt: Fmt, w: u32, h: u32, mods: Option<&[u64]>, keep: bool) -> Sink {
+        Sink::slow(target, fmt, w, h, mods, keep, None, Duration::ZERO)
+    }
+
+    /// [`Sink::new`] with `nbuf` buffers, each held for `nap` before it is read.
+    #[allow(clippy::too_many_arguments)]
+    fn slow(
+        target: &str,
+        fmt: Fmt,
+        w: u32,
+        h: u32,
+        mods: Option<&[u64]>,
+        keep: bool,
+        nbuf: Option<u32>,
+        nap: Duration,
+    ) -> Sink {
         unsafe {
             pw::pw_init(ptr::null_mut(), ptr::null_mut());
             let tl = pw::pw_thread_loop_new(c"x5desk-sink".as_ptr(), ptr::null());
@@ -1293,6 +1316,8 @@ impl Sink {
                 mode: None,
                 got: vec![],
                 keep,
+                nbuf,
+                nap,
             }));
             pw::pw_thread_loop_lock(tl);
             let p = pw::pw_properties_new(ptr::null::<std::ffi::c_char>());
@@ -1587,6 +1612,55 @@ fn pw_memfd() {
             }
         });
     }
+}
+
+/// A consumer that takes 20 ms to get to each buffer, while the app renders into every buffer it gets and one frame
+/// in 8 is slow, so that the others come in bursts: what it reads is always the frame its header names. MemFd, and
+/// DMA-BUF with 2 buffers, the fewest a consumer can ask for (with 4 it passed before `St::free` too).
+#[test]
+fn pw_burst() {
+    let _q = alone();
+    let (g, pat) = (gpu(), Pat::new(gpu()));
+    let spin = slow(g, &pat) / 8;
+    let mut bad = vec![];
+    for (name, mods, nbuf) in [
+        ("X5 test burst memfd 4", None, 4),
+        ("X5 test burst memfd 2", None, 2),
+        ("X5 test burst dmabuf 2", Some(&[LINEAR][..]), 2),
+    ] {
+        let cam = Cam::new(g.clone(), name, &pw::SIZES, 30).unwrap();
+        node(&cam);
+        let target = format!("x5desk.{}", name.to_lowercase().replace(' ', "-"));
+        let nap = Duration::from_millis(20);
+        let sink = Sink::slow(&target, Fmt::Bgra, 1920, 1080, mods, false, Some(nbuf), nap);
+        let t = Instant::now();
+        while cam.mode().is_none() {
+            assert!(t.elapsed() < Duration::from_secs(30), "{name}: no consumer");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        println!("{name}: streams after {:?}", t.elapsed());
+        // the consumer reads with its lock held: looking at `sink` in here would pace this loop
+        let (t, mut n) = (Instant::now(), 0);
+        while t.elapsed() < Duration::from_millis(1500) {
+            if let Some(f) = cam.dequeue().unwrap() {
+                pat.draw(g, &f.img.tex, n, if n % 8 == 0 { spin } else { 0 });
+                f.queue(n as u64).unwrap();
+                n += 1;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        sink.with(|s| {
+            let over = s.got.iter().filter(|x| x.bad != Some(0)).count();
+            println!(
+                "{name}: sent {n}, received {}, {over} overwritten",
+                s.got.len()
+            );
+            if s.got.len() < 5 || over > 0 {
+                bad.push(name);
+            }
+        });
+    }
+    assert!(bad.is_empty(), "{bad:?}");
 }
 
 /// The `spin` with which a 1080p frame of the pattern keeps the GPU busy for at least 0.4 s.
