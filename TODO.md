@@ -982,12 +982,12 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
     camera tests give up after 10 s and can still fail then (`pw_linear`, `pw_tiled`, `pw_memfd`, `pw_gst`, `pw_two`
     together, seen on main and with the fix above). With a busy disk the test process itself also stood still for
     seconds, so `pw_burst` now sends at least 30 frames however long that takes.
-  - A crash as a camera closes, seen once (2026-12-22, main's `pw.rs`, the live lib tests beside a busy disk and CPU):
-    SIGSEGV on the `x5desk-camera` thread, in a call queued on PipeWire's loop. Probably, not proven: `Cam::drop`
-    destroys the stream right after the copy thread's last `pw_stream_trigger_process`, whose queued call then runs on
-    the freed stream (`pw_stream_destroy` in 1.6.12 only queues its own flush when another thread calls it). `Cam::drop`
-    is the same with the fix above. To do: a test that drops the camera right after `Frame::queue`, many times; then
-    let the loop run what is queued before the stream goes.
+  - A crash as a camera closes (seen once in the suite, 2026-12-22): fixed in `pw.rs`, `Cam::drop`; older than the fix
+    above. `pw_stream_trigger_process` only queues the cycle (`do_trigger_driver`) on the camera's loop, with a plain
+    pointer to the stream, and `pw_stream_destroy` (PipeWire 1.6.12) doesn't wait for it when another thread calls it:
+    the cycle then ran on the freed stream. Now the loop stops first, which runs what is queued, and the stream goes
+    after it. `pw_drop` (closes a camera right after `Frame::queue`; `X5_DROPS` sets how many) crashed 50 times in 1150
+    drops beside 28 busy threads and never in 4000 on an idle machine; with the fix never in 6000 and 4000.
   - If cargo-packager learns to fill Contents/PlugIns, the plugin moves there from Contents/Resources (the app looks in
     PlugIns first).
   - The checklists with the X5 (ARCHITECTURE.md, macOS: OBS plugin, then Syphon output): Install in OBS from the dmg's

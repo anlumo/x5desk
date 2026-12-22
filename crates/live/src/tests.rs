@@ -1668,6 +1668,44 @@ fn pw_burst() {
     assert!(bad.is_empty(), "{bad:?}");
 }
 
+/// A camera closed right after [`Frame::queue`](pw::Frame::queue), with a consumer linked: the cycle that queued
+/// triggers must not run on a stream already gone (it crashed the process). `X5_DROPS` cameras (default 20), MemFd and
+/// DMA-BUF in turn.
+#[test]
+fn pw_drop() {
+    let _q = beside();
+    let (g, pat) = (gpu(), Pat::new(gpu()));
+    let drops: u32 = std::env::var("X5_DROPS")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(20);
+    for i in 0..drops {
+        let mods = (i % 2 == 1).then_some(&[LINEAR][..]);
+        let name = format!("X5 test drop {i}");
+        let cam = Cam::new(g.clone(), &name, &pw::SIZES, 30).unwrap();
+        node(&cam);
+        let target = format!("x5desk.x5-test-drop-{i}");
+        let _sink = Sink::new(&target, Fmt::Bgra, 1920, 1080, mods, false);
+        let t = Instant::now();
+        let mut n = 0;
+        while n < 3 {
+            assert!(
+                t.elapsed() < Duration::from_secs(30),
+                "{name}: no consumer or buffer, sent {n}"
+            );
+            let Some(f) = cam.dequeue().unwrap() else {
+                std::thread::sleep(Duration::from_millis(1));
+                continue;
+            };
+            pat.draw(g, &f.img.tex, n, 0);
+            f.queue(n as u64).unwrap();
+            n += 1;
+        }
+        drop(cam);
+        println!("dropped {}", i + 1);
+    }
+}
+
 /// The `spin` with which a 1080p frame of the pattern keeps the GPU busy for at least 0.4 s.
 fn slow(g: &Gpu, pat: &Pat) -> u32 {
     let img = Image::new(g, Fmt::Rgba, 1920, 1080, U, &[LINEAR]).unwrap();
