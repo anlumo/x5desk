@@ -915,13 +915,16 @@ impl Drop for Cam {
             drop(tx);
             let _ = th.join();
         }
+        // The loop stops before the stream goes: `pw_stream_trigger_process` only queues the cycle on the loop, with a
+        // plain pointer to the stream, and `pw_stream_destroy` on another thread doesn't wait for it. The stop is
+        // queued behind it and joins the loop's thread, so whatever was queued has run by then, and nobody is left to
+        // queue more. It must not be called with the lock held (the loop needs it to finish); afterwards there is no
+        // thread to lock out.
         unsafe {
-            pw_thread_loop_lock(self.tl);
+            pw_thread_loop_stop(self.tl);
             if !(*self.st).s.is_null() {
                 pw_stream_destroy((*self.st).s);
             }
-            pw_thread_loop_unlock(self.tl);
-            pw_thread_loop_stop(self.tl);
             pw_thread_loop_destroy(self.tl);
             drop(Box::from_raw(self.st));
         }
