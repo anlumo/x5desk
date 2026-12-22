@@ -1744,9 +1744,11 @@ format the SD card.
   nothing, stopping at 200, or the failing `close_range` ignored fails `cloexec_fallback`; a `close_range` that fails
   (EINVAL) fails `cloexec_range`. Both hold `cli`'s descriptor lock and raise the soft `RLIMIT_NOFILE` to 65536
   (within the hard limit) for room past the bound.
-  Left: the window started from an AppImage with an agent's render, checking that the render worker keeps the
-  runtime's keepalive pipe and gets nothing else (`/proc/<pid>/fd`; needs a display and a current AppImage); the
-  Player row and the six tools there.
+  The window started from an AppImage with an agent's render, checked on 2026-12-22 with the draft v0.1.0's (e6b2621,
+  through XWayland): the render worker inherits the runtime's keepalive pipe and mount dir and nothing else of the
+  window's (`/proc/<pid>/fd` and `fdinfo`); the window closed, worker and mount are gone; the window killed during an
+  agent's export, the worker ended 0.05 s later and the mount lasted as long as it did.
+  Left: the Player row and the six tools there.
 - [ ] **M4 stage 8b left open** (the app's player for agents, `library::agent::Viewer`, `Library::open_agent`, the
   Viewer's "Opened by an agent"; window cases `player`, `playermin`, `playerlib`, `playerout`). Stage 9 by hand: a
   window covered by others on macOS (AppKit all covered: no UI pass ticks the player, agents' `settle` does; `play` is
