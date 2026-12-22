@@ -1639,20 +1639,25 @@ fn pw_burst() {
             std::thread::sleep(Duration::from_millis(5));
         }
         println!("{name}: streams after {:?}", t.elapsed());
-        // the consumer reads with its lock held: looking at `sink` in here would pace this loop
+        // 1.5 s, but at least 30 frames: a busy disk has kept this process waiting for seconds. The consumer reads
+        // with its lock held: looking at `sink` in here would pace this loop
         let (t, mut n) = (Instant::now(), 0);
-        while t.elapsed() < Duration::from_millis(1500) {
+        let (mut last, mut gap) = (t, Duration::ZERO);
+        while t.elapsed() < Duration::from_millis(1500) || n < 30 {
+            assert!(t.elapsed() < Duration::from_secs(30), "{name}: sent {n}");
             if let Some(f) = cam.dequeue().unwrap() {
                 pat.draw(g, &f.img.tex, n, if n % 8 == 0 { spin } else { 0 });
                 f.queue(n as u64).unwrap();
                 n += 1;
+                gap = gap.max(last.elapsed());
+                last = Instant::now();
             }
             std::thread::sleep(Duration::from_millis(1));
         }
         sink.with(|s| {
             let over = s.got.iter().filter(|x| x.bad != Some(0)).count();
             println!(
-                "{name}: sent {n}, received {}, {over} overwritten",
+                "{name}: sent {n}, received {}, {over} overwritten, longest gap {gap:?}",
                 s.got.len()
             );
             if s.got.len() < 5 || over > 0 {
@@ -1732,6 +1737,12 @@ fn pw_late() {
         node(&cam);
         let target = format!("x5desk.{}", name.to_lowercase().replace(' ', "-"));
         let _sink = Sink::new(&target, Fmt::Rgba, 1920, 1080, mods, false);
+        // WirePlumber links it, only after seconds when it waits for a busy disk
+        let t = Instant::now();
+        while cam.mode().is_none() {
+            assert!(t.elapsed() < Duration::from_secs(30), "{name}: no consumer");
+            std::thread::sleep(Duration::from_millis(5));
+        }
         for spin in [0, spin, 0] {
             let t = Instant::now();
             let f = loop {

@@ -977,8 +977,17 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
     before or more, as a busy buffer no longer hides a free one behind it. Left: a consumer preempted between taking
     the buffer's number and marking it busy, for as long as we take to send the next frame, could still be overtaken.
   - In some runs a test's PipeWire consumer was linked to the camera only after seconds (up to 14 s; once not in 30 s;
-    also on main's and fbac1d2's `pw.rs`; the machine was under load). Not looked into; the tests give up after 10 s,
-    `pw_burst` after 30 s.
+    also on main's and fbac1d2's `pw.rs`). It comes with a busy disk, not a busy CPU: WirePlumber, which makes the
+    links, then waits for its own writes to reach the disk. `pw_burst` and `pw_late` wait 30 s for the link; the other
+    camera tests give up after 10 s and can still fail then (`pw_linear`, `pw_tiled`, `pw_memfd`, `pw_gst`, `pw_two`
+    together, seen on main and with the fix above). With a busy disk the test process itself also stood still for
+    seconds, so `pw_burst` now sends at least 30 frames however long that takes.
+  - A crash as a camera closes, seen once (2026-12-22, main's `pw.rs`, the live lib tests beside a busy disk and CPU):
+    SIGSEGV on the `x5desk-camera` thread, in a call queued on PipeWire's loop. Probably, not proven: `Cam::drop`
+    destroys the stream right after the copy thread's last `pw_stream_trigger_process`, whose queued call then runs on
+    the freed stream (`pw_stream_destroy` in 1.6.12 only queues its own flush when another thread calls it). `Cam::drop`
+    is the same with the fix above. To do: a test that drops the camera right after `Frame::queue`, many times; then
+    let the loop run what is queued before the stream goes.
   - If cargo-packager learns to fill Contents/PlugIns, the plugin moves there from Contents/Resources (the app looks in
     PlugIns first).
   - The checklists with the X5 (ARCHITECTURE.md, macOS: OBS plugin, then Syphon output): Install in OBS from the dmg's
