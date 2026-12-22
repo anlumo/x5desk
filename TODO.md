@@ -847,14 +847,12 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
     recording. A PCE or a CCE stays unsupported (music in ADTS too: symphonia's registry takes two channels at most).
     The live outputs have the ASC alone, so an `SA3D` box is not read there: a file with one that is not the X5's is
     heard there from channel 0, W unless its channel map says otherwise.
-  - Still open, on Linux: the tests of S3 and S4 have run on macOS only. Run `cargo test -p media`, `-p export` and
-    `-p app --bin x5desk` (debug builds, so `feed`'s channel check is live) on the Linux machine with its samples (v606,
-    v635, v627) in `X5_SAMPLES`. That covers the export's copy MD5s and mixdown, the editor's `mix`, live's `stream` and
-    `rtmp_reconnect`, media's `aac_matches_ffmpeg` with them, and the new tests whose decisive part is Linux's or has
-    not run there: media's `audio::tests::opens_on_two` (its 48000 × 2 stream is asserted off macOS only) and
-    `feed_on_two`, the export's `quad_mixed`, the app's `live::tests::obs_on_two` and `obs_switch` (OBS over DMA-BUF),
-    `rtmp_on_two`, `format_on_two`, `tap_restarts`, `tap_unread` and `webcam::tests::mic_restarts`; the microphone's own
-    restarts (`webcam::mic`) want a run of Webcam Mode live with its sound.
+  - Linux run of S3 and S4 (2026-12-22, Radeon, Mesa 26.3.2, kernel 7.3.9, FFmpeg 9.1, debug builds, d5e28ef with
+    v606, v635 and v627 in `X5_SAMPLES`): `cargo test -p media`, `-p track --lib`, `-p export`, `-p app --bin x5desk`
+    and the app's `file_info_audio` pass, but for the export's `segments`, whose first IDR is the Radeon's known
+    32.59 dB (its item is above); with that limit lowered for one run its audio half passes too (each clip's AAC frames
+    unchanged and back to back). The export's `quad_mixed` gives 82.1 dB SNR against W; v718 and v722 were not there.
+    Still open: the microphone's own restarts (`webcam::mic`) want a run of Webcam Mode live with its sound.
   - Still open, before `X5.known` is set (S5): a configuration-4 track whose `SA3D` box is malformed (short, longer than
     its map, over 66 channels) is taken as the X5's, the box ignored as S2 has it, though the X5 writes none and such a
     file comes from another tool: decide whether it should be W alone instead, which needs `Track::sa3d` to say that a
