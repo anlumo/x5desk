@@ -967,12 +967,27 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
        seam: the GPU can't keep up while playing" and the source show more frames than with `<old>`.
     3. The same with one plain scene item, `<new>` only, 60 s: the player's chip must still say "Flow seams" (no false
        strain).
-  - The camera over MemFd: under a slow GPU a consumer can read a buffer that already holds a later frame. Seen twice in
-    40 parallel runs of live's lib tests while the back-off's tests kept the shared GPU queue busy for 0.4 s and more a
-    frame (2026-12-22, Radeon): `pw_memfd`'s consumer found frame 18 from row 56 on in the buffer of frame 14 (BGRx),
-    and frame 7 from row 980 on in frame 3's (NV12), so the buffer was written again while it was read. Not seen in 40
-    runs without those tests, nor looked for there under the same load. Open: whether the test's consumer or `pw.rs`
-    (`copier`, `put`) is at fault. The tests no longer run side by side (`alone`, `beside`), so they don't show it now.
+  - The camera's buffers rewritten while a consumer reads them (seen 2026-12-22 over MemFd under a slow GPU): fixed in
+    `pw.rs`, `St::free`; older than the back-off (fbac1d2's `pw.rs` does it as often). PipeWire (1.6.12) hands a driver
+    stream its buffer back at the end of the cycle that sent it, without waiting for the consumer, an async node, which
+    marks it busy only once it wakes. With every other buffer in flight or being read, we got the newest one back and
+    drew the next frame into it. Now it stays out of use until a later one went out. DMA-BUF had the same fault, seen
+    with 2 buffers, not with 4. `pw_burst` (a consumer 20 ms late, every 8th frame slow, Radeon) failed 10 of 10 runs
+    on fbac1d2's and on main's `pw.rs`; with the fix no frame was overwritten. At 60 fps it sends as many frames as
+    before or more, as a busy buffer no longer hides a free one behind it. Left: a consumer preempted between taking
+    the buffer's number and marking it busy, for as long as we take to send the next frame, could still be overtaken.
+  - In some runs a test's PipeWire consumer was linked to the camera only after seconds (up to 14 s; once not in 30 s;
+    also on main's and fbac1d2's `pw.rs`). It comes with a busy disk, not a busy CPU: WirePlumber, which makes the
+    links, then waits for its own writes to reach the disk. `pw_burst` and `pw_late` wait 30 s for the link; the other
+    camera tests give up after 10 s and can still fail then (`pw_linear`, `pw_tiled`, `pw_memfd`, `pw_gst`, `pw_two`
+    together, seen on main and with the fix above). With a busy disk the test process itself also stood still for
+    seconds, so `pw_burst` now sends at least 30 frames however long that takes.
+  - A crash as a camera closes, seen once (2026-12-22, main's `pw.rs`, the live lib tests beside a busy disk and CPU):
+    SIGSEGV on the `x5desk-camera` thread, in a call queued on PipeWire's loop. Probably, not proven: `Cam::drop`
+    destroys the stream right after the copy thread's last `pw_stream_trigger_process`, whose queued call then runs on
+    the freed stream (`pw_stream_destroy` in 1.6.12 only queues its own flush when another thread calls it). `Cam::drop`
+    is the same with the fix above. To do: a test that drops the camera right after `Frame::queue`, many times; then
+    let the loop run what is queued before the stream goes.
   - If cargo-packager learns to fill Contents/PlugIns, the plugin moves there from Contents/Resources (the app looks in
     PlugIns first).
   - The checklists with the X5 (ARCHITECTURE.md, macOS: OBS plugin, then Syphon output): Install in OBS from the dmg's

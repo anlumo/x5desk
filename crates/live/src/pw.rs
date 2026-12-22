@@ -89,6 +89,18 @@ pub(crate) struct Buffer {
     pub time: u64,
 }
 
+/// `struct pw_time` up to `queued`, all we ask for
+#[repr(C)]
+#[derive(Default)]
+struct Time {
+    now: i64,
+    rate: [u32; 2],
+    ticks: u64,
+    delay: i64,
+    /// the sum of `Buffer::size` over the buffers queued that no cycle has taken yet
+    queued: u64,
+}
+
 type Cb = Option<unsafe extern "C" fn(*mut c_void)>;
 
 /// `struct pw_stream_events`, version 2
@@ -145,6 +157,7 @@ unsafe extern "C" {
     pub(crate) fn pw_stream_queue_buffer(s: *mut Stream, b: *mut Buffer) -> c_int;
     fn pw_stream_return_buffer(s: *mut Stream, b: *mut Buffer) -> c_int;
     fn pw_stream_trigger_process(s: *mut Stream) -> c_int;
+    fn pw_stream_get_time_n(s: *mut Stream, t: *mut Time, size: usize) -> c_int;
     pub(crate) fn pw_stream_get_node_id(s: *mut Stream) -> u32;
     fn pw_stream_get_state(s: *mut Stream, err: *mut *const c_char) -> c_int;
     fn pw_stream_set_error(s: *mut Stream, res: c_int, err: *const c_char, ...) -> c_int;
@@ -437,6 +450,8 @@ struct Buf {
     img: Arc<Image>,
     /// MemFd path: the memfd and its mapping
     shm: Option<(OwnedFd, *mut u8, usize)>,
+    /// `St::seq` when it was last queued; 0: never
+    sent: u64,
 }
 
 impl Drop for Buf {
@@ -461,9 +476,46 @@ struct St {
     bufs: Vec<Option<Buf>>,
     /// the image made while settling the format; the first buffer takes it
     spare: Option<Image>,
+    /// buffers queued so far
     seq: u64,
     /// the copy thread's last failure
     err: Option<String>,
+}
+
+impl St {
+    /// A buffer no consumer reads or can still pick up, or null.
+    ///
+    /// PipeWire hands a buffer back as soon as its cycle is over, but a consumer is an async node: it wakes later,
+    /// takes whatever the newest cycle put out, and only then marks it busy (`SPA_META_Busy`, which
+    /// `pw_stream_dequeue_buffer` respects). So the newest one that went out stays out of use until the next one did.
+    unsafe fn free(&mut self) -> *mut Buffer {
+        let mut t = Time::default();
+        unsafe { pw_stream_get_time_n(self.s, &mut t, size_of::<Time>()) };
+        // each buffer counts as 1 (`on_add`)
+        let newest = self.seq.saturating_sub(t.queued);
+        let (mut got, mut held) = (ptr::null_mut(), ptr::null_mut());
+        // at most every buffer once: PipeWire moves a busy one to the end of its queue
+        for _ in 0..self.bufs.len().max(1) {
+            let b = unsafe { pw_stream_dequeue_buffer(self.s) };
+            if b.is_null() {
+                if io::Error::last_os_error().raw_os_error() == Some(libc::EBUSY) {
+                    continue;
+                }
+                break;
+            }
+            let x = self.bufs.get(unsafe { (*b).user_data } as usize);
+            if (x.and_then(Option::as_ref)).is_some_and(|x| x.sent > 0 && x.sent == newest) {
+                held = b;
+                continue;
+            }
+            got = b;
+            break;
+        }
+        if !held.is_null() {
+            unsafe { pw_stream_return_buffer(self.s, held) };
+        }
+        got
+    }
 }
 
 unsafe fn fail(s: *mut Stream, e: &str) {
@@ -618,10 +670,11 @@ unsafe extern "C" fn on_add(d: *mut c_void, b: *mut Buffer) {
             Some((fd, p.cast(), n as usize))
         }
     };
-    unsafe { (*b).user_data = st.bufs.len() as *mut c_void };
+    unsafe { ((*b).user_data, (*b).size) = (st.bufs.len() as *mut c_void, 1) };
     st.bufs.push(Some(Buf {
         img: Arc::new(img),
         shm,
+        sent: 0,
     }));
 }
 
@@ -832,7 +885,7 @@ impl Cam {
             let Some(mode) = st.mode.filter(|_| st.on) else {
                 return Ok(None);
             };
-            let b = unsafe { pw_stream_dequeue_buffer(st.s) };
+            let b = unsafe { st.free() };
             if b.is_null() {
                 return Ok(None);
             }
@@ -994,6 +1047,9 @@ unsafe fn put(
             }
         }
         st.seq += 1;
+        if let Some(Some(x)) = st.bufs.get_mut(o.i) {
+            x.sent = st.seq;
+        }
         pw_stream_queue_buffer(st.s, o.b);
         pw_stream_trigger_process(st.s);
     }
