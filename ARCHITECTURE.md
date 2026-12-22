@@ -1839,7 +1839,9 @@ code uses them.
   nor its activation, as activating a hidden app unhides it too; Quit now cancels the export). A locked screen or a
   sleeping display keeps the app from becoming active, so `quitmin`'s two checks of that and `quithand`'s one then say
   "not reached" (`window: <case>: NOT REACHED …`, and the run's last line `window: done in … s; NOT REACHED: …` instead
-  of `window: passed …`; the run still passes) while their rounds go on; all else there is a plain check, as AppKit
+  of `window: passed …`; the run still passes) while their rounds go on; `quithand`'s also
+  where macOS's cooperative activation refuses the app's own quit event (`aequit=`) on an unlocked screen (`reached_or`;
+  the Dock's real Quit activated x5desk, by hand on 2026-12-14); all else there is a plain check, as AppKit
   minimises and restores and the window draws on a locked screen too; app's `quit::tests::work`, `held`, `buttons` (the
   question's buttons, Escape and a click outside it answer as they say, by AccessKit's nodes; no Quit when done in the
   wait; drawn again within a second), `pressed` (the hook's presses of them by name), `answers`, `inbox::tests::asks`,

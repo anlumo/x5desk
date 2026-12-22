@@ -422,7 +422,8 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
   declaring 33.1; declaring 33 would shut out OBS 32). `remux_edit_lists`: the remux applied only the start of the
   source's edit, and FFmpeg 9.1 cuts the AAC remainder with the edit's end alone (9.0.2 also shortened the last
   frame), so the remux played 820 samples more; `Track::end` gives the edit's end and the remux ends the track there.
-  The export copies X5 audio, which has no edit list, and ends it with the video. `music::tests::formats`: 9.1's
+  The export copies the X5's two-channel audio, which has no edit list, and ends it with the video (360° audio is mixed
+  since S4). `music::tests::formats`: 9.1's
   `dash.m4a` states its remainder only in `sidx` and the MPD; FFmpeg and mpv play those 820 samples too, as our
   reader does, so the test expects the file's samples. `encodes_v635_like_ffmpeg` and `rates_across_samples` held
   our AAC encoder to the installed FFmpeg's (9.1's gained 3–12 dB SNR); now to our own figures of October, judged
@@ -776,7 +777,8 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
   user's own older sample `VID_20251128_134229_00_001.insv` has 2-channel AAC. symphonia-codec-aac 0.5.5 refuses more
   than 2 channels, so until S4 (2026-12-22) such a file played silently in the player and the live outputs, had no
   sound and no waveform in the editor, failed every export that mixes, was copied as four channels by those that do
-  not (other players take them for loudspeakers), and had no loudness in the Auto edit.
+  not (other players take them for loudspeakers), and failed the Auto edit outright (from S3 to S4 only its loudness was
+  left out).
   Built in stages S0–S4 (branch `audio-360`, 2026-12-13 to 2026-12-22): the four channels are first-order ambisonics
   with the omni channel (W) first (elements SCE CPE SCE, all decodable by the stock decoder one element at a time);
   every consumer gets W on both sides first, the view-following decode and spatial 360° exports later.
@@ -858,6 +860,12 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
     32.59 dB (its item is above); with that limit lowered for one run its audio half passes too (each clip's AAC frames
     unchanged and back to back). The export's `quad_mixed` gives 82.1 dB SNR against W; v718 and v722 were not there.
     Still open: the microphone's own restarts (`webcam::mic`) want a run of Webcam Mode live with its sound.
+  - Real clips (2026-12-22, macOS, the code merged with main 5bfe485): six loop-recorded minutes of 360° audio (2880 ×
+    2880 per lens at 59.94 fps, firmware 1.13.21) and three of their proxies, put in `X5_SAMPLES` under v718's and
+    v722's names. #61 reads 10 in each; every channel decodes within 135.0–136.5 dB of FFmpeg; `Aac::stereo` is W bit
+    for bit; `quad_mixed`'s exports of the first are 39.7 dB SNR against W at 192 kbit/s, their sides 67.4 dB apart. At
+    `w` = 1.0 W stays under full scale (peaks -4.3 to -11.0 dBFS, -26 to -35 LUFS). Its power is within 1.3 dB of the
+    other three channels' together, as first-order ambisonics in SN3D has it, but for the quietest clip (4.3 dB under).
   - Still open, before `X5.known` is set (S5): a configuration-4 track whose `SA3D` box is malformed (short, longer than
     its map, over 66 channels) is taken as the X5's, the box ignored as S2 has it, though the X5 writes none and such a
     file comes from another tool: decide whether it should be W alone instead, which needs `Track::sa3d` to say that a
@@ -999,9 +1007,10 @@ cuts on the music's beats), seam flow on exports and paused frames (RAFT-small),
 
 - [x] **Wind noise on every export.** Library exports take the editor's RNNoise (`Set::denoise` into
   `export::Edit::denoise`): the Export screen's Audio row, the MCP `export` tool's `denoise` (0–1; catalog: denoise).
-  Off by default: trailer audio mode (#61) 9 marks AI wind reduction, but all 46 X5 files we have carry 9 (firmware
-  1.7.43–1.13.21), so the mark tells nothing apart, and at strength 1 a ride without speech exports nearly silent. Those
-  recordings are dual mono (L = R). Score (no clean reference) on the five ride dates, wind and motor whine, no speech;
+  Off by default: trailer audio mode (#61) 9 marks AI wind reduction, but all 46 X5 files we had then (firmware
+  1.7.43–1.13.21) carry 9 (360° audio since: 10), so the mark tells nothing apart, and at strength 1 a ride without
+  speech exports nearly silent. Those recordings are dual mono (L = R). Score (no clean reference) on the five ride
+  dates, wind and motor whine, no speech;
   speech only in 910, 631 and 605: at strength 1 both RNNoise and DeepFilterNet 3 take a ride 35–45 dB down below 300 Hz
   and ~30 dB above; the strength mixes linearly (0.5: −6 dB). Clean LibriSpeech over ride noise, −10…+5 dB: DFN3 SI-SDR
   11.2–20.6 dB against RNNoise's 6.1–13.1, PESQ-WB 1.62–2.88 against 1.33–2.24; on real speech the two are close. Cost,
@@ -1592,8 +1601,8 @@ format the SD card.
   restored the window, and winit's `Focus` does nothing for a miniaturised one (Cmd-Q on a minimised window with x5desk
   in front did the same, as `quitmin` showed without the fix). Fixed in stage S9d: while work is unfinished the Quit
   handlers restore the window and activate the app before they ask (`finder::close`), and the pass takes AppKit's
-  answer on whether the window is minimised (`App::logic`); window cases `quitmin` and `minidle`. Not yet checked by
-  hand with the fix: the stage 9d item below. A logout: the stage 3 item above; restart and shutdown not tried (the
+  answer on whether the window is minimised (`App::logic`); window cases `quitmin` and `minidle`. The checks by hand
+  with the fix: the stage 9d item below. A logout: the stage 3 item above; restart and shutdown not tried (the
   same reasons' path, `finder::ends`). A quit event from another process is tested only where sending one needs no
   consent prompt (here it would: `AEDeterminePermissionToAutomateTarget` -1744), so the `reroute` case sends the
   window its own by pid from its main thread's run loop (`aequit=`, through the Apple event manager); Cmd-Q's key is
@@ -1914,9 +1923,10 @@ format the SD card.
     AEB night, star trails, loop and dash-cam recordings, split files.
   - Favourites: reading (201) works; setting (176) answers 400 on and off, with the album URI and with the camera's
     own path, so it stays behind `untested`. After deleting marked test files the camera kept their 7 entries.
-  - Audio mode: every X5 file on hand is 9 (AI wind reduction). `/CONF` has no audio key and the app writes no audio
-    setting (it parses option 109, wind reduction, and never writes it). Open: 10 and 11, from the camera's own audio
-    setting on its screen, a short clip per value (the user).
+  - Audio mode (#61): 9 is AI wind reduction (every two-channel X5 file on hand), 10 the 360° audio setting
+    ("Four-channel AAC", above). `/CONF` has no audio key and the app writes no audio setting (it parses option 109,
+    wind reduction, and never writes it). Open: 11, from the camera's own audio setting on its screen, a short clip
+    (the user).
 - [x] **Firmware file.** Dropped (the user, 2026-11-29): x5desk does no firmware updates. Left unread: the X5 `.bin`'s
   format and signature checks; request 235 exists, but an upload goes to `/upload_fw` with no control message before it.
 
