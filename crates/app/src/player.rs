@@ -27,7 +27,7 @@ use crate::{
 };
 use eframe::{egui, egui_wgpu::RenderState};
 use media::{
-    audio,
+    audio, foa,
     insv::{Meta, Trailer},
     mp4::{Codec, Mp4},
 };
@@ -980,10 +980,14 @@ fn lost(e: &std::io::Error) -> bool {
 
 /// The audio player of `p` on the output picked in Settings, or the silent clock when it has no AAC track or there
 /// is no output device; its clock; the audio track's presentation offset (edit list) in seconds; whether it has sound.
-pub(crate) fn audio(p: &Path, end: f64) -> (Aud, audio::Clock, f64, bool) {
+/// `mode`: a recording's audio mode in its trailer, checked against the track (`foa::check`).
+pub(crate) fn audio(p: &Path, end: f64, mode: Option<u32>) -> (Aud, audio::Clock, f64, bool) {
     let off = Mp4::open(p)
         .ok()
         .and_then(|m| {
+            if let Some(x) = mode {
+                foa::check(p, x, &m.tracks);
+            }
             m.tracks
                 .iter()
                 .find(|t| matches!(t.codec, Codec::Aac { .. }))
@@ -1152,7 +1156,7 @@ impl Player {
             Some((g.clone(), cx.clone())),
             ctx,
         );
-        let (audio, clock, a_off, sound) = audio(&first, s.v.end);
+        let (audio, clock, a_off, sound) = audio(&first, s.v.end, Some(meta.audio_mode));
         let mut src = [None, None];
         src[cur] = Some(s);
         let mut p = Player {
@@ -2950,26 +2954,27 @@ mod tests {
     }
 
     /// The audio goes to the default output only when the stream on the picked device failed (media hands cpal's
-    /// error over inside an `Other`): a 5.1 AAC-LC file, which `media::audio::Aac::of` still refuses (`Other` as
-    /// well), is no stream failure and goes to the silent clock without a second open, nor is a file without an AAC
-    /// track.
+    /// error over inside an `Other`): a file whose AAC layout only a program config element gives (ffmpeg's of the
+    /// quad layout), which `media::audio::Aac::of` refuses (`Other` as well), is no stream failure and goes to the
+    /// silent clock without a second open, nor is a file without an AAC track.
     #[test]
     fn fallback_kind() {
         let f = std::env::var_os("X5_FIXTURES")
             .map_or_else(std::env::temp_dir, PathBuf::from)
-            .join(format!("x5desk-six-{}.mp4", std::process::id()));
+            .join(format!("x5desk-pce-{}.mp4", std::process::id()));
         let o = std::process::Command::new("ffmpeg")
             .args(["-v", "error", "-y", "-f", "lavfi", "-i", "sine=f=440:d=1"])
-            .args(["-ac", "6", "-c:a", "aac"])
+            .args(["-af", "aformat=channel_layouts=quad", "-c:a", "aac"])
             .arg(&f)
             .status()
             .expect("ffmpeg");
         assert!(o.success());
         let r = audio::Player::open_on(&f, None).map(|_| ());
-        let (_, _, _, sound) = audio(&f, 1.0);
+        let (_, _, _, sound) = audio(&f, 1.0, None);
         std::fs::remove_file(&f).unwrap();
         let e = r.unwrap_err();
-        println!("5.1 AAC: {e} ({:?}), sound {sound}", e.kind());
+        println!("a PCE: {e} ({:?}), sound {sound}", e.kind());
+        assert!(e.to_string().contains("program config element"), "{e}");
         assert!(e.kind() == std::io::ErrorKind::Other && !lost(&e) && !sound);
         let dev = cpal::Error::new(cpal::ErrorKind::DeviceNotAvailable);
         assert!(lost(&std::io::Error::other(dev)));
@@ -2998,7 +3003,7 @@ mod tests {
             .status()
             .expect("ffmpeg");
         assert!(o.success());
-        let (a, c, off, sound) = audio(&f, 5.77);
+        let (a, c, off, sound) = audio(&f, 5.77, None);
         std::fs::remove_file(&f).unwrap();
         assert!(!sound);
         assert_eq!(off, 0.0);

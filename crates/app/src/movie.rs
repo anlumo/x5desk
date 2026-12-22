@@ -64,7 +64,7 @@ impl Movie {
     ) -> Result<Movie, String> {
         let c = ctx.clone();
         let v = Video::open(g, &[p.to_path_buf()], move || c.request_repaint())?;
-        let (audio, clock, a_off, sound) = player::audio(p, v.end);
+        let (audio, clock, a_off, sound) = player::audio(p, v.end, None);
         let d = &g.device;
         let [x, y, w, h] = v.view;
         let rgba = d.create_texture(&wgpu::TextureDescriptor {

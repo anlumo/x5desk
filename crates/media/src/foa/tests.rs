@@ -277,8 +277,8 @@ fn track(cc: u8, bx: &[u8]) -> Track {
 
 /// A hand-built `SA3D` box in an `mp4a` (after `esds`), through `Mp4::open`: the track keeps it beside an unchanged
 /// codec; configuration 4 with it is AmbiX, without it the X5's; `Aac::of` reads it (a configuration-2 track ignores
-/// it: stereo) and still refuses four channels as `Aac::new` does. A box short of its fields or of its channel
-/// map, or one whose size runs past its `mp4a`, is ignored and the file opens.
+/// it: stereo), as `Aac::new` of its ASC alone cannot. A box short of its fields or of its channel map, or one whose
+/// size runs past its `mp4a`, is ignored and the file opens.
 #[test]
 fn sa3d_through_mp4() {
     let plain = track(4, &[]);
@@ -288,8 +288,9 @@ fn sa3d_through_mp4() {
     assert_eq!(t.sa3d, Some(ambix()));
     assert_eq!(t.codec, plain.codec, "the codec as without the box");
     assert_eq!(Layout::of(4, t.sa3d.as_ref()), Layout::Foa(&AMBIX));
-    let (e, n) = (Aac::of(&t).err().unwrap(), Aac::new(&asc(4)).err().unwrap());
-    assert_eq!((e.kind(), e.to_string()), (n.kind(), n.to_string()));
+    assert_eq!(Aac::of(&t).unwrap().layout, Layout::Foa(&AMBIX));
+    assert_eq!(Aac::of(&plain).unwrap().layout, Layout::Foa(&X5));
+    assert_eq!(Aac::new(&asc(4)).unwrap().layout, Layout::Foa(&X5));
     let mut fields = AMBIX_BOX[..14].to_vec();
     fields[3] = 14;
     let mut map = AMBIX_BOX[..20].to_vec();
@@ -312,7 +313,7 @@ fn sa3d_through_mp4() {
         "the box ignored"
     );
     assert_eq!(Aac::of(&track(2, &[])).unwrap().layout, Layout::Stereo);
-    assert_eq!(Aac::from_asc(&asc(2)).unwrap().layout, Layout::Stereo);
+    assert_eq!(Aac::new(&asc(2)).unwrap().layout, Layout::Stereo);
     let mut o = t.clone();
     o.codec = Codec::Other(*b"mp4a");
     let e = Aac::of(&o).err().unwrap();
@@ -340,48 +341,118 @@ fn bare(asc: &[u8], sa3d: Option<Sa3d>) -> Track {
     }
 }
 
-/// `Aac::of` and `Aac::from_asc` refuse more than two channels as `Aac::new` does, with its kind and text (one check,
-/// before any decoder is built: a 4-channel HE-AAC ASC gets the channel count's text), an AmbiX box or not; one and
-/// two channels they take, the layout set (`Aac::any` too).
+/// `Aac::of` takes the configurations `Aac::new` takes (1–7), the layout and channels set, and refuses what it refuses
+/// (0, 8–15, four channels of HE-AAC) with its kind and text, an AmbiX box or not.
 #[test]
-fn of_refuses_like_new() {
-    let ascs: Vec<Vec<u8>> = (3..=9)
-        .map(|c| asc(c).to_vec())
+fn of_takes_like_new() {
+    for c in 1..=7 {
+        let (a, ch) = (asc(c), channels(c as u16).unwrap());
+        let l = |x: Aac| (x.ch, x.layout);
+        let want = (ch, Layout::of(c as u16, None));
+        assert_eq!(l(Aac::new(&a).unwrap()), want, "configuration {c}");
+        assert_eq!(l(Aac::of(&bare(&a, None)).unwrap()), want, "{c}: of");
+        let boxed = Layout::of(c as u16, Some(&ambix()));
+        let of = Aac::of(&bare(&a, Some(ambix()))).unwrap();
+        assert_eq!(l(of), (ch, boxed), "{c}: with SA3D");
+    }
+    let no: Vec<Vec<u8>> = [0, 8, 9, 15]
+        .iter()
+        .map(|&c| asc(c).to_vec())
         .chain([vec![0x29, 0xa0]])
         .collect();
-    for a in &ascs {
+    for a in &no {
         let n = Aac::new(a).err().unwrap();
         assert_eq!(n.kind(), io::ErrorKind::Other, "{a:02x?}");
-        for (what, e) in [
-            ("from_asc", Aac::from_asc(a).err()),
-            ("of", Aac::of(&bare(a, None)).err()),
-            ("of with SA3D", Aac::of(&bare(a, Some(ambix()))).err()),
-        ] {
-            let e = e.unwrap_or_else(|| panic!("{what} {a:02x?}: taken"));
-            assert_eq!(
-                (e.kind(), e.to_string()),
-                (n.kind(), n.to_string()),
-                "{what}"
-            );
+        for sa3d in [None, Some(ambix())] {
+            let e = Aac::of(&bare(a, sa3d)).err();
+            let e = e.unwrap_or_else(|| panic!("{a:02x?}: taken"));
+            assert_eq!((e.kind(), e.to_string()), (n.kind(), n.to_string()));
         }
     }
-    assert_eq!(
-        Aac::new(&[0x29, 0xa0]).err().unwrap().to_string(),
-        "AAC of 4 channels: not supported yet"
-    );
-    for (c, want) in [(1, Layout::Mono(0)), (2, Layout::Stereo)] {
-        let a = asc(c);
-        for l in [
-            Aac::new(&a).unwrap().layout,
-            Aac::from_asc(&a).unwrap().layout,
-            Aac::of(&bare(&a, None)).unwrap().layout,
-            Aac::any(&a).unwrap().layout,
-        ] {
-            assert_eq!(l, want, "configuration {c}");
+}
+
+/// `kind` and `channels` of every configuration, with an AmbiX box, with one of another map (W alone), without: a word
+/// for what `Layout::of` makes of it; none for a layout the decoder refuses, or another codec.
+#[test]
+fn kinds() {
+    let odd = Sa3d {
+        map: vec![1, 0, 2, 3],
+        ..ambix()
+    };
+    let k = |c: u8, s: Option<&Sa3d>| {
+        let mut t = bare(&asc(c), s.cloned());
+        if let Codec::Aac { ch, .. } = &mut t.codec {
+            *ch = c as u16;
+        }
+        kind(&t)
+    };
+    let plain = [
+        (0, None, None),
+        (1, Some(1), Some("mono")),
+        (2, Some(2), Some("stereo")),
+        (3, Some(3), Some("surround")),
+        (4, Some(4), Some("ambisonic")),
+        (5, Some(5), Some("surround")),
+        (6, Some(6), Some("surround")),
+        (7, Some(8), Some("surround")),
+        (8, None, None),
+        (15, None, None),
+    ];
+    for (c, ch, want) in plain {
+        assert_eq!(channels(c as u16), ch, "configuration {c}");
+        assert_eq!(k(c, None), want, "configuration {c}");
+        let boxed = if (3..=7).contains(&c) {
+            Some("ambisonic")
+        } else {
+            want
+        };
+        for s in [&ambix(), &odd] {
+            assert_eq!(k(c, Some(s)), boxed, "configuration {c}, {:?}", s.map);
         }
     }
-    assert_eq!(Aac::any(&asc(4)).unwrap().layout, Layout::Foa(&X5));
-    assert_eq!(Aac::any(&asc(6)).unwrap().layout, Layout::of(6, None));
+    let mut t = bare(&asc(2), None);
+    t.codec = Codec::Other(*b"sowt");
+    assert_eq!(kind(&t), None);
+}
+
+/// Log lines come once: `Layout::of`'s about a box it does not take (the editor's preview makes a decoder at every play
+/// and seek), and `check`'s where a recording's audio mode and its first AAC track disagree about 360° audio, once per
+/// file; none where they agree, or without an AAC track.
+#[test]
+fn said_once() {
+    assert!(once("said_once") && !once("said_once"));
+    let odd = Sa3d {
+        map: vec![2, 0, 1, 3],
+        ..ambix()
+    };
+    let line = Layout::pick(5, Some(&odd)).1.unwrap();
+    assert_eq!(Layout::of(5, Some(&odd)), Layout::Mono(2));
+    assert!(!once(&line), "of() said it");
+    let t = |c: u8| {
+        let mut t = bare(&asc(c), None);
+        if let Codec::Aac { ch, .. } = &mut t.codec {
+            *ch = c as u16;
+        }
+        t
+    };
+    let p = |n: &str| Path::new("/said_once").join(n);
+    let mut video = t(2);
+    video.codec = Codec::Other(*b"hvc1");
+    for (n, mode, ts, says) in [
+        ("360", MODE, vec![video.clone(), t(4)], false),
+        ("two", 9, vec![t(2)], false),
+        ("none", 0, vec![t(2)], false),
+        ("silent", MODE, vec![video], false),
+        ("mode alone", MODE, vec![t(2)], true),
+        ("four alone", 9, vec![t(4)], true),
+        ("no mode", 0, vec![t(4)], true),
+        // the first track decides, as for every consumer
+        ("second", MODE, vec![t(4), t(2)], false),
+    ] {
+        assert_eq!(check(&p(n), mode, &ts), says, "{n}");
+        assert!(!check(&p(n), mode, &ts), "{n}: again");
+    }
+    assert!(check(&p("another"), 9, &[t(4)]), "another file");
 }
 
 /// `stereo()` against `decode()` for one and two channels, bit-exact: mono on both sides, stereo as it is (the
@@ -414,18 +485,19 @@ fn stereo_of_one_and_two() {
     }
 }
 
-/// A box x5desk does not take plays W from the channel its map names first: a four-channel stream (the workspace
-/// encoder's elements joined) in the layout `Layout::of` gives it for a box that puts W in channel 1 (`Aac::of` still
-/// refuses four channels) gives [c1, c1], bit-exact with `decode()`. A two-channel track (500 and 700 Hz) with that
-/// box plays as decoded through `Aac::of`: the box ignored, as before any consumer read it. A layout set by hand past
-/// the channels plays the last one.
+/// A box x5desk does not take plays W from the channel its map names first: a four-channel track (the workspace
+/// encoder's elements joined) with a box that puts W in channel 1 gives [c1, c1] through `Aac::of`, bit-exact with
+/// `decode()`. A two-channel track (500 and 700 Hz) with that box plays as decoded through `Aac::of`: the box ignored,
+/// as before any consumer read it. A layout set by hand past the channels plays the last one.
 #[test]
 fn stereo_of_w_elsewhere() {
     let mut s = ambix();
     s.map = vec![1, 0, 2, 3];
     let aus = join(&parts(), CONFIGS[1].1);
-    let (mut a, mut b) = (Aac::any(&asc(4)).unwrap(), Aac::any(&asc(4)).unwrap());
-    b.layout = Layout::of(4, Some(&s));
+    let (mut a, mut b) = (
+        Aac::new(&asc(4)).unwrap(),
+        Aac::of(&bare(&asc(4), Some(s.clone()))).unwrap(),
+    );
     assert_eq!(b.layout, Layout::Mono(1));
     let mut apart = 0;
     for (n, au) in aus.iter().enumerate() {
@@ -485,7 +557,7 @@ fn stereo_of_a_layout_set_by_hand() {
         ("3.0 of four", asc(4), &four, Layout::Speakers(f3)),
         ("5.1 of four", asc(4), &four, Layout::Speakers(f51)),
     ] {
-        let (mut a, mut b) = (Aac::any(&sc).unwrap(), Aac::any(&sc).unwrap());
+        let (mut a, mut b) = (Aac::new(&sc).unwrap(), Aac::new(&sc).unwrap());
         b.layout = l;
         let ch = a.ch as usize;
         let (mut apart, mut loud) = (0, 0f32);
@@ -514,7 +586,7 @@ fn stereo_of_a_layout_set_by_hand() {
 /// `stereo()` of every AU against `decode()`'s planes: [w·c0, w·c0] bit-exact (the X5's `w`, 1.0), c0's peak past
 /// `min`.
 fn w_on_both(asc: &[u8], aus: &[Vec<u8>], what: &str, min: f32) {
-    let (mut a, mut b) = (Aac::any(asc).unwrap(), Aac::any(asc).unwrap());
+    let (mut a, mut b) = (Aac::new(asc).unwrap(), Aac::new(asc).unwrap());
     assert_eq!((b.ch, b.layout), (4, Layout::Foa(&X5)), "{what}");
     let mut loud = 0f32;
     for (k, au) in aus.iter().enumerate() {
@@ -546,7 +618,7 @@ fn aac(f: &Path) -> (Vec<u8>, Vec<Vec<u8>>) {
     (asc.clone(), aus)
 }
 
-/// Configuration 4 through `Aac::any` (the X5's layout): `stereo()` is W on both sides, exactly: the workspace
+/// Configuration 4 (the X5's layout): `stereo()` is W on both sides, exactly: the workspace
 /// encoder's elements joined (always), the ffmpeg 4.0 fixture of the element decoder's tests (skipped without ffmpeg)
 /// and the X5's 360° audio in `X5_SAMPLES` (a file not there is skipped).
 #[test]
@@ -563,7 +635,7 @@ fn stereo_of_foa_is_w() {
         w_on_both(&asc, &aus, "ffmpeg 4.0", 0.1);
     }
     let Some(d) = samples() else { return };
-    for name in ["v718.lrv", "v722.insv"] {
+    for name in ["v718.insv", "v718.lrv", "v722.insv"] {
         let p = d.join(name);
         if !p.exists() {
             eprintln!("{name}: not in X5_SAMPLES: skipped");
@@ -585,7 +657,7 @@ fn stereo_of_foa_by_its_w() {
         known: false,
     };
     let aus = join(&parts(), CONFIGS[1].1);
-    let (mut a, mut b) = (Aac::any(&asc(4)).unwrap(), Aac::any(&asc(4)).unwrap());
+    let (mut a, mut b) = (Aac::new(&asc(4)).unwrap(), Aac::new(&asc(4)).unwrap());
     b.layout = Layout::Foa(&HALF);
     let mut loud = 0;
     for (k, au) in aus.iter().enumerate() {
@@ -636,7 +708,7 @@ fn speakers_as_music() {
     for (k, mask) in [(0, 0x7), (2, 0x37), (3, 0x3f), (4, 0x63f)] {
         let (cc, els, _) = CONFIGS[k];
         let aus = join(&parts, els);
-        let (mut a, mut b) = (Aac::any(&asc(cc)).unwrap(), Aac::any(&asc(cc)).unwrap());
+        let (mut a, mut b) = (Aac::new(&asc(cc)).unwrap(), Aac::new(&asc(cc)).unwrap());
         assert!(
             matches!(b.layout, Layout::Speakers(cs) if cs.bits() == mask),
             "configuration {cc}: {:?}",

@@ -79,46 +79,6 @@ fn extras() {
     );
 }
 
-/// An M4A at `p` from the workspace's AAC encoder and muxer (pts from 0), 48 kHz AAC-LC, 2 s: `f` Hz on each of one
-/// or two channels, the first rising from 0.05 to 0.45, the second falling from 0.45 to 0.05; four tones: the X5's 360°
-/// audio ASC (channel configuration 4) over packets that are no audio, which every consumer refuses from the ASC. Its
-/// ASC.
-pub fn m4a(p: &Path, f: &[f32]) -> Vec<u8> {
-    use media::{aacenc::Enc, mp4::Codec, mux::Mux};
-    let ch = f.len();
-    let (asc, aus) = if ch > 2 {
-        (vec![0x11, 0xa0], vec![vec![0x5a; 16]; 94])
-    } else {
-        let n = 96000;
-        let pcm: Vec<f32> = (0..n * ch)
-            .map(|i| {
-                let (k, c) = (i / ch, i % ch);
-                let r = k as f32 / n as f32;
-                let g = 0.05 + 0.4 * if c == 0 { r } else { 1.0 - r };
-                (std::f32::consts::TAU * f[c] * k as f32 / 48000.0).sin() * g
-            })
-            .collect();
-        let mut e = Enc::new(48000, ch as u16, 64000 * ch as u32).unwrap();
-        let mut aus = vec![];
-        e.push(&pcm, |a, _, _| aus.push(a.to_vec()));
-        e.finish(|a, _, _| aus.push(a.to_vec()));
-        (e.asc().to_vec(), aus)
-    };
-    let mut x = Mux::create(p).unwrap();
-    let codec = Codec::Aac {
-        asc: asc.clone(),
-        rate: 48000,
-        ch: ch as u16,
-    };
-    let t = x.track(codec, 48000, 0, 0, false).unwrap();
-    for (k, a) in aus.iter().enumerate() {
-        let k = k as i64 * 1024;
-        x.write(t, a, k, k, 1024, true).unwrap();
-    }
-    x.finish(false).unwrap();
-    asc
-}
-
 /// A 16-bit stereo 48 kHz WAV of a three-note chord at −12 dBFS, `secs` long.
 pub fn chord(p: &Path, secs: f64) {
     let n = (secs * 48000.0) as u32;

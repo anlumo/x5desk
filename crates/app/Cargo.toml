@@ -114,3 +114,6 @@ objc2-app-kit = { version = "0.3", default-features = false, features = ["std", 
 winit = { version = "0.30", default-features = false }
 # `synth`: the synthetic X5 recording the MCP server's GPU tools render in the process tests (`tests/mcp.rs`)
 export = { workspace = true, features = ["synth"] }
+# its AAC tracks: alone for the editor's and the live outputs' sound, in the recording for the sheet's estimate, the
+# Library's details and `file_info`
+media = { workspace = true, features = ["synth"] }

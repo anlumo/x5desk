@@ -2,9 +2,9 @@
 //! symphonia's AAC decoder (symphonia 0.5 ignores MP4 edit lists, which carry the encoder delay), heard on two by its
 //! layout ([`Aac::stereo`]); decoded to interleaved f32 stereo at 48 kHz (mono plays on both sides, more channels mix
 //! down: centres and the other sides at −3 dB as in ITU-R BS.775, no LFE, so peaks may pass 1.0:
-//! [`crate::foa::bs775`]). Gapless: the MP3 and Vorbis decoders trim the delay and padding the container gives, the
-//! edit list trims M4A (fragmented too). HE-AAC plays its AAC-LC core (symphonia 0.5 has no SBR): in time, but
-//! band-limited to a quarter of the output rate.
+//! [`crate::foa::bs775`]; ambisonic AAC in an M4A, such as the X5's 360° audio, plays its W on both). Gapless: the MP3
+//! and Vorbis decoders trim the delay and padding the container gives, the edit list trims M4A (fragmented too). HE-AAC
+//! plays its AAC-LC core (symphonia 0.5 has no SBR): in time, but band-limited to a quarter of the output rate.
 
 use crate::{
     audio::Aac,
@@ -550,7 +550,8 @@ mod tests {
     }
 
     /// More channels mix down: each 5.1 channel carries its own tone; left takes front left as it is, centre and the
-    /// left surround (back or side) at −3 dB, right the mirror image, the LFE neither.
+    /// left surround (back or side) at −3 dB, right the mirror image, the LFE neither. AAC in an M4A too (`Aac::stereo`
+    /// through our demuxer; at 512 kbit/s ffmpeg's encoder itself loses 2 % of a tone).
     #[test]
     fn downmix() {
         let d = out().join("music");
@@ -578,6 +579,13 @@ mod tests {
                 "5.1",
                 "B",
                 &["-c:a", "libvorbis", "-q:a", "6"][..],
+                0.02,
+            ),
+            (
+                "s51.m4a",
+                "5.1",
+                "B",
+                &["-c:a", "aac", "-b:a", "768k", "-aac_pns", "0"][..],
                 0.02,
             ),
         ] {
@@ -751,26 +759,24 @@ mod tests {
         }
     }
 
-    /// M4A music is heard on two by its layout (`Aac::stereo`): a mono track on both sides, a stereo one as it is,
-    /// bit-exact with the decoder's planes (48 kHz: no resampling). A track the decoder refuses (four channels) is left
-    /// to symphonia, as before it was heard on two: it fails as the same file does under a name the M4A path does not
-    /// take. The tracks: the workspace encoder's.
+    /// M4A music is heard on two by its layout (`Aac::stereo`): a mono track on both sides, a stereo one as it is, 360°
+    /// audio (four channels) as W on both, bit-exact with the decoder's planes (48 kHz: no resampling). A track the
+    /// decoder refuses (a PCE's layout) is left to symphonia: it fails as the same file does under a name the M4A path
+    /// does not take. The tracks: the workspace encoder's.
     #[test]
     fn m4a_on_two() {
-        for ch in [1, 2] {
+        for ch in [1, 2, 4] {
             let f = fixtures().join(format!("music-{ch}-{}.m4a", std::process::id()));
             let asc = m4a(&f, ch);
             let m = Mp4::open(&f).unwrap();
-            let (mut a, mut b, mut want) = (Aac::any(&asc).unwrap(), vec![], vec![]);
+            let (mut a, mut b, mut want) = (Aac::new(&asc).unwrap(), vec![], vec![]);
             let c = ch as usize;
             for s in &m.tracks[0].samples {
                 m.read(s, &mut b).unwrap();
-                want.extend(
-                    a.decode(&b)
-                        .unwrap()
-                        .chunks_exact(c)
-                        .flat_map(|f| [f[0], f[c - 1]]),
-                );
+                want.extend(a.decode(&b).unwrap().chunks_exact(c).flat_map(|f| match c {
+                    4 => [foa::X5.w * f[0]; 2],
+                    _ => [f[0], f[c - 1]],
+                }));
             }
             let (got, mu) = (load(&f).unwrap(), Music::open(&f).unwrap());
             std::fs::remove_file(&f).unwrap();
@@ -784,15 +790,15 @@ mod tests {
             assert_eq!(bits(&got), bits(&want), "{ch} channel(s)");
             assert!(got.iter().any(|x| x.abs() > 0.1), "{ch} channel(s): silent");
         }
-        let f = fixtures().join(format!("music-4-{}.m4a", std::process::id()));
+        let f = fixtures().join(format!("music-pce-{}.m4a", std::process::id()));
         let g = f.with_extension("x5");
-        m4a(&f, 4);
+        m4a(&f, 0);
         std::fs::copy(&f, &g).unwrap();
         let (a, b) = (Music::open(&f).err(), Music::open(&g).err());
         std::fs::remove_file(&f).unwrap();
         std::fs::remove_file(&g).unwrap();
         let (a, b) = (a.unwrap(), b.unwrap());
-        println!("four channels: {a}");
+        println!("a PCE: {a}");
         assert_eq!((a.kind(), a.to_string()), (b.kind(), b.to_string()));
     }
 }

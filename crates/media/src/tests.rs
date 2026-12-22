@@ -90,7 +90,8 @@ pub fn probe(path: &str) -> Vec<Vec<Pkt>> {
 
 /// An M4A at `p` from the workspace's AAC encoder and muxer (pts from 0), 48 kHz AAC-LC, 2 s: one channel (300 Hz),
 /// two (500 and 700 Hz), or four: configuration 4, the X5's 360° audio, of the element decoder's tests' joined
-/// elements (`aacsplit`). Its ASC.
+/// elements (`aacsplit`); 0: configuration 0 (a PCE's), which the decoder refuses from the ASC, over packets that are
+/// no audio. Its ASC.
 pub fn m4a(p: &Path, ch: u16) -> Vec<u8> {
     use crate::{
         aacsplit::tests::{CONFIGS, asc, join, part, parts},
@@ -107,6 +108,7 @@ pub fn m4a(p: &Path, ch: u16) -> Vec<u8> {
             );
             (x.asc.to_vec(), x.aus)
         }
+        0 => (asc(0).to_vec(), vec![vec![0x5a; 16]; 94]),
         _ => (asc(4).to_vec(), join(&parts(), CONFIGS[1].1)),
     };
     let mut x = Mux::create(p).unwrap();

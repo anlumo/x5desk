@@ -298,10 +298,10 @@ render_args! {
         /// "source" (default), or 24, 25, 29.97, 30, 60 (a number or its label)
         fps: Option<FpsArg>,
         /// voice denoise of the audio (RNNoise: wind, hiss, hum, rumble, engines down, speech kept), strength 0-1;
-        /// default 0, off: the source's audio copied (catalog: denoise)
+        /// default 0, off: the source's audio copied, 360° audio mixed to stereo (catalog: denoise)
         denoise: Option<f32>,
         /// wind filter on the audio (wind rumble down, surroundings, engines and voices kept; before denoise),
-        /// strength 0-1; default 0, off: the source's audio copied (catalog: wind)
+        /// strength 0-1; default 0, off: the source's audio copied, 360° audio mixed to stereo (catalog: wind)
         wind: Option<f32>,
         /// output flat only: the view turns onto the recording's main subject (people first, then animals, sports
         /// gear, vehicles), along the direction of travel where none wins; view keeps its projection, roll and fov.
@@ -1331,8 +1331,10 @@ fn shown_catalog(c: &Catalog, gpu: Value, raft: Option<&str>, blur: Option<&str>
         },
         "export": {
             "default": "the whole clip at default_preset",
-            "audio": "the source's AAC, copied; wind-filtered or denoised (wind or denoise above 0): decoded, filtered \
-                      (the wind filter first) and encoded again (AAC 192 kbit/s), in step with the video and as long",
+            "audio": "the source's AAC, copied; 360° audio (file_info: ambisonic): mixed to stereo, the \
+                      omnidirectional channel on both sides; that, and audio wind-filtered or denoised (wind or \
+                      denoise above 0), is decoded, filtered (the wind filter first) and encoded again (AAC 192 \
+                      kbit/s), in step with the video and as long",
             "allow_frozen": "false: a picture that can't be decoded fails the export",
             "auto_framing": "flat only: the view follows the main subject the detector picks (people first, then \
                              animals, sports gear, vehicles; a new one only once it clearly wins for a while), along \

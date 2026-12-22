@@ -831,7 +831,7 @@ pub(crate) mod tests {
         // a packet heard: its time and samples; a restart's bytes
         type Heard = Result<(u64, Vec<u32>), Vec<u8>>;
         let bits = |x: &[f32]| x.iter().map(|v| v.to_bits()).collect::<Vec<_>>();
-        let mut dec = Aac::from_asc(&asc).unwrap();
+        let mut dec = Aac::new(&asc).unwrap();
         // a period of the microphone with packets `r` of `p`, and what the outputs hear of it (`heard`)
         let mut period =
             |c: &mut Webcam, new, (o, p): &(u64, Vec<Vec<u8>>), r: Range<usize>, heard| {
@@ -854,7 +854,7 @@ pub(crate) mod tests {
             };
         // a restart, then what a fresh decoder makes of packets `r` of `p`
         let fresh = |(o, p): &(u64, Vec<Vec<u8>>), r: Range<usize>| {
-            let mut d = Aac::from_asc(&asc).unwrap();
+            let mut d = Aac::new(&asc).unwrap();
             let x = r.map(|k| Ok((o + k as u64, bits(d.stereo(&p[k]).unwrap()))));
             std::iter::once(Err(Vec::<u8>::new()))
                 .chain(x)

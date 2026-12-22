@@ -521,7 +521,7 @@ fn format(modifier: u64, w: u32, h: u32, fps: u32, asc: Option<&[u8]>) -> Format
         .map(media::mp4::asc_info)
         .and_then(Result::ok)
         .unwrap_or((0, 0));
-    let ch = match asc.map(Aac::from_asc) {
+    let ch = match asc.map(Aac::new) {
         Some(Ok(_)) => 2,
         _ => ch,
     };
@@ -4219,7 +4219,7 @@ impl Outs {
         }
         if ac {
             // the audio's decoder, its rate for the screen: a track it refuses is no sound, and the screen says so
-            let d = self.asc.as_deref().map(Aac::from_asc);
+            let d = self.asc.as_deref().map(Aac::new);
             self.st.rate = d.as_ref().and_then(|d| d.as_ref().ok()).map(|d| d.rate);
             self.st.refused = matches!(d, Some(Err(_)));
             self.dec = d.and_then(Result::ok);
@@ -4758,18 +4758,18 @@ mod tests {
     #[test]
     fn tap_restarts() {
         let p = out("tap-restarts.m4a");
-        let asc = crate::editor::tests::m4a(&p, &[500.0, 700.0]);
+        let asc = media::synth::m4a(&p, &[500.0, 700.0]);
         let mut t = Tap::open(&p).unwrap();
         std::fs::remove_file(&p).unwrap();
         let tr = t.m.tracks[t.t].clone();
         let bits = |x: &[f32]| x.iter().map(|v| v.to_bits()).collect::<Vec<_>>();
-        let (mut d, mut b) = (Aac::from_asc(&asc).unwrap(), vec![]);
+        let (mut d, mut b) = (Aac::new(&asc).unwrap(), vec![]);
         let pkts: Vec<Vec<u8>> = (tr.samples.iter())
             .map(|s| t.m.read(s, &mut b).map(|_| b.clone()).unwrap())
             .collect();
         let want: Vec<_> = pkts.iter().map(|x| bits(d.stereo(x).unwrap())).collect();
         let base = 1_000_000_000_000u64;
-        let mut d = Aac::from_asc(&asc).unwrap();
+        let mut d = Aac::new(&asc).unwrap();
         // the clock from `a` to `b` s in 16 ms steps: the packets heard (by their time) and the unheard ones' bytes
         let mut play = |t: &mut Tap, a: f64, b: f64| {
             let (mut got, mut c) = (vec![], a);
@@ -4814,7 +4814,7 @@ mod tests {
     #[test]
     fn tap_unread() {
         let p = out("tap-unread.m4a");
-        let asc = crate::editor::tests::m4a(&p, &[500.0, 700.0]);
+        let asc = media::synth::m4a(&p, &[500.0, 700.0]);
         let mut t = Tap::open(&p).unwrap();
         std::fs::remove_file(&p).unwrap();
         let bits = |x: &[f32]| x.iter().map(|v| v.to_bits()).collect::<Vec<_>>();
@@ -4824,7 +4824,7 @@ mod tests {
             .collect();
         // a decode from packet `k` on
         let from = |k: usize| {
-            let mut d = Aac::from_asc(&asc).unwrap();
+            let mut d = Aac::new(&asc).unwrap();
             pkts[k..]
                 .iter()
                 .map(|x| bits(d.stereo(x).unwrap()))
@@ -4835,7 +4835,7 @@ mod tests {
         assert_ne!(after[0], want[k + 1], "the overlap changes nothing");
         // packet k (0.43 s) lies past the file's end now
         t.m.tracks[t.t].samples[k].off = u64::MAX / 4;
-        let (mut d, mut got, mut c) = (Aac::from_asc(&asc).unwrap(), vec![], 0.0);
+        let (mut d, mut got, mut c) = (Aac::new(&asc).unwrap(), vec![], 0.0);
         let base = 1_000_000_000_000u64;
         while c < 0.6 {
             t.take(c, base + (c * 1e9) as u64, &mut |ns, x| {
@@ -5163,12 +5163,12 @@ mod tests {
         assert!(worst <= if fps > 30 { 10 } else { 4 });
     }
 
-    /// RTMP hears a source on two channels, as before: a mono file's sound on both sides (the stream's AAC as ffmpeg
-    /// decodes it has the left as the right, their difference 40 dB under their sum), a stereo one's as it is (its
-    /// 500 Hz on the left, its 700 Hz on the right), one the decoder refuses (four channels) not at all: the stream's
-    /// audio is silence (the file's packets are dummies: the screen's state says it was refused); every time it is
-    /// 48 kHz stereo AAC-LC. The sound: the workspace encoder's (ffmpeg and
-    /// ffprobe: test tools).
+    /// RTMP hears a source on two channels: a mono file's sound on both sides (the stream's AAC as ffmpeg decodes it
+    /// has the left as the right, their difference 40 dB under their sum), a stereo one's as it is (its 500 Hz on the
+    /// left, its 700 Hz on the right), 360° audio's omni channel (500 Hz, the first of its four, none of the others) on
+    /// both sides, one the decoder refuses (a layout in a PCE) not at all: the stream's audio is silence, and the
+    /// screen's state says it was refused; every time it is 48 kHz stereo AAC-LC. The sound: the workspace encoder's
+    /// (ffmpeg and ffprobe: test tools).
     #[test]
     fn rtmp_on_two() {
         if tool("ffprobe", &["-version"]).is_none() {
@@ -5177,13 +5177,18 @@ mod tests {
         }
         let g = Arc::new(Gpu::new().unwrap());
         let cx = stitch::Ctx::new(&g.device, &g.queue);
-        for f in [&[300.0][..], &[500.0, 700.0], &[1.0; 4]] {
+        for f in [
+            &[300.0][..],
+            &[500.0, 700.0],
+            &[500.0, 700.0, 900.0, 1100.0],
+            &[],
+        ] {
             let c = f.len();
             let (sf, file) = (
                 out(&format!("rtmp-two-{c}.m4a")),
                 out(&format!("rtmp-two-{c}.flv")),
             );
-            crate::editor::tests::m4a(&sf, f);
+            media::synth::m4a(&sf, f);
             let (mut ff, url, _) = serve(&file);
             let hook = Hook {
                 rtmp: Some(url),
@@ -5227,7 +5232,7 @@ mod tests {
             // the decoder took the source, or refused it, and the screen's audio line says so
             assert_eq!(
                 (stat.rate, stat.refused),
-                [(Some(48000), false), (None, true)][(c > 2) as usize],
+                [(Some(48000), false), (None, true)][(c == 0) as usize],
                 "{c} channel(s)"
             );
             let have = Have {
@@ -5239,7 +5244,7 @@ mod tests {
                 [
                     "Audio: the video's sound, 48000 Hz.",
                     "Audio: no sound (format not supported)."
-                ][(c > 2) as usize],
+                ][(c == 0) as usize],
                 "{c} channel(s)"
             );
             let x: Vec<f32> = (o.stdout.as_chunks::<4>().0.iter())
@@ -5283,8 +5288,14 @@ mod tests {
             assert!(l.len() > 48000, "{} frames", l.len());
             match c {
                 1 => assert!(diff < -40.0 && amp(&l, 300.0) > 0.05, "mono"),
+                4 => {
+                    let w = amp(&l, 500.0);
+                    let rest = [700.0, 900.0, 1100.0].map(|f| amp(&l, f));
+                    assert!(diff < -40.0 && w > 0.05, "360° audio");
+                    assert!(rest.iter().all(|&x| x < 0.01 * w), "{rest:?} of {w}");
+                }
                 // −90 dBFS
-                4 => assert!(peak < 3.2e-5, "four channels: not silent"),
+                0 => assert!(peak < 3.2e-5, "a PCE: not silent"),
                 _ => assert!(
                     diff > -10.0
                         && amp(&l, 500.0) > 10.0 * amp(&r, 500.0)
@@ -7628,13 +7639,13 @@ mod tests {
         );
     }
 
-    /// The audio line for a video whose sound the decoder refuses (four channels) says so, not "the video's sound"
+    /// The audio line for a video whose sound the decoder refuses (a layout in a PCE) says so, not "the video's sound"
     /// (its rate is not set: the outputs send none of it). The screen's line from the outputs' state (`audio_line`):
     /// the refusal, the stream's rate where it differs, nothing of either until the source runs.
     #[test]
     fn refused_line() {
         let h = Have {
-            file: Some("v718.insv".into()),
+            file: Some("v606.insv".into()),
             ..Have::default()
         };
         assert_eq!(
@@ -7706,8 +7717,8 @@ mod tests {
     }
 
     /// OBS is told two channels for every source the decoder takes (`Outs::audio` sends `Aac::stereo`), a mono one's
-    /// too; one it refuses (four channels) as its ASC says, as before (none of its audio is sent); nothing without
-    /// audio.
+    /// and 360° audio's too; one it refuses as its ASC says (none of its audio is sent: here a reserved configuration,
+    /// 9, and none, 0, for a layout in a PCE); nothing without audio.
     #[test]
     fn format_on_two() {
         let asc = |ch| aacenc::Enc::new(48000, ch, 64000).unwrap().asc().to_vec();
@@ -7717,27 +7728,35 @@ mod tests {
         };
         assert_eq!(f(Some(&asc(1))), (48000, 2), "mono");
         assert_eq!(f(Some(&asc(2))), (48000, 2), "stereo");
-        assert_eq!(f(Some(&[0x11, 0xa0])), (48000, 4), "four channels");
+        assert_eq!(f(Some(&[0x11, 0xa0])), (48000, 2), "four channels");
+        assert_eq!(f(Some(&[0x11, 0xc8])), (48000, 9), "reserved");
+        assert_eq!(f(Some(&[0x11, 0x80])), (48000, 0), "a PCE");
         assert_eq!(f(None), (0, 0));
     }
 
     /// OBS hears a source on two channels: a mono file's sound on both sides with two channels announced (dual mono),
-    /// a stereo one's as it is, every packet bit-exact with the decoder's planes (from the file's start, in order),
-    /// also the first after the source's clock jumps 0.7 s on (a seek: `Tap::take` skips the packets between, and the
-    /// outputs' decoder restarts on the one before the next, [`hear`]; a stall of the output thread over 0.5 s skips
-    /// too), and the screen's audio line has its rate; a file whose sound the decoder refuses (four channels) is
-    /// announced as its ASC says and sends none, and the screen's line says the format is not supported. The pattern's
-    /// sound: the workspace encoder's.
+    /// a stereo one's as it is, 360° audio's omni channel (the first of its four, at the X5's gain) on both sides,
+    /// every packet bit-exact with the decoder's planes (from the file's start, in order), also the first after the
+    /// source's clock jumps 0.7 s on (a seek: `Tap::take` skips the packets between, and the outputs' decoder restarts
+    /// on the one before the next, [`hear`]; a stall of the output thread over 0.5 s skips too), and the screen's audio
+    /// line has its rate; a file whose sound the decoder refuses (a layout in a PCE) is announced as its ASC says and
+    /// sends none, and the screen's line says the format is not supported. The pattern's sound: the workspace
+    /// encoder's.
     #[test]
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     fn obs_on_two() {
         let g = Arc::new(Gpu::new().unwrap());
         let cx = stitch::Ctx::new(&g.device, &g.queue);
         let d = std::env::var_os("X5_FIXTURES").map_or_else(std::env::temp_dir, PathBuf::from);
-        for f in [&[300.0][..], &[500.0, 700.0], &[1.0; 4]] {
+        for f in [
+            &[300.0][..],
+            &[500.0, 700.0],
+            &[500.0, 700.0, 900.0, 1100.0],
+            &[],
+        ] {
             let c = f.len();
             let p = d.join(format!("x5desk-obs-{c}-{}.m4a", std::process::id()));
-            let asc = crate::editor::tests::m4a(&p, f);
+            let asc = media::synth::m4a(&p, f);
             let (_dir, sock) = obs_addr(&format!("two{c}"));
             let hook = Hook {
                 obs: true,
@@ -7808,20 +7827,18 @@ mod tests {
             let st = l.sh.lock().unwrap().st.clone();
             drop(l);
             let mut want = vec![];
-            if c <= 2 {
+            if c > 0 {
                 let (m, mut a, mut b) = (
                     Mp4::open(&p).unwrap(),
-                    media::audio::Aac::any(&asc).unwrap(),
+                    media::audio::Aac::new(&asc).unwrap(),
                     vec![],
                 );
                 for s in &m.tracks[0].samples {
                     m.read(s, &mut b).unwrap();
-                    want.extend(
-                        a.decode(&b)
-                            .unwrap()
-                            .chunks_exact(c)
-                            .flat_map(|f| [f[0], f[c - 1]]),
-                    );
+                    want.extend(a.decode(&b).unwrap().chunks_exact(c).flat_map(|f| match c {
+                        4 => [media::foa::X5.w * f[0]; 2],
+                        _ => [f[0], f[c - 1]],
+                    }));
                 }
             }
             std::fs::remove_file(&p).unwrap();
@@ -7858,8 +7875,8 @@ mod tests {
                 msgs.len()
             );
             match c {
-                4 => {
-                    assert_eq!(fmt, Some((48000, 4)));
+                0 => {
+                    assert_eq!(fmt, Some((48000, 0)));
                     assert!(got.is_empty() && st.rate.is_none() && st.refused);
                     assert_eq!(line, "Audio: no sound (format not supported).");
                 }
@@ -7880,7 +7897,7 @@ mod tests {
                         skips.iter().any(|&n| n >= 25) && skips.len() <= 4,
                         "{c} channel(s): skips {skips:?}"
                     );
-                    assert_eq!(got.chunks_exact(2).all(|x| x[0] == x[1]), c == 1);
+                    assert_eq!(got.chunks_exact(2).all(|x| x[0] == x[1]), c != 2);
                     assert!((st.rate, st.refused) == (Some(48000), false));
                     assert_eq!(line, "Audio: the video's sound, 48000 Hz.");
                 }
@@ -7899,8 +7916,8 @@ mod tests {
         let g = Arc::new(Gpu::new().unwrap());
         let cx = stitch::Ctx::new(&g.device, &g.queue);
         let (pa, pb) = (out("switch-a.m4a"), out("switch-b.m4a"));
-        let asc = crate::editor::tests::m4a(&pa, &[500.0, 700.0]);
-        assert_eq!(crate::editor::tests::m4a(&pb, &[300.0, 900.0]), asc);
+        let asc = media::synth::m4a(&pa, &[500.0, 700.0]);
+        assert_eq!(media::synth::m4a(&pb, &[300.0, 900.0]), asc);
         let src = |p: &Path| {
             let tap = Tap::open(p);
             let (m, mut b) = (Mp4::open(p).unwrap(), vec![]);
@@ -7925,7 +7942,7 @@ mod tests {
         let bits = |x: &[f32]| x.iter().map(|v| v.to_bits()).collect::<Vec<_>>();
         // a fresh decoder's packets
         let dec = |p: &[Vec<u8>]| {
-            let mut d = Aac::from_asc(&asc).unwrap();
+            let mut d = Aac::new(&asc).unwrap();
             p.iter()
                 .map(|x| bits(d.stereo(x).unwrap()))
                 .collect::<Vec<_>>()

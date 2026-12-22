@@ -2,48 +2,10 @@
 //! default: the system temp dir), without lenses: only its AAC track is read.
 
 use super::*;
-use std::f32::consts::TAU;
+use media::synth::m4a;
 
 fn fixtures() -> PathBuf {
     std::env::var_os("X5_FIXTURES").map_or_else(std::env::temp_dir, PathBuf::from)
-}
-
-/// An M4A at `p` from the workspace's AAC encoder and muxer (pts from 0), 48 kHz AAC-LC, 2 s: `f` Hz on each of one
-/// or two channels, rising from 0.05 to 0.45 (the second at half that); four tones: the X5's 360° audio ASC (channel
-/// configuration 4) over packets that are no audio, which every consumer refuses from the ASC. Its ASC.
-fn m4a(p: &Path, f: &[f32]) -> Vec<u8> {
-    use media::mux::Mux;
-    let ch = f.len();
-    let (asc, aus) = if ch > 2 {
-        (vec![0x11, 0xa0], vec![vec![0x5a; 16]; 94])
-    } else {
-        let n = 96000;
-        let pcm: Vec<f32> = (0..n * ch)
-            .map(|i| {
-                let (k, c) = (i / ch, i % ch);
-                (TAU * f[c] * k as f32 / 48000.0).sin() * (0.05 + 0.4 * k as f32 / n as f32)
-                    / (1 + c) as f32
-            })
-            .collect();
-        let mut e = aacenc::Enc::new(48000, ch as u16, 64000 * ch as u32).unwrap();
-        let mut aus = vec![];
-        e.push(&pcm, |a, _, _| aus.push(a.to_vec()));
-        e.finish(|a, _, _| aus.push(a.to_vec()));
-        (e.asc().to_vec(), aus)
-    };
-    let mut x = Mux::create(p).unwrap();
-    let codec = mp4::Codec::Aac {
-        asc: asc.clone(),
-        rate: 48000,
-        ch: ch as u16,
-    };
-    let t = x.track(codec, 48000, 0, 0, false).unwrap();
-    for (k, a) in aus.iter().enumerate() {
-        let k = k as i64 * 1024;
-        x.write(t, a, k, k, 1024, true).unwrap();
-    }
-    x.finish(false).unwrap();
-    asc
 }
 
 /// A timeline of `p` from 0.5 to 1.5 s at 1×, and a plan whose one clip is `p` opened: its AAC track, no lenses.
@@ -79,12 +41,17 @@ fn plan(p: &Path) -> (edit::Timeline, Plan) {
     (tl, p)
 }
 
-/// A clip's audio is heard on two channels (`Aac::stereo`), as before: a mono track on both sides (left and right
-/// equal, bit for bit), a stereo one as it is. Through the stretch at 1× (no fades here: the mixer adds them) each
-/// side follows its decoded channel (over 100 dB SNR; one side alone, a swap or a gain would not).
+/// A clip's audio is heard on two channels (`Aac::stereo`): a mono track on both sides (left and right equal, bit for
+/// bit), a stereo one as it is, 360° audio as its omni channel W, the first of its four, on both sides at the X5's
+/// gain (equal bit for bit too). Through the stretch at 1× (no fades here: the mixer adds them) each side follows its
+/// decoded channel (over 100 dB SNR; one side alone, a swap or a gain would not).
 #[test]
 fn voice_on_two() {
-    for f in [&[300.0][..], &[500.0, 700.0]] {
+    for f in [
+        &[300.0][..],
+        &[500.0, 700.0],
+        &[500.0, 700.0, 900.0, 1100.0],
+    ] {
         let c = f.len();
         let p = fixtures().join(format!("x5desk-voice-{c}-{}.m4a", std::process::id()));
         let asc = m4a(&p, f);
@@ -93,7 +60,7 @@ fn voice_on_two() {
         v.fill(&tl, &pl, u64::MAX).unwrap();
         let (m, mut a, mut b, mut planes) = (
             Mp4::open(&p).unwrap(),
-            Aac::any(&asc).unwrap(),
+            Aac::new(&asc).unwrap(),
             vec![],
             vec![],
         );
@@ -108,7 +75,10 @@ fn voice_on_two() {
         let snr = |side: usize| {
             let (mut s, mut e) = (0f64, 0f64);
             for i in 1024..n - 1024 {
-                let r = planes[(a0 + i) * c + side.min(c - 1)] as f64;
+                let r = match c {
+                    4 => foa::X5.w * planes[(a0 + i) * 4],
+                    _ => planes[(a0 + i) * c + side.min(c - 1)],
+                } as f64;
                 (s, e) = (s + r * r, e + (y[2 * i + side] as f64 - r).powi(2));
             }
             10.0 * (s / e.max(1e-300)).log10()
@@ -121,20 +91,51 @@ fn voice_on_two() {
             n as u64,
             (tl.out.fps.t(tl.frames(0).end) * R).round() as u64
         );
-        assert_eq!(same, c == 1);
+        assert_eq!(same, c != 2);
         assert!(l > 100.0 && r > 100.0, "{c} channel(s): {l} / {r} dB");
     }
 }
 
-/// A track the decoder refuses (four channels) fails its clip's voice as before it was heard on two, with
-/// `Aac::new`'s text.
+/// A track the decoder refuses (a layout in a PCE) fails its clip's voice with `Aac::new`'s text.
 #[test]
-fn voice_refuses_quad() {
-    let p = fixtures().join(format!("x5desk-voice-4-{}.m4a", std::process::id()));
-    let asc = m4a(&p, &[1.0; 4]);
+fn voice_refuses_pce() {
+    let p = fixtures().join(format!("x5desk-voice-pce-{}.m4a", std::process::id()));
+    let asc = m4a(&p, &[]);
     let (tl, pl) = plan(&p);
     std::fs::remove_file(&p).unwrap();
     let e = Voice::new(&tl, &pl, 0, None, None).err().unwrap();
-    println!("four channels: {e}");
+    println!("a PCE: {e}");
     assert_eq!(e, format!("clip 0: AAC: {}", Aac::new(&asc).err().unwrap()));
+}
+
+/// A plain cut copies a mono or stereo track, and one in a layout the decoder refuses or at another rate than the
+/// mixer's 48 kHz (a mix of it would fail); 360° audio is mixed: a job of segments, which copies only, fails on it with
+/// a line that says so.
+#[test]
+fn copies() {
+    for (f, want) in [
+        (&[300.0][..], true),
+        (&[500.0, 700.0], true),
+        (&[500.0, 700.0, 900.0, 1100.0], false),
+        (&[], true),
+    ] {
+        let c = f.len();
+        let p = fixtures().join(format!("x5desk-copies-{c}-{}.m4a", std::process::id()));
+        m4a(&p, f);
+        let (tl, mut pl) = plan(&p);
+        std::fs::remove_file(&p).unwrap();
+        assert_eq!(copied(&pl.clips[0].mp4[0].tracks[0]), want, "{c} channels");
+        pl.spans = vec![(0, 0.5, 30)];
+        let a = audio(&pl, 1001.0 / 30000.0).map(|a| a.is_some());
+        println!("{c} channel(s): {a:?}");
+        match want {
+            true => assert_eq!(a, Ok(true), "{c} channels"),
+            false => assert!(a.unwrap_err().contains("mixed, not copied")),
+        }
+        if let (4, mp4::Codec::Aac { asc, .. }) = (c, &mut pl.clips[0].mp4[0].tracks[0].codec) {
+            *asc = vec![0x12, 0x20]; // configuration 4 at 44.1 kHz
+            assert!(copied(&pl.clips[0].mp4[0].tracks[0]), "44.1 kHz");
+            assert!(Voice::new(&tl, &pl, 0, None, None).is_err());
+        }
+    }
 }

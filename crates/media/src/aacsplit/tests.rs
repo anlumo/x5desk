@@ -218,7 +218,7 @@ fn top_bands() {
             }
             joined.push(j.end());
         }
-        let mut a = Aac::any(&asc(4)).unwrap();
+        let mut a = Aac::new(&asc(4)).unwrap();
         let mut got = vec![];
         for au in &joined {
             got.extend_from_slice(a.decode(au).unwrap_or_else(|e| panic!("index {sfi}: {e}")));
@@ -506,11 +506,9 @@ fn joined_elements() {
         .collect();
     for &(cc, els, planes) in &CONFIGS {
         let aus = join(&parts, els);
-        let mut a = Aac::any(&asc(cc)).unwrap();
+        let mut a = Aac::new(&asc(cc)).unwrap();
         let ch = planes.len();
         assert_eq!((a.ch as usize, a.rate), (ch, 48000), "configuration {cc}");
-        let e = Aac::new(&asc(cc)).err().map(|e| e.kind());
-        assert_eq!(e, Some(io::ErrorKind::Other), "Aac::new on {ch} channels");
         // the pairs' M/S as the encoder wrote it: per band in long windows, in short ones, on every band
         let mut want = [0; 3];
         for &(j, _, _) in els.iter().filter(|e| e.1 == CPE) {
@@ -595,7 +593,7 @@ fn joined_elements() {
     // the cost per second of audio, 4 channels (configuration 4) and 2 (P0 alone), five passes each
     let aus = join(&parts, CONFIGS[1].1);
     let time = |asc: &[u8], aus: &[Vec<u8>]| {
-        let mut a = Aac::any(asc).unwrap();
+        let mut a = Aac::new(asc).unwrap();
         let t0 = Instant::now();
         for _ in 0..5 {
             a.reset();
@@ -624,7 +622,7 @@ fn joined_elements() {
 /// overwritten, two AUs spliced, garbage appended. Each gives an error or a frame of the right length (never a panic
 /// or a hang), and an undamaged AU after one decodes. Returns the counts of frames and errors.
 fn damage(asc: &[u8], aus: &[Vec<u8>], n: usize, seed: u32) -> (usize, usize) {
-    let mut a = Aac::any(asc).unwrap();
+    let mut a = Aac::new(asc).unwrap();
     let ch = a.ch as usize;
     let mut s = seed;
     let mut rnd = |m: usize| {
@@ -700,7 +698,7 @@ fn malformed_input() {
                     (s >> 24) as u8
                 })
                 .collect();
-            if let Ok(a) = Aac::any(&b) {
+            if let Ok(a) = Aac::new(&b) {
                 assert!(
                     (1..=8).contains(&a.ch) && a.ch != 7,
                     "{b:02x?}: {} channels",
@@ -788,7 +786,7 @@ fn quad_decode(f: &std::path::Path) -> (Vec<u8>, Vec<Vec<u8>>, Vec<f32>, Seen, V
         m.read(s, &mut b).unwrap();
         aus.push(b.clone());
     }
-    let mut a = Aac::any(asc).unwrap();
+    let mut a = Aac::new(asc).unwrap();
     assert_eq!(a.ch, 4, "ASC {asc:02x?}");
     SEEN.take();
     let got = decode(&mut a, &aus);
@@ -924,11 +922,11 @@ fn quad_matches_ffmpeg() {
 fn missing_and_foreign_elements() {
     let parts = parts();
     let full = join(&parts, CONFIGS[1].1);
-    let mut a = Aac::any(&asc(4)).unwrap();
+    let mut a = Aac::new(&asc(4)).unwrap();
     let all = decode(&mut a, &full);
     let k = 40; // an even frame: no DSE
     // up to frame k − 1, then frame k without S
-    let mut b = Aac::any(&asc(4)).unwrap();
+    let mut b = Aac::new(&asc(4)).unwrap();
     decode(&mut b, &full[..k]);
     let short = &join(&parts, &CONFIGS[1].1[..2])[k];
     let got = b.decode(short).unwrap().to_vec();
@@ -962,8 +960,8 @@ fn missing_and_foreign_elements() {
         ),
     ];
     for (cc, swapped, own) in swaps {
-        let got = decode(&mut Aac::any(&asc(cc)).unwrap(), &join(&parts, swapped));
-        let want = decode(&mut Aac::any(&asc(cc)).unwrap(), &join(&parts, own));
+        let got = decode(&mut Aac::new(&asc(cc)).unwrap(), &join(&parts, swapped));
+        let want = decode(&mut Aac::new(&asc(cc)).unwrap(), &join(&parts, own));
         assert_eq!(got.len(), want.len(), "configuration {cc}");
         assert!(
             got.iter()
@@ -1041,7 +1039,7 @@ fn band(w: &mut Bw, flags: u32) {
 /// bands decode (its refusals: `refused_element_keeps_the_others`).
 #[test]
 fn crafted_elements() {
-    let mut a = Aac::any(&asc(4)).unwrap();
+    let mut a = Aac::new(&asc(4)).unwrap();
     let mut w = Bw::default();
     w.put(6 << 4 | 15, 7);
     w.put(0, 8);
@@ -1068,7 +1066,7 @@ fn refused_element_keeps_the_others() {
     let k = 40; // an even frame: no DSE
     let mut sp = vec![];
     spans(&full[k], LAYOUTS[1], bands(3), &mut sp).unwrap();
-    let mut good = Aac::any(&asc(4)).unwrap();
+    let mut good = Aac::new(&asc(4)).unwrap();
     decode(&mut good, &full[..k]);
     let want = decode(&mut good, &full[k + 1..k + 5]);
     // what, the refusal's text, a CPE (after the SCE) or an SCE (tag 1, after the CPE), the element past id and tag
@@ -1240,7 +1238,7 @@ fn refused_element_keeps_the_others() {
         w.copy(&full[k], 0, sp[!cpe as usize].1);
         w.put(if cpe { 1 << 4 } else { 1 }, 3 + 4); // CPE tag 0, or SCE tag 1
         el(&mut w);
-        let mut a = Aac::any(&asc(4)).unwrap();
+        let mut a = Aac::new(&asc(4)).unwrap();
         decode(&mut a, &full[..k]);
         let e = a.decode(&w.end()).unwrap_err();
         let got = decode(&mut a, &full[k + 1..k + 5]);
@@ -1260,44 +1258,37 @@ fn refused_element_keeps_the_others() {
     }
 }
 
-/// `Aac::new` refuses more than two channels from the ASC alone, before building a decoder: a 4-channel HE-AAC ASC,
-/// which `Split::new` refuses for its object type, gets the channel count's message. Prints a refusal's cost.
+/// What `Aac::new` refuses from the ASC alone, 48 kHz each. More than two channels are taken of AAC-LC at a standard
+/// rate only (`Split::new`): HE-AAC (object type 5) and HE-AAC v2 (29), 960-sample frames and an explicit rate, each
+/// configuration 4 by `asc_info`; a reserved configuration (9); 0, whose layout a program config element gives
+/// (symphonia's words).
 #[test]
 fn new_refuses_from_the_asc() {
-    let e = Aac::new(&[0x29, 0xa0]).err().unwrap(); // object type 5, 48 kHz, configuration 4
-    assert_eq!(e.kind(), io::ErrorKind::Other);
-    assert_eq!(e.to_string(), "AAC of 4 channels: not supported yet");
-    let e = Aac::new(&asc(9)).err().unwrap();
-    assert_eq!(e.to_string(), "AAC channel configuration 9");
-    let t0 = Instant::now();
-    for _ in 0..1000 {
-        assert!(Aac::new(&asc(7)).is_err());
-    }
-    let us = t0.elapsed().as_secs_f64() * 1e3;
-    println!("Aac::new refuses configuration 7 in {us:.2} µs");
-}
-
-/// `Aac::any` takes more than two channels of AAC-LC at a standard rate only (its ASC checked by `Split::new`): HE-AAC
-/// (object type 5) and HE-AAC v2 (29), 960-sample frames and an explicit rate, each 48 kHz and configuration 4 by
-/// `asc_info`, are refused.
-#[test]
-fn any_refuses_from_the_asc() {
-    let ascs: [(&str, &[u8]); 4] = [
-        ("HE-AAC", &[0x29, 0xa0]),
-        ("HE-AAC v2", &[0xe9, 0xa0]),
-        ("960-sample frames", &[0x11, 0xa4]),
+    let lc = "AAC of more than two channels: AAC-LC at a standard rate only";
+    let ascs: [(&str, &[u8], u16, &str); 6] = [
+        ("HE-AAC", &[0x29, 0xa0], 4, lc),
+        ("HE-AAC v2", &[0xe9, 0xa0], 4, lc),
+        ("960-sample frames", &[0x11, 0xa4], 4, lc),
         (
             "48 kHz as an explicit rate",
             &[0x17, 0x80, 0x5d, 0xc0, 0x20],
+            4,
+            lc,
+        ),
+        ("reserved", &asc(9), 9, "AAC channel configuration 9"),
+        (
+            "a PCE",
+            &asc(0),
+            0,
+            "unsupported feature: aac: program config element",
         ),
     ];
-    for (what, asc) in ascs {
-        assert_eq!(asc_info(asc).unwrap(), (48000, 4), "{what}");
-        let e = Aac::any(asc)
+    for (what, asc, cc, text) in ascs {
+        assert_eq!(asc_info(asc).unwrap(), (48000, cc), "{what}");
+        let e = Aac::new(asc)
             .err()
             .unwrap_or_else(|| panic!("{what}: taken"));
         assert_eq!(e.kind(), io::ErrorKind::Other, "{what}");
-        let text = "AAC of more than two channels: AAC-LC at a standard rate only";
         assert_eq!(e.to_string(), text, "{what}");
     }
 }
@@ -1389,7 +1380,7 @@ fn edge_values_decode() {
         j.copy(&sce, 0, len);
         j.copy(&p0.aus[k], 0, p0.bits[k]); // the CPE, its id and tag
         a.copy(&sce, 0, len);
-        let mut d = Aac::any(&asc(3)).unwrap();
+        let mut d = Aac::new(&asc(3)).unwrap();
         SEEN.take();
         let au = j.end();
         let mut got = vec![];
@@ -1431,11 +1422,11 @@ fn reset_forgets_every_element() {
     let parts = parts();
     for &(cc, els, planes) in [&CONFIGS[1], &CONFIGS[4]] {
         let (aus, ch) = (join(&parts, els), planes.len());
-        let mut a = Aac::any(&asc(cc)).unwrap();
+        let mut a = Aac::new(&asc(cc)).unwrap();
         decode(&mut a, &aus[..30]);
         a.reset();
         let got = decode(&mut a, &aus[50..60]);
-        let want = decode(&mut Aac::any(&asc(cc)).unwrap(), &aus[50..60]);
+        let want = decode(&mut Aac::new(&asc(cc)).unwrap(), &aus[50..60]);
         for p in 0..ch {
             let (g, w) = (
                 got.iter().skip(p).step_by(ch),
@@ -1632,7 +1623,7 @@ fn rare_syntax() {
         short.push(h.end());
     }
     SEEN.take();
-    let got = decode(&mut Aac::any(&asc(5)).unwrap(), &joined);
+    let got = decode(&mut Aac::new(&asc(5)).unwrap(), &joined);
     let seen = SEEN.take();
     let n = qs.len();
     let Seen {
@@ -1802,7 +1793,7 @@ fn mid_side_matches_ffmpeg() {
             same.push(ms_au(short, 1, all, true, &mut (k as u32)).0);
         }
         SEEN.take();
-        let got = decode(&mut Aac::any(&asc(4)).unwrap(), &four);
+        let got = decode(&mut Aac::new(&asc(4)).unwrap(), &four);
         let seen = SEEN.take();
         let want = [
             N * (msp == 1) as usize,
@@ -1825,7 +1816,7 @@ fn mid_side_matches_ffmpeg() {
             }
         }
         if msp == 2 {
-            let e = decode(&mut Aac::any(&asc(4)).unwrap(), &same);
+            let e = decode(&mut Aac::new(&asc(4)).unwrap(), &same);
             let bit_exact = got.iter().zip(&e).all(|(x, y)| x.to_bits() == y.to_bits());
             assert!(
                 bit_exact,

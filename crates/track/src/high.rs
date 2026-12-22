@@ -127,7 +127,7 @@ impl Scorer {
 
     /// Loudness of the file's first AAC track in 0.1 s windows (RMS of the two channels it is heard on,
     /// `media::audio::Aac::stereo`, dB: a mono track's as its one channel's). The edit list's priming (~20 ms) is
-    /// ignored. A track the decoder refuses (more channels than it takes) scores no loudness, with a line on stderr:
+    /// ignored. A track the decoder refuses (a layout in a PCE) scores no loudness, with a line on stderr:
     /// the clip's other signals still count.
     pub fn audio(&mut self, path: &Path) -> io::Result<()> {
         use media::mp4::{Codec, Mp4};
