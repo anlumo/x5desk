@@ -777,9 +777,9 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
   than 2 channels, so until S4 (2026-12-22) such a file played silently in the player and the live outputs, had no
   sound and no waveform in the editor, failed every export that mixes, was copied as four channels by those that do
   not (other players take them for loudspeakers), and had no loudness in the Auto edit.
-  Built on its own branch (`audio-360`, 2026-12-13): the four channels are first-order ambisonics with the omni
-  channel (W) first (elements SCE CPE SCE, all decodable by the stock decoder one element at a time); every consumer
-  gets W on both sides first, the view-following decode and spatial 360° exports later.
+  Built in stages S0–S4 (branch `audio-360`, 2026-12-13 to 2026-12-22): the four channels are first-order ambisonics
+  with the omni channel (W) first (elements SCE CPE SCE, all decodable by the stock decoder one element at a time);
+  every consumer gets W on both sides first, the view-following decode and spatial 360° exports later.
   - Settled (S1, the decoder): `media::audio::Aac` decodes AAC-LC of channel configurations 1–7 at every standard
     rate. Configurations 3–7 are split into their channel elements, each decoded on a stock symphonia decoder
     (`media::aacsplit`: no fork); the planes come out in ffmpeg's order, so the X5's W is plane 0 (for configuration 7,
@@ -790,6 +790,11 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
     included. A packet it refuses reaches no element's decoder (it checks what the stock decoder checks, scalefactor
     ranges included, each check with a test of its own, the limits it takes tested too), so no element runs a frame
     ahead of the others.
+  - FFmpeg 9.1 (PR #11, squash-merged into `audio-360` 2026-12-20 as ba59deb): its encoder writes no per-band M/S for
+    the 4.0 fixture, so `quad_matches_ffmpeg` prints its count instead of asking for some, and `decode_both`'s
+    reference decode ignores the edit list, so complete tracks are compared. The X5's audio has no edit list; some X6
+    originals' has one, which makes FFmpeg's default decode 3 frames short (the contributor's clips). M/S and intensity
+    bands are compared with FFmpeg by `mid_side_matches_ffmpeg` (f4852d8), on AUs built by hand.
   - Settled (S2, the channel model): `media::foa` says what a track's channels are (`Layout`: mono, stereo,
     loudspeakers, first-order ambisonics) from the AAC channel configuration and the track's `SA3D` box, which
     `mp4::Track::sa3d` keeps (strictly parsed, 66 channels at most; a malformed one is ignored, never an error opening
@@ -1807,10 +1812,10 @@ format the SD card.
   fetch an item's thumbnail again (about 3.7 MB from an X5 clip's trailer) once a listing gives its full size.
 - [ ] **M4 stage 9d left open** (from S9's checks by hand on macOS: a plain Quit on a minimised window, `finder::close`
   and `App::logic`'s read of AppKit's minimise, window cases `quitmin`, `minidle` and `quithand`; `play`'s refusal text;
-  the results recorded in the stage 3, 7a, 7b and 8b items above). The fix itself is not yet checked by hand: the Dock's
-  own Quit on a minimised x5desk with another app in front, and a real Cmd-M before Cmd-Q, are open (only the build
-  before the fix was tried by hand). A plain Quit (the Dock's, Cmd-Q, a script's `quit`) with nothing unfinished closes
-  the window unseen, as before S9d (fix round 2: the handler shows the window only while agents' renders or recording,
+  the results recorded in the stage 3, 7a, 7b and 8b items above). By hand since (2026-12-14, on branch `macos-menu`'s
+  build, where the handler also counts a live output and an unsaved project as unfinished): the Dock's own Quit on a
+  minimised x5desk with another app in front brings it back, in front, and asks. A real Cmd-M before Cmd-Q is open. A
+  plain Quit (the Dock's, Cmd-Q, a script's `quit`) with nothing unfinished closes the window unseen, as before S9d (fix round 2: the handler shows the window only while agents' renders or recording,
   read at the quit, or the user's exports, as the window's pass saw them last, are unfinished; `minidle` checks it); a
   user's export that ended since the last pass would still show the window for a moment (not tested). `quitmin`'s three
   rounds, its two checks that the app is active included, passed on an unlocked screen on 2026-12-14 (S9d's verification
@@ -1821,10 +1826,11 @@ format the SD card.
   (`status` not shown again) and with `finder::EXPORTS` never stored (`nothing unfinished`); its unhide fails the case
   only with its activation out too, as activating a hidden app unhides it. Still to see on an unlocked screen (it stayed
   locked through fix rounds 2 and 3): the final code passing `quitmin`, `minidle`, `reroute` and `quithand` whole
-  (`X5_WINDOW_CASES=quitmin,minidle,reroute,quithand`, the last line `window: passed …`), the pass's half taken out
-  failing at `quitmin`'s `askclose=` round, and the handler's activation taken out failing at `quithand`'s check that
-  the app is active. `reroute`'s minimised logout catches a session's end that shows the window through `finder::close`
-  (its line), not restore code put elsewhere: AppKit's restore and activation take effect after the process has ended (a
+  (`X5_WINDOW_CASES=quitmin,minidle,reroute,quithand`, the last line `window: done …; NOT REACHED: quithand …`), and the
+  pass's half taken out failing at `quitmin`'s `askclose=` round. macOS's cooperative activation refuses `quithand`'s
+  quit event there, the app's own (`aequit=`), so its check that the app is active is "not reached" (`reached_or`,
+  never a failure) and no case fails without the handler's activation: that stays a check by hand. `reroute`'s
+  minimised logout catches a session's end that shows the window through `finder::close` (its line), not restore code put elsewhere: AppKit's restore and activation take effect after the process has ended (a
   temporary restore before `terminate:` left AppKit saying minimised and inactive), and winit closes the windows before
   `on_exit`. `quitmin`'s other app in front is the hook's hide and unhide without activation (`deactivate` left the app
   active here), not a click on another app's window, and its quit event the window's own. Linux is unchanged (egui-winit

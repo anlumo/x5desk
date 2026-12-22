@@ -158,9 +158,10 @@
 //! and a render worker), and where no display exists (no GUI session on macOS, no `DISPLAY` on Linux) it says so and
 //! passes. It reads libtest's arguments as one test named `window` would ([`wanted`]); `X5_WINDOW_CASES=<name>,…` runs
 //! those cases only. Only checks that the app becomes active can go unreached here, as a locked screen or a sleeping
-//! display keeps it behind (macOS's `quitmin` and `quithand`, [`reached`]): the case goes on and then says `window:
-//! <name>: NOT REACHED in <s> s: <why>` instead of passing, and the run's last line is `window: done in <s> s; NOT
-//! REACHED: <name> (<why>)` instead of `window: passed in <s> s`; cargo still passes.
+//! display keeps it behind (macOS's `quitmin` and `quithand`, [`reached`]; `quithand` also where macOS's cooperative
+//! activation refuses the app's own quit event, [`reached_or`]): the case goes on and then says `window: <name>: NOT
+//! REACHED in <s> s: <why>` instead of passing, and the run's last line is `window: done in <s> s; NOT REACHED: <name>
+//! (<why>)` instead of `window: passed in <s> s`; cargo still passes.
 //!
 //! Stage 9's opt-in run on a real X5 over USB is `window/x5.rs` (module `unix::x5`, its own file): with
 //! `X5_CAMERA_WINDOW=<scratch dir>` only its cases run (`X5_WINDOW_CASES` narrows them; arguments, a missing display or
@@ -398,6 +399,19 @@ mod unix {
             }
             None => panic!("{what}:\n{}", w.out()),
         }
+    }
+
+    /// [`reached`] for a check that macOS's cooperative activation may also refuse on a screen that shows something:
+    /// then "not reached" too, for `why` (said); never a failure there, so whether the app activates is a by-hand check
+    /// (TODO.md: the Dock's real Quit, which macOS lets activate the app where the app's own quit event cannot).
+    #[cfg(target_os = "macos")]
+    fn reached_or(ok: bool, what: &str, w: &Win, why: &str) {
+        if ok || screen_off().is_some() {
+            return reached(ok, what, w);
+        }
+        let why = format!("{why}: {what}");
+        println!("  not reached: {why}");
+        UNREACHED.lock().unwrap().push(why)
     }
 
     /// The hook's file `p` written whole, by a rename (it reads and removes what it finds).
@@ -4237,10 +4251,12 @@ mod unix {
     /// minimised as by its yellow button with another app in front (`minfile=`'s `away`): the handler's line `unhidden
     /// false, restored 1, …` (not `nothing unfinished`), the question listing the export, `status` shown again (the
     /// handler's `deminiaturize:` alone), the app active again (its activation alone; not reached on a screen that
-    /// shows nothing, [`reached`]); Cancel. Then the Dock's Quit on the app hidden as by Cmd-H (`hide=`): `unhidden
-    /// true, restored 0, …`, the question, the pass saying the app shown (the handler's unhide, or its activation,
-    /// which unhides a hidden app too, also on a locked screen where it stays inactive); Quit now: the window closes,
-    /// the export cancelled (nothing in its folder), the endpoint handed back.
+    /// shows nothing, [`reached`], nor where macOS's cooperative activation refuses the app's own quit event on an
+    /// unlocked screen, [`reached_or`]: by hand on 2026-12-14 the Dock's real Quit activated x5desk); Cancel. Then the
+    /// Dock's Quit on the app hidden as by Cmd-H (`hide=`): `unhidden true, restored 0, …`, the question, the pass
+    /// saying the app shown (the handler's unhide, or its activation, which unhides a hidden app too, also on a locked
+    /// screen where it stays inactive); Quit now: the window closes, the export cancelled (nothing in its folder), the
+    /// endpoint handed back.
     #[cfg(target_os = "macos")]
     fn quit_hand() {
         let t = Tmp::new("quithand");
@@ -4306,8 +4322,13 @@ mod unix {
             "dock: restored by the handler alone:\n{}",
             w.out()
         );
+        // the hook's Quit is the app's own Apple event (`aequit=`), and macOS's cooperative activation refuses an app
+        // that activates itself while another is in front on an unlocked screen; the Dock's real Quit (unsaved project,
+        // window minimised, another app in front) restored the window, activated x5desk and asked, by hand on
+        // 2026-12-14 (branch macos-menu's build): not reached then, with why
         let ok = until(10.0, || w.out()[at..].contains(app[1]));
-        reached(ok, "dock: the app activated by the handler alone", &w);
+        let why = "activation refused (the quit event is the app's own, `aequit=`: macOS's cooperative activation)";
+        reached_or(ok, "dock: the app activated by the handler alone", &w, why);
         assert!(pressed(&t, &w, "quit-cancel"), "{}", w.out());
         w.said("x5desk: quit: answered cancel", 10.0);
         assert!(w.alive(), "{}", w.out());
