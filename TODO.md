@@ -1815,30 +1815,32 @@ format the SD card.
   the results recorded in the stage 3, 7a, 7b and 8b items above). By hand since (2026-12-14, on branch `macos-menu`'s
   build, where the handler also counts a live output and an unsaved project as unfinished): the Dock's own Quit on a
   minimised x5desk with another app in front brings it back, in front, and asks. A real Cmd-M before Cmd-Q is open. A
-  plain Quit (the Dock's, Cmd-Q, a script's `quit`) with nothing unfinished closes the window unseen, as before S9d (fix round 2: the handler shows the window only while agents' renders or recording,
-  read at the quit, or the user's exports, as the window's pass saw them last, are unfinished; `minidle` checks it); a
-  user's export that ended since the last pass would still show the window for a moment (not tested). `quitmin`'s three
-  rounds, its two checks that the app is active included, passed on an unlocked screen on 2026-12-14 (S9d's verification
-  run, on fix round 1's code). Since fix round 2 every other check of `quitmin`, `minidle` and `reroute` is a plain one,
-  which a locked screen does not skip, and the pass's half and egui's stale flag were shown failing on a locked screen
-  (`quitmin` at its first round's `status`, `minidle` at its restore). Fix round 3's `quithand` checks the handler's
-  effects with the pass's own restore left out (the hook's `norestore`): it fails without the handler's `deminiaturize:`
-  (`status` not shown again) and with `finder::EXPORTS` never stored (`nothing unfinished`); its unhide fails the case
-  only with its activation out too, as activating a hidden app unhides it. Still to see on an unlocked screen (it stayed
-  locked through fix rounds 2 and 3): the final code passing `quitmin`, `minidle`, `reroute` and `quithand` whole
+  plain Quit (the Dock's, Cmd-Q, a script's `quit`) with nothing unfinished closes the window unseen, as before S9d (fix
+  round 2: the handler shows the window only while agents' renders or recording, read at the quit, or the user's
+  exports, as the window's pass saw them last, are unfinished; `minidle` checks it); a user's export that ended since
+  the last pass would still show the window for a moment (not tested). `quitmin`'s three rounds, its two checks that the
+  app is active included, passed on an unlocked screen on 2026-12-14 (S9d's verification run, on fix round 1's code).
+  Since fix round 2 every other check of `quitmin`, `minidle` and `reroute` is a plain one, which a locked screen does
+  not skip, and the pass's half and egui's stale flag were shown failing on a locked screen (`quitmin` at its first
+  round's `status`, `minidle` at its restore). Fix round 3's `quithand` checks the handler's effects with the pass's own
+  restore left out (the hook's `norestore`): it fails without the handler's `deminiaturize:` (`status` not shown again)
+  and with `finder::EXPORTS` never stored (`nothing unfinished`); its unhide fails the case only with its activation out
+  too, as activating a hidden app unhides it. Still to see on an unlocked screen (it stayed locked through fix rounds 2
+  and 3): the final code passing `quitmin`, `minidle`, `reroute` and `quithand` whole
   (`X5_WINDOW_CASES=quitmin,minidle,reroute,quithand`, the last line `window: done …; NOT REACHED: quithand …`), and the
   pass's half taken out failing at `quitmin`'s `askclose=` round. macOS's cooperative activation refuses `quithand`'s
-  quit event there, the app's own (`aequit=`), so its check that the app is active is "not reached" (`reached_or`,
-  never a failure) and no case fails without the handler's activation: that stays a check by hand. `reroute`'s
-  minimised logout catches a session's end that shows the window through `finder::close` (its line), not restore code put elsewhere: AppKit's restore and activation take effect after the process has ended (a
-  temporary restore before `terminate:` left AppKit saying minimised and inactive), and winit closes the windows before
-  `on_exit`. `quitmin`'s other app in front is the hook's hide and unhide without activation (`deactivate` left the app
-  active here), not a click on another app's window, and its quit event the window's own. Linux is unchanged (egui-winit
-  reads the minimised state there at each pass; the window cases are type-checked only here). Still open from S9's list:
-  the logout's end and the time applicationWillTerminate is given (the stage 3 item), restart and shutdown, App Nap,
-  Linux's checks by hand (Show log's `xdg-open`, the header and the questions, a minimised, obscured or hidden window
-  and its player, a session's end), the first stitch on a slower GPU, the player's proxy switch while an agent plays,
-  and a Mac with two GPUs (Host, below).
+  quit event there, the app's own (`aequit=`), so its check that the app is active is "not reached" (`reached_or`, never
+  a failure) and no case fails without the handler's activation: that stays a check by hand. `reroute`'s minimised
+  logout catches a session's end that shows the window through `finder::close` (its line), not restore code put
+  elsewhere: AppKit's restore and activation take effect after the process has ended (a temporary restore before
+  `terminate:` left AppKit saying minimised and inactive), and winit closes the windows before `on_exit`. `quitmin`'s
+  other app in front is the hook's hide and unhide without activation (`deactivate` left the app active here), not a
+  click on another app's window, and its quit event the window's own. Linux is unchanged (egui-winit reads the minimised
+  state there at each pass; the window cases are type-checked only here). Still open from S9's list: the logout's end
+  and the time applicationWillTerminate is given (the stage 3 item), restart and shutdown, App Nap, Linux's checks by
+  hand (Show log's `xdg-open`, the header and the questions, a minimised, obscured or hidden window and its player, a
+  session's end), the first stitch on a slower GPU, the player's proxy switch while an agent plays, and a Mac with two
+  GPUs (Host, below).
 - [ ] **`server::render::tests::polls` is flaky under load** (found in M4 stage 3's review, the same at its base
   7137e6c): with five mcp test processes at once, more than the test-only `TRIM` (1 s) can pass between the fake GPU
   turning Ready and the first export, so the poller trims once early and the count reads 2. Wait for the first trim
