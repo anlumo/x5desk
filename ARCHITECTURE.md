@@ -21,7 +21,11 @@ code uses them.
   (`<clip>_plates.txt` in `X5_FIXTURES`, never in git) and skips each clip without them; `X5_STAB=off` measures it and
   `plates_rides` in the frame of an export with stabilisation off. Track test results depend on the kernels burn's
   autotune picks (other kernels round VitTrack's confidence across its thresholds differently): a cold cubecl slot (App,
-  burn's cache) tunes them under whatever else runs on the GPU.
+  burn's cache) tunes them under whatever else runs on the GPU. `media`'s `aac_matches_ffmpeg` also takes `v001.insv`
+  (2-channel) and the 360°-audio clips `v718.insv`, `v718.lrv` and `v722.insv` (4-channel); `insv::tests::audio_mode`
+  checks their trailers' audio mode #61 (10 in the 360°-audio clips, 9 in `v001.insv`), and
+  `foa::tests::stereo_of_foa_is_w` plays the three as W on both sides, and `export`'s `quad_mixed` exports `v718.insv`;
+  each skips a file that is missing.
 - `track`'s and `stab`'s `tests/footage.rs` decode the lens streams with the ffmpeg CLI on the adapter the test runs
   on, through a hardware decoder whose frames are the software decoder's, so their results don't depend on the decode
   (`hwaccel`): NVDEC through CUDA on NVIDIA (its Vulkan Video decode now and then leaves a picture unfinished and still
@@ -67,14 +71,14 @@ code uses them.
 | Crate | Content |
 |---|---|
 | `video` | `Gpu` (one Vulkan device via wgpu-hal with decode and encode queues; macOS: the Metal device; `Gpu::trim`: an idle host's parked decoder memory freed, macOS the texture cache flushed; on the adapter `PICK` names, `--gpu`'s, matched by `pick`, else wgpu's high-performance one; `Gpu::first`: that adapter, else (no `--gpu`) the next in wgpu's rank whose device opens and passes the caller's check, `passed_over` saying why the ones before failed; `FAIL`: the test hook's failed first adapter; `gpus`: `--gpu list`'s text), H.265 / H.264 parsers, Vulkan Video (macOS: VideoToolbox, `mac/`) decode and encode, NV12 / P010 pictures for wgpu (`Ring::planes`); `Decoder::failed`, the pictures concealed (macOS) or a driver left unfinished despite redos (Linux), `Decoder::redone`, the redos, both summed over the device's decoders in `Gpu::checks` (Linux); `check`, a host's GPU self-test: an exact decode of hand-made H.264 High I_PCM pictures (`pcm`), the X5's H.265 at its size from the driver's caps without a session (`h265`), the decode and encode caps per profile, H.265 Main, Main 10, H.264 High (`caps`), one 640 × 360 picture through an encoder (`encode`), and its test streams (`sets`, `flat`, `skip`, `broken`; the bit writer gains `se`, `align`) |
-| `media` | MP4 demux and mux (`sv3d` / `st3d`; `Mux::new` writes into a file made elsewhere, emptied first, `Mux::finish_with` asks a stop before each 4 MiB chunk of the faststart shift, `Mp4::from_file` reads an open file), output files beside their name (`part`: `<p>.part` made `O_CREAT\|O_EXCL`, never through a link, read + write, 0o666 under the umask, known by its identity from then on, `Id`: dev, inode, birth time, inode and birth alone when dev differs, Windows the volume serial and file index; `publish` never replaces: Linux `renameat2(RENAME_NOREPLACE)`, macOS `renamex_np(RENAME_EXCL)`, Windows `MoveFileExW` without replacing, where the file system lacks it a hard link and an unlink, without hard links a look and a rename, said once per volume; `settle`, the one cleanup by identity: dst, then the `.part`, then dst again; `finish`, a job's end: the stop checked last, the `.part` still the open file as it is now, the publish, every error removing it only if it is that file; `free`: nothing at a name or its `.part`, a dangling link included; `avail`: free space and volume; `fat`: FAT or exFAT, whose inode numbers may change across mounts, on macOS as a file is written), an RGBA area downscaler (`scale`: an agent's still preview), `.insv` / `.insp` trailer (calibration, gyro, exposure, highlight marks), AAC decode (symphonia) and AAC-LC encode (`aacenc`), editor mixer with ducking and limiter (`mix`), music import (`music`) and its beats (`beat`: spectral-flux onset envelope, tempo, Ellis's dynamic-programming beat tracker, no model), resampler, RNNoise denoise, wind filter (`wind`: a low cut and gust bands taken down to their floor, STFT 1920 / 480, both sides with one gain, `DELAY` 1440, subtracting what it removes), audio output and master clock (cpal; `audio::Player::open_on` plays on a picked device, `audio::device(id)` resolves the settings' device id by exact match: it lists the devices, so resolve when the choice changes, never per open; macOS: the app's settings look a gone or missing picked device up again on the opening thread), `audio::Conv` to a stream's format (`Conv::on`: macOS the device's own rate and up to 2 channels, else the source's; the clock counts source frames), MJPEG decode, baseline JPEG encode (`jpeg`), UVC capture of the X5's Webcam Mode |
+| `media` | MP4 demux and mux (`sv3d` / `st3d`; `Mux::new` writes into a file made elsewhere, emptied first, `Mux::finish_with` asks a stop before each 4 MiB chunk of the faststart shift, `Mp4::from_file` reads an open file), output files beside their name (`part`: `<p>.part` made `O_CREAT\|O_EXCL`, never through a link, read + write, 0o666 under the umask, known by its identity from then on, `Id`: dev, inode, birth time, inode and birth alone when dev differs, Windows the volume serial and file index; `publish` never replaces: Linux `renameat2(RENAME_NOREPLACE)`, macOS `renamex_np(RENAME_EXCL)`, Windows `MoveFileExW` without replacing, where the file system lacks it a hard link and an unlink, without hard links a look and a rename, said once per volume; `settle`, the one cleanup by identity: dst, then the `.part`, then dst again; `finish`, a job's end: the stop checked last, the `.part` still the open file as it is now, the publish, every error removing it only if it is that file; `free`: nothing at a name or its `.part`, a dangling link included; `avail`: free space and volume; `fat`: FAT or exFAT, whose inode numbers may change across mounts, on macOS as a file is written), an RGBA area downscaler (`scale`: an agent's still preview), `.insv` / `.insp` trailer (calibration, gyro, exposure, highlight marks, the audio mode #61: 10 for 360° audio), AAC decode (symphonia; `audio::Aac` takes AAC-LC of channel configurations 1–7, by a track (`Aac::of`) or an ASC alone (`Aac::new`: the live outputs): 1 and 2 on symphonia's decoder alone, 3–7 through `aacsplit`, which parses each access unit's elements (SCE, CPE, LFE, matched to the configuration by position and channel count, an LFE for an SCE alike; FIL and DSE skipped, a PCE or CCE refused) and decodes each on a stock decoder of one or two channels, the planes in ffmpeg's order: for configuration 4, the X5's 360° audio, CPE.L (W), CPE.R, SCE 0, SCE 1; every consumer builds its decoder with these two (the player, music import, the editor's preview and waveforms, the export's mixdown, Auto edit's loudness, the live outputs) and hears it through `Aac::stereo`; under M/S on every band, ms_mask_present 2, intensity bands keep their sign, as ISO/IEC 14496-3 has it and FAAD2 and FDK AAC decode it, where FFmpeg's decoder inverts them all: FFmpeg's encoder writes that mode with intensity bands in stereo under `-aac_ms 1`, never above three channels), what a track's channels are (`foa`: `Layout`, from the AAC channel configuration and the track's `SA3D` box, `mp4::Track::sa3d`, kept out of the codec: mono, stereo, loudspeakers, first-order ambisonics: the X5's 360° audio, configuration 4, W first, its dipoles' convention unconfirmed (`foa::X5`), or first-order AmbiX in configuration 4 by its `SA3D` box (`foa::AMBIX`), any other box W alone on more than two channels, from the channel its map gives W; a box on one or two channels, or a malformed one, ignored; `Foa` layouts compare by which static, not by value; `foa::kind` says it in a word, `foa::check` logs once per file a trailer's audio mode that the track does not bear out), any track on two channels (`Aac::stereo`: one channel on both sides, stereo as decoded, loudspeakers by ITU-R BS.775, `foa::bs775`, as music import mixes them, first-order ambisonics as W on both sides, by the static's `w`, 1.0 for the X5 until it is measured; a layout set by hand that does not fit the channels: the first two; `Aac::decode` keeps the planes) and AAC-LC encode (`aacenc`), editor mixer with ducking and limiter (`mix`), music import (`music`) and its beats (`beat`: spectral-flux onset envelope, tempo, Ellis's dynamic-programming beat tracker, no model), resampler, RNNoise denoise, wind filter (`wind`: a low cut and gust bands taken down to their floor, STFT 1920 / 480, both sides with one gain, `DELAY` 1440, subtracting what it removes), audio output and master clock (cpal; `audio::Player::open_on` plays on a picked device, `audio::device(id)` resolves the settings' device id by exact match: it lists the devices, so resolve when the choice changes, never per open; macOS: the app's settings look a gone or missing picked device up again on the opening thread), `audio::Conv` to a stream's format (`Conv::on`: macOS the device's own rate and up to 2 channels, else the source's; the clock counts source frames), MJPEG decode, baseline JPEG encode (`jpeg`), UVC capture of the X5's Webcam Mode. Feature `synth`: AAC tracks of tones for the tests of the crates above (`synth::aac`, `m4a`), 360° audio joined from the encoder's mono and stereo ones |
 | `proto` | Protobuf messages for the camera (prost, compiled with protox from `proto/`), package `cam`, only what x5desk sends or reads: `session` (authorization, phone, errors), `settings` (`Settings` by `Setting` number, `ReadSettings` / `WriteSettings`), `params` (per-mode `Params` by `Param` number under a `Profile`, `ReadParams` / `WriteParams`; enum values spell the `/CONF` strings), `capture` (`TakePhoto`, `StartRecording`, `StartLapse`, `Mark`, `StartPreview`, `CaptureState`), `files` (`ListFiles`, `ListEntries`, `Metadata`, `ReadExtra`, favourites), `notes` (notifications) |
 | `link` | Camera link: packet framing, session, requests, notifications, HTTP tunnel with several connections, downloads (each connection writes its range at its offset of `<dst>.part`; on FAT and exFAT, which hold no holes and zero-fill up to an out-of-order write, one connection writes in order; Windows marks the file sparse first); USB (nusb), Wi-Fi (TCP); BLE lives in `ble`. The I/O thread (`io`) frames packets only through `framing::Framing`, which the link picks (`Link::framing`): the X5's packets after a sync marker, a request in fragments, or UCD2 envelopes (`ucd2`: the X6 over USB; no sync marker, a CRC, one host counter for every packet that skips 0, request ids from a random start); the USB tunnel's packets (`Link::http_*`) are still the X5's alone. Connections start as `link::Opening` (dropping it cancels the sync); `Error::Silent` after 30 s without a sync answer; a session that ends on a transport error, or whose close of a connection fails, sends nothing more (no closes, no last request): a camera that stopped taking data is lost after the one packet's timeout (5 s over USB) instead of one more per open connection; `Camera::set_time` sends its two WRITE_SETTINGS at once and returns both pending answers; `scan` / `watch` report `Plug::Disk` for an Insta360 product string under vendor 070a (the X5 in U-disk mode, or the first seconds of app mode) and `Plug::X6` for an X6 in app mode (`2e1a:0002` with the product string `Insta360 X6`), which the camera worker never connects: `x6::Session` (`x5desk --x6-status`) reads its status, read-only; feature `sim`: a simulated camera (a handler status 0 leaves the request unanswered; `Sim::stall`: it answers nothing more and each packet out fails as a USB OUT transfer it does not take; `Sim::pause`: its file server sends nothing for a while) |
 | `stitch` | Dual fisheye → equirect / perspective on the shared device from NV12 / P010 textures: template seam, RAFT flow, colour matching, stabilisation rotation; burn's attachment per device (`attach`) and its cache dir (`cache`: a slot of the process's own, else memory only) |
 | `stab` | Stabilisation maths: trailer gyro / accelerometer → per-frame orientation, smoothing, horizon and direction lock, the forward view (`fwd`: the direction of travel from the feature motion the gyro leaves, its focus of expansion fitted per pair of frames; `Lock::Forward` follows it, smoothed, and keeps the horizon lock's heading, turned by the last offset, below walking pace), rolling-shutter terms |
 | `fx` | Image effects on the shared device: colour adjustments (incl. brightness, brilliance), automatic colour and underwater correction, `.cube` LUTs and our own looks, defringe (purple / green / blue), clarity, overlays (watermark, stickers, text); non-local means for stills from video (`Nlm`: weights from luma patches, h from the frame's own noise, nothing filtered under a knee daylight footage stays below) |
 | `edit` | Editor model: timeline, clips with a look and colour adjustments each (`fx::Params`: edit depends on fx), trim / split / speed / freeze, reframing keyframes and camera-movement presets, undo (a drag that ends where it started leaves no undo step and keeps the redo list), project files |
-| `export` | Render jobs: decode → stitch → stabilise → effects → encode → mux, 360 and flat, queue; the forward view's analysis (`flow`: every 15th of a second stitched 1024 wide with the gyro's rotation out and its corners tracked by `stab::vis`; `travel`: the direction of travel per pair, kept for the process per file, which a job with `Lock::Forward` runs in its plan unless the player, an app export or auto edit ran it first); editor timelines (`Cut::Edit`: speed ramps, freeze frames, views, each clip's adjustments and look via `fx`, audio mixed with music, wind-filtered (`Edit::wind`) and RNNoise-denoised (`Edit::denoise`) after the time-stretch, in that order, and AAC-encoded, or copied for plain 1× cuts without denoise); photo frame grabs (JPEG with GPano, their noise reduced first at `Enc::Jpeg`'s strength by `fx::Nlm` right after the stitch; the encoder is `media::jpeg`, also reachable as `export::jpeg`). `export::locks(gate, burn)` hands it the app's GATE / BURN; `Job::flat` keeps a flat 2:1 picture from a 360 hook untagged. Output: `<path>.part` made new at the job's start (`media::part::create`; one there fails it, "being written by another export") or reserved by the caller (`run_into`'s `Dest`), written through the open file, published only if nothing is at `path` and `stop` is still clear after the last write, every error removing it and only it (`media::part::finish`; the job's closures dropped first, one that panics as it drops failing the job). `Dest::strict`: the MP4's frame count or the still's JPEG decode and size checked before the publish, and a concealed picture (`Progress::concealed`, from `Decoder::failed`) fails the job (`CONCEALED`) unless `frozen_ok`. `stop` reaches the decode pass (its catch-up from the sync sample too), the renderer (a 100 ms `recv_timeout`: a stalled decode), the encoder's drain and the faststart shift. `Queue`: `with(name)` (queues on one device run side by side), `push_into` (a reserved `.part`; Err: the thread gone, the `.part` removed), a queued job's cancel final at once (its `.part` removed), a panic failing its job alone (`catch_unwind` per job), a device poll after each job (`lost`), `busy`, `alive`, `trim` (its RAFT model dropped), `forget`, `detach` (no join; `Drop` joins). `source` reads a recording as a job would, without the GPU (`Src`: rate, frames, length, each lens's codec, depth and size, IMU, AAC); `scoped` is public (a host's GPU work). `Job::pre`: what a job's frames need first (an agent's blur pass), run once on its render thread in an error scope of its own, after the plan and before RAFT loads, with the job's stop (looked at again after it); a hook it hands back runs on each frame before `Job::fx`. Feature `synth`: a synthetic X5 recording for the tests of this crate and those above it (`synth::insv`, `damaged`: both lenses as H.264 High tracks of `video::check`'s I_PCM pictures, an IDR every 30 frames, 29.97 fps, a V3 trailer with a synthetic calibration, no IMU, no audio; one grey per lens and GOP, or with `insv_as`'s `Look::Pattern` bands on lens 0 and squares on lens 1 that the colour fit keeps, so views at other aims differ) |
+| `export` | Render jobs: decode → stitch → stabilise → effects → encode → mux, 360 and flat, queue; the forward view's analysis (`flow`: every 15th of a second stitched 1024 wide with the gyro's rotation out and its corners tracked by `stab::vis`; `travel`: the direction of travel per pair, kept for the process per file, which a job with `Lock::Forward` runs in its plan unless the player, an app export or auto edit ran it first); editor timelines (`Cut::Edit`: speed ramps, freeze frames, views, each clip's adjustments and look via `fx`, audio mixed with music, wind-filtered (`Edit::wind`) and RNNoise-denoised (`Edit::denoise`) after the time-stretch, in that order, and AAC-encoded in stereo, or copied for plain 1× cuts without denoise of clips with one or two channels, `copied`; more, the X5's 360° audio, are mixed); photo frame grabs (JPEG with GPano, their noise reduced first at `Enc::Jpeg`'s strength by `fx::Nlm` right after the stitch; the encoder is `media::jpeg`, also reachable as `export::jpeg`). `export::locks(gate, burn)` hands it the app's GATE / BURN; `Job::flat` keeps a flat 2:1 picture from a 360 hook untagged. Output: `<path>.part` made new at the job's start (`media::part::create`; one there fails it, "being written by another export") or reserved by the caller (`run_into`'s `Dest`), written through the open file, published only if nothing is at `path` and `stop` is still clear after the last write, every error removing it and only it (`media::part::finish`; the job's closures dropped first, one that panics as it drops failing the job). `Dest::strict`: the MP4's frame count or the still's JPEG decode and size checked before the publish, and a concealed picture (`Progress::concealed`, from `Decoder::failed`) fails the job (`CONCEALED`) unless `frozen_ok`. `stop` reaches the decode pass (its catch-up from the sync sample too), the renderer (a 100 ms `recv_timeout`: a stalled decode), the encoder's drain and the faststart shift. `Queue`: `with(name)` (queues on one device run side by side), `push_into` (a reserved `.part`; Err: the thread gone, the `.part` removed), a queued job's cancel final at once (its `.part` removed), a panic failing its job alone (`catch_unwind` per job), a device poll after each job (`lost`), `busy`, `alive`, `trim` (its RAFT model dropped), `forget`, `detach` (no join; `Drop` joins). `source` reads a recording as a job would, without the GPU (`Src`: rate, frames, length, each lens's codec, depth and size, IMU, AAC); `scoped` is public (a host's GPU work). `Job::pre`: what a job's frames need first (an agent's blur pass), run once on its render thread in an error scope of its own, after the plan and before RAFT loads, with the job's stop (looked at again after it); a hook it hands back runs on each frame before `Job::fx`. Feature `synth`: a synthetic X5 recording for the tests of this crate and those above it (`synth::insv`, `damaged`: both lenses as H.264 High tracks of `video::check`'s I_PCM pictures, an IDR every 30 frames, 29.97 fps, a V3 trailer with a synthetic calibration, no IMU, no audio; one grey per lens and GOP, or with `insv_as`'s `Look::Pattern` bands on lens 0 and squares on lens 1 that the colour fit keeps, so views at other aims differ; `insv_aac`: with a track of `media::synth`'s) |
 | `track` | AI with open models (burn on the shared device; macOS: the face detector through Core ML, `coreml.rs`): subject tracker on the sphere with re-identification (LOMO colour and texture histograms with Fisher weights learnt per session, no model), detector, auto framing, face and licence plate privacy blur regions (plates: our fine-tune of YOLOX-nano, `models/README`, on square crops around the vehicles YOLOX finds at score 0.1 or more: `Ai::plates`, `plate_crops`; on a clip's searched frames also on half of a ring of 18 crops of 22° along the horizon, the halves alternating (`plate_ring`), which adds only plates no vehicle crop holds and none wider than 4.5°, linked into tracks of their own (`Hide::ring`); a photo's and a one-frame pass's plates without it; regions through the same `Hide` and `Blur` as faces; a region is upright along its `up`, Z where found, and `Region::turn` takes it into another frame), highlights → `edit::Timeline` (highlight marks first, each kept: `Scorer::marks`; `fit`: their cuts onto a music track's beats, within each one's scored span, a marked one's end at least 0.5 s past its last mark). Library search (`search`: TinyCLIP ViT-39M/16, MIT, `models/README`, both towers embedded with int8 weights; pictures cut from the equirect by the crop pass, which also takes equirect windows; CLIP's byte-level BPE in Rust from OpenAI's merges, no tokenizer crate). The tracker finds a lost subject again only within its reach (`Seen::prior`, `Seen::speed`: the speed, in its own heights a second, it needs to be a candidate since it was last seen for sure, its heading carried on for up to a second; beyond what it reaches setting off at a walk and speeding up by 3 heights/s² to a sprint's 3, it is someone else; within it, its similarity loses 0.1 × (speed / 1 height a second)²), and a person only with the pick's template's box on it (`vit::hit`: never on the detector's box alone); a person at least as like one `find` took and the tracker lost again before VitTrack was sure of them as like the subject (`vit::Tried`, the last 8; not added to the gallery, as the subject can be one) needs VitTrack 0.5, not 0.25 (`Tried::need`, also for whoever the tracker takes on its own after a gap). `Tracker::fps` is the clip's frame rate (30 until set) |
 | `ble` | Camera BLE: scan, wake, pairing, Wi-Fi credentials (btleplug). The X5's wake-up brings up its radios and session, never its screen. Feature `sim`: `Ble::sim`, a simulated adapter and camera on the real session code ; macOS: `Error::Off` / `Error::Denied` and `Event::Adapter` (Bluetooth off, not allowed, back) |
 | `live` | FLV and RTMP client, OBS frame protocol (Linux: Unix socket + DMA-BUF fds; macOS: Mach ports + IOSurfaces, `iosurf`), DMA-BUF export, PipeWire camera node (the export and the node Linux only, the OBS protocol Linux and macOS: elsewhere `stub.rs` keeps their API and refuses to start); macOS: Syphon servers for OBS's Syphon Client source (`syphon`: Syphon.framework opened at run time, macOS below) |
@@ -646,15 +650,44 @@ code uses them.
   kAEReallyLogOut, kAEShowRestartDialog, kAEShowShutdownDialog, kAERestart, kAEShutDown or kAEQuitAll (`finder::ends`)
   goes on to `terminate:` at once with no question and no inbox: AppKit's applicationWillTerminate reaches eframe's
   `on_exit` (bounded, the agents' hand-back included), then AppKit exits; any other (none: a plain Quit) becomes the
-  window's close. The Dock's Quit reaches an app hidden with Cmd-H without unhiding it, and `Focus` leaves a hidden
-  app's ordered-out window as it is, so the trigger unhides the app (`NSApplication::unhide`, which activates it) when
-  it raises the question. An event the process sends itself from another thread is handled on that thread (seen with
-  the hook below): off the main thread the handler touches nothing of AppKit's and asks for the close. The hooks'
-  presses (`askquit=`, `hide=`) and events (`aequit=`, `aeopen=`) are performed on the main thread's run loop
-  (`performSelectorOnMainThread`), between winit's callbacks as a key press or another process's event comes: the
-  menu's `terminate:` pressed from inside an egui pass re-enters winit's event handler and panics. Not tried: a real
-  logout (System Events' `log out` would quit the user's apps); stage 9 checks by hand that logging out with x5desk
-  hosting and an agent's export running is not held up by a question and hands the endpoint back.
+  window's close. Before it asks for that close, while work a close would end is unfinished, the handler makes the
+  window able to draw, on the main thread (`finder::close`, stage S9d): a hidden app unhidden (the Dock's Quit reaches
+  an app hidden with Cmd-H without unhiding it, and `Focus` leaves a hidden app's ordered-out window as it is),
+  minimised windows restored (`deminiaturize:`), the app activated (`activateIgnoringOtherApps`). Stage 9's check by
+  hand found the Dock's Quit doing nothing on a minimised x5desk while an agent's export ran, until the user restored
+  the window, when the question showed at once (Cmd-Q on a minimised window with x5desk in front too, `quitmin` without
+  the fix): the window's pass took the close and held it up, but egui on macOS hears of a minimise only through its own
+  `Minimized` (egui-winit reads AppKit's state at the start alone, emilk/egui#3494), so it never restored a window the
+  user had minimised, and winit's `Focus` does nothing for a miniaturised one. The pass now takes AppKit's answer alone
+  on macOS (`App::logic`). eframe draws by egui's `ViewportInfo` (egui's own minimised flag, or occlusion), and after
+  egui's own `Minimized(true)` (only the test hook's `min=` sends one) egui says minimised still once the user restored
+  the window from the Dock, so eframe would draw nothing for good: once a pass saw AppKit say minimised, and AppKit then
+  says restored, the pass sends `Minimized(false)` to put egui's flag right (winit's restore of a window not
+  miniaturised does nothing). The handler's restore makes the question show at once also when App Nap stretches a
+  hidden window's pass (eframe's timer, at least 100 ms; App Nap is held off while long work runs, `cam::awake`, an
+  agent's renders included); what it counts as unfinished is the window's `quit::Work`: agents' renders and recording,
+  read at the quit through the hosting's `Local::unfinished` (an agent may begin or end work while the window runs no
+  pass), and the user's exports as the window's pass saw them last (`finder::EXPORTS`: they begin in a pass). That
+  read takes the hosting's and its host's locks on the main thread, as the pass does, none held into AppKit; a panic
+  in it (a lock a host's task poisoned) is caught and counted as work unfinished, so nothing unwinds into AppKit's
+  dispatch (objc2's methods are `extern "C-unwind"`). With nothing unfinished it leaves the window as it is, and the
+  pass closes it unseen, as before stage S9d; should the pass find work after all, it restores the window itself.
+  Under the hook the handler says what it did before it asks for the close (`x5desk: finder: quit: unhidden <bool>,
+  restored <n>, the app activated`, or `… nothing unfinished, the window left as it is`); with the hook's `norestore`
+  the pass shows nothing of a close it holds up, so a window case (`quithand`) sees what the handler alone does. A
+  session's end restores and activates nothing; a test sees only that it does not go by `finder::close`: AppKit's
+  restore and activation take effect after the process has ended (a temporary restore in that branch left AppKit
+  saying minimised and inactive), and winit closes the windows in applicationWillTerminate, before `on_exit`. An
+  event the process sends itself from another
+  thread is handled on that thread (seen with the hook below): off the main thread the handler touches nothing of
+  AppKit's and asks for the close alone. The hooks' presses (`askquit=`, `hide=`), events (`aequit=`, `aeopen=`) and
+  minimise (`minfile=`) are performed on the main thread's run loop (`performSelectorOnMainThread`), between winit's
+  callbacks as a key press or another process's event comes: the menu's `terminate:` pressed from inside an egui pass
+  re-enters winit's event handler and panics. Checked by hand in stage 9 (2026-12-13), x5desk hosting with an agent's
+  export running: a logout's quit came with reason `rlgo`, quit without asking ("x5desk: quit: the session ends (rlgo):
+  x5desk quits without asking"), handed the endpoint back in 0.2 s and the window's process ended within about a second;
+  the user then cancelled the logout, so its end and the time applicationWillTerminate is given were not seen. The
+  Dock's Quit on a hidden x5desk asked by itself.
 - Tests: `video`'s `tests/mac.rs` round-trips synthetic pictures through encode and decode (H.264, H.265, Main 10,
   RTMP's low-latency settings) with key requests, checked with `ffprobe`; `cbr` checks the rate within 10 % at 100 ms
   and 1 s and no filler, `renew` an invalidated session (`Encoder::invalidate`, a hidden hook), `hardware` every
@@ -750,7 +783,8 @@ code uses them.
   finished tracking and auto framing runs of that recording); `export.rs` (`sheet.rs`: the Export sheet every Export…
   opens, an `egui::Modal` over the screen it came from, which takes no keys meanwhile: `Exp::open`, `open_tl`,
   `open_lab`; its estimate (`size_text`, the audio's part said) the size at a constant bitrate plus the audio as written
-  (the source's AAC rate when copied, `ABR` when the wind filter or denoise mix it, a timeline's soundtrack through
+  (the source's AAC rate when copied, `ABR` when the wind filter or denoise mix it or it is 360° audio,
+  `export::copied`, a timeline's soundtrack through
   `export::plain`) over the length, the folder's disk's free space through `media::part::avail`, a time only from an
   export with the same `Key` finished in the session; a flat export of a clip following a tracked subject can replace
   its background (`Set::bg`, the sheet's Background row): `effects::Matte` per frame, the crop around the subject's box
@@ -813,7 +847,11 @@ code uses them.
   `chk` pass, or blurred) and its chip says which output it shows (`lead`: as sent to OBS, to RTMP, or as sent); a
   follower waiting for the models draws its box and tag dimmed (`follow::DIM`); sources `live::Pick {Player, Preview,
   Webcam}`; `live::Source::tick(at)` takes the tick's scheduled `cam::mono` time: CLOCK_MONOTONIC, on macOS
-  CLOCK_UPTIME_RAW, OBS's `os_gettime_ns` on both); `export.rs` (an output name is numbered past one on disk, a dangling
+  CLOCK_UPTIME_RAW, OBS's `os_gettime_ns` on both; `live::Source::audio` hands each AAC packet with the time it started
+  playing, and after a jump, `live::Tap`'s seek, loop or stall over 0.5 s, first the packet before, unheard, on which
+  the outputs' decoder restarts, `live::hear`, as the player's does; the webcam's microphone an empty one at a new
+  encoder or after a second of packets dropped; the outputs' decoder restarts too where another source's packets follow,
+  none decoded on another's overlap); `export.rs` (an output name is numbered past one on disk, a dangling
   link too, one whose `.part` a job in any process is writing, and one a queued job will write, `media::part::free`; a
   clip's job built by `span` and `clip_job` and named by `stem_tag`, which the agents' engine `export/agent.rs` shares,
   so both build the same job; `Keep::video` runs it through `export::run_into`, `Task.dest` a reserved `.part`'s place,
@@ -953,11 +991,11 @@ code uses them.
   `media::audio::device` on a thread per pick; a caller waits while the newest pick's lookup runs, so it is never
   called on the UI thread; a lookup that panics still counts as done, through a drop guard). The player opens its
   audio on it with `media::audio::Player::open_on` (a stream that fails to build or start, an `io::Error` holding a
-  `cpal::Error`, falls back to the system default; any other error, such as no AAC track, a file the decoder refuses
-  or no device, gives the silent clock), and the live outputs follow the player's clock. The editor's preview plays
-  on it through cpal directly (`editor/sound.rs`): its stream is looked up, opened and closed on the sound's own
-  thread, one stream at a time (`sound::DEV`; a Sound dropped during its mixer's setup opens no more files), and its
-  clock holds at the start position until the device plays.
+  `cpal::Error`, falls back to the system default; any other error, such as no AAC track, one the decoder refuses (a
+  layout in a PCE) or no device, gives the silent clock), and the live outputs follow the player's clock. The editor's
+  preview plays on it through cpal directly (`editor/sound.rs`): its stream is looked up, opened and closed on the
+  sound's own thread, one stream at a time (`sound::DEV`; a Sound dropped during its mixer's setup opens no more files),
+  and its clock holds at the start position until the device plays.
 - Disk work stays off the UI thread: the Settings screen measures and trims the thumbnail cache on a thread of its own;
   the Downloads list takes whether an import waits for its card from the camera worker's mounted volumes, and an import
   whose card is mounted without its file fails ("not on the card"). The Library looks for the files of its Recent and
@@ -1084,25 +1122,24 @@ code uses them.
     Settings shows, AI agents' line on the window's hosting each time it changes (`x5desk: settings: agents: <line>`);
   - agents' parts (stage 7b): `press=<file>` (each time the file appears, the buttons it names, a word each, pressed in
     order as clicks on them, one a UI pass, `press.rs`: the Agents header's `take`, `retry`, `pause`, `resume`, `stop`,
-    `log`, its Stop confirmation's `stop-yes`, `stop-no`, Settings' AI agents line's `take`, `retry`, the Camera
-    place's `connect` (not connected, the camera on USB in app mode; stage 9), `disconnect`, its question's `disc-yes`,
-    `disc-no`, the Library's `back`; `x5desk: press: <name>` once a
-    button drawn in that pass took it, `… <name>: not shown` otherwise; the file removed, so written whole, by a
-    rename), `mslow=<code>/<ms>` (the window's simulated camera answers that request code of `link::code` so much
-    later: an agent's slow photo, delete or stop), `shotgate=<file>` (with `X5DESK_SHOT` the screenshot waits for the
-    file); a hook run says what these parts show, as drawn, as it changes (`x5desk: activity: head: <the header's texts
-    and buttons in drawing order joined by " | ">` while Activity shows, `head::Head::drew`; `x5desk: camera: wait:
-    <text>` by the not-connected Camera place, `x5desk: camera: deleting: <text>` by its header's chip, `x5desk:
-    capture: agent: <text>` by the Capture screen's shutter and `x5desk: capture: preview: <n> pictures shown` by its
-    live preview, in steps of 150 pictures (stage 9: a line every few seconds while it runs) while the Camera place
-    shows, `x5desk: library: note:
-    <text>` by the Library's head; `… none` once gone), its questions (`x5desk: activity: stop asked: <text> <lines
-    joined by "; ">`, `… stop answered yes|no`, `… stop: agents paused` once its yes paused them, `… stopped agents'
-    jobs: <n>; their recording: <what came of it>`; `x5desk: disconnect: asked: <text>`, `… answered yes|no`, `… agents
-    paused` once its yes paused them, `… the agent's recording: <what came of it>; disconnecting`, `… withdrawn: <why>`
-    when its camera is no longer connected or the recording ended, `… pressed again: the agent's recording is being
-    stopped` while its yes stops it), and Show log's path instead of showing it in a file manager (`x5desk: activity:
-    show log: <path>`);
+    `log`, its Stop confirmation's `stop-yes`, `stop-no`, Settings' AI agents line's `take`, `retry`, the Camera place's
+    `connect` (not connected, the camera on USB in app mode; stage 9), `disconnect`, its question's `disc-yes`,
+    `disc-no`, the Library's `back`, the quit question's `quit-when-done`, `quit-now`, `quit-cancel` (stage S9d);
+    `x5desk: press: <name>` once a button drawn in that pass took it, `… <name>: not shown` otherwise; the file removed,
+    so written whole, by a rename), `mslow=<code>/<ms>` (the window's simulated camera answers that request code of
+    `link::code` so much later: an agent's slow photo, delete or stop), `shotgate=<file>` (with `X5DESK_SHOT` the
+    screenshot waits for the file); a hook run says what these parts show, as drawn, as it changes (`x5desk: activity:
+    head: <the header's texts and buttons in drawing order joined by " | ">` while Activity shows, `head::Head::drew`;
+    `x5desk: camera: wait: <text>` by the not-connected Camera place, `x5desk: camera: deleting: <text>` by its header's
+    chip, `x5desk: capture: agent: <text>` by the Capture screen's shutter and `x5desk: capture: preview: <n> pictures
+    shown` by its live preview, in steps of 150 pictures (stage 9: a line every few seconds while it runs) while the
+    Camera place shows, `x5desk: library: note: <text>` by the Library's head; `… none` once gone), its questions
+    (`x5desk: activity: stop asked: <text> <lines joined by "; ">`, `… stop answered yes|no`, `… stop: agents paused`
+    once its yes paused them, `… stopped agents' jobs: <n>; their recording: <what came of it>`; `x5desk: disconnect:
+    asked: <text>`, `… answered yes|no`, `… agents paused` once its yes paused them, `… the agent's recording: <what
+    came of it>; disconnecting`, `… withdrawn: <why>` when its camera is no longer connected or the recording ended, `…
+    pressed again: the agent's recording is being stopped` while its yes stops it), and Show log's path instead of
+    showing it in a file manager (`x5desk: activity: show log: <path>`);
   - quit: `askclose=<file>` (a close as by the close button once the file exists, through the window's inbox: the quit
     question may come first; with `X5DESK_SHOT` the screenshot waits until the question has shown for 0.5 s),
     `askquit=<file>` (macOS: the app menu's Quit pressed as Cmd-Q presses it), `hide=<file>` (macOS: the app hidden as
@@ -1110,18 +1147,27 @@ code uses them.
     its kAEQuitReason the file's four characters, e.g. `rlgo`, none when empty; the file then removed, so it is written
     whole, by a rename), `aeopen=<file>` (macOS: likewise a kAEOpenDocuments with the file whose path the file holds;
     `x5desk: finder: asked to open <path>` once the window takes it, `x5desk: finder: <path> shown, the Library idle`
-    once the Library is idle with it), `quitq=<answer>[+<answer>…]` (`when-done`, `now`, `cancel`: the next answer at
-    each showing, Quit when done's wait a showing of its own that `when-done` leaves unanswered, the last answer again
-    once they are spent); a hook run says the question's lines when it shows (`x5desk: quit: <lines joined by "; ">`,
-    while Quit when done waits `x5desk: quit: waiting: <lines>`), its answers once they took effect (`x5desk: quit:
-    answered <answer>`), Quit when done's close (`x5desk: quit: the work is done; closing`), the window hidden or shown
-    again with the UI passes drawn so far (`x5desk: window: hidden after <n> UI passes`, `… shown again after <n> UI
-    passes`, on macOS with AppKit's occlusion then, `(AppKit: all covered|visible)`, as it shows again also how often
+    once the Library is idle with it), `minfile=<file>` (macOS: each time the file appears, the window minimised as by
+    its yellow button, AppKit's own minimise, which egui does not hear of; with `away` in the file another app then in
+    front: the app hidden, which activates another, and unhidden without being activated, as `deactivate` alone left
+    it active; with `restore` instead the minimised windows restored and the app activated as a click on the Dock tile
+    does; a second later, from the main thread's run loop, `x5desk: minfile: windows miniaturized: <n>; the app
+    active|inactive`; written whole, by a rename), `norestore` (macOS: the pass that holds up a close for the question
+    restores, unhides, activates and focuses nothing, so only a plain Quit's handler shows the window),
+    `quitq=<answer>[+<answer>…]` (`when-done`, `now`, `cancel`: the next answer at each showing, Quit when done's wait
+    a showing of its own that `when-done` leaves unanswered, the last answer again once they are spent); a hook run
+    says on macOS what a plain Quit's handler did to show the window before the close (`x5desk: finder: quit: unhidden
+    <bool>, restored <n>, the app activated`, or `… nothing unfinished, the window left as it is` when nothing a close
+    would end runs), the question's lines when it shows (`x5desk: quit: <lines joined by "; ">`, while Quit when done
+    waits `x5desk: quit: waiting: <lines>`), its answers once they took effect (`x5desk: quit: answered <answer>`),
+    Quit when done's close (`x5desk: quit: the work is done; closing`), the window hidden or
+    shown again with the UI passes drawn so far (`x5desk: window: hidden after <n> UI passes`, `… shown again after <n>
+    UI passes`, on macOS with AppKit's occlusion then, `(AppKit: all covered|visible)`, as it shows again also how often
     the passes read that while it was hidden, `(AppKit: visible; read <k> times while hidden)`), a window restored to
-    ask focused once it shows (`x5desk: window: focused again once restored`) and, on macOS, AppKit's occlusion and the
-    app's Cmd-H state as they change (`x5desk: window: AppKit says all covered|visible`, `x5desk: window: the app
-    hidden|shown`); every other close of the hook's (`close=`, the screenshot's, the run's end with its queue) skips the
-    question;
+    ask focused once it shows (`x5desk: window: focused again once restored`) and, on macOS, AppKit's occlusion, the
+    app's Cmd-H state and whether another app is in front as they change (`x5desk: window: AppKit says all
+    covered|visible`, `x5desk: window: the app hidden|shown`, `x5desk: window: the app inactive|active`); every other
+    close of the hook's (`close=`, the screenshot's, the run's end with its queue) skips the question;
   - live: `live` (the Stream place), `end` (its columns scrolled to their ends), `rtmp=<url>`, `res=`, `fps=`, `kbps=`,
     `obs` (the OBS source; macOS: served as `io.github.anlumo.x5desk.test.hook.<pid>` unless `obsaddr=`), `syphon`
     (macOS: the Syphon servers), `obsaddr=<socket path|service name>` (where the OBS source is served: a plugin under
@@ -1378,7 +1424,9 @@ code uses them.
   own, begun just before, opens none), `camera_status` and `status` saying whose session it is; `status` says
   `kind: window`, whether the window's auto-connect reconnects an agent's session after a lost link (on) or a lost link
   ends it (off), and whether the window is shown (`window: {shown}`: `Attach::shown`, which `App::logic` sets at each
-  pass; false while minimised or hidden as eframe knows it). Not connected while an agent's recording may run, the
+  pass; false while minimised, hidden or covered by others as eframe knows it: AppKit's occlusion, which includes
+  another Space, and X11's fully obscured; on macOS minimised as AppKit says). Not connected while an agent's recording
+  may run, the
   capture tools say it may still run in the camera. For the window: `pause` (new calls refused but `status` and the job
   tools; nothing written to the config), `quitting` (likewise while the window's quit question's Quit when done waits,
   the refusal saying the window quits once its running work ends and an agent's x5desk mcp takes over then, not Pause's
@@ -1720,28 +1768,31 @@ code uses them.
   leaves it held, `Agent::failed`), `held_stays` (not held while a lane is wedged or driver work outlasts the wait).
 - The window's quit (M4 stage 7a; `main.rs` `App::logic`, `quit.rs`, `inbox.rs`, `finder.rs`). `App::logic`, eframe's
   hook before each UI frame and alone while the window is hidden after a repaint request (twice in a discarded pass),
-  draws nothing: macOS's occlusion (`HIDDEN`, above), whether the window is shown (minimised or hidden as eframe knows
-  it; agents' `status` `window.shown`), the window's inbox (`inbox.rs`: what other threads and AppKit's callbacks ask,
-  finder.rs's style, each push a repaint, taken with `mem::take`; `Ask::Close`, a close as by the close button, from
-  macOS's plain Quit and the hook's `askclose=`; `Ask::Open`, an agent's `open_file` with its answer (stage 8b);
-  `Ask::Show`, the hook's `uopen=`: a file opened as the user opens one, the Library shown with it), and the quit
-  trigger. A close requested (the close button, Alt-F4 as eframe delivers them, the macOS Quit rerouted) while work
-  would end with it (`quit::Work`: agents' renders and a recording an agent started through the window's host,
-  `Hosting::unfinished`, only while the window hosts, so none while another process hosts and none on Windows; the
+  draws nothing: macOS's occlusion (`HIDDEN`, above), whether the window is shown (minimised, hidden or covered by
+  others as eframe knows it: AppKit's occlusion, which includes another Space, and X11's fully obscured; on macOS
+  minimised as AppKit says; agents' `status` `window.shown`), the window's inbox (`inbox.rs`: what other threads and
+  AppKit's callbacks ask, finder.rs's style, each push a repaint, taken with `mem::take`; `Ask::Close`, a close as by
+  the close button, from macOS's plain Quit and the hook's `askclose=`; `Ask::Open`, an agent's `open_file` with its
+  answer (stage 8b); `Ask::Show`, the hook's `uopen=`: a file opened as the user opens one, the Library shown with it),
+  and the quit trigger. A close requested (the close button, Alt-F4 as eframe delivers them, the macOS Quit rerouted)
+  while work would end with it (`quit::Work`: agents' renders and a recording an agent started through the window's
+  host, `Hosting::unfinished`, only while the window hosts, so none while another process hosts and none on Windows; the
   user's exports running or waiting, `Exp::busy`) is held up with `CancelClose`, a minimised window restored
-  (`Minimized(false)`, and `Focus` again once eframe no longer sees it minimised: winit's macOS focus does nothing while
-  the window is still miniaturised, and both went out in one batch), on macOS a hidden app unhidden and the app
-  activated (`activateIgnoringOtherApps`, as winit's `Focus` does for a window that is not minimised: the Dock's Quit
-  leaves another app in front), the window focused, and `ui` shows the quit question: each agent's render with its share
-  made and its file, an agent's recording with its time (and when its timer stops it), "Your export: N running", and,
-  beside those, "Downloads continue when an agent next uses x5desk" while agents' downloads are unfinished
-  (`Unfinished::downloads`; a quit does not end them, so they alone ask nothing). An agent's export the window's encoder
-  holds back (`Unfinished::held`, the renders' `waits`) says what it waits for: "waits for your export" (waited for: it
-  starts once the user's export ended) or, while the RTMP stream runs (`Work::stream`), "waits for your RTMP stream,
-  which ends with x5desk": the stream ends only with the window and the question is modal, so nobody could stop it, and
-  Quit when done waits for neither (the close's end sweeps the export). While it shows, the screen under it takes no
-  keys, as under the Export sheet (the Capture place's Space would press the shutter); Escape and a click outside it are
-  its Cancel; it is drawn again each second (`quit::show`), so an export's share and a recording's time stay current
+  (`Minimized(false)`, and `Focus` again once the pass no longer sees it minimised: winit's macOS focus does nothing
+  while the window is still miniaturised, and both went out in one batch; on macOS the pass asks AppKit whether it is,
+  as egui hears only of its own `Minimized`, stage S9d), on macOS a hidden app unhidden and the app activated
+  (`activateIgnoringOtherApps`, as winit's `Focus` does for a window that is not minimised: the Dock's Quit leaves
+  another app in front), the window focused, and `ui` shows the quit question (macOS's plain Quit has restored the
+  window and activated the app already, above): each agent's render with its share made and its file, an agent's
+  recording with its time (and when its timer stops it), "Your export: N running", and, beside those, "Downloads
+  continue when an agent next uses x5desk" while agents' downloads are unfinished (`Unfinished::downloads`; a quit does
+  not end them, so they alone ask nothing). An agent's export the window's encoder holds back (`Unfinished::held`, the
+  renders' `waits`) says what it waits for: "waits for your export" (waited for: it starts once the user's export ended)
+  or, while the RTMP stream runs (`Work::stream`), "waits for your RTMP stream, which ends with x5desk": the stream ends
+  only with the window and the question is modal, so nobody could stop it, and Quit when done waits for neither (the
+  close's end sweeps the export). While it shows, the screen under it takes no keys, as under the Export sheet (the
+  Capture place's Space would press the shutter); Escape and a click outside it are its Cancel; it is drawn again each
+  second (`quit::show`), so an export's share and a recording's time stay current
   whatever else repaints. Quit when done refuses agents' new calls (`Hosting::quitting`, `Host::quitting` beside
   `paused`: as under Pause, status and the job tools still answer, but the refusal says the window quits once its
   running work ends and an agent's x5desk mcp takes over then) and closes once no render (but those the RTMP stream
@@ -1784,11 +1835,36 @@ code uses them.
   else said and left out: here it would,
   `AEDeterminePermissionToAutomateTarget` -1744; a plain quit while the app is hidden by `hide=` unhides it and asks; an
   `odoc` by `aeopen=` still reaches the window; once the Library is idle with that file, a logout's quit, `rlgo`, quits
-  without asking and `on_exit` hands back); app's `quit::tests::work`, `held`, `buttons` (the question's buttons, Escape
-  and a click outside it answer as they say, by AccessKit's nodes; no Quit when done in the wait; drawn again within a
-  second), `answers`, `inbox::tests::asks`, `finder::tests::quit_reasons`, `l10n::tests::gb` (the source's "anymore",
-  en-GB's "any more"); mcp's `tests/attached.rs` `unfinished_downloads`, `quitting`, `tools` (`window.shown`),
-  `remote::tests::encoder` (`Unfinished::held`).
+  without asking and `on_exit` hands back; the handler's line at each plain quit, `unhidden true` for the hidden app's;
+  the logout with the window minimised and another app in front goes by no handler: no handler's line), `quitmin`
+  (macOS, stage S9d: the window minimised as by its yellow button, `minfile=`, an agent's export running; the Dock's
+  Quit with another app in front and Cmd-Q have their handler restore it and activate the app at once, `restored 1`,
+  its line before the question's, and the hook's `askclose=`, which no handler sees, is restored by the pass, which
+  focuses it once it shows; each question drawn and answered by its buttons through `press=`, Cancel, Cancel, then
+  Quit now; it fails without the handler's half, its line missing, without agents' work read at the quit, `nothing
+  unfinished`, and without the pass's half, on a locked screen at the first round's `status` not shown, where no
+  occlusion event comes and only AppKit's read says minimised), `minidle` (macOS, stage S9d: minimised by `min=`,
+  egui's own `Minimized`, and restored as from the Dock, `minfile=`'s `restore`: shown again, `status` too, and drawn
+  again, a rail place pressed, which fails without the pass putting egui's flag right; then, nothing unfinished, the
+  Dock's Quit on the minimised window leaves it as it is, `nothing unfinished`, and it closes unseen with no question,
+  which fails with the handler restoring whatever is unfinished), `quithand` (macOS, stage S9d: the handler's effects
+  alone, the pass showing nothing under the hook's `norestore`, only the user's own export running; the Dock's Quit on
+  the window minimised with another app in front: `restored 1`, which fails with `finder::EXPORTS` never stored, the
+  question, `status` shown again, which fails without the handler's `deminiaturize:`, the app active again; then on the
+  app hidden by `hide=`: `unhidden true`, the pass saying the app shown, which fails with neither the handler's unhide
+  nor its activation, as activating a hidden app unhides it too; Quit now cancels the export). A locked screen or a
+  sleeping display keeps the app from becoming active, so `quitmin`'s two checks of that and `quithand`'s one then say
+  "not reached" (`window: <case>: NOT REACHED …`, and the run's last line `window: done in … s; NOT REACHED: …` instead
+  of `window: passed …`; the run still passes) while their rounds go on; `quithand`'s also
+  where macOS's cooperative activation refuses the app's own quit event (`aequit=`) on an unlocked screen (`reached_or`;
+  the Dock's real Quit activated x5desk, by hand on 2026-12-14); all else there is a plain check, as AppKit
+  minimises and restores and the window draws on a locked screen too; app's `quit::tests::work`, `held`, `buttons` (the
+  question's buttons, Escape and a click outside it answer as they say, by AccessKit's nodes; no Quit when done in the
+  wait; drawn again within a second), `pressed` (the hook's presses of them by name), `answers`, `inbox::tests::asks`,
+  `finder::tests::quit_reasons`, `finder::tests::poisoned_read` (the handler's read of agents' work through a poisoned
+  lock caught, counted as unfinished), `l10n::tests::gb` (the source's "anymore", en-GB's "any more"); mcp's
+  `tests/attached.rs` `unfinished_downloads`, `quitting`, `tools` (`window.shown`), `remote::tests::encoder`
+  (`Unfinished::held`).
 - What the window shows and asks while it hosts agents (M4 stage 7b; `activity/head.rs`, `confirm.rs`, `press.rs`,
   `App::agents_state` and `App::agents_acts` in main.rs). Each UI pass fills in what the shown place says from `Hosting`
   (unix; nothing on Windows, where the window hosts none). Activity's Agents header (the Agents filter, redrawn each
@@ -1903,8 +1979,12 @@ code uses them.
   `Error::Busy`). Every refusal is
   mcp's, from `Player::state` (M4's R3): every tool but `view_frame` while a running live output shows the Viewer
   ("x5desk's window is streaming this player; stop the output first (RTMP)"), `open_file` while the Viewer runs a Deep
-  Track, auto framing or a frame grab, `play` while the window is hidden (`Attach::shown`: "the window is hidden:
-  playing would only play sound; view_frame shows any frame"). `open_file` waits for the app's open (its inbox, bounded
+  Track, auto framing or a frame grab, `play` while the window is not shown (`Attach::shown`: "x5desk's window is not on
+  screen (minimised, hidden, covered or on another Space): playing would only play sound; view_frame shows any frame";
+  stage 9 by hand: AppKit says a window covered by another app's or on another Space is not shown, so `play` is refused
+  there too, while `seek`, `set_view` and `view_frame` work; on Linux winit reports a covered window only on X11, fully
+  obscured, and on Wayland neither that nor a minimise, so `play`'s description says "while the system reports"
+  it). `open_file` waits for the app's open (its inbox, bounded
   by `player::OPEN`, 20 s, the host giving up 5 s later: "…; it may still open: status or view_frame shows what the
   Viewer shows";
   an open the app answers `Late` is withdrawn, never applied afterwards, which the trait asks of 8b: the window's

@@ -848,6 +848,56 @@ fn command_line() {
     assert_eq!(j["mcpServers"]["x5desk"]["args"], json!(["mcp"]));
 }
 
+/// `file_info` says what a recording's sound is: 360° audio (audio mode 10, four channels, ambisonic), a stereo
+/// recording's; a layout the decoder refuses has no channels and no kind; no mode in the trailer of one without sound.
+#[test]
+fn file_info_audio() {
+    let t = Tmp::new("info");
+    let src = t.d.join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    let mut k = spawn_args(
+        &t,
+        &["mcp", "--sim", "--allow-dir", src.to_str().unwrap()],
+        &[],
+    );
+    k.init();
+    let hz = [500.0, 700.0, 900.0, 1100.0];
+    for (name, hz, mode, ch, kind) in [
+        (
+            "quad.insv",
+            Some(&hz[..]),
+            json!(10),
+            json!(4),
+            json!("ambisonic"),
+        ),
+        (
+            "two.insv",
+            Some(&hz[..2]),
+            json!(9),
+            json!(2),
+            json!("stereo"),
+        ),
+        ("pce.insv", Some(&[]), json!(9), Value::Null, Value::Null),
+        ("silent.insv", None, Value::Null, Value::Null, Value::Null),
+    ] {
+        let p = src.join(name);
+        match hz {
+            Some(hz) => export::synth::insv_aac(&p, 30, 64, &media::synth::aac(hz, 1)),
+            None => export::synth::insv(&p, 30, 64),
+        }
+        .unwrap();
+        let f = k.ok("file_info", json!({ "path": p }));
+        assert_eq!(f["trailer"]["audio_mode"], mode, "{name}: {f}");
+        let ts = f["mp4"]["tracks"].as_array().unwrap();
+        assert_eq!(ts[0].get("channels"), None, "a video track: {f}");
+        let a = ts.iter().find(|t| t["handler"] == "soun");
+        assert_eq!(a.is_some(), hz.is_some(), "{name}: {f}");
+        let Some(a) = a else { continue };
+        assert_eq!((&a["channels"], &a["audio"]), (&ch, &kind), "{name}: {f}");
+        assert_eq!(a["sample_rate"], 48000, "{name}: {f}");
+    }
+}
+
 // The GPU tools on this machine's GPU: the binary's own engine (one per server process) on synth's recording and on
 // `X5_SAMPLES`. The servers run `--sim` with `X5DESK_TEST=mcp-sim-dir`, so their agent folder, log and records stay in
 // the test's temp dir after they end (`kept`).

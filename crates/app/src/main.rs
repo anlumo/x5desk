@@ -175,22 +175,33 @@
 //! session's end sends one, its kAEQuitReason the file's four characters, e.g. `rlgo`, none when it is empty; the file
 //! then removed: write it whole, by a rename), `aeopen=<file>` (macOS: likewise a kAEOpenDocuments with the file whose
 //! path that file holds, as Finder's Open sends one; `x5desk: finder: asked to open <path>` once the window takes it,
-//! `x5desk: finder: <path> shown, the Library idle` once the Library is idle with it), `quitq=<answer>[+<answer>…]`
-//! (`when-done`, `now`, `cancel`: the quit question answered so each time it shows, the next answer at each showing,
-//! Quit when done's wait a showing of its own that `when-done` leaves unanswered, the last answer again once they are
-//! spent); the question's lines on stderr when it shows (`x5desk: quit: <lines, joined by "; ">`; while Quit when done
-//! waits `x5desk: quit: waiting: <lines>`), its answers once given (`x5desk: quit: answered <answer>`), and the window
-//! hidden or shown again with the UI passes it drew so far (`x5desk: window: hidden after <n> UI passes`, `… shown
+//! `x5desk: finder: <path> shown, the Library idle` once the Library is idle with it), `minfile=<file>` (macOS: each
+//! time that file appears, the window minimised as by its yellow button, AppKit's own minimise, which egui does not
+//! hear of; with `away` in the file another app then in front, the app hidden and unhidden without being activated;
+//! with `restore` instead the minimised windows restored and the app activated as a click on the Dock tile does; a
+//! second later `x5desk: minfile: windows miniaturized: <n>; the app active|inactive`, said from the main thread's run
+//! loop; the file then removed: write it whole, by a rename), `norestore` (macOS: the pass that holds up a close for
+//! the question restores, unhides, activates and focuses nothing, so only a plain Quit's handler shows the window),
+//! `quitq=<answer>[+<answer>…]` (`when-done`, `now`, `cancel`: the quit question answered so each time it shows, the
+//! next answer at each showing, Quit when done's wait a showing of its own that `when-done` leaves unanswered, the last
+//! answer again once they are spent); macOS's plain Quit (the menu's, a quit event's but the session's end) says what
+//! its handler did to show the window before it asks for the close (`x5desk: finder: quit: unhidden <bool>, restored
+//! <n>, the app activated`, with nothing unfinished `… nothing unfinished, the window left as it is`); the question's
+//! lines on stderr when it shows (`x5desk: quit: <lines, joined by "; ">`; while Quit when done waits `x5desk: quit:
+//! waiting: <lines>`), its answers once given (`x5desk: quit: answered <answer>`), and the window hidden or shown again
+//! with the UI passes it drew so far (`x5desk: window: hidden after <n> UI passes`, `… shown
 //! again after <n> UI passes`; macOS with what AppKit said last of its occlusion, `(AppKit: all covered|visible)`, as
 //! it shows again also how often its pass read that while the window was hidden, `(AppKit: visible; read <k> times
 //! while hidden)`, and `x5desk: window: AppKit says all covered|visible` when that changes, `x5desk: window: the app
-//! hidden|shown` when the app's Cmd-H state does), and a window restored to ask focused once it shows (`x5desk: window:
-//! focused again once restored`). Agents' parts: `press=<file>` (each time that file appears, the buttons it names, one
-//! per word, pressed in that order as clicks on them, one a UI pass: Activity's Agents header `take`, `retry`, `pause`,
-//! `resume`, `stop`, `log`, its Stop confirmation's `stop-yes`, `stop-no`, Settings' AI agents line's `take`, `retry`,
-//! the Camera place's `connect` (not connected, the camera on USB in app mode), `disconnect` and its question's
-//! `disc-yes`, `disc-no`, the Library's `back`, the rail's places `rail-library`, `rail-edit`, `rail-camera`,
-//! `rail-stream`, `rail-activity`, `rail-settings`, `rail-help`; `x5desk: press: <name>` once taken, `… <name>: not
+//! hidden|shown` when the app's Cmd-H state does, `x5desk: window: the app inactive|active` when another app comes in
+//! front or it does), and a window restored to ask focused once it shows (`x5desk: window: focused again once
+//! restored`); the question's buttons pressed by `press=` too (below). Agents' parts: `press=<file>` (each time that
+//! file appears, the buttons it names, one per word, pressed in that order as clicks on them, one a UI pass:
+//! Activity's Agents header `take`, `retry`, `pause`, `resume`, `stop`, `log`, its Stop confirmation's `stop-yes`,
+//! `stop-no`, Settings' AI agents line's `take`, `retry`, the Camera place's `connect` (not connected, the camera on
+//! USB in app mode), `disconnect` and its question's `disc-yes`, `disc-no`, the Library's `back`, the rail's places
+//! `rail-library`, `rail-edit`, `rail-camera`, `rail-stream`, `rail-activity`, `rail-settings`, `rail-help`, the quit
+//! question's `quit-when-done`, `quit-now`, `quit-cancel`; `x5desk: press: <name>` once taken, `… <name>: not
 //! shown` when no button of that pass took it; the file then removed: write it whole, by a rename), `mslow=<code>/<ms>`
 //! (the window's simulated camera, `msim=`, answers that request code of `link::code`, e.g. 3 for a photo, so many ms
 //! later), `shotgate=<file>` (with `X5DESK_SHOT` the screenshot waits until that file exists); what they say on stderr
@@ -384,6 +395,13 @@ pub struct Test {
     pub aequit: Option<PathBuf>,
     #[cfg(target_os = "macos")]
     pub aeopen: Option<PathBuf>,
+    /// macOS: the window minimised each time this file appears, with `away` in it another app then in front, with
+    /// `restore` restored as from the Dock instead (`minfile=`)
+    #[cfg(target_os = "macos")]
+    pub minfile: Option<PathBuf>,
+    /// macOS: the pass that holds up a close shows nothing (`norestore`): only a plain Quit's handler does
+    #[cfg(target_os = "macos")]
+    pub norestore: bool,
     pub quitq: Vec<quit::Answer>,
     /// Activity's agents' rows on stderr when they change (`arows`)
     pub arows: bool,
@@ -606,6 +624,10 @@ impl Test {
                 "aequit" => t.aequit = Some(v.into()),
                 #[cfg(target_os = "macos")]
                 "aeopen" => t.aeopen = Some(v.into()),
+                #[cfg(target_os = "macos")]
+                "minfile" => t.minfile = Some(v.into()),
+                #[cfg(target_os = "macos")]
+                "norestore" => t.norestore = true,
                 "quitq" => t.quitq = v.split('+').filter_map(quit::Answer::parse).collect(),
                 "arows" => t.arows = true,
                 "press" => t.press = Some(v.into()),
@@ -1226,9 +1248,9 @@ struct App {
     zone: Option<(Instant, i64)>,
     /// under the hook: what the window's agents' parts said last on stderr, by key ([`App::say`])
     said: std::collections::HashMap<&'static str, String>,
-    /// UI passes drawn so far; whether the window is hidden (minimised or covered, as eframe knows it), as said last
-    /// under the hook, and as agents' `status` reads it (`visible`: shown); a window restored to ask is focused once
-    /// it shows (`App::logic`)
+    /// UI passes drawn so far; whether the window is hidden (minimised, hidden or covered, as eframe knows it; on
+    /// macOS minimised as AppKit says), as said last under the hook, and as agents' `status` reads it (`visible`:
+    /// shown); a window restored to ask is focused once it shows (`App::logic`)
     passes: u64,
     hid: bool,
     visible: Arc<AtomicBool>,
@@ -1236,9 +1258,19 @@ struct App {
     /// macOS: AppKit's occlusion read while the window was hidden last, said under the hook as it shows again
     #[cfg(target_os = "macos")]
     hidreads: u64,
-    /// macOS: whether the app is hidden (Cmd-H), as said last under the hook
+    /// macOS: whether the app is hidden (Cmd-H), and inactive (another app in front), as said last under the hook
     #[cfg(target_os = "macos")]
     apphid: bool,
+    #[cfg(target_os = "macos")]
+    appaway: bool,
+    /// macOS: a pass saw AppKit say minimised while egui's own flag did (`App::logic` puts egui's right after a restore
+    /// it was not told of)
+    #[cfg(target_os = "macos")]
+    akmin: bool,
+    /// macOS: the test hook's `norestore`: a close held up is not shown by the pass (only a plain Quit's handler shows
+    /// the window, `finder::close`)
+    #[cfg(target_os = "macos")]
+    norestore: bool,
     /// macOS, under the hook: the file Finder last opened in the Library, until the Library is idle with it
     #[cfg(target_os = "macos")]
     fopen: Option<PathBuf>,
@@ -1602,10 +1634,13 @@ impl App {
         #[cfg(unix)]
         match &hosting {
             None => cam.tap.lock().unwrap().defer = false,
-            // what shows its state (the Camera place's wait text) repaints as it changes
+            // what shows its state (the Camera place's wait text) repaints as it changes; macOS's Quit handlers read
+            // agents' work
             Some(h) => {
                 let c = cc.egui_ctx.clone();
-                h.on_change(move || c.request_repaint())
+                h.on_change(move || c.request_repaint());
+                #[cfg(target_os = "macos")]
+                finder::agents(h.handle());
             }
         }
         // the hook's endpoint is `X5DESK_MCP_ENDPOINT` alone; while this window hosts, Activity reaches its host over
@@ -1676,25 +1711,51 @@ impl App {
                 }
             });
         }
-        // macOS `aequit=`, `aeopen=`: each time the file appears, a quit Apple event to this process by its pid, its
-        // reason the file's four characters (none when empty), or an open-documents one with the file it names; the
-        // file then removed
+        // macOS `aequit=`, `aeopen=`, `minfile=`: each time the file appears, a quit Apple event to this process by its
+        // pid, its reason the file's four characters (none when empty), an open-documents one with the file it names,
+        // or the window minimised (the file's `away`: then another app in front; `restore`: restored as from the Dock
+        // instead); the file then removed
         #[cfg(target_os = "macos")]
         if let Some(t) = &test {
-            let evs = [(t.aequit.clone(), true), (t.aeopen.clone(), false)];
-            for (p, quit) in evs.into_iter().filter_map(|(p, q)| Some((p?, q))) {
+            enum Ev {
+                Quit,
+                Open,
+                Min,
+            }
+            let evs = [
+                (t.aequit.clone(), Ev::Quit),
+                (t.aeopen.clone(), Ev::Open),
+                (t.minfile.clone(), Ev::Min),
+            ];
+            for (p, ev) in evs.into_iter().filter_map(|(p, e)| Some((p?, e))) {
                 std::thread::spawn(move || {
                     loop {
                         if let Ok(s) = std::fs::read_to_string(&p) {
                             _ = std::fs::remove_file(&p);
                             let (s, d) = (s.trim(), p.display());
-                            if quit {
-                                let w = <[u8; 4]>::try_from(s.as_bytes()).ok();
-                                eprintln!("x5desk: aequit={d}: a quit event, reason {w:?}");
-                                finder::send_quit(w.map(u32::from_be_bytes))
-                            } else {
-                                eprintln!("x5desk: aeopen={d}: an open event, {s}");
-                                finder::send_open(std::path::Path::new(s))
+                            match ev {
+                                Ev::Quit => {
+                                    let w = <[u8; 4]>::try_from(s.as_bytes()).ok();
+                                    eprintln!("x5desk: aequit={d}: a quit event, reason {w:?}");
+                                    finder::send_quit(w.map(u32::from_be_bytes))
+                                }
+                                Ev::Open => {
+                                    eprintln!("x5desk: aeopen={d}: an open event, {s}");
+                                    finder::send_open(std::path::Path::new(s))
+                                }
+                                Ev::Min if s == "restore" => {
+                                    eprintln!(
+                                        "x5desk: minfile={d}: restoring the window as from the Dock"
+                                    );
+                                    finder::restore()
+                                }
+                                Ev::Min => {
+                                    let away = s == "away";
+                                    let w = away.then_some(", then another app in front");
+                                    let w = w.unwrap_or_default();
+                                    eprintln!("x5desk: minfile={d}: miniaturizing the window{w}");
+                                    finder::minimise(away)
+                                }
                             }
                         }
                         std::thread::sleep(Duration::from_millis(100))
@@ -1758,6 +1819,8 @@ impl App {
         let quitq = test.as_ref().map_or(vec![], |t| t.quitq.clone());
         let qshot = test.as_ref().is_some_and(|t| t.askclose.is_some());
         let shotgate = test.as_ref().and_then(|t| t.shotgate.clone());
+        #[cfg(target_os = "macos")]
+        let norestore = test.as_ref().is_some_and(|t| t.norestore);
         let mut lib = library::Library::new(&g, &cx, &cc.egui_ctx, still, thumbs, test, slot);
         for p in cam.done() {
             lib.downloaded(&p);
@@ -1836,6 +1899,12 @@ impl App {
             hidreads: 0,
             #[cfg(target_os = "macos")]
             apphid: false,
+            #[cfg(target_os = "macos")]
+            appaway: false,
+            #[cfg(target_os = "macos")]
+            akmin: false,
+            #[cfg(target_os = "macos")]
+            norestore,
             #[cfg(target_os = "macos")]
             fopen: None,
             snap,
@@ -2216,24 +2285,59 @@ impl eframe::App for App {
         self.lab.stop();
     }
 
-    /// Before each UI frame, and alone while eframe draws nothing for the hidden window (minimised, covered as winit
-    /// reports it) after a repaint request; twice in a discarded pass. No UI here: macOS's occlusion ([`HIDDEN`]),
-    /// whether the window is shown (agents' `status`), the asks of other threads and AppKit's callbacks (`inbox.rs`),
-    /// the quit trigger (a close while work would end with it is held up: `CancelClose`, a minimised window restored,
-    /// a hidden app unhidden and the app activated (macOS), the window focused, again once it shows after a restore,
-    /// the quit question then shown by `ui`), Quit when done's close once the work is done (looked at every 250 ms
-    /// while it waits). Nothing here repaints at frame rate.
+    /// Before each UI frame, and alone while eframe draws nothing for the hidden window (minimised or covered as egui
+    /// knows it) after a repaint request; twice in a discarded pass. No UI here: macOS's occlusion ([`HIDDEN`]),
+    /// whether the window is shown (agents' `status`), on macOS egui's minimised flag put right after a restore it was
+    /// not told of and whether the user's exports run (`finder::EXPORTS`, for the Quit handlers), the asks of other
+    /// threads and AppKit's callbacks (`inbox.rs`), the quit trigger (a close while work would end with it is held up:
+    /// `CancelClose`, a minimised window restored (on macOS minimised as AppKit says: egui hears only of its own
+    /// `Minimized`), a hidden app unhidden and the app activated (macOS), the window focused, again once it shows after
+    /// a restore, the quit question then shown by `ui`), Quit when done's close once the work is done (looked at every
+    /// 250 ms while it waits). Nothing here repaints at frame rate.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        let (hid, close, min) = ctx.input(|i| {
+        let (emin, occluded, close) = ctx.input(|i| {
             let v = i.viewport();
-            let min = v.minimized == Some(true);
-            (min || v.occluded == Some(true), v.close_requested(), min)
+            (
+                v.minimized == Some(true),
+                v.occluded == Some(true),
+                v.close_requested(),
+            )
         });
         // off the main thread (the UI test) there is no NSApplication to ask; under the hook a change is said, and
         // the reads while the window is hidden counted
         #[cfg(target_os = "macos")]
         let app =
             objc2::MainThreadMarker::new().map(objc2_app_kit::NSApplication::sharedApplication);
+        // macOS: AppKit's answer alone. egui knows the window minimised only by its own `Minimized` (egui-winit reads
+        // AppKit's state at the start alone, emilk/egui#3494), so it never hears of a minimise the user made (the
+        // yellow button, Cmd-M), nor of a restore from the Dock after its own
+        #[cfg(target_os = "macos")]
+        let min = match &app {
+            Some(a) => a.windows().iter().any(|w| w.isMiniaturized()),
+            None => emin,
+        };
+        #[cfg(not(target_os = "macos"))]
+        let min = emin;
+        // macOS: eframe draws by egui's ViewportInfo (its own minimised flag, or occlusion), so egui's flag is put
+        // right once AppKit restored a window egui minimised (winit's restore of a window not miniaturised does
+        // nothing); only after a pass saw AppKit say minimised too, which it may not while its minimise animates
+        #[cfg(target_os = "macos")]
+        if app.is_some() {
+            match (emin, min) {
+                (false, _) => self.akmin = false,
+                (true, true) => self.akmin = true,
+                (true, false) if self.akmin => {
+                    self.akmin = false;
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false))
+                }
+                (true, false) => {}
+            }
+        }
+        // macOS: the user's exports for a plain Quit's handler (`finder::close`), which reads agents' work itself (each
+        // pass: `idle` stops at the first job not over)
+        #[cfg(target_os = "macos")]
+        finder::EXPORTS.store(!self.exp.idle(), Relaxed);
+        let hid = min || occluded;
         #[cfg(target_os = "macos")]
         if let Some(app) = &app {
             use objc2_app_kit::NSApplicationOcclusionState as O;
@@ -2251,6 +2355,12 @@ impl eframe::App for App {
                 eprintln!("x5desk: window: the app {s}")
             }
             self.apphid = a;
+            let a = !app.isActive();
+            if a != self.appaway && self.hook {
+                let s = if a { "inactive" } else { "active" };
+                eprintln!("x5desk: window: the app {s}")
+            }
+            self.appaway = a;
         }
         if self.hook && hid != self.hid {
             #[cfg(target_os = "macos")]
@@ -2293,22 +2403,30 @@ impl eframe::App for App {
         }
         if close && !MAY_CLOSE.load(Relaxed) && !self.work().is_empty() {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            if min {
-                ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
-                self.refocus = true;
-            }
+            // the test hook's `norestore` (macOS) leaves showing the window to a plain Quit's handler
             #[cfg(target_os = "macos")]
-            if let Some(app) = &app {
-                // a hidden app's windows are ordered out, which `Focus` leaves so (the Dock's Quit does not unhide it)
-                if app.isHidden() {
-                    app.unhide(None)
+            let show = !self.norestore;
+            #[cfg(not(target_os = "macos"))]
+            let show = true;
+            if show {
+                if min {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+                    self.refocus = true;
                 }
-                // the Dock's Quit leaves another app in front, and a minimised window's `Focus` activates nothing
-                // (`activate` is macOS 14's; winit's `Focus` calls this one too)
-                #[allow(deprecated)]
-                app.activateIgnoringOtherApps(true);
+                #[cfg(target_os = "macos")]
+                if let Some(app) = &app {
+                    // a hidden app's windows are ordered out, which `Focus` leaves so (the Dock's Quit does not unhide
+                    // it)
+                    if app.isHidden() {
+                        app.unhide(None)
+                    }
+                    // the Dock's Quit leaves another app in front, and a minimised window's `Focus` activates nothing
+                    // (`activate` is macOS 14's; winit's `Focus` calls this one too)
+                    #[allow(deprecated)]
+                    app.activateIgnoringOtherApps(true);
+                }
+                ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
             }
-            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
             self.quit.get_or_insert_default();
             ctx.request_repaint();
         }
@@ -2989,6 +3107,9 @@ fn main() -> eframe::Result {
     #[cfg(target_os = "macos")]
     let file = file.filter(|f| !f.as_os_str().as_encoded_bytes().starts_with(b"-psn_"));
     let test = std::env::var("X5DESK_TEST").ok().map(|s| Test::parse(&s));
+    // under the hook a plain Quit's handler says what it did to show the window
+    #[cfg(target_os = "macos")]
+    finder::HOOK.store(test.is_some(), Relaxed);
     if let Some(p) = test.as_ref().and_then(|t| t.reveal.as_deref())
         && let Err(e) = export::reveal(p)
     {
@@ -3434,6 +3555,8 @@ mod tests {
         let t = super::Test::parse("export=flat1080,exportfile=/t/x");
         assert_eq!(t.exportfile.as_deref(), Some(std::path::Path::new("/t/x")));
         assert_eq!(t.export, ["flat1080"]);
+        #[cfg(target_os = "macos")]
+        assert!(super::Test::parse("aequit=/t/q,norestore").norestore && !t.norestore);
     }
 
     /// `acancel` cancels each agent's job that runs, `acancel=<file>` only while that file exists.

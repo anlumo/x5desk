@@ -270,8 +270,8 @@ pub struct Set {
     pub adj: fx::Params,
     pub faces: bool,
     pub plates: bool,
-    /// RNNoise strength on a video's audio (`export::Edit::denoise`, the editor's); None: the source's AAC copied.
-    /// An editor timeline brings its own.
+    /// RNNoise strength on a video's audio (`export::Edit::denoise`, the editor's); None: off (with `wind` off too, the
+    /// source's AAC copied, 360° audio mixed to stereo: `export::copied`). An editor timeline brings its own.
     pub denoise: Option<f32>,
     /// Wind filter strength on a video's audio, before RNNoise (`export::Edit::wind`, the editor's); None: off. An
     /// editor timeline brings its own.
@@ -551,7 +551,8 @@ impl Item {
     }
 
     pub fn over(&self) -> bool {
-        matches!(self.st(), St::Done(..) | St::Failed(_) | St::Cancelled)
+        let s = self.st.lock().unwrap_or_else(|e| e.into_inner());
+        matches!(*s, St::Done(..) | St::Failed(_) | St::Cancelled)
     }
 
     /// Test: a job in state `st` that makes nothing.

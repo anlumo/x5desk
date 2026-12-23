@@ -403,11 +403,11 @@ fn guide(p: Page) -> Guide {
                 (
                     "Size and queue",
                     "The footer estimates the size from the bitrate, the audio's (the camera's AAC as it is copied, \
-                     or the filtered mix as it is encoded) and the length (none at constant quality; how much of it \
-                     is audio), shows the disk's free space (in red when the file would not fit), and gives a time \
-                     once an export like it has run since x5desk started. Export queues the job in Activity and \
-                     closes the sheet, so you can keep working; Cancel, the close button and Escape close it and put \
-                     back what you changed in it.",
+                     or the mix as it is encoded: the filtered audio's, and 360° audio's, which is mixed to stereo) \
+                     and the length (none at constant quality; how much of it is audio), shows the disk's free space \
+                     (in red when the file would not fit), and gives a time once an export like it has run since \
+                     x5desk started. Export queues the job in Activity and closes the sheet, so you can keep \
+                     working; Cancel, the close button and Escape close it and put back what you changed in it.",
                 ),
                 (
                     "What the sheet keeps",

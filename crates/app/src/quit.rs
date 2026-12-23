@@ -10,7 +10,7 @@
 //! any close); Cancel leaves everything as it was. Closes that must go through skip it (`main::MAY_CLOSE`: the test
 //! hooks', the lost GPU alert's restart, its own answers).
 
-use crate::{activity::mmss, l10n::t, theme::*};
+use crate::{activity::mmss, l10n::t, press, theme::*};
 use eframe::egui::{self, Label, Margin, RichText};
 use std::time::{Duration, Instant};
 
@@ -202,13 +202,17 @@ pub fn show(ctx: &egui::Context, w: &Work, waiting: bool) -> Option<Answer> {
             ui.add_space(10.0);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
-                if !waiting && btn(ui, None, "Quit when done", true, false, None, true).clicked() {
+                // a button clicked, or pressed by the test hook by its name (`press=`)
+                let mut hit = |s, main, bad, name| {
+                    btn(ui, None, s, main, bad, None, true).clicked() || press::hit(name)
+                };
+                if !waiting && hit("Quit when done", true, false, "quit-when-done") {
                     a = Some(Answer::WhenDone)
                 }
-                if btn(ui, None, "Quit now", false, true, None, true).clicked() {
+                if hit("Quit now", false, true, "quit-now") {
                     a = Some(Answer::Now)
                 }
-                if btn(ui, None, "Cancel", false, false, None, true).clicked() {
+                if hit("Cancel", false, false, "quit-cancel") {
                     a = Some(Answer::Cancel)
                 }
             });
@@ -344,9 +348,10 @@ mod tests {
 
     /// The question's own buttons answer as they say, Escape and a click outside it as Cancel; the wait offers no Quit
     /// when done; nothing answers in a pass nobody pressed anything; once it faded in it is still drawn again within a
-    /// second (its lines kept current).
+    /// second (its lines kept current). (The press queue held: [`pressed`] queues these buttons' names.)
     #[test]
     fn buttons() {
+        let _q = (crate::press::TESTS.lock()).unwrap_or_else(std::sync::PoisonError::into_inner);
         let w = Work {
             exports: 1,
             ..Default::default()
@@ -437,6 +442,53 @@ mod tests {
                 let want = b.unwrap_or(Answer::Cancel);
                 assert_eq!(got, [want], "{how} {b:?}, waiting {waiting}");
             }
+        }
+    }
+
+    /// The test hook's presses of its buttons by name (`press=`) answer as the buttons do, in the pass that offers
+    /// the name; the wait's missing Quit when done takes none.
+    #[test]
+    fn pressed() {
+        let _q = (crate::press::TESTS.lock()).unwrap_or_else(std::sync::PoisonError::into_inner);
+        let w = Work {
+            exports: 1,
+            ..Default::default()
+        };
+        let cases = [
+            ("quit-when-done", false, Some(Answer::WhenDone)),
+            ("quit-now", false, Some(Answer::Now)),
+            ("quit-cancel", false, Some(Answer::Cancel)),
+            ("quit-when-done", true, None),
+            ("quit-now", true, Some(Answer::Now)),
+            ("quit-cancel", true, Some(Answer::Cancel)),
+        ];
+        for (name, waiting, want) in cases {
+            let ctx = egui::Context::default();
+            crate::theme::apply(&ctx);
+            // a pass of the window's `ui`: the hook's next name offered, the question drawn; what it answered
+            let pass = |ctx: &egui::Context| {
+                let raw = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1000.0, 700.0),
+                    )),
+                    ..Default::default()
+                };
+                let mut a = None;
+                let mut o = ctx.run_ui(raw, |ui| {
+                    crate::press::begin(ui.ctx());
+                    a = a.or(show(ui.ctx(), &w, waiting));
+                    crate::press::end();
+                });
+                o.textures_delta.clear();
+                a
+            };
+            for _ in 0..3 {
+                assert_eq!(pass(&ctx), None, "nobody pressed anything");
+            }
+            crate::press::push(&ctx, [name.to_string()]);
+            assert_eq!(pass(&ctx), want, "{name}, waiting {waiting}");
+            assert_eq!(pass(&ctx), None, "{name} taken once");
         }
     }
 

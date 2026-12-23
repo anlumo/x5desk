@@ -47,7 +47,8 @@ x5desk is a personal project. It is not affiliated with, endorsed by or supporte
   (`.insv`, `.lrv`) and photos (`.insp`, `.jpg`) and stitches the two lenses live. Views: the X5's lens presets (Tiny
   Planet, Wide, Linear, Narrow) with Dewarp, a zoom, or the whole sphere. Stabilization from the camera's gyro: free,
   horizon lock, direction lock, or a forward view along the direction of travel. The seam is aligned by optical flow
-  (RAFT). Frame grabs as JPEG, with noise reduction on night footage.
+  (RAFT). Recordings with the X5's 360° audio play its omnidirectional channel on both sides. Frame grabs as JPEG, with
+  noise reduction on night footage.
 - **Tracking and framing.** Follow a subject you box or click on a paused frame, or let auto framing pick the clip's
   main subject. Faces and license plates can be blurred. Highlights become an auto edit, cut to a music
   track's beats if you give it one.
@@ -70,7 +71,8 @@ x5desk is a personal project. It is not affiliated with, endorsed by or supporte
 - **Export.** H.265 (8 or 10 bit) and H.264, as 360 video with spherical metadata or flat along the view, with the
   options above. Every Export… opens a sheet over what you're looking at: presets or your own size, codec and rate,
   the range, a look, the seam, stabilization, blur and audio filters, and where the file goes, with its size estimated;
-  for a flat export that follows a person, a color, a picture or a blur behind them.
+  for a flat export that follows a person, a color, a picture or a blur behind them. The camera's stereo audio is
+  copied where nothing changes it; 360° audio is mixed to stereo.
   The job runs in Activity, with the camera's downloads and the jobs agents start through `x5desk mcp`; there you
   follow, cancel or retry it. Closing x5desk while exports run asks first: quit when they're done, quit now (they're
   canceled) or cancel.
@@ -96,7 +98,8 @@ x5desk is a personal project. It is not affiliated with, endorsed by or supporte
   camera. Closing the window while an agent's render or recording runs asks first, listing them: Quit when done (agents
   get no new jobs meanwhile, and the window closes once they end; an agent's export waiting for your RTMP stream, which
   ends only with the window, isn't waited for), Quit now (renders canceled, the recording stopped) or Cancel; agents'
-  downloads go on when an agent next uses x5desk. On macOS Cmd-Q and the Dock's Quit ask the same way; logging out,
+  downloads go on when an agent next uses x5desk. On macOS Cmd-Q and the Dock's Quit ask the same way, bringing a
+  minimized, hidden or background x5desk to the front to ask (with nothing running it just quits); logging out,
   restarting or shutting down doesn't ask (x5desk hands the agents over and quits).
 
 The app's Help has a page for each place, with its keys. Settings x5desk has not been run with on a real X5 are marked

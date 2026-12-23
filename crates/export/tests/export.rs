@@ -2974,6 +2974,112 @@ fn two_lanes() {
     assert_eq!(samples(&pv), x.total as usize);
 }
 
+/// The first AAC track of `p` with our demuxer and decoder: its channel configuration, its packets, and its planes,
+/// interleaved, from presentation time 0 on (the edit list's; what comes before is dropped).
+fn sound(p: &Path) -> (u16, Vec<Vec<u8>>, Vec<f32>) {
+    let m = media::mp4::Mp4::open(p).unwrap();
+    let t = (m.tracks.iter())
+        .find(|t| matches!(t.codec, media::mp4::Codec::Aac { .. }))
+        .unwrap_or_else(|| panic!("{}: no AAC track", p.display()));
+    let media::mp4::Codec::Aac { asc, rate, ch } = &t.codec else {
+        unreachable!()
+    };
+    // AAC-LC, 48 kHz
+    assert_eq!((asc[0] >> 3, *rate, t.timescale), (2, 48000, 48000));
+    let mut a = media::audio::Aac::new(asc).unwrap();
+    let (mut aus, mut x, mut b) = (vec![], vec![], vec![]);
+    for s in &t.samples {
+        m.read(s, &mut b).unwrap();
+        aus.push(b.clone());
+        x.extend_from_slice(a.decode(&b).unwrap());
+    }
+    let from = t.samples[0].pts + t.shift(m.timescale);
+    let n = from.unsigned_abs() as usize * a.ch as usize;
+    match from {
+        ..0 => drop(x.drain(..n)),
+        _ => drop(x.splice(..0, vec![0.0; n])),
+    }
+    (*ch, aus, x)
+}
+
+/// Exports the 360° audio of `src` over `t` (s) as an editor timeline at 1×, flat and as a small 360: each has one
+/// stereo AAC-LC track at 48 kHz, as long as the video, both sides the same (mixed bit for bit so, but the encoder
+/// codes what it takes as masked per side: their difference 45 dB down), and the source's omni channel (the first of
+/// its four) at the X5's gain: the mean over 1024-frame segments of the SNR against it, dB.
+fn omni(g: &Arc<Gpu>, cx: &Ctx, src: &Path, t: [f64; 2]) -> [f64; 2] {
+    let tl = one(src, vec![edit::Clip::new(0, t[0], t[1])]);
+    let (sc, _, x) = sound(src);
+    assert_eq!(sc, 4, "{}", src.display());
+    let (n, from) = (
+        (tl.out.fps.t(tl.frames(0).end) * 48000.0).round() as usize,
+        (tl.content(0, 0.0) * 48000.0).round() as usize,
+    );
+    [("flat", small()), ("360", Out::Pano(1024))].map(|(what, o)| {
+        let name = src.file_stem().unwrap().to_string_lossy();
+        let path = out(&format!("omni_{name}_{what}.mp4"));
+        export(g, cx, edit_job(tl.clone(), path.clone(), o, SMALL, None));
+        let (ch, _, y) = sound(&path);
+        assert_eq!(ch, 2, "{what}");
+        let y = y.as_chunks::<2>().0;
+        assert!(y.len() >= n, "{what}: {} of {n} frames", y.len());
+        let e = |f: fn(&[f32; 2]) -> f32| y.iter().map(|x| (f(x) as f64).powi(2)).sum::<f64>();
+        let apart = 10.0 * (e(|x| x[0]) / e(|x| x[0] - x[1]).max(1e-12)).log10();
+        // without the clip's 5 ms fades
+        let snr: Vec<f64> = (1024..n - 2048)
+            .step_by(1024)
+            .map(|i| {
+                let (mut s, mut e) = (0f64, 0f64);
+                for i in i..i + 1024 {
+                    let w = (media::foa::X5.w * x[4 * (from + i)]) as f64;
+                    (s, e) = (s + w * w, e + (y[i][0] as f64 - w).powi(2));
+                }
+                10.0 * (s.max(1e-12) / e.max(1e-12)).log10()
+            })
+            .collect();
+        let (mean, least) = (
+            snr.iter().sum::<f64>() / snr.len() as f64,
+            snr.iter().copied().fold(f64::INFINITY, f64::min),
+        );
+        eprintln!(
+            "{name}, {what}: {n} frames, SNR against W {mean:.1} dB, at least {least:.1}; the sides {apart:.1} dB apart"
+        );
+        assert!(apart > 45.0, "{what}: {apart} dB");
+        mean
+    })
+}
+
+/// 360° audio (four channels) is mixed to stereo by every export of a timeline, a plain cut's too: its omni channel on
+/// both sides (`omni`, the synthetic recording); a stereo recording's plain cut still copies: its packets are a run of
+/// the source's. With `X5_SAMPLES`, the same of v718, where it is there.
+#[test]
+fn quad_mixed() {
+    let quad = out("synth_quad.insv");
+    let two = out("synth_two.insv");
+    let hz = [500.0, 700.0, 900.0, 1100.0];
+    for (p, hz) in [(&quad, &hz[..]), (&two, &hz[..2])] {
+        export::synth::insv_aac(p, 90, 256, &media::synth::aac(hz, 3)).unwrap();
+    }
+    let (_l, g, cx) = gpu();
+    let snr = omni(&g, &cx, &quad, [0.5, 2.5]);
+    assert!(snr.iter().all(|&x| x > 20.0), "{snr:?}");
+
+    let (tl, path) = (
+        one(&two, vec![edit::Clip::new(0, 0.5, 2.5)]),
+        out("two_copied.mp4"),
+    );
+    export(&g, &cx, edit_job(tl, path.clone(), small(), SMALL, None));
+    let ((sc, theirs, _), (ch, ours, _)) = (sound(&two), sound(&path));
+    let at = theirs.iter().position(|a| *a == ours[0]).expect("copied");
+    eprintln!("stereo: {} packets copied from {at} on", ours.len());
+    assert!((sc, ch) == (2, 2) && ours.len() > 90);
+    assert_eq!(ours, theirs[at..at + ours.len()]);
+
+    if let Some(src) = sample("v718.insv").filter(|p| p.exists()) {
+        let snr = omni(&g, &cx, &src, [2.0, 5.0]);
+        assert!(snr.iter().all(|&x| x > 20.0), "{snr:?}");
+    }
+}
+
 /// `detach` returns at once while a job runs: the queued job is cancelled (its `.part` gone at once), the running one
 /// finishes and publishes, and the thread ends after it.
 #[test]
