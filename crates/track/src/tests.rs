@@ -1674,7 +1674,7 @@ fn coreml() {
             let _ = std::fs::remove_dir_all(&self.0);
         }
     }
-    let root = Rm(std::env::temp_dir().join(format!("x5desk-coreml-test-{}", std::process::id())));
+    let root = Rm(std::env::temp_dir().join(format!("xodesk-coreml-test-{}", std::process::id())));
     std::fs::create_dir_all(&root.0).unwrap();
     let ml = crate::coreml::Yunet::at(&dev, &root.0).unwrap();
     // a full run, then a short one of other tiles: the buffer's tiles past it still hold the full run's

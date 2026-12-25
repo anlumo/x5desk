@@ -1,4 +1,4 @@
-//! The plugin's library this test was built with (`libx5desk_obs.so` on Linux, `.dylib` on macOS), for
+//! The plugin's library this test was built with (`libxodesk_obs.so` on Linux, `.dylib` on macOS), for
 //! tests/symbols.rs (macOS) and tests/e2e.rs.
 use std::{
     env::consts::{DLL_PREFIX, DLL_SUFFIX},
@@ -8,7 +8,7 @@ use std::{
 /// The cdylib beside the test binary (`target/debug/deps`), or with cargo's build-dir layout
 /// (`target/debug/build/obs/<hash>/out`, cargo 1.100) in a sibling hash's dir; the newest if there are several.
 pub fn dylib() -> PathBuf {
-    let name = format!("{DLL_PREFIX}x5desk_obs{DLL_SUFFIX}");
+    let name = format!("{DLL_PREFIX}xodesk_obs{DLL_SUFFIX}");
     let exe = std::env::current_exe().unwrap();
     let dir = exe.parent().unwrap();
     let mut c = vec![dir.join(&name)];

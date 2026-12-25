@@ -681,7 +681,7 @@ fn sizes() {
 #[test]
 fn hints() {
     use std::os::unix::fs::PermissionsExt;
-    let d = std::env::temp_dir().join(format!("x5desk-dri-{}", std::process::id()));
+    let d = std::env::temp_dir().join(format!("xodesk-dri-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir(&d).unwrap();
     let e = || "No suitable graphics adapter found".to_string();
@@ -720,7 +720,7 @@ fn fakes() -> [r::Adapter; 2] {
     ]
 }
 
-/// A fake `x5desk mcp gpu-check`: `sh` running `body` on the host's arguments, `@A`, `@B` (the [`fakes`]' `trying`
+/// A fake `xodesk mcp gpu-check`: `sh` running `body` on the host's arguments, `@A`, `@B` (the [`fakes`]' `trying`
 /// lines) and `@OK` (B passing) replaced; with a log of its own, the host's lines.
 #[cfg(unix)]
 fn kid(name: &str, body: &str) -> (Start, Arc<Mutex<Vec<String>>>) {
@@ -737,7 +737,7 @@ fn kid(name: &str, body: &str) -> (Start, Arc<Mutex<Vec<String>>>) {
     let body = (body.replace("@A", &mcp::cli::trying(&a)))
         .replace("@B", &mcp::cli::trying(&b))
         .replace("@OK", &ok.to_string());
-    let d = std::env::temp_dir().join(format!("x5desk-kid-{}", std::process::id()));
+    let d = std::env::temp_dir().join(format!("xodesk-kid-{}", std::process::id()));
     std::fs::create_dir_all(&d).unwrap();
     let f = d.join(name);
     std::fs::write(

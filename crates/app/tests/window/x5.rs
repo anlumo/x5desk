@@ -1,17 +1,17 @@
-//! x5desk's window hosting agents on a real Insta360 X5 over USB (M4 stage 9): opt-in, `X5_CAMERA_WINDOW=<scratch dir>`
+//! XoDesk's window hosting agents on a real Insta360 X5 over USB (M4 stage 9): opt-in, `X5_CAMERA_WINDOW=<scratch dir>`
 //! (an absolute path: new, empty, or a dir of an earlier run, which it clears; kept afterwards with each process's
 //! output, the agents' log and files). Then only these cases run, in this order, one camera, each within its bound and
 //! the whole run within 15 minutes (a phase gets what is left after what may follow it, each with its overrun:
 //! [`TAIL`]); `X5_WINDOW_CASES` narrows them (`x5` names them all). Every process gets the dir's home, config, cache,
 //! data, runtime and temp dirs (`Tmp::cmd`), its endpoints in the dir; the window gets `realcam` (with `camera` or
-//! `capture`, so it follows the USB bus) only here, `x5desk mcp` `realcam` with its files and tiers in the agents' dir
+//! `capture`, so it follows the USB bus) only here, `xodesk mcp` `realcam` with its files and tiers in the agents' dir
 //! (`mcp-dir=`, the window's `agents=`). Neither Bluetooth nor Wi-Fi: no token opens them, and every agent's
 //! `camera_connect` goes without an address (USB).
 //!
 //! At its start ([`begin`]) it waits up to 20 s for the X5 in USB app mode (saying to choose Android App on its USB
 //! menu), connects once headless (an agent's connect: no clock) and records the camera's state: its mode, white
 //! balance and album (each item's kind, URIs and size). It goes on only with the camera idle in plain Video or Photo,
-//! 360, a mode x5desk ran on an X5 (as `X5_CAMERA_AGENT`), else it names what it found and changes nothing. At its end
+//! 360, a mode XoDesk ran on an X5 (as `X5_CAMERA_AGENT`), else it names what it found and changes nothing. At its end
 //! ([`finish`], each step on its own), also after a failed case or one past its bound: the downloads a failed case left
 //! kept forgotten (by the clean-up after such a case too: [`forget`]), every recording the run started stopped, the
 //! mode and white balance as they began, every item it made deleted and nothing else ([`Ledger`]: an item is the
@@ -21,11 +21,11 @@
 //! pending by a failure settled by [`decide`], never by a late diff of the album; never by a name's pattern;
 //! [`allowed`], an allowlist of the run's tools, refuses any other delete or tool before it is sent; a request refused
 //! tried again an item at a time), the camera released by every process the run started (each ended, by pid, in
-//! order: a window by its `close=` file, `x5desk mcp` by stdin's end or SIGTERM, also past a bound: [`terminate`]), and
+//! order: a window by its `close=` file, `xodesk mcp` by stdin's end or SIGTERM, also past a bound: [`terminate`]), and
 //! a [`Summary`]; anything the end finds wrong
 //! (an item of the run's left, one of the card's gone or changed, the mode or white balance not as it began, a
 //! recording or a process left, an end that did not finish) fails the run, new items not the run's are said only.
-//! Agents' connects never set the camera's clock; the window's own connect does (by design, as the user's own x5desk
+//! Agents' connects never set the camera's clock; the window's own connect does (by design, as the user's own XoDesk
 //! does at every connect). No tool of the run formats the card, sets a favourite or a mark, or changes a setting it
 //! does not set back.
 //!
@@ -39,7 +39,7 @@
 //!   the Camera place's Connect (the hook's `press=connect`, as the user would) connects it and the window hosts.
 //! - `x5clock`: agents' connects through the window's host and through a headless host leave the camera's clock alone:
 //!   their connect notes (the host's log) end without "camera clock set to …" (and the window's host logs no
-//!   "connected by x5desk's window" for its agent's, nor adds a note of a connect with the clock), as the window's own
+//!   "connected by XoDesk's window" for its agent's, nor adds a note of a connect with the clock), as the window's own
 //!   connect's ends, and where the camera reports its clock (`camera_status.clock_offset_s`, read at each connect; an
 //!   X5 may leave it out: then said), the camera's clock minus the computer's does not jump.
 //! - `x5lend`: A renders an agent's export (synth, on this machine's GPU) when the window comes: A lends the camera at
@@ -69,7 +69,7 @@
 //! - `x5delete`: the run's items deleted, timed: one or two alone, then the rest in one request (ms a request, a file;
 //!   what that says of the app's 200-URI requests and an agent's 10).
 //!
-//! The dry run: the same case functions on mcp's simulated camera (the window's `msim=`, `x5desk mcp --sim` with
+//! The dry run: the same case functions on mcp's simulated camera (the window's `msim=`, `xodesk mcp --sim` with
 //! `mcp-sim-dir=`, both in the run's temp dir; no USB bus) when `X5_WINDOW_CASES` names them and `X5_CAMERA_WINDOW` is
 //! unset; not in the default window run. It checks the run's own logic (the order, the waits, the guards and cleanup,
 //! the summary, the delete of its own items only: the simulated card's items stay, as many deleted as made), a case not
@@ -121,9 +121,9 @@ thread_local! {
 /// The camera the run's processes reach.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Cam {
-    /// the X5 over USB: the window with `realcam`, `x5desk mcp` with `realcam,mcp-dir=`
+    /// the X5 over USB: the window with `realcam`, `xodesk mcp` with `realcam,mcp-dir=`
     Real,
-    /// mcp's simulated X5 in the agents' dir: the window with `msim=`, `x5desk mcp --sim` with `mcp-sim-dir=`
+    /// mcp's simulated X5 in the agents' dir: the window with `msim=`, `xodesk mcp --sim` with `mcp-sim-dir=`
     Sim,
 }
 
@@ -587,7 +587,7 @@ struct Start {
     album: Vec<Item>,
 }
 
-/// The mode the run may begin in, from `capture_status`'s answer `st`: idle, 360, plain Video or Photo, a mode x5desk
+/// The mode the run may begin in, from `capture_status`'s answer `st`: idle, 360, plain Video or Photo, a mode XoDesk
 /// ran on an X5 (`X5_CAMERA_AGENT`'s rule); else what it found and why not.
 fn start_mode(st: &Value) -> Result<String, String> {
     let m = st["mode"]["name"].as_str().unwrap_or("none");
@@ -599,7 +599,7 @@ fn start_mode(st: &Value) -> Result<String, String> {
     } else if !MODES.contains(&m) {
         "not plain Video or Photo"
     } else if st["mode"]["tested"] != true {
-        "not a mode x5desk ran on an X5 (another firmware?)"
+        "not a mode XoDesk ran on an X5 (another firmware?)"
     } else {
         return Ok(m.to_string());
     };
@@ -839,12 +839,12 @@ pub struct Rig {
     end: Mutex<End>,
     /// the dry run's item taken by no capture of the run's (`x5guards`' stray): never the run's, left on the card
     stray: Mutex<Option<String>>,
-    /// the dry run's `x5desk mcp`s slowed (`x5guards`' `x5cut`): their downloads at 0.03 MB/s, a gap of 4.4 s before
+    /// the dry run's `xodesk mcp`s slowed (`x5guards`' `x5cut`): their downloads at 0.03 MB/s, a gap of 4.4 s before
     /// each chunk, so none finishes a download kept from before while it runs
     slow: AtomicBool,
 }
 
-/// An `x5desk mcp` of the run's: its stdin's end when it drops, which ends its host in order (the camera released, a
+/// An `xodesk mcp` of the run's: its stdin's end when it drops, which ends its host in order (the camera released, a
 /// recording it started stopped), then [`ended`].
 struct Gk(Kid);
 
@@ -895,7 +895,7 @@ impl Drop for Gw {
 }
 
 /// Process `c` of the run's ended in order: waited for up to `d` (its own end under way), then SIGTERM and 5 s more
-/// (an `x5desk mcp` ends its host so too); the inner drop's SIGKILL after that, which may leave the X5 to fall back to
+/// (an `xodesk mcp` ends its host so too); the inner drop's SIGKILL after that, which may leave the X5 to fall back to
 /// its disk mode (said).
 fn ended(c: &mut Child, d: Duration) -> Option<ExitStatus> {
     let wait = |c: &mut Child, d: Duration| {
@@ -933,7 +933,7 @@ type Live = (u32, Option<PathBuf>);
 
 /// Processes `ps` ended together, those still children of this process (never another's: a pid reaped and reused),
 /// each by its own end in order first: a window by its `close=` file (its hand-back, its host's end stopping an
-/// agent's recording; it takes no signal in order: SIGTERM ends it at once), an `x5desk mcp` by SIGTERM (its host's
+/// agent's recording; it takes no signal in order: SIGTERM ends it at once), an `xodesk mcp` by SIGTERM (its host's
 /// end); up to [`END`], the window's; then SIGKILL and up to [`KILL`]. Those still running after.
 fn terminate(ps: &[Live]) -> Vec<u32> {
     let left = || -> Vec<u32> { ps.iter().map(|p| p.0).filter(|p| ours(*p)).collect() };
@@ -1015,10 +1015,10 @@ fn step(t0: Instant, what: &str) {
     println!("  {:>6.1} s: {what}", t0.elapsed().as_secs_f64());
 }
 
-/// The window's own camera connects, as it says them (`x5desk: camera <model> serial <serial> connected`).
+/// The window's own camera connects, as it says them (`xodesk: camera <model> serial <serial> connected`).
 fn connects(w: &Win) -> usize {
     (w.out().lines())
-        .filter(|l| l.starts_with("x5desk: camera ") && l.ends_with(" connected"))
+        .filter(|l| l.starts_with("xodesk: camera ") && l.ends_with(" connected"))
         .count()
 }
 
@@ -1062,10 +1062,10 @@ fn stopped_uri(s: &str) -> Option<String> {
     (!u.is_empty()).then(|| u.to_string())
 }
 
-/// The pictures the Capture screen's preview showed, as the hook said them (`x5desk: capture: preview: <n> …`).
+/// The pictures the Capture screen's preview showed, as the hook said them (`xodesk: capture: preview: <n> …`).
 fn pictures(o: &str) -> Vec<u64> {
     (o.lines())
-        .filter_map(|l| l.strip_prefix("x5desk: capture: preview: "))
+        .filter_map(|l| l.strip_prefix("xodesk: capture: preview: "))
         .filter_map(|l| l.split(' ').next()?.parse().ok())
         .collect()
 }
@@ -1098,7 +1098,7 @@ const SLACK: f64 = 0.5;
 fn short(len: f64, secs: f64) -> Option<String> {
     (len < secs - SLACK).then(|| {
         format!(
-            "a {secs} s clip holds {len:.3} s of video, {:.3} s short (x5desk's timer cut it short)",
+            "a {secs} s clip holds {len:.3} s of video, {:.3} s short (XoDesk's timer cut it short)",
             secs - len
         )
     })
@@ -1310,7 +1310,7 @@ impl Rig {
         Arc::new(move |n: &str, a: &Value| allowed(n, a, &lock(&l)))
     }
 
-    /// An `x5desk mcp` on endpoint `ep` (`more`: more of its hook's tokens, after a comma): real, with `realcam` and
+    /// An `xodesk mcp` on endpoint `ep` (`more`: more of its hook's tokens, after a comma): real, with `realcam` and
     /// its files and tiers in the agents' dir (`mcp-dir=`); dry, `--sim` on the simulated camera there
     /// (`mcp-sim-dir=`). A 2025-11-25 client, guarded.
     fn mcp(&self, ep: &Path, more: &str) -> Gk {
@@ -1330,14 +1330,14 @@ impl Rig {
                 };
                 let d = self.d.display();
                 let mut c = (self.t).cmd(ep, &format!("mcp-sim-dir={d}{slow}{more}"));
-                c.env("X5DESK_MCP_TIERS", self.tiers_now())
+                c.env("XODESK_MCP_TIERS", self.tiers_now())
                     .args(["mcp", "--sim"]);
                 c
             }
         };
         let mut k = Kid::spawn(c);
         k.guard = Some(self.guard());
-        self.spawned(k.pid(), format!("x5desk mcp on {}", ep.display()), None);
+        self.spawned(k.pid(), format!("xodesk mcp on {}", ep.display()), None);
         let mut k = Gk(k);
         k.init();
         k
@@ -1431,7 +1431,7 @@ impl Rig {
                 e.contains("in use") || e.contains("app mode") || e.contains("still connecting");
             assert!(
                 again && Instant::now() < end,
-                "camera_connect: {e} (another app connected to the X5, x5desk's own window?)"
+                "camera_connect: {e} (another app connected to the X5, XoDesk's own window?)"
             );
             if e.contains("app mode") {
                 self.tell(&mut told)
@@ -2452,7 +2452,7 @@ fn stuck(r: &Rig) {
     r.record(&mut a, "x5stuck's recording");
     let w = r.window("stuck", &r.ep("es3"), &r.t.dir("w3"), ",camera");
     w.said(
-        "x5desk: agents: the camera is in use by another process",
+        "xodesk: agents: the camera is in use by another process",
         60.0,
     );
     // set only while still the running phase: a thread past its bound, in its grace, sets nothing
@@ -2484,10 +2484,10 @@ fn x5_handover(r: &Rig) {
         &format!("the window took over (host {})", s["host"]["id"]),
     );
     let l = since(&r.d, m);
-    assert!(l.contains("yields to x5desk's window"), "{l}");
+    assert!(l.contains("yields to XoDesk's window"), "{l}");
     r.on(&mut a, &w);
     let c = a.ok("camera_status", json!({}));
-    assert_eq!(c["session"], "x5desk's window's", "{c}");
+    assert_eq!(c["session"], "XoDesk's window's", "{c}");
     // the window's own connect set the camera's clock (its connect's note), as every connect of the user's
     let set = until(15.0, || {
         (notes(&mut a).iter())
@@ -2536,13 +2536,13 @@ fn x5_held(r: &Rig) {
     let more = format!(",camera=settings{}", presses(&r.t));
     let mut w = r.window("held", &e2, &wd, &more);
     w.said(
-        "x5desk: agents: the camera is in use by another process",
+        "xodesk: agents: the camera is in use by another process",
         60.0,
     );
     step(t0, "the window on E2 refused to host: the camera is in use");
     let l = || std::fs::read_to_string(wd.join("mcp.log")).unwrap_or_default();
     assert!(
-        l().contains("x5desk's window does not host: the camera is in use"),
+        l().contains("XoDesk's window does not host: the camera is in use"),
         "{}",
         l()
     );
@@ -2550,7 +2550,7 @@ fn x5_held(r: &Rig) {
     // simulated camera's refusal says 0xe00002c5 everywhere)
     let line = |w: &Win| {
         (w.out().lines()).find_map(|l| {
-            l.strip_prefix("x5desk: camera: connect: ")
+            l.strip_prefix("xodesk: camera: connect: ")
                 .map(String::from)
         })
     };
@@ -2599,7 +2599,7 @@ fn x5_held(r: &Rig) {
     c.kind("window", 30.0);
     r.on(&mut c, &w);
     let s = c.ok("camera_status", json!({}));
-    assert_eq!(s["session"], "x5desk's window's", "{s}");
+    assert_eq!(s["session"], "XoDesk's window's", "{s}");
     if !r.real() {
         assert_eq!(
             camlog(&r.d, w.pid(), "clock"),
@@ -2654,14 +2654,14 @@ fn x5_clock(r: &Rig) {
             .collect::<Vec<_>>()
     };
     // the window's host logs an agent's connect's outcome: "connected …" without the clock, or "connected by
-    // x5desk's window (its own session)" had it turned out to be one with the clock
+    // XoDesk's window (its own session)" had it turned out to be one with the clock
     let l1 = said(n0);
     println!("  through the window's host: {l1:?}");
     assert!(!l1.is_empty(), "{}", log(&r.d));
     assert!(
         (l1.iter())
             .all(|l| !l.contains("camera clock set to")
-                && !l.contains("connected by x5desk's window")),
+                && !l.contains("connected by XoDesk's window")),
         "{l1:?}"
     );
     let k1 = clocked(&mut a);
@@ -2785,7 +2785,7 @@ fn x5_lend(r: &Rig) {
     let said = l();
     assert!(
         said.lines()
-            .any(|x| x.ends_with("yields to x5desk's window")),
+            .any(|x| x.ends_with("yields to XoDesk's window")),
         "{said}"
     );
     let part = PathBuf::from(format!("{}.part", out.display()));
@@ -2804,7 +2804,7 @@ fn x5_capture(r: &Rig) {
     let mut a = r.mcp(&e, "");
     a.kind("window", 30.0);
     r.on(&mut a, &w);
-    w.said("x5desk: tab: camera", 30.0);
+    w.said("xodesk: tab: camera", 30.0);
     // its preview showing pictures (the simulated camera streams none: the Capture screen shown is all it shows)
     if r.real() {
         let ok = until(60.0, || pictures(&w.out()).iter().any(|n| *n > 0));
@@ -3008,7 +3008,7 @@ fn resume_once(r: &Rig, secs: &mut u64, attempt: u32) -> Result<(), String> {
         // the sidecars first, the log after: read before a log without the window's host's start, they are A's (A's
         // cut); read with it there, they may be the window's (compared with A's cut; A's own only grow)
         let sc = sidecars(&agent);
-        host = host || since(&r.d, m).contains(" started in x5desk's window");
+        host = host || since(&r.d, m).contains(" started in XoDesk's window");
         for (f, off) in &sc {
             match (host, cut.get(f)) {
                 (false, _) => {
@@ -3059,7 +3059,7 @@ fn resume_once(r: &Rig, secs: &mut u64, attempt: u32) -> Result<(), String> {
     // the files the window's lane finished: those its host's log says it downloaded, after its start
     let l = since(&r.d, m);
     let at = l
-        .find(" started in x5desk's window")
+        .find(" started in XoDesk's window")
         .expect("the window's host");
     let after = |p: &Path| l[at..].contains(&format!("downloaded {}", p.display()));
     let resumed: Vec<&PathBuf> = got.iter().filter(|p| after(p)).collect();
@@ -3196,7 +3196,7 @@ fn x5_quit(r: &Rig) {
     step(t0, "an agent records through the window");
     std::thread::sleep(Duration::from_secs(2));
     std::fs::write(&f, b"").unwrap();
-    let o = w.said("x5desk: quit: answered now", 30.0);
+    let o = w.said("xodesk: quit: answered now", 30.0);
     let q = asked(&o);
     println!("  asked: {q:?}");
     assert!(
@@ -3237,8 +3237,8 @@ fn x5_disc(r: &Rig) {
     r.on(&mut a, &w);
     r.record(&mut a, "x5disc's recording");
     press(&r.t, &w, &["disconnect"]);
-    let o = w.said("x5desk: disconnect: asked: ", 10.0);
-    let q = (o.lines()).find_map(|l| l.strip_prefix("x5desk: disconnect: asked: "));
+    let o = w.said("xodesk: disconnect: asked: ", 10.0);
+    let q = (o.lines()).find_map(|l| l.strip_prefix("xodesk: disconnect: asked: "));
     println!("  asked: {q:?}");
     assert!(
         q.is_some_and(|q| q.starts_with("An agent's recording runs on it (0:")),
@@ -3247,15 +3247,15 @@ fn x5_disc(r: &Rig) {
     press(&r.t, &w, &["disc-yes"]);
     let o = w.said("; disconnecting", 45.0);
     let said = (o.lines())
-        .find_map(|l| l.strip_prefix("x5desk: disconnect: the agent's recording: "))
+        .find_map(|l| l.strip_prefix("xodesk: disconnect: the agent's recording: "))
         .unwrap()
         .to_string();
     let uri = stopped_uri(&said).unwrap_or_else(|| panic!("{said}"));
     let at = |s: &str| o.find(s).unwrap_or_else(|| panic!("no {s:?}:\n{o}"));
     assert!(
-        at("x5desk: disconnect: answered yes") < at("x5desk: disconnect: agents paused")
-            && at("x5desk: disconnect: agents paused")
-                < at("x5desk: disconnect: the agent's recording"),
+        at("xodesk: disconnect: answered yes") < at("xodesk: disconnect: agents paused")
+            && at("xodesk: disconnect: agents paused")
+                < at("xodesk: disconnect: the agent's recording"),
         "{o}"
     );
     let conn = |a: &mut Kid| a.ok("status", json!({}))["camera"]["connection"].clone();
@@ -3287,14 +3287,14 @@ fn x5_disc(r: &Rig) {
     r.record(&mut a, "x5disc's second recording");
     heads(&w, "Stop agents' jobs", 30.0);
     press(&r.t, &w, &["stop"]);
-    let o = w.said("x5desk: activity: stop asked: ", 10.0);
+    let o = w.said("xodesk: activity: stop asked: ", 10.0);
     let q = (o.lines())
-        .find_map(|l| l.strip_prefix("x5desk: activity: stop asked: "))
+        .find_map(|l| l.strip_prefix("xodesk: activity: stop asked: "))
         .unwrap();
     println!("  asked: {q}");
     assert!(q.contains("A recording an agent started: 0:"), "{q}");
     press(&r.t, &w, &["stop-yes"]);
-    let p = "x5desk: activity: stopped agents' jobs: ";
+    let p = "xodesk: activity: stopped agents' jobs: ";
     let o = w.said(p, 45.0);
     let said = (o.lines())
         .find_map(|l| l.strip_prefix(p))
@@ -3700,7 +3700,7 @@ fn pending_check() {
         ok: ok.map(at),
     };
     let leave = |a: Act| matches!(a, Act::Leave(_));
-    let stop = "2026 x5desk-test stopped the recording this host started: /DCIM/Camera01/VID_9_00_9.insv\n";
+    let stop = "2026 xodesk-test stopped the recording this host started: /DCIM/Camera01/VID_9_00_9.insv\n";
     // never begun: nothing claimed, nothing stopped
     assert!(leave(decide(&p(None), true, Some(5), "", at(20))));
     assert!(leave(decide(&p(None), true, Some(10), "", at(20))));
@@ -3884,7 +3884,7 @@ fn settle_check() {
         l.pending = p;
         Mutex::new(l)
     };
-    let stop = "2026 x5desk-test stopped the recording this host started: /DCIM/Camera01/VID_9_00_9.insv\n";
+    let stop = "2026 xodesk-test stopped the recording this host started: /DCIM/Camera01/VID_9_00_9.insv\n";
     // never begun: the user's recording and a foreign item
     let b = book(Some(p(None)));
     let mut h = FakeHost::new([user.clone(), vec![f.clone()]].concat(), None);
@@ -4008,7 +4008,7 @@ fn opt_in_check() {
     assert!(unknown(Some("hosts,x5hled"), false).is_some_and(|e| e.contains("x5hled")));
 }
 
-/// The run begins only idle in plain Video or Photo, 360, a mode x5desk ran on an X5; else it names what it found.
+/// The run begins only idle in plain Video or Photo, 360, a mode XoDesk ran on an X5; else it names what it found.
 fn start_check() {
     let st = |m: &str, lens: &str, cap: bool, tested: bool| {
         let mode = json!({ "name": m, "label": "L", "tested": tested });
@@ -4029,7 +4029,7 @@ fn start_check() {
         ),
         (
             st("PHOTO_SINGLE", "360", false, false),
-            "not a mode x5desk ran",
+            "not a mode XoDesk ran",
         ),
         (json!({}), "it captures"),
     ] {
@@ -4336,8 +4336,8 @@ fn said_check() {
         "0; their recording: stopped the recording this host started: /DCIM/a.insv; disconnecting";
     assert_eq!(stopped_uri(d).as_deref(), Some("/DCIM/a.insv"));
     assert_eq!(stopped_uri("the recording may still run"), None);
-    let o = "x5desk: capture: preview: 0 pictures shown\nx5desk: capture: agent: none\nx5desk: capture: preview: \
-             150 pictures shown\nx5desk: capture: preview: none\n";
+    let o = "xodesk: capture: preview: 0 pictures shown\nxodesk: capture: agent: none\nxodesk: capture: preview: \
+             150 pictures shown\nxodesk: capture: preview: none\n";
     assert_eq!(pictures(o), [0, 150]);
     // a host's notes after earlier ones (its last ten slide on) that tell of the clock: set or a sync failed
     let v = |x: &[&str]| x.iter().map(|s| s.to_string()).collect::<Vec<_>>();

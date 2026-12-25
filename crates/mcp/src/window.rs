@@ -1,9 +1,9 @@
-//! x5desk's window hosts agents ([`Hosting`], unix): on a tokio runtime of its own it takes the endpoint over
-//! ([`endpoint::take`]: nobody hosts, or a headless `x5desk mcp` host yields; one that is busy finishes its jobs first,
+//! XoDesk's window hosts agents ([`Hosting`], unix): on a tokio runtime of its own it takes the endpoint over
+//! ([`endpoint::take`]: nobody hosts, or a headless `xodesk mcp` host yields; one that is busy finishes its jobs first,
 //! asked again with the same token so its wait lasts, and may lend the camera meanwhile), then runs a host over the
 //! window's own workers ([`Host::attach`]) and serves the endpoint's connections on it; the window's own connection
 //! ([`Hosting::local`]) is the privileged client `window`. While another hosts and stays (another window, an older
-//! `x5desk mcp`, one that does not answer or drops the yield) it asks again every [`AGAIN`]; one that cannot host (the
+//! `xodesk mcp`, one that does not answer or drops the yield) it asks again every [`AGAIN`]; one that cannot host (the
 //! endpoint, its bind, the host's start failed) asks again only when told to ([`Hosting::retry`],
 //! [`Hosting::take_now`]), so no host is made to yield again and again for nothing. Why it does not host is its state
 //! ([`HostSt::Client`], [`HostSt::Failed`]) and a line on stderr and in its agents' log, once until the reason changes.
@@ -18,7 +18,7 @@
 //! (`Info::held`) right after a lend, a yield or a stale socket is tried again every [`TRY`] within [`CLAIM`] (that
 //! host let go of the camera, its USB claim goes a moment later); the window's end stops it. Bound with nobody of its
 //! endpoint holding the camera, one still refused so (with nobody there before, the first: as the plug's connect, said
-//! at once; one under way at the bound waited for) is a split endpoint (an `x5desk mcp` on another endpoint, or
+//! at once; one under way at the bound waited for) is a split endpoint (an `xodesk mcp` on another endpoint, or
 //! another app holds the camera): the window does not serve ([`SPLIT`]: its host ended, the socket removed) and tries
 //! the camera itself no more: once its camera is connected (the user's Connect, a replug's auto-connect) it hosts, and
 //! every [`AGAIN`] it looks at its endpoint: a host there that holds the camera, or a window's, is asked as at first
@@ -56,7 +56,7 @@ use std::{
 use tokio::{runtime::Runtime, task::JoinHandle};
 use tokio_util::sync::CancellationToken;
 
-/// How often a window that another hosts (another window, an older `x5desk mcp`, one that did not answer) asks again,
+/// How often a window that another hosts (another window, an older `xodesk mcp`, one that did not answer) asks again,
 /// and a split one looks at its endpoint.
 #[cfg(not(test))]
 pub const AGAIN: Duration = Duration::from_secs(30);
@@ -68,17 +68,17 @@ pub const AGAIN: Duration = Duration::from_secs(1);
 /// one leaves what is unfinished to the next host (renders settled by identity, the queue as saved last).
 pub const END: Duration = Duration::from_secs(7);
 
-/// What the window says while an older `x5desk mcp` hosts.
-pub const OLD: &str = "An older x5desk mcp hosts; restart the agent's session";
+/// What the window says while an older `xodesk mcp` hosts.
+pub const OLD: &str = "An older xodesk mcp hosts; restart the agent's session";
 
 /// What the window says while the host closes the connection without answering its yield.
-pub const DROPPED: &str = "the x5desk mcp that hosts closed the connection without answering";
+pub const DROPPED: &str = "the xodesk mcp that hosts closed the connection without answering";
 
 /// Why the window does not host once its takeover's task panicked: nothing asks again ([`Hosting::retry`] neither).
 const PANICKED: &str = "the takeover's task panicked (until the window starts again)";
 
 /// What the window says while another process holds its camera after it bound (module doc), until its camera connects.
-pub const SPLIT: &str = "the camera is in use by another process (an x5desk mcp on another endpoint, with another \
+pub const SPLIT: &str = "the camera is in use by another process (an xodesk mcp on another endpoint, with another \
                          XDG_CONFIG_HOME or XDG_RUNTIME_DIR, or another app): this window hosts no agents beside it";
 
 /// How long the window's own connect after it bound may take to get past the camera's USB claim before it serves: a
@@ -110,7 +110,7 @@ pub enum HostSt {
     Waiting { busy: Busy },
     /// the window hosts: so many agents' connections (not the window's own)
     Hosting { clients: usize },
-    /// another hosts and stays (another window, an older `x5desk mcp`, one that did not answer, dropped the yield or
+    /// another hosts and stays (another window, an older `xodesk mcp`, one that did not answer, dropped the yield or
     /// said it yields but did not end): asked again later
     Client { why: String },
     /// the window cannot host (the endpoint, its bind, the host's start): tried again only when told to
@@ -215,8 +215,8 @@ impl Me {
             {
                 // the log first: once the line is printed, the agents' log has it too
                 self.log
-                    .line(&format!("x5desk's window does not host: {why}"));
-                eprintln!("x5desk: agents: {why}");
+                    .line(&format!("XoDesk's window does not host: {why}"));
+                eprintln!("xodesk: agents: {why}");
                 *s = Some(why)
             }
         }
@@ -234,7 +234,7 @@ impl Me {
     }
 }
 
-/// x5desk's window's hosting (module doc).
+/// XoDesk's window's hosting (module doc).
 pub struct Hosting {
     rt: Option<Runtime>,
     me: Arc<Me>,
@@ -242,7 +242,7 @@ pub struct Hosting {
 
 impl Hosting {
     /// Starts hosting at endpoint `ep` with `o` (the window's tiers, folders, render backend) over the window's
-    /// workers `a`: a 2-worker runtime (as `x5desk mcp`'s), the takeover on its blocking thread, then
+    /// workers `a`: a 2-worker runtime (as `xodesk mcp`'s), the takeover on its blocking thread, then
     /// [`Host::attach`] and the accept loop. Fails only when the runtime cannot be made.
     pub fn start(o: Opts, a: Attach, ep: PathBuf) -> Result<Hosting, String> {
         let rt = tokio::runtime::Builder::new_multi_thread()
@@ -250,7 +250,7 @@ impl Hosting {
             .thread_name("x5-mcp-window")
             .enable_all()
             .build()
-            .map_err(|e| format!("x5desk's window's agents' host: {e}"))?;
+            .map_err(|e| format!("XoDesk's window's agents' host: {e}"))?;
         let me = Arc::new(Me::new(Log::new(
             (o.dir.as_ref().map(|d| d.join("mcp.log"))).or_else(crate::log::file),
             Secrets::default(),
@@ -1066,11 +1066,11 @@ async fn drive(me: Arc<Me>, o: Opts, a: Attach, ep: PathBuf) {
                     Take::Old => OLD.into(),
                     Take::Dropped => DROPPED.into(),
                     Take::Silent { yielded: true } => format!(
-                        "the x5desk mcp that hosts said it yields but did not end within {} s",
+                        "the xodesk mcp that hosts said it yields but did not end within {} s",
                         POLL.as_secs()
                     ),
                     _ => format!(
-                        "the x5desk mcp that hosts did not answer within {} s",
+                        "the xodesk mcp that hosts did not answer within {} s",
                         ANSWER.as_secs()
                     ),
                 };

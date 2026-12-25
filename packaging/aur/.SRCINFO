@@ -1,4 +1,4 @@
-pkgbase = x5desk-bin
+pkgbase = xodesk-bin
 	pkgdesc = Unofficial desktop app for the Insta360 X5 360° camera: player, editor, camera control, live output and export
 	pkgver = 0.1.0
 	pkgrel = 1
@@ -30,11 +30,11 @@ pkgbase = x5desk-bin
 	optdepends = pipewire: the PipeWire camera output
 	optdepends = xdg-desktop-portal: file dialogs
 	optdepends = xdg-utils: Show in folder
-	provides = x5desk
-	conflicts = x5desk
+	provides = xodesk
+	conflicts = xodesk
 	options = !strip
 	options = !debug
-	source = https://github.com/anlumo/x5desk/releases/download/v0.1.0/x5desk-0.1.0-x86_64-linux.tar.gz
+	source = https://github.com/anlumo/x5desk/releases/download/v0.1.0/xodesk-0.1.0-x86_64-linux.tar.gz
 	sha256sums = 0000000000000000000000000000000000000000000000000000000000000000
 
-pkgname = x5desk-bin
+pkgname = xodesk-bin

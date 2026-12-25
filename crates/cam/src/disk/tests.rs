@@ -14,7 +14,7 @@ use std::{
 fn dir(n: &str) -> PathBuf {
     let d = std::env::var_os("X5_FIXTURES")
         .map_or_else(std::env::temp_dir, PathBuf::from)
-        .join(format!("x5desk-{n}-{}", std::process::id()));
+        .join(format!("xodesk-{n}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&d);
     fs::create_dir_all(&d).unwrap();
     d

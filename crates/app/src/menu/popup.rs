@@ -18,7 +18,7 @@
 //! files, then Clear Menu.
 //!
 //! The test hook's press names (`press.rs`): `logo` opens it (never closes it), `menu-<menu id>` a submenu (Open
-//! Recent's `menu-file.recent`), `menu-<item id>` clicks an item (a disabled one is said, `x5desk: menu: <id>:
+//! Recent's `menu-file.recent`), `menu-<item id>` clicks an item (a disabled one is said, `xodesk: menu: <id>:
 //! disabled`; Open Recent's `menu-file.recent.<n>`, `menu-file.recent.clear`); `menu=` queues an item's names
 //! ([`names`]).
 
@@ -388,11 +388,11 @@ fn entry(ui: &mut egui::Ui, c: Cmd, title: &str, on: bool, hook: bool) -> Option
 }
 
 /// Whether item `id` drawn as `res`, enabled (`on`) or not, was picked: clicked, or the test hook's press name
-/// `menu-<id>` (a disabled one's said, `x5desk: menu: <id>: disabled`, the popup left open); the popup closed then.
+/// `menu-<id>` (a disabled one's said, `xodesk: menu: <id>: disabled`, the popup left open); the popup closed then.
 fn picked(ui: &egui::Ui, res: &egui::Response, id: &str, on: bool, hook: bool) -> bool {
     let hit = hook && press::hit(&format!("menu-{id}"));
     if hit && !on {
-        eprintln!("x5desk: menu: {id}: disabled")
+        eprintln!("xodesk: menu: {id}: disabled")
     }
     let p = on && (hit || res.clicked());
     if p {

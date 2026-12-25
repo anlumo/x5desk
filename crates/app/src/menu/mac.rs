@@ -1,11 +1,11 @@
 //! The macOS menu bar, built from the table (`BAR`) in the app creator in place of winit's one-menu bar ([`install`]):
-//! x5desk, File, Edit, View, Playback, Clip, Camera, Stream, Window (`NSApp.windowsMenu`), Help (`NSApp.helpMenu`,
-//! which gets AppKit's search field); the app menu's Services (`NSApp.servicesMenu`). Our items target one `X5deskMenu`
+//! XoDesk, File, Edit, View, Playback, Clip, Camera, Stream, Window (`NSApp.windowsMenu`), Help (`NSApp.helpMenu`,
+//! which gets AppKit's search field); the app menu's Services (`NSApp.servicesMenu`). Our items target one `XodeskMenu`
 //! (`run:`, the tag the item's place among the table's items, [`real`]), which asks for the command through the
 //! window's inbox (`inbox::Ask::Menu`; a command that shows something brings a minimised or hidden window back first,
 //! `finder::front`, and says so: `fronted`); its `validateMenuItem:` reads the state the last UI pass published
 //! (`menu::state`), a command on the window's content only while the egui window is key. Undo, Redo, Cut, Copy, Paste
-//! and Select All are nil-target (`undo:` …): a native panel keeps its own, and our `X5deskEdit` responder takes them
+//! and Select All are nil-target (`undo:` …): a native panel keeps its own, and our `XodeskEdit` responder takes them
 //! for egui, between winit's view and the window (NSWindow answers `undo:` from its own undo manager, so after the
 //! window it would never get it; the slot re-asserted each pass, [`rechain`]). The second keys (Cmd-Y, Cmd-=) are
 //! hidden items AppKit still matches. Plain keys (Space, S, K, ⌫, the arrows) show only while their menu is open
@@ -109,7 +109,7 @@ define_class!(
     // SAFETY: NSObject has no subclassing requirements, and Target implements no Drop
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
-    #[name = "X5deskMenu"]
+    #[name = "XodeskMenu"]
     struct Target;
 
     impl Target {
@@ -133,13 +133,13 @@ define_class!(
                 let e = app.currentEvent();
                 if e.is_some_and(|e| e.r#type() == NSEventType::KeyDown && e.isARepeat()) {
                     if hook() {
-                        eprintln!("x5desk: menu: {}: a repeat, dropped", id(c))
+                        eprintln!("xodesk: menu: {}: a repeat, dropped", id(c))
                     }
                     return;
                 }
                 with(|b| b.win.iter().for_each(|(w, _)| w.toggleFullScreen(None)));
                 if hook() {
-                    eprintln!("x5desk: menu: ran {}", id(c))
+                    eprintln!("xodesk: menu: ran {}", id(c))
                 }
                 return;
             }
@@ -148,7 +148,7 @@ define_class!(
                 unhid || n > 0
             };
             if fronted && hook() {
-                eprintln!("x5desk: menu: {}: window shown first", id(c))
+                eprintln!("xodesk: menu: {}: window shown first", id(c))
             }
             inbox::push(Ask::Menu { cmd: c, fronted })
         }
@@ -207,7 +207,7 @@ define_class!(
     // SAFETY: NSResponder has no subclassing requirements, and Edit implements no Drop
     #[unsafe(super(NSResponder))]
     #[thread_kind = MainThreadOnly]
-    #[name = "X5deskEdit"]
+    #[name = "XodeskEdit"]
     struct Edit;
 
     impl Edit {
@@ -407,7 +407,7 @@ fn plain(menu: &NSMenu, on: bool) {
 }
 
 /// Before AppKit starts (main): the Edit menu's system extras off, in the registration domain only (never stored, seen
-/// by x5desk alone): Emoji & Symbols and Start Dictation… (their picks reach no egui field: winit's `insertText:` takes
+/// by XoDesk alone): Emoji & Symbols and Start Dictation… (their picks reach no egui field: winit's `insertText:` takes
 /// text only while composing), AutoFill (undocumented, as found in AppKit) and Writing Tools; automatic window tabbing
 /// off (no tab items in View and Window).
 pub fn prepare() {
@@ -469,7 +469,7 @@ fn fn_f(mtm: MainThreadMarker) -> Retained<NSMenuItem> {
 /// runs them once; enabled items take theirs in AppKit, which egui then never gets.
 pub fn install(cc: &eframe::CreationContext) {
     let Some(mtm) = MainThreadMarker::new() else {
-        return eprintln!("x5desk: the menu bar needs the main thread: the keymap takes its keys");
+        return eprintln!("xodesk: the menu bar needs the main thread: the keymap takes its keys");
     };
     if with(|_| ()).is_some() {
         return;
@@ -482,7 +482,7 @@ pub fn install(cc: &eframe::CreationContext) {
             msg_send![Edit::alloc(mtm), init],
         )
     };
-    let bar = NSMenu::initWithTitle(NSMenu::alloc(mtm), &NSString::from_str("x5desk"));
+    let bar = NSMenu::initWithTitle(NSMenu::alloc(mtm), &NSString::from_str("XoDesk"));
     // AppKit keeps the Services menu it was given first (winit's: `setServicesMenu:` changes nothing after it, macOS
     // 27), and fills only that one: ours takes it over
     let services = app.servicesMenu().unwrap_or_else(|| NSMenu::new(mtm));
@@ -576,7 +576,7 @@ pub fn install(cc: &eframe::CreationContext) {
     let native = win.is_some();
     if !native {
         eprintln!(
-            "x5desk: the menu bar found no AppKit window: the keymap takes the keys its disabled items leave"
+            "xodesk: the menu bar found no AppKit window: the keymap takes the keys its disabled items leave"
         )
     }
     let b: &'static Bar = Box::leak(Box::new(Bar {
@@ -597,7 +597,7 @@ pub fn install(cc: &eframe::CreationContext) {
     super::NATIVE.store(native, Relaxed);
     if hook() {
         eprintln!(
-            "x5desk: menu: layout {}",
+            "xodesk: menu: layout {}",
             layout().as_deref().unwrap_or("unknown")
         )
     }
@@ -699,7 +699,7 @@ pub fn unsaved(on: bool) {
             w.setDocumentEdited(on);
             if hook() {
                 let s = ["off", "on"][w.isDocumentEdited() as usize];
-                eprintln!("x5desk: window: the unsaved dot {s}")
+                eprintln!("xodesk: window: the unsaved dot {s}")
             }
         }
     });
@@ -708,7 +708,7 @@ pub fn unsaved(on: bool) {
 /// Help's keys `keys` of item `id` as the bar holds them (main thread, the bar up): AppKit localises key equivalents
 /// by the keyboard layout (a French one shows Cmd-& for Cmd-1, Cmd-À for Cmd-0; an Austrian one makes the hidden
 /// Cmd-= Cmd-*, a Swedish one Cmd-`), so each key is the installed item's where only its characters differ from the
-/// table's ([`super::relabel_keys`]); else as given: no bar, a key AppKit blanked (x5desk Help's on a US layout).
+/// table's ([`super::relabel_keys`]); else as given: no bar, a key AppKit blanked (XoDesk Help's on a US layout).
 pub fn relabel(id: &str, keys: &str) -> Option<String> {
     let item = super::find(id)?;
     // Help's keys in order (`help_rows`: none plain), each with its place among the item's (0: its own, n: `also`'s)
@@ -807,29 +807,29 @@ fn activate() {
 }
 
 /// The test hook's `menu=` with the bar up (a hook's thread): the app activated as a click would ([`activate`];
-/// `x5desk: menu: key yes|no (app active)|no (app inactive)`, whether the egui window is key as the items are
+/// `xodesk: menu: key yes|no (app active)|no (app inactive)`, whether the egui window is key as the items are
 /// validated, and if not the app active), then each item named, found by its identifier (Open Recent's once its submenu
 /// was built, [`item`]; a submenu's refused), its menu validated (`update`, as opening it would) and its state said
-/// (`x5desk: menu: <id>: enabled|disabled`), then performed as a click performs it (`performActionForItemAtIndex:`, its
+/// (`xodesk: menu: <id>: enabled|disabled`), then performed as a click performs it (`performActionForItemAtIndex:`, its
 /// `run:` action or AppKit's; none when disabled).
 pub fn menu(ids: Vec<String>) {
     activate();
     on_main(move |m| {
-        eprintln!("x5desk: menu: key {}", Focus::now(m).said());
+        eprintln!("xodesk: menu: key {}", Focus::now(m).said());
         for id in ids {
             let Some((i, m, run)) = with(|b| item(b, &id)).flatten() else {
-                eprintln!("x5desk: menu: {id}: no such item");
+                eprintln!("xodesk: menu: {id}: no such item");
                 continue;
             };
             // a submenu's item opens it: menu tracking, which would hold the run loop
             if matches!(run, Some(Do::Services | Do::Recent)) {
-                eprintln!("x5desk: menu: {id}: a submenu");
+                eprintln!("xodesk: menu: {id}: a submenu");
                 continue;
             }
             m.update();
             let on = i.isEnabled();
             eprintln!(
-                "x5desk: menu: {id}: {}",
+                "xodesk: menu: {id}: {}",
                 if on { "enabled" } else { "disabled" }
             );
             if on {
@@ -867,15 +867,15 @@ fn needs_update(menu: &NSMenu) {
     }
 }
 
-/// The test hook's `menudump=` with the bar up (a hook's thread): activated as `menu=` is (`x5desk: menu: key …` as the
+/// The test hook's `menudump=` with the bar up (a hook's thread): activated as `menu=` is (`xodesk: menu: key …` as the
 /// dump validates), Open Recent built as opening it would, the file's steps taken, one a line ([`step`]: a menu opened
 /// or closed for its delegate, an item retitled as another window's validation does, the responder taken out of its
 /// slot), each menu validated, then the table's lines with what AppKit holds (`… | want <…> | got "<title>" <action>
 /// "<key>" <mask> <on|off|appkit-on|appkit-off> <✓|-> <shown|hidden|hidden when-hidden>`: AppKit's own items as AppKit
 /// validated them, not counted; a hidden item whose key AppKit still matches; AppKit's own rewrite said, not counted:
-/// x5desk Help's key blanked; the plain keys wanted shown while their menu is open), Open Recent's items in order as
+/// XoDesk Help's key blanked; the plain keys wanted shown while their menu is open), Open Recent's items in order as
 /// AppKit holds them (`… dump: file.recent items: <ids, separator>`, ` | want <…> MISMATCH`, counted, where it holds
-/// anything else), `x5desk: menu: dump: <n> mismatches`, Fn-F on AppKit's hidden full-screen item ([`fn_f`], `… dump:
+/// anything else), `xodesk: menu: dump: <n> mismatches`, Fn-F on AppKit's hidden full-screen item ([`fn_f`], `… dump:
 /// fn-f on|off`), AppKit's additions to Edit, View and Window (`… dump: <menu id> extras: <titles>|none`, Window's list
 /// of windows left out), automatic window tabbing (`… dump: window tabbing on|off`), the Edit responder in its slot (`…
 /// dump: responder ours|not ours`) and whether NSApp's Services, Windows and Help menus are ours; written in one piece.
@@ -891,8 +891,8 @@ pub fn dump(ctx: &eframe::egui::Context, steps: String) {
             .collect();
         let lines = with(|b| dump_lines(b, f.key, m)).unwrap_or_default();
         let s = (said.iter().chain(&lines))
-            .fold(format!("x5desk: menu: key {}\n", f.said()), |s, l| {
-                s + "x5desk: " + l + "\n"
+            .fold(format!("xodesk: menu: key {}\n", f.said()), |s, l| {
+                s + "xodesk: " + l + "\n"
             });
         eprint!("{s}")
     });
@@ -1091,7 +1091,7 @@ fn dump_lines(b: &Bar, key: bool, mtm: MainThreadMarker) -> Vec<String> {
         // Quit rerouted (`finder::reroute`): the handler's `quit:`
         let sub = |m: &NSMenu| ns.submenu().is_some_and(|x| std::ptr::eq(&*x, m));
         let act_ok = match item.map(|i| i.run) {
-            Some(Do::Quit) => act == "quit:" && target.as_deref() == Some("X5deskAppleEvents"),
+            Some(Do::Quit) => act == "quit:" && target.as_deref() == Some("XodeskAppleEvents"),
             Some(Do::Services) => sub(&b.services),
             Some(Do::Recent) => sub(&b.recent),
             // ours, at our target (Open Recent's items too); AppKit's nil-target
@@ -1328,8 +1328,8 @@ fn send(mtm: MainThreadMarker, code: u16, flags: u64, repeat: bool) {
 }
 
 /// The test hook's `keys=` with the bar up (a hook's thread), one spec after another: `text:` as egui's events
-/// (`menu::keys`: typing, no menu's); a key activated as `menu=` is (`x5desk: keys: key yes|no (…)` as it is sent)
-/// and sent as a real press ([`send`]; `repeat:<spec>` a held key's repeat), said once sent (`x5desk: keys: <spec>`),
+/// (`menu::keys`: typing, no menu's); a key activated as `menu=` is (`xodesk: keys: key yes|no (…)` as it is sent)
+/// and sent as a real press ([`send`]; `repeat:<spec>` a held key's repeat), said once sent (`xodesk: keys: <spec>`),
 /// then two UI passes waited for (3 s at most: a minimised window runs none), so each spec lands in a pass of its own.
 pub fn keys(ctx: &eframe::egui::Context, specs: Vec<String>) {
     for s in specs {
@@ -1346,14 +1346,14 @@ pub fn keys(ctx: &eframe::egui::Context, specs: Vec<String>) {
             None => (false, s.as_str()),
         };
         let Some((code, flags)) = cg_key(key) else {
-            eprintln!("x5desk: keys: {s}: no such key");
+            eprintln!("xodesk: keys: {s}: no such key");
             continue;
         };
         activate();
         let n = ask_main(move |m| {
-            eprintln!("x5desk: keys: key {}", Focus::now(m).said());
+            eprintln!("xodesk: keys: key {}", Focus::now(m).said());
             send(m, code, flags, repeat);
-            eprintln!("x5desk: keys: {s}");
+            eprintln!("xodesk: keys: {s}");
             super::passes()
         });
         let t = Instant::now();

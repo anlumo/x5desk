@@ -1,15 +1,15 @@
 #!/bin/bash
 # Copyright 2026 Andreas Monitzer. This file alone is available under the PolyForm Noncommercial License 1.0.0 (as all
-# of x5desk) or, at your option, the GNU General Public License, version 2 or any later version: it builds the GPL'd
+# of XoDesk) or, at your option, the GNU General Public License, version 2 or any later version: it builds the GPL'd
 # OBS plugin (`crates/obs`). SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 OR GPL-2.0-or-later
 #
 # obs-plugin.sh [--sign <identity>|-] [--out <dir>] [--install]
 #
 # The OBS plugin for macOS: crate obs built for release (arm64, macOS 13: OBS 33's minimum) and laid out as
-# <dir>/x5desk-obs.plugin (default target/obs-plugin) with its Info.plist (obs-plugin.plist), its licence, the commit it
+# <dir>/xodesk-obs.plugin (default target/obs-plugin) with its Info.plist (obs-plugin.plist), its licence, the commit it
 # was built from and the notices of the crates compiled into it; checked; signed with the hardened runtime. The identity
 # is by default crates/app/Cargo.toml's `signing-identity` (the Developer ID), which needs the login keychain, so the
-# real HOME; `--sign -` signs ad hoc. cargo-packager runs it before it packages x5desk.app, which carries the bundle and
+# real HOME; `--sign -` signs ad hoc. cargo-packager runs it before it packages XoDesk.app, which carries the bundle and
 # copies it into OBS ("Install in OBS"; crates/app/Cargo.toml). `--install` puts it into this user's OBS plugins itself
 # (with OBS closed; restart OBS).
 set -euo pipefail
@@ -69,16 +69,16 @@ build=$root/target/obs-plugin/build
   RUSTFLAGS="--remap-path-prefix=$realhome=~ --remap-path-prefix=$cargo_home=/cargo \
 --remap-path-prefix=$rustup_home=/rustup --remap-path-prefix=$root=." \
   CARGO_TARGET_DIR=$build cargo build --release --locked -p obs)
-dylib=$build/release/libx5desk_obs.dylib
+dylib=$build/release/libxodesk_obs.dylib
 version=$(cd "$root" && cargo pkgid --offline -p obs)
 version=${version##*[#@]}
-# CFBundleVersion, which x5desk's "Install in OBS" compares: a build number as cargo-packager gives x5desk.app, so a new
+# CFBundleVersion, which XoDesk's "Install in OBS" compares: a build number as cargo-packager gives XoDesk.app, so a new
 # build of the same version still differs from the copy in OBS
 build_no=$(date -u +%Y%m%d.%H%M%S)
 
 # 3. The bundle
-b=$out/x5desk-obs.plugin
-bin=$b/Contents/MacOS/x5desk-obs
+b=$out/xodesk-obs.plugin
+bin=$b/Contents/MacOS/xodesk-obs
 res=$b/Contents/Resources
 rm -rf "$b"
 mkdir -p "$b/Contents/MacOS" "$res"
@@ -93,7 +93,7 @@ if [[ -n $top && $top -ef $root ]] && commit=$(git -C "$root" rev-parse HEAD 2> 
 else
   commit="unknown (built outside git)"
 fi
-echo "x5desk-obs $version is built from the source at https://github.com/anlumo/x5desk, commit $commit" > "$res/SOURCE"
+echo "xodesk-obs $version is built from the source at https://github.com/anlumo/x5desk, commit $commit" > "$res/SOURCE"
 # "libc v0.2.191 MIT OR Apache-2.0": the crates in the plugin, without obs itself
 tree=$(cd "$root" && cargo tree -p obs -e normal --target aarch64-apple-darwin --prefix none --offline --locked \
   --format '{p} {l}')
@@ -114,7 +114,7 @@ notice() {
   done
 }
 {
-  echo "x5desk-obs contains these crates besides its own code and Rust's standard library (RUST-STD-COPYRIGHT.html;"
+  echo "xodesk-obs contains these crates besides its own code and Rust's standard library (RUST-STD-COPYRIGHT.html;"
   echo "the last ones here are std's too, missing from that file), each under the licence named, at the user's choice"
   echo "where it names several."
   for name in "${third_party[@]}"; do
@@ -145,9 +145,9 @@ cp "$sysroot/share/doc/rust/COPYRIGHT-library.html" "$res/RUST-STD-COPYRIGHT.htm
 # 4. Checks on the release binary
 [[ $(lipo -archs "$bin") == arm64 ]] || fail "$bin: not arm64 only but $(lipo -archs "$bin")"
 name=$(otool -D "$bin" | sed -n 2p)
-[[ $name == @rpath/x5desk-obs ]] || fail "install name $name"
+[[ $name == @rpath/xodesk-obs ]] || fail "install name $name"
 other=$(otool -L "$bin" | sed 1d | awk '{print $1}' |
-  grep -v -e '^@rpath/x5desk-obs$' -e '^/usr/lib/' -e '^/System/Library/Frameworks/' || true)
+  grep -v -e '^@rpath/xodesk-obs$' -e '^/usr/lib/' -e '^/System/Library/Frameworks/' || true)
 [[ -z $other ]] || fail "links outside the system: $other"
 # exactly 13.0: newer refuses OBS 33's oldest macOS, older means MACOSX_DEPLOYMENT_TARGET was lost (cargo's is 11.0)
 minos=$(vtool -show-build "$bin" | awk '$1 == "minos" {print $2}')
@@ -188,10 +188,10 @@ crates=$({
   LC_ALL=C grep -aoE '/cargo/registry/(src/)?[A-Za-z0-9._-]+/[A-Za-z0-9_-]+-[0-9]+\.[0-9]+\.[0-9]+[A-Za-z0-9.+-]*/' \
     "$bin" | sed -E 's|.*/([A-Za-z0-9_-]+)-[0-9]+\.[0-9]+\.[0-9]+[A-Za-z0-9.+-]*/$|\1|' || true
 } | tr - _ | LC_ALL=C sort -u)
-grep -qx x5desk_obs <<< "$crates" || fail "no crate found in the symbols: the notices can't be checked"
+grep -qx xodesk_obs <<< "$crates" || fail "no crate found in the symbols: the notices can't be checked"
 named=$(grep -oE 'crates\.io/crates/[A-Za-z0-9_-]+/' "$res/RUST-STD-COPYRIGHT.html" | sed 's|.*/crates/||; s|/$||' |
   tr - _)
-known=" x5desk_obs ${in_tree[*]} ${third_party[*]//-/_} ${std_extra[*]//-/_} $(tr '\n' ' ' <<< "$named") "
+known=" xodesk_obs ${in_tree[*]} ${third_party[*]//-/_} ${std_extra[*]//-/_} $(tr '\n' ' ' <<< "$named") "
 for c in $crates; do
   [[ $known == *" $c "* ]] || fail "$c is in the plugin without a notice: add it to third_party or std_extra"
 done
@@ -223,14 +223,14 @@ if ((install)); then
   if pgrep -x OBS > /dev/null; then fail "OBS is running: quit it first"; fi
   dest=$HOME/Library/Application\ Support/obs-studio/plugins
   mkdir -p "$dest"
-  rm -rf "$dest/x5desk-obs.plugin"
-  ditto "$b" "$dest/x5desk-obs.plugin"
-  # ditto keeps a downloaded bundle's quarantine on APFS (clones keep extended attributes), as x5desk's install knows
-  xattr -r -d com.apple.quarantine "$dest/x5desk-obs.plugin" 2> /dev/null || true
+  rm -rf "$dest/xodesk-obs.plugin"
+  ditto "$b" "$dest/xodesk-obs.plugin"
+  # ditto keeps a downloaded bundle's quarantine on APFS (clones keep extended attributes), as XoDesk's install knows
+  xattr -r -d com.apple.quarantine "$dest/xodesk-obs.plugin" 2> /dev/null || true
   # not `xattr | grep -q`: under pipefail grep's early exit (xattr's SIGPIPE) or xattr's failure would skip `fail`
-  q=$(xattr -r -l "$dest/x5desk-obs.plugin" 2>&1 || true)
+  q=$(xattr -r -l "$dest/xodesk-obs.plugin" 2>&1 || true)
   if grep -q 'com\.apple\.quarantine' <<< "$q"; then
-    fail "com.apple.quarantine left on $dest/x5desk-obs.plugin"
+    fail "com.apple.quarantine left on $dest/xodesk-obs.plugin"
   fi
   echo "installed into $dest; start OBS again"
 fi

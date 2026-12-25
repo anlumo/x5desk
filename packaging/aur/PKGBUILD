@@ -2,7 +2,7 @@
 # The release archive's binary as it is (no strip: the archive's sha256 vouches for it); its desktop entry, icon and
 # udev rule are the repository's packaging/ files. After a release is published: pkgver, updpkgsums,
 # makepkg --printsrcinfo > .SRCINFO.
-pkgname=x5desk-bin
+pkgname=xodesk-bin
 pkgver=0.1.0
 pkgrel=1
 pkgdesc='Unofficial desktop app for the Insta360 X5 360° camera: player, editor, camera control, live output and export'
@@ -17,18 +17,18 @@ optdepends=('bluez: the camera over Bluetooth'
             'pipewire: the PipeWire camera output'
             'xdg-desktop-portal: file dialogs'
             'xdg-utils: Show in folder')
-provides=('x5desk')
-conflicts=('x5desk')
+provides=('xodesk')
+conflicts=('xodesk')
 options=('!strip' '!debug')
-source=("https://github.com/anlumo/x5desk/releases/download/v$pkgver/x5desk-$pkgver-x86_64-linux.tar.gz")
+source=("https://github.com/anlumo/x5desk/releases/download/v$pkgver/xodesk-$pkgver-x86_64-linux.tar.gz")
 sha256sums=('0000000000000000000000000000000000000000000000000000000000000000')
 
 package() {
-  cd "x5desk-$pkgver-x86_64-linux"
-  install -Dm755 x5desk -t "$pkgdir/usr/bin"
-  install -Dm644 x5desk.desktop -t "$pkgdir/usr/share/applications"
-  install -Dm644 x5desk.png -t "$pkgdir/usr/share/icons/hicolor/256x256/apps"
-  install -Dm644 70-x5desk.rules -t "$pkgdir/usr/lib/udev/rules.d"
+  cd "xodesk-$pkgver-x86_64-linux"
+  install -Dm755 xodesk -t "$pkgdir/usr/bin"
+  install -Dm644 xodesk.desktop -t "$pkgdir/usr/share/applications"
+  install -Dm644 xodesk.png -t "$pkgdir/usr/share/icons/hicolor/256x256/apps"
+  install -Dm644 70-xodesk.rules -t "$pkgdir/usr/lib/udev/rules.d"
   install -Dm644 README.md -t "$pkgdir/usr/share/doc/$pkgname"
   install -Dm644 LICENSE -t "$pkgdir/usr/share/licenses/$pkgname"
   cp -r licenses/. "$pkgdir/usr/share/licenses/$pkgname"

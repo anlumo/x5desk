@@ -73,8 +73,8 @@ pub(crate) fn reveal(p: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// `c`, a host program, with the host's environment where the AppImage's AppRun (`X5DESK_APPRUN`, `packaging/AppRun`)
-/// changed it (`var`: this process's): the values AppRun saved (`X5DESK_HOST_<name>`), none where the host had none, so
+/// `c`, a host program, with the host's environment where the AppImage's AppRun (`XODESK_APPRUN`, `packaging/AppRun`)
+/// changed it (`var`: this process's): the values AppRun saved (`XODESK_HOST_<name>`), none where the host had none, so
 /// it loads no library or PipeWire module from the app's mount, which goes with the app. The app's own children (the
 /// GPU check, a restart) keep AppRun's: they load its libpipewire.
 #[cfg(all(unix, not(target_os = "macos")))]
@@ -82,15 +82,15 @@ pub(super) fn host(
     c: &mut std::process::Command,
     var: impl Fn(&str) -> Option<std::ffi::OsString>,
 ) -> &mut std::process::Command {
-    if var("X5DESK_APPRUN").is_some() {
-        c.env_remove("X5DESK_APPRUN");
+    if var("XODESK_APPRUN").is_some() {
+        c.env_remove("XODESK_APPRUN");
         for k in [
             "LD_LIBRARY_PATH",
             "SPA_PLUGIN_DIR",
             "PIPEWIRE_MODULE_DIR",
             "PIPEWIRE_CONFIG_DIR",
         ] {
-            let h = format!("X5DESK_HOST_{k}");
+            let h = format!("XODESK_HOST_{k}");
             match var(&h) {
                 Some(v) => c.env(k, v),
                 None => c.env_remove(k),

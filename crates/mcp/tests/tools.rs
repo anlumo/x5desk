@@ -285,7 +285,7 @@ async fn tiers() {
     let c0 = connect(&h0, false).await;
     assert!(names(&c0).await.is_empty());
     let i = c0.s.peer_info().unwrap().instructions.clone().unwrap();
-    assert!(i.contains("x5desk mcp enable --tiers read,local"), "{i}");
+    assert!(i.contains("xodesk mcp enable --tiers read,local"), "{i}");
     assert!(
         err(&c0, "status", json!({}))
             .await
@@ -299,7 +299,7 @@ async fn tiers() {
     assert_eq!(names(&connect(&h1, false).await).await, all);
 
     // the tiers file changes: read → read, local, camera
-    let d = std::env::temp_dir().join(format!("x5desk-mcp-tiers-{}", std::process::id()));
+    let d = std::env::temp_dir().join(format!("xodesk-mcp-tiers-{}", std::process::id()));
     std::fs::create_dir_all(&d).unwrap();
     let f = d.join("mcp");
     mcp::config::enable_at(&f, Tiers::parse("read").unwrap()).unwrap();
@@ -402,7 +402,7 @@ async fn narrowed_connection() {
     let wide = connect_as(&h, false, Tiers::parse("read,camera").ok()).await;
     let e = err(&wide, "camera_connect", json!({})).await;
     assert!(
-        e.contains("x5desk mcp enable --tiers <tiers>,camera"),
+        e.contains("xodesk mcp enable --tiers <tiers>,camera"),
         "{e}"
     );
     // nothing left: said so, not sent to `enable`
@@ -416,12 +416,12 @@ async fn narrowed_connection() {
     h.shutdown().await;
 }
 
-/// Tier names this x5desk does not know (a later one's; "later" stands in for one such as M4b's player) are skipped
+/// Tier names this XoDesk does not know (a later one's; "later" stands in for one such as M4b's player) are skipped
 /// with a warning and the others count: in the tiers file, and in a call's `_meta` from a later front (said once per
 /// connection), which narrows by the rest.
 #[tokio::test(flavor = "multi_thread")]
 async fn unknown_tiers() {
-    let d = std::env::temp_dir().join(format!("x5desk-mcp-unknown-{}", std::process::id()));
+    let d = std::env::temp_dir().join(format!("xodesk-mcp-unknown-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
     let f = d.join("mcp");
@@ -462,11 +462,11 @@ async fn unknown_tiers() {
     assert!(text(&r).contains("--tiers leaves out"), "{}", text(&r));
     let log = std::fs::read_to_string(&h.sim().unwrap().log).unwrap();
     assert!(
-        log.contains("unknown tiers [\"later\"] skipped (written by a later x5desk?)"),
+        log.contains("unknown tiers [\"later\"] skipped (written by a later XoDesk?)"),
         "{log}"
     );
     assert_eq!(
-        log.matches("unknown tiers [\"later\"] in a call's x5desk/tiers skipped")
+        log.matches("unknown tiers [\"later\"] in a call's xodesk/tiers skipped")
             .count(),
         1,
         "{log}"
@@ -586,7 +586,7 @@ async fn camera() {
     // the camera, held by another process first
     sim.held.store(true, Relaxed);
     let e = err(&c, "camera_connect", json!({})).await;
-    assert!(e.contains("in use by another app (x5desk?)"), "{e}");
+    assert!(e.contains("in use by another app (XoDesk?)"), "{e}");
     sim.held.store(false, Relaxed);
     let s = ok(&c, "camera_connect", json!({})).await;
     assert_eq!(
@@ -865,7 +865,7 @@ async fn camera() {
     let f = ok(&c, "file_info", json!({ "path": names[0] })).await;
     assert_eq!(f["size_bytes"], 3_000_000);
     assert_eq!(f["kind"], "insv");
-    let out = std::env::temp_dir().join(format!("x5desk-mcp-out-{}.insv", std::process::id()));
+    let out = std::env::temp_dir().join(format!("xodesk-mcp-out-{}.insv", std::process::id()));
     std::fs::write(&out, b"x").unwrap();
     let there = err(&c, "file_info", json!({ "path": out })).await;
     assert!(there.contains("not under a read root"), "{there}");
@@ -1118,7 +1118,7 @@ async fn taken_over() {
 /// old job showing it as it was. A third host still has them all.
 #[tokio::test(flavor = "multi_thread")]
 async fn across_hosts() {
-    let d = std::env::temp_dir().join(format!("x5desk-mcp-across-{}", std::process::id()));
+    let d = std::env::temp_dir().join(format!("xodesk-mcp-across-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     // 3 MB files at 1.6 MB/s
     let o = || Opts {
@@ -1246,7 +1246,7 @@ async fn across_hosts() {
 /// one with what its pass found; job_wait and job_cancel answer a finished one at once, as it ended.
 #[tokio::test(flavor = "multi_thread")]
 async fn renders_kept() {
-    let d = std::env::temp_dir().join(format!("x5desk-mcp-rkept-{}", std::process::id()));
+    let d = std::env::temp_dir().join(format!("xodesk-mcp-rkept-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     let agent = d.join("agent");
     std::fs::create_dir_all(&agent).unwrap();
@@ -1460,7 +1460,7 @@ async fn renders_kept() {
 /// starts nothing; the next host resumes the download once connected.
 #[tokio::test(flavor = "multi_thread")]
 async fn held_up() {
-    let d = std::env::temp_dir().join(format!("x5desk-mcp-held-{}", std::process::id()));
+    let d = std::env::temp_dir().join(format!("xodesk-mcp-held-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     let o = |rate| Opts {
         sim: Some(sim::Opts {

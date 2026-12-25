@@ -1,9 +1,9 @@
 //! The OBS frame protocol's transport on Linux (`wire` in `obs.rs`): a `SOCK_SEQPACKET` Unix socket, by default
-//! `$XDG_RUNTIME_DIR/x5desk/obs.sock`; one message per packet, native byte order (same host). Header [`Hdr`], then
+//! `$XDG_RUNTIME_DIR/xodesk/obs.sock`; one message per packet, native byte order (same host). Header [`Hdr`], then
 //! `len` bytes of payload; file descriptors travel with `SCM_RIGHTS`.
 //!
 //! Copyright 2026 Andreas Monitzer. This file alone is available under the PolyForm Noncommercial License 1.0.0
-//! (as all of x5desk) or, at your option, the GNU General Public License, version 2 or any later version: the GPL'd
+//! (as all of XoDesk) or, at your option, the GNU General Public License, version 2 or any later version: the GPL'd
 //! OBS plugin (`crates/obs`) compiles it in. SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 OR GPL-2.0-or-later
 //!
 //! [`Hdr`]: super::Hdr
@@ -148,12 +148,12 @@ fn connect(p: &Path) -> io::Result<OwnedFd> {
     Ok(s)
 }
 
-/// `$XDG_RUNTIME_DIR/x5desk/obs.sock`
+/// `$XDG_RUNTIME_DIR/xodesk/obs.sock`
 pub fn path() -> io::Result<PathBuf> {
     let d = std::env::var_os("XDG_RUNTIME_DIR").filter(|d| !d.is_empty());
     let d =
         d.ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "XDG_RUNTIME_DIR is not set"))?;
-    Ok(Path::new(&d).join("x5desk/obs.sock"))
+    Ok(Path::new(&d).join("xodesk/obs.sock"))
 }
 
 /// The listening socket; dropped, it removes the socket file.

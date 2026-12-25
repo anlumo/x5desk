@@ -341,7 +341,7 @@ fn units(b: &[u8], params: &mut Vec<Vec<u8>>) -> Vec<Vec<Vec<u8>>> {
 #[test]
 fn open_gop() {
     let _l = GPU.lock().unwrap_or_else(|e| e.into_inner());
-    let dir = std::env::temp_dir().join(format!("x5desk-open-gop-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("xodesk-open-gop-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let p = dir.join("open.hevc");
     let ok = std::process::Command::new("ffmpeg")

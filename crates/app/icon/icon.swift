@@ -1,4 +1,4 @@
-// x5desk's app icon: two fisheye lens discs on a graphite body. The front lens (cool coating) faces the viewer; the
+// XoDesk's app icon: two fisheye lens discs on a graphite body. The front lens (cool coating) faces the viewer; the
 // back lens (warm coating) is turned away, foreshortened and partly hidden: the two halves of a 360-degree capture.
 // CoreGraphics only, sRGB output, on the macOS icon grid (824 px body in 1024). A build tool, not run by cargo (needs
 // Xcode's actool); what it writes is checked in:
@@ -8,7 +8,7 @@
 // For the bundle (cargo-packager's `resources` and `icons`, Info.plist's CFBundleIconName): Assets.car, every size from
 // 16 to 1024, and AppIcon.icns, 16 and 128 px, for what reads no catalog (the dmg's volume). macOS 27 puts an icon
 // that only comes as an icns on a grey plate at 16 and 32 px (Finder's lists, on a 1x screen), as it does Slack's and
-// Obsidian's. x5desk.png, 256 px: the window icon where the platform takes one, and a bare binary's Dock icon
+// Obsidian's. xodesk.png, 256 px: the window icon where the platform takes one, and a bare binary's Dock icon
 // (main.rs).
 
 import Foundation
@@ -345,8 +345,8 @@ func downscale(_ img: CGImage, to size: Int) -> CGImage {
 let out = FileManager.default.currentDirectoryPath
 let master = renderMaster()
 // An asset catalog of the sizes for actool, as Xcode builds an app's icon.
-let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("x5desk-icon-\(getpid())").path
-let cat = tmp + "/x5desk.xcassets", set = cat + "/AppIcon.appiconset"
+let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("xodesk-icon-\(getpid())").path
+let cat = tmp + "/xodesk.xcassets", set = cat + "/AppIcon.appiconset"
 try! FileManager.default.createDirectory(atPath: set, withIntermediateDirectories: true)
 var images: [[String: String]] = []
 for pt in [16, 32, 128, 256, 512] {
@@ -367,5 +367,5 @@ let actool = try! Process.run(URL(fileURLWithPath: "/usr/bin/xcrun"), arguments:
 actool.waitUntilExit()
 guard actool.terminationStatus == 0 else { fatalError("actool failed") }
 try! FileManager.default.removeItem(atPath: tmp)
-savePNG(downscale(master, to: 256), out + "/x5desk.png")
-print("wrote \(out)/Assets.car, AppIcon.icns, x5desk.png")
+savePNG(downscale(master, to: 256), out + "/xodesk.png")
+print("wrote \(out)/Assets.car, AppIcon.icns, xodesk.png")

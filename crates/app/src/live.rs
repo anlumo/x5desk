@@ -18,13 +18,13 @@
 //!   `live::dmabuf::Ring` in the modifiers its clients import; audio decoded to f32 on two channels. On macOS the
 //!   server is a Mach service and the ring `live::iosurf`'s BGRA IOSurfaces: the source draws into an RGBA scratch per
 //!   size, which a pass converts into the slot; the frame goes out once its GPU work is done (`iosurf::Done`, whose
-//!   completed handler wakes the thread). The OBS card also installs the plugin x5desk.app carries into OBS
+//!   completed handler wakes the thread). The OBS card also installs the plugin XoDesk.app carries into OBS
 //!   ([`plugin`]).
 //! - Syphon (macOS): `live::syphon` servers `360` and `view` (OBS's Syphon Client source, other Syphon apps), off by
 //!   default; each published while live and a Syphon client is connected, from the same scratch as the plugin's (one
 //!   draw per size for both), on wgpu's queue after the draws; kept across Stop while the card is on (Stop clears
 //!   their pictures), retired once it is switched off or at the end; those without a client made again 7 s after the
-//!   start and 7 s after that (`REMAKE`: OBS on the servers of an x5desk that died); no audio (the OBS source carries
+//!   start and 7 s after that (`REMAKE`: OBS on the servers of an XoDesk that died); no audio (the OBS source carries
 //!   the sound).
 //! - PipeWire: `live::pw::Cam` at the clock's rate in the mode the consumer picked (flat 1920 × 1080 or the
 //!   3840 × 1920 equirect), NV12 / BGRx through a conversion pass.
@@ -234,10 +234,10 @@ const RES: [(&str, u32, u32, bool); 3] = [
 ];
 const FPS: [u32; 3] = [25, 30, 60];
 /// OBS sources (and the Syphon servers, macOS): id, name, size, 360. Never translated: OBS finds a source again by
-/// its name (a Syphon one, listed as `[x5desk] <name>`, by app and name).
+/// its name (a Syphon one, listed as `[XoDesk] <name>`, by app and name).
 const OBS: [(u32, &str, u32, u32, bool); 2] =
     [(1, "360", 3840, 1920, true), (2, "view", 1920, 1080, false)];
-const CAM: &str = "X5 Camera (x5desk)";
+const CAM: &str = "X5 Camera (XoDesk)";
 /// The PipeWire camera runs here: Linux only (elsewhere `live`'s stub refuses it); its card then says why.
 const LINUX: bool = cfg!(target_os = "linux");
 const ONLY: &str = "Linux only (PipeWire)";
@@ -271,7 +271,7 @@ const SYW: [&str; 4] = [
 ];
 /// Syphon (macOS): this long (ns) after its servers start, then after that mark, each without a client is made again
 /// (a new UUID), and at the first every Syphon server is asked to announce itself. An OBS source still on a server of
-/// an x5desk that died takes an announce only once its directory retired that one, at the end of a ping round begun
+/// an XoDesk that died takes an announce only once its directory retired that one, at the end of a ping round begun
 /// after the death (6 s), and only of a server it didn't know. The framework's load asks for a round, which one
 /// already running swallows; the first mark's request begins the next, which the second mark follows even when the
 /// first came late (a busy start).
@@ -294,7 +294,7 @@ const SLACK: u64 = 100_000_000;
 /// less is the clock's jitter (a device buffer) or drift.
 const JUMP: u64 = 40_000_000;
 
-/// Settings, `<config>/x5desk/live` (`k=v` lines, owner-only: it holds the stream key).
+/// Settings, `<config>/xodesk/live` (`k=v` lines, owner-only: it holds the stream key).
 #[derive(Clone, Debug, PartialEq)]
 struct Set {
     url: String,
@@ -354,7 +354,7 @@ impl Default for Set {
 
 impl Set {
     fn file() -> Option<PathBuf> {
-        crate::xdg("XDG_CONFIG_HOME", ".config").map(|d| d.join("x5desk").join("live"))
+        crate::xdg("XDG_CONFIG_HOME", ".config").map(|d| d.join("xodesk").join("live"))
     }
 
     /// A file from before RTMP's switch has it on when it holds a URL.
@@ -458,7 +458,7 @@ pub enum Pick {
     Webcam,
 }
 
-/// What the test hook asks for (`X5DESK_TEST`): stream to `rtmp`, serve OBS, serve Syphon (macOS), publish the camera
+/// What the test hook asks for (`XODESK_TEST`): stream to `rtmp`, serve OBS, serve Syphon (macOS), publish the camera
 /// (these switched on and live unless `wait`: then they wait for Go live), the source, the statistics shown.
 #[derive(Clone, Debug, Default)]
 pub struct Hook {
@@ -475,7 +475,7 @@ pub struct Hook {
     pub wait: bool,
     pub stats: bool,
     /// the OBS socket (Linux) or Mach service name (macOS) instead of `live::obs::path`; on macOS a hook run without
-    /// it serves `io.github.anlumo.x5desk.test.hook.<pid>`, never the user's name ([`obs_sock`])
+    /// it serves `io.github.anlumo.xodesk.test.hook.<pid>`, never the user's name ([`obs_sock`])
     pub sock: Option<PathBuf>,
     /// following on a live source: Pick someone once it shows (`arm`), then the most confident person found followed
     /// (`first`), until lost (`lost`), until another AI job holds the models (`wait`)
@@ -821,8 +821,8 @@ impl Drop for Lock {
     }
 }
 
-/// The dir of the Syphon names' lock (macOS): `x5desk` in the user's own temp dir (`confstr`'s
-/// `_CS_DARWIN_USER_TEMP_DIR`, 0700, which no other user can take first as one could `/tmp/x5desk-<uid>`; not
+/// The dir of the Syphon names' lock (macOS): `xodesk` in the user's own temp dir (`confstr`'s
+/// `_CS_DARWIN_USER_TEMP_DIR`, 0700, which no other user can take first as one could `/tmp/xodesk-<uid>`; not
 /// `$TMPDIR`, so a hook run with a temp dir of its own still meets the app), made owner-only if missing.
 #[cfg(target_os = "macos")]
 fn sydir() -> Result<PathBuf, String> {
@@ -839,7 +839,7 @@ fn sydir() -> Result<PathBuf, String> {
     if n == 0 || n > b.len() {
         return Err(t("Syphon: no temp dir of this user's").into());
     }
-    let d = Path::new(std::ffi::OsStr::from_bytes(&b[..n - 1])).join("x5desk");
+    let d = Path::new(std::ffi::OsStr::from_bytes(&b[..n - 1])).join("xodesk");
     cam::dirs::mine(d.clone()).ok_or_else(|| {
         tr!(
             "Syphon: {dir} is not a folder of this user's alone",
@@ -854,8 +854,8 @@ fn named(name: &str, sfx: Option<&str>) -> String {
     sfx.map_or(name.into(), |x| format!("{name} {x}"))
 }
 
-/// The lock on the Syphon names (macOS): `syphon[-<suffix>].lock` in [`sydir`]. One x5desk of the user's publishes
-/// them: OBS would take either of two `[x5desk] view`.
+/// The lock on the Syphon names (macOS): `syphon[-<suffix>].lock` in [`sydir`]. One XoDesk of the user's publishes
+/// them: OBS would take either of two `[XoDesk] view`.
 #[cfg(target_os = "macos")]
 fn sylock(suffix: Option<&str>) -> Result<Lock, String> {
     use std::fs::TryLockError;
@@ -875,7 +875,7 @@ fn sylock(suffix: Option<&str>) -> Result<Lock, String> {
             rm: suffix.map(|_| p),
         }),
         Err(TryLockError::WouldBlock) => {
-            Err(t("another x5desk publishes the Syphon sources").into())
+            Err(t("another XoDesk publishes the Syphon sources").into())
         }
         Err(TryLockError::Error(e)) => Err(tr!("Syphon: {path}: {e}", path = p.display(), e)),
     }
@@ -1366,7 +1366,7 @@ pub struct Live {
     /// the OBS socket (Linux) or service name (macOS); why OBS doesn't run here, on or off: not Linux nor macOS
     sock: Option<PathBuf>,
     no: Option<&'static str>,
-    /// macOS: why Syphon doesn't run here (no Syphon.framework); the plugin x5desk carries and OBS's copy of it
+    /// macOS: why Syphon doesn't run here (no Syphon.framework); the plugin XoDesk carries and OBS's copy of it
     #[cfg(target_os = "macos")]
     syno: Option<&'static str>,
     #[cfg(target_os = "macos")]
@@ -1399,12 +1399,12 @@ pub struct Live {
 
 /// Where the OBS output serves: the hook's socket or service name, else `live::obs::path` (Linux: the runtime folder's
 /// socket, as a hook run's too; the Linux e2e's app relies on it). On macOS a hook run without one serves a name of
-/// its own, `io.github.anlumo.x5desk.test.hook.<pid>`: Mach names are per user session, not per HOME, so a test never
-/// takes the user's x5desk's name nor reaches the user's OBS.
+/// its own, `io.github.anlumo.xodesk.test.hook.<pid>`: Mach names are per user session, not per HOME, so a test never
+/// takes the user's XoDesk's name nor reaches the user's OBS.
 fn obs_sock(hook: Option<&Hook>) -> Option<PathBuf> {
     #[cfg(target_os = "macos")]
     if let Some(h) = hook {
-        let own = || format!("io.github.anlumo.x5desk.test.hook.{}", std::process::id()).into();
+        let own = || format!("io.github.anlumo.xodesk.test.hook.{}", std::process::id()).into();
         return Some(h.sock.clone().unwrap_or_else(own));
     }
     hook.and_then(|h| h.sock.clone())
@@ -1701,7 +1701,7 @@ impl Live {
             if n > *k {
                 *k = n;
                 eprintln!(
-                    "x5desk: {}",
+                    "xodesk: {}",
                     ["Stop", "Go live", "OBS and Syphon cards off"][n as usize - 1]
                 );
                 match n {
@@ -1987,7 +1987,7 @@ impl Live {
                 self.set.obs = !self.set.obs;
             }
             state(ui, &ons[1]);
-            // macOS: whether OBS has the plugin x5desk carries, and its install
+            // macOS: whether OBS has the plugin XoDesk carries, and its install
             #[cfg(target_os = "macos")]
             self.plug.ui(ui);
             // the background behind the followed person, on the view source (macOS: and Syphon's view)
@@ -2085,7 +2085,7 @@ impl Live {
     /// with the transparent background, its view taking the OBS card's background, no sound), its errors and counts.
     #[cfg(target_os = "macos")]
     fn sycard(&mut self, ui: &mut egui::Ui, st: &Stat, on: &On) {
-        let sub = "For OBS's Syphon Client and other Syphon apps: [x5desk] view or [x5desk] 360; frames stay on \
+        let sub = "For OBS's Syphon Client and other Syphon apps: [XoDesk] view or [XoDesk] 360; frames stay on \
                    the GPU";
         let tip = match self.syno {
             // where the framework was looked for
@@ -3111,12 +3111,12 @@ fn obs_texts(sock: Option<&Path>) -> (String, String) {
         _ if !OBS_HERE => t(OBS_ONLY).into(),
         #[cfg(target_os = "macos")]
         Some(p) => tr!(
-            "Our OBS plugin (x5desk-obs.plugin) shows it: the 360° picture or the view, through {name}",
+            "Our OBS plugin (xodesk-obs.plugin) shows it: the 360° picture or the view, through {name}",
             name = p.display()
         ),
         #[cfg(not(target_os = "macos"))]
         Some(p) => tr!(
-            "Our OBS plugin (x5desk-obs.so) shows it: the 360° picture or the view, through {path}",
+            "Our OBS plugin (xodesk-obs.so) shows it: the 360° picture or the view, through {path}",
             path = p.display()
         ),
         // never on macOS
@@ -3473,10 +3473,10 @@ impl Outs {
             }
             #[cfg(not(target_os = "macos"))]
             Err(e) => self.st.err[1] = Some(tr!("OBS socket: {e}", e)),
-            // the name is checked in by another x5desk, or by this one (a second Live)
+            // the name is checked in by another XoDesk, or by this one (a second Live)
             #[cfg(target_os = "macos")]
             Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
-                self.st.err[1] = Some(t("OBS: another x5desk serves OBS").into())
+                self.st.err[1] = Some(t("OBS: another XoDesk serves OBS").into())
             }
             #[cfg(target_os = "macos")]
             Err(e) => self.st.err[1] = Some(tr!("OBS: {e}", e)),
@@ -4270,8 +4270,8 @@ impl Outs {
                 let px = stitch::read_texture(&g.device, &g.queue, t);
                 let p = f.with_file_name(format!("{stem}-{name}.png"));
                 match crate::png::write(&p, w, h, &px) {
-                    Ok(()) => eprintln!("x5desk: {name} picture → {}", p.display()),
-                    Err(e) => eprintln!("x5desk: {}: {e}", p.display()),
+                    Ok(()) => eprintln!("xodesk: {name} picture → {}", p.display()),
+                    Err(e) => eprintln!("xodesk: {}: {e}", p.display()),
                 }
             }
         }
@@ -4400,7 +4400,7 @@ impl Outs {
         self.told += Duration::from_secs(5);
         let m = &self.st.made;
         let mut s = format!(
-            "x5desk live: {} UI frames; clock {} made, {} late (max {:.0} ms), {} missed",
+            "xodesk live: {} UI frames; clock {} made, {} late (max {:.0} ms), {} missed",
             self.frames,
             m.0,
             m.1,
@@ -4523,7 +4523,7 @@ mod tests {
         assert!(!Set::parse("url= \n").rtmp);
         let d = Rm(std::env::var_os("X5_FIXTURES")
             .map_or_else(std::env::temp_dir, PathBuf::from)
-            .join(format!("x5desk-live-{}", std::process::id())));
+            .join(format!("xodesk-live-{}", std::process::id())));
         let f = d.0.join("live");
         // an existing directory and file with looser permissions end up owner-only too
         std::fs::create_dir_all(&d.0).unwrap();
@@ -4676,7 +4676,7 @@ mod tests {
     fn out(name: &str) -> PathBuf {
         std::env::var_os("X5_FIXTURES")
             .map_or_else(std::env::temp_dir, PathBuf::from)
-            .join(format!("x5desk-{}-{name}", std::process::id()))
+            .join(format!("xodesk-{}-{name}", std::process::id()))
     }
 
     /// A directory of the test's: dropping it removes it with what it holds, also when the test fails.
@@ -6403,7 +6403,7 @@ mod tests {
                 c.stdio_only().args([
                     "-q",
                     "pipewiresrc",
-                    "target-object=x5desk.x5-camera--x5desk-",
+                    "target-object=xodesk.x5-camera--xodesk-",
                     "!",
                     "video/x-raw,format=NV12,width=1920,height=1080",
                     "!",
@@ -6526,8 +6526,8 @@ mod tests {
         assert!(slot(&mut r, none, &VecDeque::new()).is_some());
     }
 
-    /// macOS: a second x5desk on the service name one serves (here a second Live in this process) fails to serve OBS,
-    /// its card saying another x5desk does (§9); the first keeps serving: a client still connects to it.
+    /// macOS: a second XoDesk on the service name one serves (here a second Live in this process) fails to serve OBS,
+    /// its card saying another XoDesk does (§9); the first keeps serving: a client still connects to it.
     #[cfg(target_os = "macos")]
     #[test]
     fn obs_taken() {
@@ -6544,7 +6544,7 @@ mod tests {
         assert!(s.err[1].is_none() && s.obs.is_some(), "{:?}", s.err);
         let l2 = Live::new(&g, &cx, &egui::Context::default(), Some(hook));
         let s2 = last(&l2);
-        let e = "OBS: another x5desk serves OBS";
+        let e = "OBS: another XoDesk serves OBS";
         assert!(
             s2.obs.is_none() && s2.err[1].as_deref() == Some(e),
             "{:?}",
@@ -6561,12 +6561,12 @@ mod tests {
     }
 
     /// Where a test's OBS server listens: Linux a socket in a dir of its own (removed with it), macOS a Mach service
-    /// name of its own (`io.github.anlumo.x5desk.test.live-<what>.<pid>`), never the user's.
+    /// name of its own (`io.github.anlumo.xodesk.test.live-<what>.<pid>`), never the user's.
     #[cfg(target_os = "linux")]
     fn obs_addr(what: &str) -> (Option<Rm>, PathBuf) {
         let run_dir =
             std::env::var_os("XDG_RUNTIME_DIR").map_or_else(std::env::temp_dir, PathBuf::from);
-        let dir = Rm(run_dir.join(format!("x5desk-live-{what}-{}", std::process::id())));
+        let dir = Rm(run_dir.join(format!("xodesk-live-{what}-{}", std::process::id())));
         let sock = dir.0.join("obs.sock");
         (Some(dir), sock)
     }
@@ -6574,7 +6574,7 @@ mod tests {
     #[cfg(target_os = "macos")]
     fn obs_addr(what: &str) -> (Option<Rm>, PathBuf) {
         let n = format!(
-            "io.github.anlumo.x5desk.test.live-{what}.{}",
+            "io.github.anlumo.xodesk.test.live-{what}.{}",
             std::process::id()
         );
         (None, n.into())
@@ -6601,7 +6601,7 @@ mod tests {
     fn tone() -> &'static Path {
         static T: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
         T.get_or_init(|| {
-            let d = std::env::temp_dir().join(format!("x5desk-tone-{}", std::process::id()));
+            let d = std::env::temp_dir().join(format!("xodesk-tone-{}", std::process::id()));
             std::fs::create_dir_all(&d).unwrap();
             let (wav, m4a) = (d.join("tone.wav"), d.join("tone.m4a"));
             let (rate, n) = (48000u32, 3 * 48000u32);
@@ -6714,7 +6714,7 @@ mod tests {
     /// macOS: the Syphon servers through the hook, a client of the framework in this process standing in for OBS's
     /// Syphon Client: named `360 <sfx>` and `view <sfx>`; nothing rendered or published without a client; the view's
     /// frames in order (the pattern's flat colours, the same at the top left and the centre, opaque), one new-frame
-    /// call per frame published, at the clock's rate; nothing rendered once the client left; a second x5desk with
+    /// call per frame published, at the clock's rate; nothing rendered once the client left; a second XoDesk with
     /// the same names fails to start them; Stop clears the surface a client kept and keeps the servers, which Go live
     /// publishes on again; the card switched off retires them (live or stopped), the lock's file removed.
     #[cfg(target_os = "macos")]
@@ -6804,10 +6804,10 @@ mod tests {
         assert_eq!(p.lock().unwrap().n, n, "rendered without a client");
         assert!(!last(&l).sy.unwrap()[1].on);
 
-        // another x5desk with the same names
+        // another XoDesk with the same names
         let l2 = Live::new(&g, &cx, &egui::Context::default(), Some(hook));
         let s2 = last(&l2);
-        let e = "another x5desk publishes the Syphon sources";
+        let e = "another XoDesk publishes the Syphon sources";
         assert!(
             s2.sy.is_none() && s2.err[3].as_deref() == Some(e),
             "{:?}",
@@ -7094,7 +7094,7 @@ mod tests {
         for s in [
             "Syphon",
             "OBS source",
-            "For OBS's Syphon Client and other Syphon apps: [x5desk] view or [x5desk] 360",
+            "For OBS's Syphon Client and other Syphon apps: [XoDesk] view or [XoDesk] 360",
             ready,
             "In OBS, check Allow Transparency on the Syphon Client source",
             "Its view takes the OBS card's Background behind the person.",
@@ -7103,7 +7103,7 @@ mod tests {
             assert!(has(&x, s), "no {s:?} in {x:#?}");
         }
         // the card's old name had OBS in brackets after Syphon
-        assert!(!has(&x, "Syphon (") && !x.iter().any(|v| v.contains("x5desk-obs.so")));
+        assert!(!has(&x, "Syphon (") && !x.iter().any(|v| v.contains("xodesk-obs.so")));
         // the PipeWire camera's card: Linux only
         assert!(has(&x, "Linux only (PipeWire)"));
         let quiet = |x: &[String]| {
@@ -7129,7 +7129,7 @@ mod tests {
         assert_eq!(WATCH[2], "OBS shows the view");
     }
 
-    /// The OBS card: what it is (add "X5 Camera (x5desk)" in OBS), never "Linux only" on macOS, its switch flips the
+    /// The OBS card: what it is (add "X5 Camera (XoDesk)" in OBS), never "Linux only" on macOS, its switch flips the
     /// setting, Ready while on and not live; its switch's tip names the plugin and where it is served (macOS: the
     /// .plugin and the service name, never "Linux and macOS only"; Linux: the .so and the socket). macOS: the plugin's
     /// line (one of its states) on the card.
@@ -7147,7 +7147,7 @@ mod tests {
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         let (_dir, sock) = obs_addr("card");
         #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-        let sock = std::env::temp_dir().join("x5desk-card.sock");
+        let sock = std::env::temp_dir().join("xodesk-card.sock");
         let hook = Hook {
             obs: true,
             wait: true,
@@ -7185,7 +7185,7 @@ mod tests {
         let x = texts(&u);
         let has = |s: &str| x.iter().any(|v| v.starts_with(s));
         assert!(
-            has("OBS source") && has("Add \"X5 Camera (x5desk)\" in OBS; frames stay on the GPU"),
+            has("OBS source") && has("Add \"X5 Camera (XoDesk)\" in OBS; frames stay on the GPU"),
             "{x:#?}"
         );
         assert_eq!(
@@ -7220,26 +7220,26 @@ mod tests {
         let (sub, tip) = obs_texts(l.sock.as_deref());
         assert_eq!(
             sub,
-            "Add \"X5 Camera (x5desk)\" in OBS; frames stay on the GPU"
+            "Add \"X5 Camera (XoDesk)\" in OBS; frames stay on the GPU"
         );
         let at = l.sock.clone().unwrap();
         assert!(tip.contains(&at.display().to_string()), "{tip}");
         #[cfg(target_os = "macos")]
         assert!(
-            tip.contains("x5desk-obs.plugin") && !tip.contains("only"),
+            tip.contains("xodesk-obs.plugin") && !tip.contains("only"),
             "{tip}"
         );
         #[cfg(not(target_os = "macos"))]
-        assert!(tip.contains("x5desk-obs.so"), "{tip}");
-        let n = obs_texts(Some(Path::new("io.github.anlumo.x5desk.test.card"))).1;
-        assert!(n.contains("io.github.anlumo.x5desk.test.card"), "{n}");
+        assert!(tip.contains("xodesk-obs.so"), "{tip}");
+        let n = obs_texts(Some(Path::new("io.github.anlumo.xodesk.test.card"))).1;
+        assert!(n.contains("io.github.anlumo.xodesk.test.card"), "{n}");
     }
 
     /// Where the OBS output serves: a hook run's own name on macOS (never the user's), the hook's when it names one,
     /// `live::obs::path` without the hook; on Linux the hook's socket, else the runtime folder's, as before.
     #[test]
     fn obs_sock() {
-        let x = PathBuf::from("io.github.anlumo.x5desk.test.sock.1");
+        let x = PathBuf::from("io.github.anlumo.xodesk.test.sock.1");
         let named = Hook {
             sock: Some(x.clone()),
             ..Default::default()
@@ -7250,12 +7250,12 @@ mod tests {
         #[cfg(target_os = "macos")]
         {
             let own = own.unwrap();
-            let n = format!("io.github.anlumo.x5desk.test.hook.{}", std::process::id());
+            let n = format!("io.github.anlumo.xodesk.test.hook.{}", std::process::id());
             assert_eq!(own, PathBuf::from(n));
             assert_ne!(Some(own), obs::path().ok());
             assert_eq!(
                 obs::path().unwrap(),
-                PathBuf::from("io.github.anlumo.x5desk.obs")
+                PathBuf::from("io.github.anlumo.xodesk.obs")
             );
         }
         #[cfg(not(target_os = "macos"))]
@@ -7395,8 +7395,8 @@ mod tests {
         drop((c, sc, l));
     }
 
-    /// macOS: the Syphon names' lock in `x5desk` of the user's own temp dir (both theirs alone, 0700), not in
-    /// `/tmp/x5desk-<uid>`, which any other user can make first; a second lock on a name refused; a suffixed one's
+    /// macOS: the Syphon names' lock in `xodesk` of the user's own temp dir (both theirs alone, 0700), not in
+    /// `/tmp/xodesk-<uid>`, which any other user can make first; a second lock on a name refused; a suffixed one's
     /// file (the test hook's) removed with the lock.
     #[cfg(target_os = "macos")]
     #[test]
@@ -7421,7 +7421,7 @@ mod tests {
         let sfx = Sfx::new("sylock");
         let a = sylock(Some(&sfx.0)).unwrap();
         assert!(sfx.lock().is_file());
-        let e = "another x5desk publishes the Syphon sources";
+        let e = "another XoDesk publishes the Syphon sources";
         assert_eq!(sylock(Some(&sfx.0)).err().as_deref(), Some(e));
         drop(a);
         assert!(!sfx.lock().exists());
@@ -7865,7 +7865,7 @@ mod tests {
         let failed = Stat {
             err: [
                 None,
-                Some("OBS: another x5desk serves OBS".into()),
+                Some("OBS: another XoDesk serves OBS".into()),
                 None,
                 None,
             ],
@@ -7909,7 +7909,7 @@ mod tests {
                     None,
                     None,
                     None,
-                    Some("another x5desk publishes the Syphon sources".into()),
+                    Some("another XoDesk publishes the Syphon sources".into()),
                 ],
                 ..st(true, None, None)
             };
@@ -8168,7 +8168,7 @@ mod tests {
             &[],
         ] {
             let c = f.len();
-            let p = d.join(format!("x5desk-obs-{c}-{}.m4a", std::process::id()));
+            let p = d.join(format!("xodesk-obs-{c}-{}.m4a", std::process::id()));
             let asc = media::synth::m4a(&p, f);
             let (_dir, sock) = obs_addr(&format!("two{c}"));
             let hook = Hook {

@@ -1,7 +1,7 @@
 //! Copyright 2026 Andreas Monitzer. Licensed under the GNU General Public License, version 2 or (at your option) any
-//! later version (`LICENSE` beside `Cargo.toml`), unlike the rest of x5desk: it runs inside OBS and links libobs.
+//! later version (`LICENSE` beside `Cargo.toml`), unlike the rest of xodesk: it runs inside OBS and links libobs.
 //!
-//! OBS source plugin (PLAN.md §3.1): "X5 Camera (x5desk)" shows one source of the running app (360, reframed,
+//! OBS source plugin (PLAN.md §3.1): "X5 Camera (XoDesk)" shows one source of the running app (360, reframed,
 //! lens, …), imported without a copy from the buffers the app exports, plus its audio. The protocol is crate live's
 //! `obs.rs` with its transport (`obs_unix.rs` on Linux, `obs_mach.rs` on macOS), compiled into this library.
 //!
@@ -179,7 +179,7 @@ fn log(level: c_int, m: &str) {
     #[cfg(test)]
     LOG.lock().unwrap().push((level, m.into()));
     #[cfg(not(test))]
-    if let Ok(m) = CString::new(format!("[x5desk] {m}")) {
+    if let Ok(m) = CString::new(format!("[XoDesk] {m}")) {
         unsafe { blog(level, c"%s".as_ptr(), m.as_ptr()) };
     }
 }
@@ -457,7 +457,7 @@ fn run(sh: &Sh) {
                 Err(e) => {
                     let e = format!("{}: {e}", path.display());
                     if st.err != e {
-                        log(LOG_INFO, &format!("waiting for x5desk at {e}"));
+                        log(LOG_INFO, &format!("waiting for XoDesk at {e}"));
                         st.err = e;
                     }
                     retry = Instant::now() + Duration::from_millis(500);
@@ -643,7 +643,7 @@ fn run(sh: &Sh) {
             }
         }
         if lost {
-            log(LOG_INFO, "x5desk closed the connection");
+            log(LOG_INFO, "XoDesk closed the connection");
             (cl, id, retry) = (None, 0, Instant::now() + Duration::from_millis(500));
             done.clear();
             let mut st = sh.st.lock().unwrap();
@@ -850,7 +850,7 @@ impl Gfx {
 }
 
 unsafe extern "C" fn get_name(_: *mut c_void) -> *const c_char {
-    c"X5 Camera (x5desk)".as_ptr()
+    c"X5 Camera (XoDesk)".as_ptr()
 }
 
 unsafe extern "C" fn get_defaults(d: *mut obs_data_t) {
@@ -891,7 +891,7 @@ unsafe extern "C" fn get_properties(d: *mut c_void) -> *mut obs_properties_t {
         let l = obs_properties_add_list(
             p,
             c"source".as_ptr(),
-            c"x5desk source".as_ptr(),
+            c"XoDesk source".as_ptr(),
             OBS_COMBO_TYPE_LIST,
             OBS_COMBO_FORMAT_STRING,
         );
@@ -944,9 +944,9 @@ unsafe extern "C" fn get_properties(d: *mut c_void) -> *mut obs_properties_t {
         );
         // the settings key stays "socket" on macOS, where it names a Mach service
         #[cfg(target_os = "linux")]
-        let label = c"Socket (empty: $XDG_RUNTIME_DIR/x5desk/obs.sock)";
+        let label = c"Socket (empty: $XDG_RUNTIME_DIR/xodesk/obs.sock)";
         #[cfg(target_os = "macos")]
-        let label = c"Service (empty: io.github.anlumo.x5desk.obs)";
+        let label = c"Service (empty: io.github.anlumo.xodesk.obs)";
         obs_properties_add_text(p, c"socket".as_ptr(), label.as_ptr(), OBS_TEXT_DEFAULT);
         p
     }
@@ -980,7 +980,7 @@ unsafe extern "C" fn create(set: *mut obs_data_t, src: *mut obs_source_t) -> *mu
         let fmts = vec![(AB24, mods(AB24)), (AR24, mods(AR24)), (NV12, nv12)];
         let sync = gs_query_sync_capabilities();
         let mut err = ptr::null_mut();
-        let eff = gs_effect_create(EFFECT.as_ptr(), c"x5desk-nv12.effect".as_ptr(), &mut err);
+        let eff = gs_effect_create(EFFECT.as_ptr(), c"xodesk-nv12.effect".as_ptr(), &mut err);
         obs_leave_graphics();
         if !err.is_null() {
             log(
@@ -1091,7 +1091,7 @@ unsafe extern "C" fn create(set: *mut obs_data_t, src: *mut obs_source_t) -> *mu
     });
     unsafe { update(&mut *s as *mut Src as *mut c_void, set) };
     match thread::Builder::new()
-        .name("x5desk-obs".into())
+        .name("xodesk-obs".into())
         .spawn(move || run(&sh))
     {
         Ok(t) => s.th = Some(t),
@@ -1329,22 +1329,22 @@ pub extern "C" fn obs_module_ver() -> u32 {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn obs_module_name() -> *const c_char {
-    c"x5desk".as_ptr()
+    c"XoDesk".as_ptr()
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn obs_module_description() -> *const c_char {
     #[cfg(target_os = "linux")]
-    let d = c"Insta360 X5 sources from the x5desk app, zero-copy over DMA-BUF";
+    let d = c"Insta360 X5 sources from the XoDesk app, zero-copy over DMA-BUF";
     #[cfg(target_os = "macos")]
-    let d = c"Insta360 X5 sources from the x5desk app, zero-copy over IOSurface";
+    let d = c"Insta360 X5 sources from the XoDesk app, zero-copy over IOSurface";
     d.as_ptr()
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn obs_module_load() -> bool {
     let i = SourceInfo {
-        id: c"x5desk_source".as_ptr(),
+        id: c"xodesk_source".as_ptr(),
         ty: OBS_SOURCE_TYPE_INPUT,
         output_flags: OBS_SOURCE_VIDEO | OBS_SOURCE_AUDIO | OBS_SOURCE_CUSTOM_DRAW,
         get_name: Some(get_name),

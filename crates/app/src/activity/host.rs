@@ -1,16 +1,16 @@
-//! The agents' jobs, as the MCP host keeps them: its files in `<config>/x5desk` (`mcp-jobs`, `mcp-renders` and its
+//! The agents' jobs, as the MCP host keeps them: its files in `<config>/xodesk` (`mcp-jobs`, `mcp-renders` and its
 //! queue `mcp-downloads`, read with mcp's own types whenever one changes), whether a host holds them (its lock,
 //! `mcp-downloads.lock`, held from its start until its files are saved the last time) and, while Activity shows one
 //! of them unfinished, the host's own reading of them: `job_list` once a second over a connection to it. Only then: the
 //! files hold no progress, and a headless host logs every call and holds its camera while calls come (its idle
 //! release). While this window has a host (`mcp::window`), the connection is the window's own ([`Own`]: client
 //! `window`, whose job_list and job_cancel no tier turns off and whose job_list is not logged one by one); while
-//! another process hosts, one to the endpoint, made as a proxying `x5desk mcp` makes one but never electing; while the
+//! another process hosts, one to the endpoint, made as a proxying `xodesk mcp` makes one but never electing; while the
 //! endpoint is the window's own socket and its host is not there yet, none (a Cancel waits); it changes over within a
 //! second. Cancel is the host's `job_cancel` over that connection, once it answered (one written into the backlog of a
 //! host that does not serve yet would run later, as the host's other client), so the host's rules decide what it stops
 //! and how it settles. A thread does all of it; the UI reads its latest snapshot.
-//! Jobs of a host whose files are elsewhere (`--sim`, `X5DESK_TEST`, one that keeps them in memory because another
+//! Jobs of a host whose files are elsewhere (`--sim`, `XODESK_TEST`, one that keeps them in memory because another
 //! holds the lock) are not seen.
 
 use super::{AGENT, Act, Kind, Row, day, mmss, short};
@@ -263,7 +263,7 @@ fn meta() -> Value {
     json!({
         "io.modelcontextprotocol/protocolVersion": "2026-07-28",
         "io.modelcontextprotocol/clientCapabilities": {},
-        "io.modelcontextprotocol/clientInfo": { "name": "x5desk window", "version": env!("CARGO_PKG_VERSION") },
+        "io.modelcontextprotocol/clientInfo": { "name": "XoDesk window", "version": env!("CARGO_PKG_VERSION") },
     })
 }
 
@@ -363,7 +363,7 @@ impl Conn {
         loop {
             l.clear();
             match self.r.read_line(&mut l) {
-                Ok(0) => return Err(gone(t("x5desk mcp ended").into())),
+                Ok(0) => return Err(gone(t("xodesk mcp ended").into())),
                 Ok(_) => {}
                 Err(e) => return Err(gone(e.to_string())),
             }
@@ -386,7 +386,7 @@ struct Conn {
 #[cfg(not(unix))]
 impl Conn {
     fn open(_: &Path) -> Result<Option<Conn>, String> {
-        Err(t("x5desk mcp's reading and Cancel: not on Windows yet").into())
+        Err(t("xodesk mcp's reading and Cancel: not on Windows yet").into())
     }
 
     fn own(_: &dyn Own) -> Result<Option<Conn>, String> {
@@ -448,7 +448,7 @@ fn work(
                 Ok((v, bad)) => {
                     if bad > 0 {
                         eprintln!(
-                            "x5desk: {}: {bad} lines of agents' jobs that do not parse",
+                            "xodesk: {}: {bad} lines of agents' jobs that do not parse",
                             dir.display()
                         );
                     }
@@ -501,7 +501,7 @@ fn work(
                         }
                         Some(tr!("Cancel {job}: {e}", job = h, e))
                     }
-                    None => Some(tr!("Cancel {job}: x5desk mcp does not answer", job = h)),
+                    None => Some(tr!("Cancel {job}: xodesk mcp does not answer", job = h)),
                 };
             }
             list(&mut conn, &mut live, &mut lerr)
@@ -509,7 +509,7 @@ fn work(
             // let go of the host while nothing of it is shown
             (conn, lerr) = (None, None);
             if let Some(h) = asked.drain(..).next_back() {
-                kerr = Some(tr!("Cancel {job}: x5desk mcp does not run", job = h))
+                kerr = Some(tr!("Cancel {job}: xodesk mcp does not run", job = h))
             }
         }
         let v = merge(jobs.clone(), host, live.as_ref(), &mut seen, Instant::now());
@@ -647,7 +647,7 @@ impl Agents {
                 format!("host {} live {}: {}", s.host, s.live, v.join("; "))
             };
             if l != self.said {
-                eprintln!("x5desk: activity: agents: {l}");
+                eprintln!("xodesk: activity: agents: {l}");
                 self.said = l
             }
         }
@@ -661,7 +661,7 @@ impl Agents {
             r.map(|j| j.h.clone())
         };
         if let Some(h) = h {
-            eprintln!("x5desk: pressing Cancel on the agent's job {h}");
+            eprintln!("xodesk: pressing Cancel on the agent's job {h}");
             self.cancel(&h)
         }
     }

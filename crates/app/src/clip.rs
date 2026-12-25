@@ -783,7 +783,7 @@ pub(crate) mod tests {
         pub fn new(name: &str) -> Tmp {
             let d = std::env::var_os("X5_FIXTURES")
                 .map_or_else(std::env::temp_dir, PathBuf::from)
-                .join(format!("x5desk-{name}-{}", std::process::id()));
+                .join(format!("xodesk-{name}-{}", std::process::id()));
             std::fs::create_dir_all(&d).unwrap();
             Tmp(d)
         }

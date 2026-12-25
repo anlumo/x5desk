@@ -126,7 +126,7 @@ impl Shelf {
     }
 }
 
-/// Destination folder and auto-connect, as `key=value` lines in `<config>/x5desk/camera`.
+/// Destination folder and auto-connect, as `key=value` lines in `<config>/xodesk/camera`.
 struct Set {
     dest: PathBuf,
     auto: bool,
@@ -138,7 +138,7 @@ impl Set {
         let mut s = Set {
             dest: crate::videos()
                 .unwrap_or_else(|| PathBuf::from("."))
-                .join("x5desk"),
+                .join("xodesk"),
             auto: true,
             file,
         };
@@ -361,7 +361,7 @@ pub fn status(i: &Info) -> String {
                 t("Insta360 camera in another USB mode: choose Android App on its USB menu").into()
             }
             _ if p == Some(Plug::X6) => t(
-                "Insta360 X6 on USB in app mode: this window doesn't connect to an X6 yet (x5desk --x6-status in a \
+                "Insta360 X6 on USB in app mode: this window doesn't connect to an X6 yet (xodesk --x6-status in a \
                  terminal reads its status)",
             )
             .into(),
@@ -397,7 +397,7 @@ impl Cam {
         keep: bool,
         defer: bool,
     ) -> Cam {
-        let cfg = crate::xdg("XDG_CONFIG_HOME", ".config").map(|d| d.join("x5desk"));
+        let cfg = crate::xdg("XDG_CONFIG_HOME", ".config").map(|d| d.join("xodesk"));
         let cfg = cfg.filter(|_| keep);
         let set = Set::load(cfg.as_ref().map(|d| d.join("camera")));
         let mut q = dl::Queue::load(cfg.map(|d| d.join("downloads")));
@@ -758,7 +758,7 @@ impl Cam {
                         self.rev += 1;
                     }
                     if let Some(id) = i.id.as_ref().filter(|_| self.log && self.info.id.is_none()) {
-                        eprintln!("x5desk: camera {} serial {} connected", id.model, id.serial)
+                        eprintln!("xodesk: camera {} serial {} connected", id.model, id.serial)
                     }
                     self.info = i
                 }
@@ -791,13 +791,13 @@ impl Cam {
                 }
                 Up::Note(s, e) => {
                     if e {
-                        eprintln!("x5desk: camera: {s}")
+                        eprintln!("xodesk: camera: {s}")
                     }
                     self.note = Some((s, e))
                 }
                 Up::Stats(s) => {
                     eprintln!(
-                        "x5desk: album of {} items listed in {:.0} ms; thumbnails: {} from the camera ({}) and {} \
+                        "xodesk: album of {} items listed in {:.0} ms; thumbnails: {} from the camera ({}) and {} \
                          from the cache in {:.2} s",
                         self.items.len(),
                         s.list_ms,
@@ -898,7 +898,7 @@ impl Cam {
                     c
                 );
                 let tip = t(
-                    "x5desk sets the camera's clock and time zone to this computer's on every connect (Sync \
+                    "XoDesk sets the camera's clock and time zone to this computer's on every connect (Sync \
                              time, in the camera's details, sets it again); the X5 doesn't report its clock back (fw \
                              v1.13.21)",
                 );
@@ -1193,7 +1193,7 @@ impl Cam {
                             (
                                 "USB",
                                 "Plug the X5 in and choose Android App on its USB menu: settings, capture and the live \
-                                 preview. With Auto-connect on, x5desk connects by itself.",
+                                 preview. With Auto-connect on, XoDesk connects by itself.",
                             ),
                             (
                                 "Wi-Fi",
@@ -1253,7 +1253,7 @@ impl Cam {
     fn wifi(&mut self, ip: std::net::IpAddr) {
         if !self.real {
             let n = format!("Wi-Fi: {NOREAL}");
-            eprintln!("x5desk: camera: {n}");
+            eprintln!("xodesk: camera: {n}");
             self.note = Some((n, true));
             return;
         }

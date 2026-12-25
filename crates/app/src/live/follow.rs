@@ -423,7 +423,7 @@ fn tell(sh: &Sh) {
         format!("p50 {a:.1} p99 {b:.1} max {c:.1}")
     };
     eprintln!(
-        "x5desk follow: {} steps, step ms {}, picture to view ms {}, {} pictures not stepped, {} waits for the \
+        "xodesk follow: {} steps, step ms {}, picture to view ms {}, {} pictures not stepped, {} waits for the \
          models; {:?}{}",
         f.steps,
         ms(&n.step),

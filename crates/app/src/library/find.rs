@@ -3,7 +3,7 @@
 //! shared device, their halves the pictures), each photo from its equirect (as the camera stitched it, scaled to the
 //! frames' width; one the app can't stitch by its trailer's thumbnail), and each item of the camera's or a card's album
 //! that is not on this computer from the thumbnail the camera worker fetched for the browser, by a worker thread, which
-//! keeps them on disk per file or thumbnail (`<cache>/x5desk/search`, apart by kind). Text ranks them by how well the
+//! keeps them on disk per file or thumbnail (`<cache>/xodesk/search`, apart by kind). Text ranks them by how well the
 //! mean of their pictures matches it; tags are fixed prompts scored the same way against a plain "a photo"; two are
 //! near-duplicates when every frame of each finds a close one in the other.
 
@@ -511,7 +511,7 @@ mod tests {
         let (_l, g, cx) = gpu();
         let c = std::env::var_os("X5_FIXTURES")
             .map_or_else(std::env::temp_dir, PathBuf::from)
-            .join(format!("x5desk-search-{}", std::process::id()));
+            .join(format!("xodesk-search-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&c);
         let ctx = egui::Context::default();
         let vs = ["v606", "v627", "v635"].map(|v| d.join(format!("{v}.insv")));

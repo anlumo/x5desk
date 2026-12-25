@@ -60,13 +60,13 @@ pub struct Recent {
 const RECENT: usize = 20;
 
 impl Recent {
-    /// The recent list, `<config>/x5desk/recent`, and the editor's media, `media` beside it.
+    /// The recent list, `<config>/xodesk/recent`, and the editor's media, `media` beside it.
     pub fn load() -> [Recent; 2] {
-        Recent::both(crate::xdg("XDG_CONFIG_HOME", ".config").map(|d| d.join("x5desk")))
+        Recent::both(crate::xdg("XDG_CONFIG_HOME", ".config").map(|d| d.join("xodesk")))
     }
 
     /// [`Recent::load`]'s lists in directory `d`. The recents the media lack go in front of them, kept at once, before
-    /// Clear Menu can take them: all of them on the first start with media of their own, later those an older x5desk
+    /// Clear Menu can take them: all of them on the first start with media of their own, later those an older XoDesk
     /// opened (it knows the recents only). Nothing cleared comes back so: Clear Menu empties the recents alone.
     fn both(d: Option<PathBuf>) -> [Recent; 2] {
         let [recent, mut media] =
@@ -193,7 +193,7 @@ impl Library {
             Some(_) => (Recent::both(None), None),
             None => (
                 Recent::load(),
-                crate::xdg("XDG_CACHE_HOME", ".cache").map(|d| d.join("x5desk").join("search")),
+                crate::xdg("XDG_CACHE_HOME", ".cache").map(|d| d.join("xodesk").join("search")),
             ),
         };
         let t = test.as_ref();
@@ -813,7 +813,7 @@ impl Library {
                 // an agent's open, until the user opens another
                 self.drew = self.agent && self.player.is_some();
                 if self.drew {
-                    let tip = "An agent opened this file through x5desk's player tools; it is not in your recent files";
+                    let tip = "An agent opened this file through XoDesk's player tools; it is not in your recent files";
                     ui.label(egui::RichText::new(t(AGENT)).size(12.0).color(AMBER))
                         .on_hover_text(t(tip));
                 }
@@ -879,7 +879,7 @@ mod tests {
         // a directory of its own: a save makes the file's directory owner-only
         let d = std::env::var_os("X5_FIXTURES")
             .map_or_else(std::env::temp_dir, PathBuf::from)
-            .join(format!("x5desk-recent-{}", std::process::id()));
+            .join(format!("xodesk-recent-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         let f = d.join("recent");
         let mut r = Recent::at(Some(f.clone()));
@@ -903,12 +903,12 @@ mod tests {
 
     /// The editor's media beside the recent list: they take over the recents they lack at each start, kept at once, so
     /// a Clear Menu before the next open leaves them (all of them on the first start with media of their own; later an
-    /// older x5desk's opens, in front, 20 in all); with no recents none is written; under the hook neither has a file.
+    /// older XoDesk's opens, in front, 20 in all); with no recents none is written; under the hook neither has a file.
     #[test]
     fn media() {
         let d = std::env::var_os("X5_FIXTURES")
             .map_or_else(std::env::temp_dir, PathBuf::from)
-            .join(format!("x5desk-media-{}", std::process::id()));
+            .join(format!("xodesk-media-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         let none = Vec::<PathBuf>::new;
         let both = || Recent::both(Some(d.clone())).map(|r| r.list);
@@ -922,7 +922,7 @@ mod tests {
         assert_eq!(both(), [v(&[2, 1]), v(&[2, 1])], "the first start");
         r.clear();
         assert_eq!(both(), [none(), v(&[2, 1])], "cleared");
-        // an older x5desk's opens, into the recents alone; those there already stay where they are
+        // an older XoDesk's opens, into the recents alone; those there already stay where they are
         v(&[1, 3, 4]).iter().for_each(|p| r.add(p));
         assert_eq!(both(), [v(&[4, 3, 1]), v(&[4, 3, 2, 1])]);
         r.clear();
@@ -946,7 +946,7 @@ mod tests {
         let (_g, _rs, mut l, _c, _up) = rig();
         let d = std::env::var_os("X5_FIXTURES")
             .map_or_else(std::env::temp_dir, PathBuf::from)
-            .join(format!("x5desk-clear-{}", std::process::id()));
+            .join(format!("xodesk-clear-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         let (p, away) = (d.join("VID_20260118_124432_00_659.mp4"), d.join("away"));
@@ -1015,7 +1015,7 @@ mod tests {
             shown,
         );
         let q = Arc::new(Mutex::new(cam::dl::Queue::load(None)));
-        let (c, up, _cmd) = Cam::headless(std::env::temp_dir().join("x5desk-none"), q);
+        let (c, up, _cmd) = Cam::headless(std::env::temp_dir().join("xodesk-none"), q);
         (g, rs, l, c, up)
     }
 
@@ -1082,7 +1082,7 @@ mod tests {
         let (_g, _rs, mut l, _c, _up) = rig();
         let d = std::env::var_os("X5_FIXTURES")
             .map_or_else(std::env::temp_dir, PathBuf::from)
-            .join(format!("x5desk-open-recent-{}", std::process::id()));
+            .join(format!("xodesk-open-recent-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         // as an open lists it: plain on Windows
@@ -1125,7 +1125,7 @@ mod tests {
         l.br.src = Src::Recent;
         let d = std::env::var_os("X5_FIXTURES")
             .map_or_else(std::env::temp_dir, PathBuf::from)
-            .join(format!("x5desk-gone-{}", std::process::id()));
+            .join(format!("xodesk-gone-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         let (card, away) = (d.join("X5"), d.join("away"));
         let n = "VID_20260118_124432_00_659.mp4";
@@ -1483,7 +1483,7 @@ mod tests {
         let (_g, rs, mut l, mut c, up) = rig();
         let d = std::env::var_os("X5_FIXTURES")
             .map_or_else(std::env::temp_dir, PathBuf::from)
-            .join(format!("x5desk-tiles-{}", std::process::id()));
+            .join(format!("xodesk-tiles-{}", std::process::id()));
         let card = d.join("X5");
         let it = |k: &str, kind, n: &str, date| Item {
             key: k.into(),
@@ -1614,7 +1614,7 @@ mod tests {
         let (_g, _rs, mut l, _c, _up) = rig();
         let d = std::env::var_os("X5_FIXTURES")
             .map_or_else(std::env::temp_dir, PathBuf::from)
-            .join(format!("x5desk-agent-lib-{}", std::process::id()));
+            .join(format!("xodesk-agent-lib-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         // plain, as an agent gives it: `readable` refuses the verbatim form
@@ -1789,14 +1789,14 @@ mod tests {
             assert_eq!(held.settle(), Ok(false), "a GPU hold: a step not settled");
             let e = held.frame(160);
             let again =
-                "x5desk's window is setting up its picture again (its GPU surface); call again";
+                "XoDesk's window is setting up its picture again (its GPU surface); call again";
             assert_eq!(e, Err(Error::Failed(again.into())));
         }
         // an output streaming the Viewer: the changes refused under the player's lock, nothing changed
         let out = agent::Viewer::new(l.shown.clone(), || Some("RTMP".into()));
         let was = out.state().open;
         let busy = || {
-            let s = "x5desk's window is streaming this player; stop the output first (RTMP)";
+            let s = "XoDesk's window is streaming this player; stop the output first (RTMP)";
             Err(Error::Busy(s.into()))
         };
         let turn = Aim {
@@ -1860,7 +1860,7 @@ mod tests {
         l.open(&mine);
         assert_eq!(shows(&v), Some((mine.clone(), false)));
         assert_eq!(v.state().running, None, "another recording's Grab still");
-        let other = "x5desk's Viewer shows another file now (the user or another agent opened it meanwhile): nothing \
+        let other = "XoDesk's Viewer shows another file now (the user or another agent opened it meanwhile): nothing \
                      changed; call again";
         let play = |p: &mut Player| p.play();
         assert_eq!(

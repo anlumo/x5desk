@@ -101,7 +101,7 @@ const TABS: [(Tab, &str); 5] = [
     (Tab::Fx, "Effects"),
 ];
 
-/// Test hook (`X5DESK_TEST`): what the editor does at start.
+/// Test hook (`XODESK_TEST`): what the editor does at start.
 #[derive(Clone, Debug, Default)]
 pub struct Hook {
     /// start on the editor
@@ -1223,7 +1223,7 @@ impl Editor {
         match self.put(tl.clone(), a.stab) {
             Ok(_) => {
                 eprintln!(
-                    "x5desk editor: auto edit of {}: {} highlights, {:.2} s",
+                    "xodesk editor: auto edit of {}: {} highlights, {:.2} s",
                     name(&tl.files[0].path),
                     tl.clips.len(),
                     tl.dur()
@@ -1349,7 +1349,7 @@ impl Editor {
         if let (true, Some((n, Some((w, t0))))) = (self.playing, &mut self.log) {
             let (s, d) = (w.elapsed().as_secs_f64(), self.t - *t0);
             eprintln!(
-                "x5desk editor: played {:.2} s of timeline in {s:.2} s, {n} frames shown ({:.1} per s), sound {}",
+                "xodesk editor: played {:.2} s of timeline in {s:.2} s, {n} frames shown ({:.1} per s), sound {}",
                 d,
                 *n as f64 / s.max(1e-9),
                 if self.snd.as_ref().is_some_and(|s| s.live()) {
@@ -1834,7 +1834,7 @@ impl Editor {
         // a close's teardown up past its bound)
         if self.settle && self.settled() {
             self.settle = false;
-            eprintln!("x5desk editor: settled")
+            eprintln!("xodesk editor: settled")
         }
         self.rekey();
         self.place();
@@ -1844,11 +1844,11 @@ impl Editor {
             let s = ai::subject(&self.shown(), self.aspect(), self.tbox.take().unwrap());
             let [y, x] = track::yaw_pitch(s.dir);
             eprintln!(
-                "x5desk editor: box: subject at yaw {y:.2}°, pitch {x:.2}°, {:.2}° × {:.2}°",
+                "xodesk editor: box: subject at yaw {y:.2}°, pitch {x:.2}°, {:.2}° × {:.2}°",
                 s.size.x, s.size.y
             );
             if let Err(e) = self.track(s) {
-                eprintln!("x5desk editor: box: {e}");
+                eprintln!("xodesk editor: box: {e}");
                 self.err = Some(e);
             }
         }
@@ -2060,7 +2060,7 @@ impl Editor {
         }
         match r {
             Err(e) => {
-                eprintln!("x5desk editor: {e}");
+                eprintln!("xodesk editor: {e}");
                 self.err = Some(e);
             }
             Ok(()) => {
@@ -2069,7 +2069,7 @@ impl Editor {
                 let tl = self.pj.tl();
                 let spans: Vec<_> = (0..tl.clips.len()).map(|k| tl.frames(k)).collect();
                 eprintln!(
-                    "x5desk editor: {} clips, {} frames ({:.3} s) at {}/{}, undo {u} redo {d}; clip frames {spans:?}",
+                    "xodesk editor: {} clips, {} frames ({:.3} s) at {}/{}, undo {u} redo {d}; clip frames {spans:?}",
                     tl.clips.len(),
                     tl.len(),
                     tl.dur(),
@@ -2081,7 +2081,7 @@ impl Editor {
         if let Some(tok) = h.export {
             self.export(tok, true);
             if let Some(e) = &self.err {
-                eprintln!("x5desk editor: export: {e}");
+                eprintln!("xodesk editor: export: {e}");
             }
         }
         self.autoplay = h.play;
@@ -2109,10 +2109,12 @@ impl Editor {
             }
             let p = match d {
                 Dlg::Add => f.add_filter(t("X5 video"), &["insv", "mp4"]).pick_file(),
-                Dlg::Open => f.add_filter(t("x5desk project"), &["x5edit"]).pick_file(),
+                Dlg::Open => f
+                    .add_filter(t("XoDesk project"), &["xoedit", "x5edit"])
+                    .pick_file(),
                 Dlg::Save => f
-                    .add_filter(t("x5desk project"), &["x5edit"])
-                    .set_file_name("project.x5edit")
+                    .add_filter(t("XoDesk project"), &["xoedit"])
+                    .set_file_name("project.xoedit")
                     .save_file(),
                 Dlg::Music | Dlg::Beat => f.add_filter(t("Music"), &MUSIC).pick_file(),
                 Dlg::Png | Dlg::Nadir => f.add_filter(t("PNG"), &["png"]).pick_file(),
@@ -4828,7 +4830,7 @@ impl Editor {
             if tool(ui, None, "Text", true).clicked() {
                 self.x.over.push(Over {
                     pic: Pic::Text {
-                        s: "x5desk".into(),
+                        s: "XoDesk".into(),
                         px: 64.0,
                         rgba: [255; 4],
                     },

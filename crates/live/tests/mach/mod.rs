@@ -48,9 +48,9 @@ fn task() -> ipc_space_t {
     unsafe { mach_task_self() }
 }
 
-/// `io.github.anlumo.x5desk.test.<what>.<pid>`: never the user's name.
+/// `io.github.anlumo.xodesk.test.<what>.<pid>`: never the user's name.
 pub fn svc(what: &str) -> PathBuf {
-    format!("io.github.anlumo.x5desk.test.{what}.{}", std::process::id()).into()
+    format!("io.github.anlumo.xodesk.test.{what}.{}", std::process::id()).into()
 }
 
 /// The send urefs of `n`.

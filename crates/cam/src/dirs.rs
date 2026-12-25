@@ -94,10 +94,10 @@ mod tests {
             }
         }
         let run = std::env::var_os("XDG_RUNTIME_DIR").map_or_else(std::env::temp_dir, Into::into);
-        let b = Rm(run.join(format!("x5desk-mine-{}", std::process::id())));
+        let b = Rm(run.join(format!("xodesk-mine-{}", std::process::id())));
         std::fs::create_dir(&b.0).unwrap();
         let mode = |d: &std::path::Path| std::fs::metadata(d).unwrap().permissions().mode() & 0o777;
-        let d = b.0.join("x5desk-cubecl");
+        let d = b.0.join("xodesk-cubecl");
         assert_eq!(super::mine(d.clone()), Some(d.clone()));
         assert_eq!(mode(&d), 0o700);
         assert_eq!(super::mine("/".into()), None);

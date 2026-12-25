@@ -440,21 +440,21 @@ impl Exp {
             return;
         };
         let (Of::Clip, Some(src)) = (&s.of, self.src.clone()) else {
-            return eprintln!("x5desk export: xsheet={v}: a file's sheet only");
+            return eprintln!("xodesk export: xsheet={v}: a file's sheet only");
         };
         let x0 = self.set;
         match parse(x0, t) {
             Ok(x) => self.set = x,
-            Err(e) => return eprintln!("x5desk export: xsheet={v}: {e}"),
+            Err(e) => return eprintln!("xodesk export: xsheet={v}: {e}"),
         }
         self.keep(None, x0);
         let keep = k == "export";
         if keep && let Err(e) = self.push(src.clone(), self.set, self.range, false, None, None) {
-            eprintln!("x5desk export: xsheet={v}: {e}")
+            eprintln!("xodesk export: xsheet={v}: {e}")
         }
         self.close(keep);
         self.open(src);
-        println!("x5desk export: the sheet: {t} set, then {k}; open again");
+        println!("xodesk export: the sheet: {t} set, then {k}; open again");
     }
 
     /// Closes the sheet. Export (`keep`) keeps what the user set, a timeline's or an effect's settings giving way to

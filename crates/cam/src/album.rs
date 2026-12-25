@@ -360,11 +360,11 @@ pub struct Cache {
 pub const CAP: u64 = 1_000_000_000;
 
 impl Cache {
-    /// `<cache dir>/x5desk/thumbs`.
+    /// `<cache dir>/xodesk/thumbs`.
     #[allow(clippy::new_without_default)] // the user's cache dir, from the environment: no default
     pub fn new() -> Cache {
         Cache::at(
-            crate::dirs::xdg("XDG_CACHE_HOME", ".cache").map(|d| d.join("x5desk").join("thumbs")),
+            crate::dirs::xdg("XDG_CACHE_HOME", ".cache").map(|d| d.join("xodesk").join("thumbs")),
         )
     }
 
@@ -840,10 +840,10 @@ mod tests {
         t[20..24].copy_from_slice(&40960u32.to_le_bytes());
         assert!(thumb(&t).is_none(), "2 × 40960 leaves nothing");
 
-        // a name of its own: settings::tests::cache_thread runs alongside in `x5desk-thumbs-<pid>`
+        // a name of its own: settings::tests::cache_thread runs alongside in `xodesk-thumbs-<pid>`
         let d = std::env::var_os("X5_FIXTURES")
             .map_or_else(std::env::temp_dir, PathBuf::from)
-            .join(format!("x5desk-cache-{}", std::process::id()));
+            .join(format!("xodesk-cache-{}", std::process::id()));
         let c = Cache::at(Some(d.clone()));
         let it = Item {
             uris: vec!["/DCIM/Camera01/a.insv".into()],

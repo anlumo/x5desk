@@ -22,7 +22,7 @@ use std::{
 pub const KEEP: usize = 100;
 
 /// The jobs file's first line.
-const HEAD: &str = "# x5desk mcp jobs: one JSON object a line";
+const HEAD: &str = "# xodesk mcp jobs: one JSON object a line";
 
 fn b36(mut n: u64) -> String {
     let d = b"0123456789abcdefghijklmnopqrstuvwxyz";
@@ -507,7 +507,7 @@ mod tests {
     use super::*;
 
     fn tmp(n: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("x5desk-mcp-{n}-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("xodesk-mcp-{n}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
@@ -600,7 +600,7 @@ mod tests {
     #[test]
     fn states() {
         let mut q = dl::Queue::default();
-        let d = std::env::temp_dir().join(format!("x5desk-mcp-job-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("xodesk-mcp-job-{}", std::process::id()));
         let f = |n: &str| File::new(format!("/DCIM/Camera01/{n}"), d.join(n));
         let job = Job {
             h: "h-1".into(),
@@ -648,7 +648,7 @@ mod tests {
     #[test]
     fn owners() {
         let mut q = dl::Queue::default();
-        let d = std::env::temp_dir().join(format!("x5desk-mcp-owners-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("xodesk-mcp-owners-{}", std::process::id()));
         let (u, p) = ("/DCIM/Camera01/a", d.join("a"));
         let f = || vec![File::new(u.into(), p.clone())];
         let mut j = Jobs::new("h".into());
@@ -718,7 +718,7 @@ mod tests {
         j.save().unwrap();
         let t = std::fs::read_to_string(&f).unwrap();
         assert!(
-            t.starts_with("# x5desk mcp jobs") && t.lines().count() == 3,
+            t.starts_with("# xodesk mcp jobs") && t.lines().count() == 3,
             "{t}"
         );
         std::fs::write(

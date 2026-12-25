@@ -1,5 +1,5 @@
 //! macOS: the plugin's dylib as built links the way OBS loads it. It is arm64 only, its install name is
-//! `@rpath/x5desk-obs` (not the build path), it exports exactly the module functions, and every flat-namespace import
+//! `@rpath/xodesk-obs` (not the build path), it exports exactly the module functions, and every flat-namespace import
 //! (`-undefined dynamic_lookup`, build.rs: resolved in OBS at load) is a symbol OBS.app's libobs exports. That last
 //! check needs OBS.app (`X5_OBS_APP_DIR` names one elsewhere than /Applications) and returns with a note without it.
 //! The deployment target is packaging/macos/obs-plugin.sh's check, on the release binary: this debug one has cargo's.
@@ -37,7 +37,7 @@ fn symbols() {
     assert_eq!(out("lipo", &["-archs".as_ref(), l]).trim(), "arm64");
     // otool -D: the path, then the install name
     let d = out("otool", &["-D".as_ref(), l]);
-    assert_eq!(d.lines().nth(1), Some("@rpath/x5desk-obs"), "{d}");
+    assert_eq!(d.lines().nth(1), Some("@rpath/xodesk-obs"), "{d}");
     let module = [
         "obs_current_module",
         "obs_module_description",

@@ -50,7 +50,7 @@ pub fn meta(o: &mut Vec<u8>, m: &Meta) {
         amf::bool(o, m.ch > 1);
     }
     amf::key(o, "encoder");
-    amf::str(o, "x5desk");
+    amf::str(o, "xodesk");
     amf::end(o);
 }
 

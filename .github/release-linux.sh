@@ -20,17 +20,17 @@ curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profil
 export PATH="$CARGO_HOME/bin:$PATH"
 
 cargo build --release --locked -p app
-bin=${CARGO_TARGET_DIR:-target}/release/x5desk
+bin=${CARGO_TARGET_DIR:-target}/release/xodesk
 if ldd "$bin" | grep "not found"; then exit 1; fi
 "$bin" mcp --help > /tmp/usage.txt
-grep -q "usage: x5desk mcp" /tmp/usage.txt
+grep -q "usage: xodesk mcp" /tmp/usage.txt
 ls -l "$bin"
 
 # The licence texts of the bundled models and fonts and of every crate the binary links, as each crate ships them;
 # INDEX.txt lists them all with licence and source, also those whose package holds no licence file.
 rm -rf "$DIR"
 mkdir -p "$DIR/licenses/models" "$DIR/licenses/fonts" "$DIR/licenses/crates"
-cp "$bin" README.md LICENSE packaging/x5desk.desktop packaging/70-x5desk.rules crates/app/icon/x5desk.png "$DIR/"
+cp "$bin" README.md LICENSE packaging/xodesk.desktop packaging/70-xodesk.rules crates/app/icon/xodesk.png "$DIR/"
 cp crates/*/models/LICENSE-* crates/media/src/aacenc/NOTICE-vo-aacenc "$DIR/licenses/models/"
 cp crates/app/fonts/LICENSE-* "$DIR/licenses/fonts/"
 python3 - "$DIR/licenses/crates" <<'EOF'
@@ -73,10 +73,10 @@ a=$IMG.AppDir l=/usr/lib/x86_64-linux-gnu
 rm -rf "$a"
 mkdir -p "$a/usr/bin" "$a/usr/lib/spa-0.2" "$a/usr/lib/pipewire-0.3" "$a/usr/share/pipewire" \
   "$a/usr/share/icons/hicolor/256x256/apps"
-cp -r packaging/AppRun "$DIR"/{x5desk.desktop,x5desk.png,README.md,LICENSE,licenses} "$a/"
-ln -s x5desk.png "$a/.DirIcon"
+cp -r packaging/AppRun "$DIR"/{xodesk.desktop,xodesk.png,README.md,LICENSE,licenses} "$a/"
+ln -s xodesk.png "$a/.DirIcon"
 cp "$bin" "$a/usr/bin/"
-cp crates/app/icon/x5desk.png "$a/usr/share/icons/hicolor/256x256/apps/"
+cp crates/app/icon/xodesk.png "$a/usr/share/icons/hicolor/256x256/apps/"
 # libselinux too: Debian's protocol-native module links it, and some systems (Arch) have none
 cp $l/libpipewire-0.3.so.0 $l/libselinux.so.1 "$a/usr/lib/"
 cp -r $l/spa-0.2/{support,audioconvert,videoconvert} "$a/usr/lib/spa-0.2/"
@@ -93,6 +93,6 @@ cat "$rt" "$a.squashfs" > "$IMG"
 rm "$a.squashfs"
 chmod +x "$IMG"
 APPIMAGE_EXTRACT_AND_RUN=1 "./$IMG" mcp --help > /tmp/usage.txt
-grep -q "usage: x5desk mcp" /tmp/usage.txt
+grep -q "usage: xodesk mcp" /tmp/usage.txt
 sha256sum "$IMG" | tee "$IMG.sha256"
 ls -l "$IMG"

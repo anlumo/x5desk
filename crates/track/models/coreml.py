@@ -44,5 +44,5 @@ ml = ct.convert(
     compute_precision=ct.precision.FLOAT16,
     minimum_deployment_target=ct.target.macOS15,
 )
-ml.short_description = "YuNet face detection (OpenCV zoo, MIT), batch 8, converted for x5desk"
+ml.short_description = "YuNet face detection (OpenCV zoo, MIT), batch 8, converted for xodesk"
 ml.save(out)

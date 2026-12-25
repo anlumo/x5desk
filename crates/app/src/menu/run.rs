@@ -82,7 +82,7 @@ impl crate::App {
             Taken::Now => self.run(ctx, cmd, self.menu),
             Taken::Dropped => {
                 if self.hook {
-                    eprintln!("x5desk: menu: {}: window hidden", id(cmd))
+                    eprintln!("xodesk: menu: {}: window hidden", id(cmd))
                 }
             }
             Taken::Queued { restore, focus } => {
@@ -95,7 +95,7 @@ impl crate::App {
                     if self.hook {
                         let f = if fronted { " fronted" } else { "" };
                         let m = if min { " min" } else { "" };
-                        eprintln!("x5desk: menu: {}: refocus{f}{m}", id(cmd))
+                        eprintln!("xodesk: menu: {}: refocus{f}{m}", id(cmd))
                     }
                 }
                 self.due.push(Due { cmd, found: None });
@@ -122,16 +122,16 @@ impl crate::App {
         }
     }
 
-    /// Command `c`, if enabled in state `s` (said under the hook: `x5desk: menu: ran <id>`, `… <id>: disabled`).
+    /// Command `c`, if enabled in state `s` (said under the hook: `xodesk: menu: ran <id>`, `… <id>: disabled`).
     pub(crate) fn run(&mut self, ctx: &egui::Context, c: Cmd, s: State) {
         if !enabled(c, &s) {
             if self.hook {
-                eprintln!("x5desk: menu: {}: disabled", id(c))
+                eprintln!("xodesk: menu: {}: disabled", id(c))
             }
             return;
         }
         if self.hook {
-            eprintln!("x5desk: menu: ran {}", id(c))
+            eprintln!("xodesk: menu: ran {}", id(c))
         }
         let lib = s.tab == Tab::Library;
         match c {
@@ -238,11 +238,11 @@ impl crate::App {
             Cmd::Recent(_, m) => match self.lib.open_recent(m) {
                 Ok(p) => {
                     if self.hook {
-                        eprintln!("x5desk: menu: {}: opens {}", id(c), p.display())
+                        eprintln!("xodesk: menu: {}: opens {}", id(c), p.display())
                     }
                     self.tab = Tab::Library
                 }
-                Err(why) if self.hook => eprintln!("x5desk: menu: {}: {why}", id(c)),
+                Err(why) if self.hook => eprintln!("xodesk: menu: {}: {why}", id(c)),
                 Err(_) => {}
             },
             Cmd::ClearRecents => self.lib.clear_recents(),

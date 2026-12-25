@@ -5,8 +5,8 @@
 //! `project-new`, and its Open…, `project-open`; the unsaved project's question's answers, `unsaved-<answer>`; the
 //! Library's search field, `search`, which gets the focus; the menus' popup, `logo`, `menu-<menu id>`, `menu-<item
 //! id>`, which the hook's `menu=` queues too, `menu/popup.rs`). A thread queues the names; each UI pass takes the next
-//! one ([`begin`]), a button drawn in that pass takes it if it is its name ([`hit`]: `x5desk: press: <name>` on
-//! stderr), and one no button took is said and dropped at the pass's end ([`end`]: `x5desk: press: <name>: not shown`).
+//! one ([`begin`]), a button drawn in that pass takes it if it is its name ([`hit`]: `xodesk: press: <name>` on
+//! stderr), and one no button took is said and dropped at the pass's end ([`end`]: `xodesk: press: <name>: not shown`).
 //! With nothing queued (every run without the hook) [`hit`] is a lock and a compare.
 
 use eframe::egui;
@@ -43,14 +43,14 @@ pub fn hit(name: &str) -> bool {
         return false;
     }
     q.1 = None;
-    eprintln!("x5desk: press: {name}");
+    eprintln!("xodesk: press: {name}");
     true
 }
 
 /// The pass ends: a name no button took is said and dropped.
 pub fn end() {
     if let Some(n) = Q.lock().unwrap().1.take() {
-        eprintln!("x5desk: press: {n}: not shown")
+        eprintln!("xodesk: press: {n}: not shown")
     }
 }
 

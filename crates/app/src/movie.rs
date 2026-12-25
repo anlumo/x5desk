@@ -497,7 +497,7 @@ mod tests {
         let ctx = egui::Context::default();
         let dir = std::env::var_os("X5_FIXTURES")
             .map_or_else(std::env::temp_dir, PathBuf::from)
-            .join(format!("x5desk-movie-{}", std::process::id()));
+            .join(format!("xodesk-movie-{}", std::process::id()));
         // the log prints each job's end
         let mut e = Exp::new(&g, &cx, &ctx, Some(dir.clone()), true);
         let mut s = Spec::of(&d.join("v635.insv")).unwrap();
@@ -592,7 +592,7 @@ mod tests {
     /// with that index under the slider (frame 60 showed labelled 61, 58 for 59), and it plays on in order to the end.
     #[test]
     fn bframes() {
-        // not "movie": deep's dir is x5desk-movie-<pid>, and this one's drop would remove it under deep
+        // not "movie": deep's dir is xodesk-movie-<pid>, and this one's drop would remove it under deep
         let dir = crate::clip::tests::Tmp::new("movie-bf");
         let p = dir.0.join("bf1.mp4");
         if !crate::clip::tests::numbered(&p, &["-c:v", "libx264", "-bf", "1"]) {

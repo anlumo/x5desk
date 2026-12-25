@@ -53,7 +53,7 @@ fn voice_on_two() {
         &[500.0, 700.0, 900.0, 1100.0],
     ] {
         let c = f.len();
-        let p = fixtures().join(format!("x5desk-voice-{c}-{}.m4a", std::process::id()));
+        let p = fixtures().join(format!("xodesk-voice-{c}-{}.m4a", std::process::id()));
         let asc = m4a(&p, f);
         let (tl, pl) = plan(&p);
         let mut v = Voice::new(&tl, &pl, 0, None, None).unwrap();
@@ -99,7 +99,7 @@ fn voice_on_two() {
 /// A track the decoder refuses (a layout in a PCE) fails its clip's voice with `Aac::new`'s text.
 #[test]
 fn voice_refuses_pce() {
-    let p = fixtures().join(format!("x5desk-voice-pce-{}.m4a", std::process::id()));
+    let p = fixtures().join(format!("xodesk-voice-pce-{}.m4a", std::process::id()));
     let asc = m4a(&p, &[]);
     let (tl, pl) = plan(&p);
     std::fs::remove_file(&p).unwrap();
@@ -120,7 +120,7 @@ fn copies() {
         (&[], true),
     ] {
         let c = f.len();
-        let p = fixtures().join(format!("x5desk-copies-{c}-{}.m4a", std::process::id()));
+        let p = fixtures().join(format!("xodesk-copies-{c}-{}.m4a", std::process::id()));
         m4a(&p, f);
         let (tl, mut pl) = plan(&p);
         std::fs::remove_file(&p).unwrap();

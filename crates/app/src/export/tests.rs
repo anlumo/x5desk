@@ -10,13 +10,13 @@ use child::Only;
 fn host_env() {
     use std::{collections::HashMap, ffi::OsStr, process::Command};
     let run = [
-        ("X5DESK_APPRUN", "1"),
+        ("XODESK_APPRUN", "1"),
         ("LD_LIBRARY_PATH", "/m/usr/lib:/opt/a b"),
-        ("X5DESK_HOST_LD_LIBRARY_PATH", "/opt/a b"),
+        ("XODESK_HOST_LD_LIBRARY_PATH", "/opt/a b"),
         ("SPA_PLUGIN_DIR", "/m/usr/lib/spa-0.2"),
         ("PIPEWIRE_MODULE_DIR", "/m/usr/lib/pipewire-0.3"),
         ("PIPEWIRE_CONFIG_DIR", "/m/usr/share/pipewire"),
-        ("X5DESK_HOST_PIPEWIRE_CONFIG_DIR", "/etc/pw"),
+        ("XODESK_HOST_PIPEWIRE_CONFIG_DIR", "/etc/pw"),
         ("PATH", "/usr/bin"),
     ];
     let envs = |vars: &[(&str, &str)]| {
@@ -34,11 +34,11 @@ fn host_env() {
     for k in [
         "SPA_PLUGIN_DIR",
         "PIPEWIRE_MODULE_DIR",
-        "X5DESK_APPRUN",
-        "X5DESK_HOST_LD_LIBRARY_PATH",
-        "X5DESK_HOST_PIPEWIRE_CONFIG_DIR",
-        "X5DESK_HOST_SPA_PLUGIN_DIR",
-        "X5DESK_HOST_PIPEWIRE_MODULE_DIR",
+        "XODESK_APPRUN",
+        "XODESK_HOST_LD_LIBRARY_PATH",
+        "XODESK_HOST_PIPEWIRE_CONFIG_DIR",
+        "XODESK_HOST_SPA_PLUGIN_DIR",
+        "XODESK_HOST_PIPEWIRE_MODULE_DIR",
     ] {
         is(k, None)
     }
@@ -1627,7 +1627,7 @@ pub(super) fn gpu() -> ((std::sync::MutexGuard<'static, ()>, Engine), Arc<Gpu>, 
 fn fixture(name: &str) -> PathBuf {
     let d = std::env::var_os("X5_FIXTURES")
         .map_or_else(std::env::temp_dir, PathBuf::from)
-        .join(format!("x5desk-export-{}", std::process::id()));
+        .join(format!("xodesk-export-{}", std::process::id()));
     std::fs::create_dir_all(&d).unwrap();
     d.join(name)
 }

@@ -1,5 +1,5 @@
 //! What a project holds beyond crate edit's timeline: the overlays, denoise and stabilisation the export applies to the
-//! whole timeline. They ride in the project file as a top-level `"x5desk"` object, which edit's reader ignores (unknown
+//! whole timeline. They ride in the project file as a top-level `"xodesk"` object, which edit's reader ignores (unknown
 //! fields), so one file holds the whole project. Colour adjustments are per clip, in edit's clips; a file from before
 //! held the timeline's in `"x5desk"`, and its clips take them on load.
 
@@ -132,7 +132,7 @@ pub fn adj(p: &mut fx::Params) -> [&mut f32; 20] {
     ]
 }
 
-/// A JSON value (the reader of `"x5desk"`; numbers as f64).
+/// A JSON value (the reader of `"xodesk"`; numbers as f64).
 #[derive(Clone, Debug, PartialEq)]
 pub enum J {
     Null,
@@ -345,7 +345,7 @@ const LOCKS: [(gyro::Mode, &str); 5] = [
 ];
 
 impl Extra {
-    /// The `"x5desk"` object.
+    /// The `"xodesk"` object.
     pub fn json(&self) -> String {
         let over: Vec<String> = (self.over.iter())
             .map(|o| {
@@ -383,7 +383,7 @@ impl Extra {
         )
     }
 
-    /// From a `"x5desk"` object; missing fields keep their defaults, malformed ones are errors.
+    /// From a `"xodesk"` object; missing fields keep their defaults, malformed ones are errors.
     pub fn read(j: &J) -> Result<Extra, String> {
         let mut x = Extra::default();
         if let Some(J::A(v)) = j.get("over") {
@@ -443,16 +443,16 @@ impl Extra {
     }
 }
 
-/// A project file: edit's document with the extras added as `"x5desk"`.
+/// A project file: edit's document with the extras added as `"xodesk"`.
 pub fn save(pj: &edit::Project, x: &Extra) -> String {
     let s = pj.save();
     let s = s.trim_end().strip_suffix('}').unwrap_or(&s);
-    format!("{s},\n \"x5desk\": {}}}\n", x.json())
+    format!("{s},\n \"xodesk\": {}}}\n", x.json())
 }
 
 pub fn load(s: &str) -> Result<(edit::Project, Extra), String> {
     let (mut tl, doc) = (edit::Timeline::load(s).map_err(|e| e.0)?, parse(s)?);
-    let j = doc.get("x5desk");
+    let j = doc.get("xodesk").or_else(|| doc.get("x5desk")); // its name before 0.1.0
     // a file from before: the timeline's adjustments go on the clips without their own
     if let Some(a) = j.and_then(|j| j.get("adjust")) {
         let mut p = fx::Params::default();
