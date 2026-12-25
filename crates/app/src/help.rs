@@ -931,7 +931,7 @@ const LIBS: [(&str, &str, &str, &str, &str); 2] = [
         "the OBS source plugin, inside XoDesk.app: Install in OBS copies it into OBS (obs)",
         "GPL-2.0-or-later",
         "built from this XoDesk's source, crate crates/obs (with crate live's obs.rs, obs_mach.rs and obs_unix.rs), \
-         public at github.com/anlumo/x5desk; Copyright 2026 Andreas Monitzer",
+         public at github.com/anlumo/XoDesk; Copyright 2026 Andreas Monitzer",
         include_str!("../../obs/LICENSE"),
     ),
 ];
@@ -1701,7 +1701,7 @@ mod tests {
             assert_eq!((p.0, p.2), ("xodesk-obs.plugin", "GPL-2.0-or-later"));
             assert!(p.1.ends_with(" (obs)"), "{}", p.1);
             assert!(
-                p.3.contains("github.com/anlumo/x5desk") && p.3.contains("crates/obs"),
+                p.3.contains("github.com/anlumo/XoDesk") && p.3.contains("crates/obs"),
                 "{}",
                 p.3
             );
