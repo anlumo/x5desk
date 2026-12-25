@@ -5320,7 +5320,8 @@ mod unix {
     /// then Export… checked against the state as it runs, the Library's with nothing open (a state taken once, Edit's
     /// with its clip, opens the sheet); in the Library's search field (`press=search`) Cmd/Ctrl+Z undoes the typing,
     /// not the editor's step (timing-proof: TextEdit makes an undo point once its text was the same for 1 s), and on
-    /// Linux Ctrl+W deletes the word before the cursor, the window kept. Eight commands run in all.
+    /// Linux Ctrl+W deletes the word before the cursor, the window kept. Eight commands run in all. The close waits for
+    /// the picture search the typing started ([`searched`]).
     fn menu_keys() {
         let t = Tmp::new("menukeys");
         let d = t.d.clone();
@@ -5390,7 +5391,19 @@ mod unix {
         }
         let o = w.out();
         assert_eq!((ran(&o, ""), history(&w)), (8, 3), "{o}");
+        searched(&w);
         assert!(w.close().success(), "{}", w.out());
+    }
+
+    /// The picture search that typed words started is done (its last word so): a close before it waits for it, past the
+    /// exit's bound on a busy machine.
+    fn searched(w: &Win) {
+        let p = "x5desk: library: picture search: ";
+        let done = |o: &str| {
+            o.rfind(p)
+                .is_some_and(|i| o[i + p.len()..].starts_with("done\n"))
+        };
+        assert!(until(120.0, || done(&w.out())), "{}", w.out());
     }
 
     /// The logo's popup (`menubar=off` on macOS, as on Linux; `keys=`, egui's layer). First in a window lower than the
@@ -7017,12 +7030,7 @@ mod unix {
             since(&w, at, "x5desk: library: search: zy\n", 10.0);
             assert_eq!(ran(&w.out()[at..], "edit.find"), 1, "{}", w.out());
         }
-        // the picture search the word typed started done (its last word so) before the close, which would wait for it
-        let done = |o: &str| {
-            o.rfind(p)
-                .is_some_and(|i| o[i + p.len()..].starts_with("done\n"))
-        };
-        assert!(until(120.0, || done(&w.out())), "{}", w.out());
+        searched(&w);
         println!("  Find…");
         assert!(w.close().success(), "{}", w.out());
         let o = w.out();
