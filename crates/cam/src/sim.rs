@@ -84,6 +84,8 @@ pub struct Capt {
     pub nameless: bool,
     /// a start answered at once, the capture state (and its 8208) this much later
     pub lag: Option<Duration>,
+    /// a start with a `lag` begins no sooner than this is lowered: a test's own moment, not a time that load can pass
+    pub held: bool,
 }
 
 /// A `/CONF` for the simulated X5: 360 modes switched and shot on an X5 (PHOTO_SINGLE, VIDEO_NORMAL) and others
@@ -156,6 +158,7 @@ impl Capt {
             n: 1,
             nameless: false,
             lag: None,
+            held: false,
         }
     }
 
@@ -532,6 +535,11 @@ fn capt(f: &Fake, c: &mut Card, code: u16, b: &[u8]) -> (u16, Vec<u8>) {
                     thread::spawn(move || {
                         thread::sleep(d);
                         let mut c = f.lock().unwrap();
+                        while c.capture.as_ref().is_some_and(|k| k.held) {
+                            drop(c);
+                            thread::sleep(Duration::from_millis(10));
+                            c = f.lock().unwrap();
+                        }
                         (c.cap, c.cap_at) = (to, Some(SystemTime::now()));
                         state(&c)
                     });

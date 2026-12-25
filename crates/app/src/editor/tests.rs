@@ -1,4 +1,5 @@
 use super::*;
+use child::Only;
 
 /// The extras survive a project file round trip next to edit's timeline (a clip's adjustments in it), and edit's
 /// reader ignores them.
@@ -1642,6 +1643,7 @@ fn count() {
     chord(&w, 6.0);
     // Homebrew's ffmpeg has no libvorbis: FFmpeg's own Vorbis encoder (experimental, stereo only) makes the Ogg there
     let lib = std::process::Command::new("ffmpeg")
+        .stdio_only()
         .args(["-hide_banner", "-encoders"])
         .output()
         .is_ok_and(|o| {
@@ -1662,6 +1664,7 @@ fn count() {
     ] {
         let o = out(f);
         let ok = std::process::Command::new("ffmpeg")
+            .stdio_only()
             .args(["-v", "error", "-y", "-i"])
             .arg(&w)
             .args(args)

@@ -21,7 +21,7 @@ mod deck;
 pub mod doc;
 mod sound;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 mod thumbs;
 
 use crate::{

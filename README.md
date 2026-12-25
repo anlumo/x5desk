@@ -47,7 +47,8 @@ x5desk is a personal project. It is not affiliated with, endorsed by or supporte
   (`.insv`, `.lrv`) and photos (`.insp`, `.jpg`) and stitches the two lenses live. Views: the X5's lens presets (Tiny
   Planet, Wide, Linear, Narrow) with Dewarp, a zoom, or the whole sphere. Stabilization from the camera's gyro: free,
   horizon lock, direction lock, or a forward view along the direction of travel. The seam is aligned by optical flow
-  (RAFT). Frame grabs as JPEG, with noise reduction on night footage.
+  (RAFT). Recordings with the X5's 360° audio play its omnidirectional channel on both sides. Frame grabs as JPEG, with
+  noise reduction on night footage.
 - **Tracking and framing.** Follow a subject you box or click on a paused frame, or let auto framing pick the clip's
   main subject. Faces and license plates can be blurred. Highlights become an auto edit, cut to a music
   track's beats if you give it one.
@@ -70,7 +71,8 @@ x5desk is a personal project. It is not affiliated with, endorsed by or supporte
 - **Export.** H.265 (8 or 10 bit) and H.264, as 360 video with spherical metadata or flat along the view, with the
   options above. Every Export… opens a sheet over what you're looking at: presets or your own size, codec and rate,
   the range, a look, the seam, stabilization, blur and audio filters, and where the file goes, with its size estimated;
-  for a flat export that follows a person, a color, a picture or a blur behind them.
+  for a flat export that follows a person, a color, a picture or a blur behind them. The camera's stereo audio is
+  copied where nothing changes it; 360° audio is mixed to stereo.
   The job runs in Activity, with the camera's downloads and the jobs agents start through `x5desk mcp`; there you
   follow, cancel or retry it. Closing x5desk while exports run asks first: quit when they're done, quit now (they're
   canceled) or cancel.
@@ -130,6 +132,9 @@ run with on a real X5 are marked untested in the app. `ARCHITECTURE.md` describe
 
 ## Install
 
+x5desk has no published release yet. Until it has one, build it from source (below); this section describes the
+release's downloads.
+
 Download `x5desk-<version>-x86_64.AppImage` from the Releases page, make it executable and run it:
 
 ```bash
@@ -146,17 +151,14 @@ and brings PipeWire's client library, so the system's PipeWire may be older than
 `--appimage-extract` unpacks it into `squashfs-root`, with this README, the license and the license texts of everything
 bundled (`licenses/`).
 
-On Arch, the AUR package `x5desk-bin` installs the same binary with its desktop entry and the udev rule below:
-`yay -S x5desk-bin`, or with any AUR helper.
-
 `x5desk-<version>-x86_64-linux.tar.gz` holds the binary on its own: unpack it and run `x5desk`. It takes the system's
 PipeWire library and so needs PipeWire 1.2 or newer as well as glibc 2.36 (Debian 13, Ubuntu 25.04, Fedora 42, Arch and
 later). The archive also holds the desktop entry (`x5desk.desktop`), the icon, the udev rule (`70-x5desk.rules`), this
 README, the license and the license texts of everything bundled (`licenses/`).
 
 To use the camera over USB, choose **Android App** on the camera's USB menu. x5desk talks to the camera directly, so
-your user needs access to the USB device. The AUR package installs a udev rule for that; with the AppImage or the
-archive, if the camera is not found, add the rule (the archive's `70-x5desk.rules`) and plug the camera in again:
+your user needs access to the USB device. If the camera is not found, add the rule (the archive's `70-x5desk.rules`)
+and plug the camera in again:
 
 ```
 # /etc/udev/rules.d/70-x5desk.rules
@@ -213,7 +215,8 @@ It links PipeWire 1.4 from bookworm-backports. The AppImage is the AppImage proj
 its SHA-256) followed by a squashfs of an AppDir: `AppRun`, the app, PipeWire's client library with the plugins, modules
 and `client.conf` it loads (and libselinux, which one of the modules links), the desktop entry and icon, and the
 archive's README and license texts plus those of the runtime, PipeWire and libselinux. `AppRun`, the desktop entry and
-the udev rule are in `packaging/`, the AUR package's `PKGBUILD` in `packaging/aur`.
+the udev rule are in `packaging/`. `packaging/aur` holds the `PKGBUILD` of an AUR package, `x5desk-bin`, which is not
+published.
 
 The OBS source plugin is built separately and is not part of the release archive. It is licensed under the GPL,
 version 2 or later (`crates/obs/LICENSE`), as OBS requires of its plugins: `cargo build --release --locked -p

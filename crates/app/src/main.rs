@@ -3585,10 +3585,9 @@ fn main() -> eframe::Result {
         }
         std::process::exit(code)
     }
-    // what the window inherited (an AppImage runtime's keepalive pipe), before it opens anything: its render worker
-    // keeps that, nothing else of the window's (`mcp::remote::stdio_only`)
-    #[cfg(unix)]
-    mcp::remote::inherit();
+    // what the window inherited (an AppImage runtime's keepalive pipe), before it opens anything: its children keep
+    // that, nothing else of the window's (`child::stdio_only`)
+    child::inherit();
     // before AppKit starts: the launch's files come as it does; the menu bar's Edit extras and window tabbing off
     #[cfg(target_os = "macos")]
     {
@@ -3784,7 +3783,8 @@ fn restart() {
     };
     let mut c =
         std::process::Command::new(std::env::current_exe().unwrap_or_else(|_| "x5desk".into()));
-    c.args(again(args));
+    // the new image gets no socket another thread was making just then (the endpoint's listener)
+    child::stdio_only(&mut c).args(again(args));
     match hook {
         true => eprintln!("x5desk: lost=again: would start {c:?}"),
         #[cfg(unix)]

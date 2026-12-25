@@ -383,6 +383,7 @@ impl Drop for Engine {
 #[cfg(test)]
 mod tests {
     use super::{Ask, Lost, ask};
+    use child::Only;
 
     fn info(name: &str, vendor: u32, device: u32, t: wgpu::DeviceType) -> wgpu::AdapterInfo {
         wgpu::AdapterInfo {
@@ -515,6 +516,7 @@ mod tests {
         use std::sync::Arc;
         if std::env::var_os("X5_EXIT_ORDER").is_none() {
             let o = std::process::Command::new(std::env::current_exe().unwrap())
+                .stdio_only()
                 .args(["gpu::tests::exit_order", "--exact", "--nocapture"])
                 .env("X5_EXIT_ORDER", "1")
                 .output()

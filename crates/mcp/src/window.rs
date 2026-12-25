@@ -22,7 +22,8 @@
 //! another app holds the camera): the window does not serve ([`SPLIT`]: its host ended, the socket removed) and tries
 //! the camera itself no more: once its camera is connected (the user's Connect, a replug's auto-connect) it hosts, and
 //! every [`AGAIN`] it looks at its endpoint: a host there that holds the camera, or a window's, is asked as at first
-//! (the yield makes a headless one let go of the camera; a window refuses). Its end hands the endpoint back within a
+//! (the yield makes a headless one let go of the camera; a window refuses); one that does not answer the look in time
+//! is looked at again, not asked. Its end hands the endpoint back within a
 //! bound: calls refused, the socket removed, the connections ended (the fronts elect again; one hosts headless and
 //! waits for the kept files), the attached end, the runtime ended with `shutdown_timeout` (on a thread of its own when
 //! the end is called on a runtime's thread). The window's other threads reach its state and its own connection
@@ -289,7 +290,9 @@ impl Hosting {
     /// Whether [`Hosting::retry`] can do anything: its takeover's task still runs (not once its host served, as a
     /// `Failed` after the host ended with its camera worker; not after a panic of that task, nor once the end began).
     pub fn can_retry(&self) -> bool {
-        (self.me.driver.lock().unwrap().as_ref()).is_some_and(|d| !d.is_finished())
+        // its task ends a moment after it began serving, which `Hosting::state` says at once
+        !self.me.serving.load(Relaxed)
+            && (self.me.driver.lock().unwrap().as_ref()).is_some_and(|d| !d.is_finished())
     }
 
     /// `f` called (on a thread of the hosting's) each time its state changes, as [`Hosting::state`] gives it, but
@@ -682,7 +685,8 @@ enum For {
     /// its socket was stale), whose USB claim can outlast its end a moment
     Bound { after: bool },
     /// a busy host lent it the camera: its session closed, its USB claim let go of a moment later; tried within this
-    /// (the host's `retry`, at most [`CLAIM`]), so the next ask comes before the host's wait lapses
+    /// (the host's `retry`, at most [`CLAIM`]): the next ask is due `retry` after the host's answer, the claim's time
+    /// included
     Lent(Duration),
 }
 
@@ -847,16 +851,19 @@ async fn claim_off(me: &Arc<Me>, a: &Attach, f: For) -> Result<(), String> {
     (tokio::task::spawn_blocking(move || claim(&me, &a, f)).await).unwrap_or(Ok(()))
 }
 
-/// While split: whether the window waits for its own camera before it binds, as nobody hosts at its endpoint or a
-/// headless host without the camera does there (the camera another process's: no yield for nothing); not when a host
-/// there holds the camera, is a window's or does not say (asked as at first: the yield makes a headless one let go of
-/// the camera, a window refuses), nor when the look fails (the takeover says why).
+/// While split: whether the window waits for its own camera before it binds, as nobody hosts at its endpoint, a
+/// headless host without the camera does there (the camera another process's: no yield for nothing) or a host there
+/// did not answer within `endpoint::SEEN` (a slow one, looked at again: a yield asked now would make an idle one let go
+/// of its agents for nothing); not when a host there holds the camera, is a window's or cannot say (asked as at first:
+/// the yield makes a headless one let go of the camera, a window refuses), nor when the look fails (the takeover says
+/// why).
 async fn looks(me: &Arc<Me>, ep: &std::path::Path) -> bool {
     let (p, halt) = (ep.to_path_buf(), me.halt.clone());
     let s = tokio::task::spawn_blocking(move || endpoint::seen(&p, &halt)).await;
     matches!(
         s,
         Ok(Ok(Seen::Nobody
+            | Seen::Silent
             | Seen::Host {
                 window: false,
                 camera: false
@@ -1040,13 +1047,16 @@ async fn drive(me: Arc<Me>, o: Opts, a: Attach, ep: PathBuf) {
                 }
             }
             Ok(Take::Busy(b)) => {
+                // the host's wait counts from its answer: the next ask is due `retry` after it, a claim after a lend
+                // included (a claim of a whole `retry` and then `retry` used two thirds of the app's wait)
+                let at = Instant::now();
                 let (r, lend) = (b.retry, b.lent && !lent);
                 me.set(HostSt::Waiting { busy: b });
                 if lend {
                     lent = true;
                     let _ = claim_off(&me, &a, For::Lent(r)).await;
                 }
-                Some(r)
+                Some(r.saturating_sub(at.elapsed()))
             }
             Ok(t @ (Take::Refused { .. } | Take::Old | Take::Silent { .. } | Take::Dropped)) => {
                 (lent, on) = (false, false);

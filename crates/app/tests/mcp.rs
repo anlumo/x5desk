@@ -3,6 +3,7 @@
 //! on macOS `CFFIXED_USER_HOME`, which Core ML's cache follows), driven over its stdio with the JSON-RPC lines of a
 //! 2025-11-25 client. Every child is killed and reaped when its guard drops, also when a test fails.
 
+use child::Only;
 use serde_json::{Value, json};
 use std::{
     io::{BufRead, BufReader, Read, Write},
@@ -68,7 +69,8 @@ impl Drop for Tmp {
 /// `x5desk <args>` with the test's dirs and endpoint.
 fn x5desk(t: &Tmp, args: &[&str]) -> Command {
     let mut c = Command::new(env!("CARGO_BIN_EXE_x5desk"));
-    c.args(args)
+    c.stdio_only()
+        .args(args)
         .env("X5DESK_MCP_ENDPOINT", t.endpoint())
         .env("HOME", t.d.join("home"))
         .env("CFFIXED_USER_HOME", t.d.join("home"))
@@ -331,6 +333,7 @@ fn again_afresh() {
     for v in ["$$:0:1", "$$:1:2", "$$:97:98", "x", "1:3:4"] {
         let x = x5desk(&t, &[]);
         let mut c = Command::new("/bin/sh");
+        c.stdio_only();
         for (k, val) in x.get_envs() {
             match val {
                 Some(val) => c.env(k, val),
@@ -381,6 +384,7 @@ fn again_refused() {
     std::fs::write(&f, h.to_string()).unwrap();
     let x = x5desk(&t, &[]);
     let mut c = Command::new("/bin/sh");
+    c.stdio_only();
     for (k, val) in x.get_envs() {
         match val {
             Some(val) => c.env(k, val),
@@ -842,6 +846,56 @@ fn command_line() {
     let got = PathBuf::from(j["mcpServers"]["x5desk"]["command"].as_str().unwrap());
     assert_eq!(got.canonicalize().unwrap(), exe.canonicalize().unwrap());
     assert_eq!(j["mcpServers"]["x5desk"]["args"], json!(["mcp"]));
+}
+
+/// `file_info` says what a recording's sound is: 360° audio (audio mode 10, four channels, ambisonic), a stereo
+/// recording's; a layout the decoder refuses has no channels and no kind; no mode in the trailer of one without sound.
+#[test]
+fn file_info_audio() {
+    let t = Tmp::new("info");
+    let src = t.d.join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    let mut k = spawn_args(
+        &t,
+        &["mcp", "--sim", "--allow-dir", src.to_str().unwrap()],
+        &[],
+    );
+    k.init();
+    let hz = [500.0, 700.0, 900.0, 1100.0];
+    for (name, hz, mode, ch, kind) in [
+        (
+            "quad.insv",
+            Some(&hz[..]),
+            json!(10),
+            json!(4),
+            json!("ambisonic"),
+        ),
+        (
+            "two.insv",
+            Some(&hz[..2]),
+            json!(9),
+            json!(2),
+            json!("stereo"),
+        ),
+        ("pce.insv", Some(&[]), json!(9), Value::Null, Value::Null),
+        ("silent.insv", None, Value::Null, Value::Null, Value::Null),
+    ] {
+        let p = src.join(name);
+        match hz {
+            Some(hz) => export::synth::insv_aac(&p, 30, 64, &media::synth::aac(hz, 1)),
+            None => export::synth::insv(&p, 30, 64),
+        }
+        .unwrap();
+        let f = k.ok("file_info", json!({ "path": p }));
+        assert_eq!(f["trailer"]["audio_mode"], mode, "{name}: {f}");
+        let ts = f["mp4"]["tracks"].as_array().unwrap();
+        assert_eq!(ts[0].get("channels"), None, "a video track: {f}");
+        let a = ts.iter().find(|t| t["handler"] == "soun");
+        assert_eq!(a.is_some(), hz.is_some(), "{name}: {f}");
+        let Some(a) = a else { continue };
+        assert_eq!((&a["channels"], &a["audio"]), (&ch, &kind), "{name}: {f}");
+        assert_eq!(a["sample_rate"], 48000, "{name}: {f}");
+    }
 }
 
 // The GPU tools on this machine's GPU: the binary's own engine (one per server process) on synth's recording and on
@@ -2056,6 +2110,7 @@ impl Rgb {
     /// The first `n` frames of `p` at `w` × `h`.
     fn open(p: &Path, [w, h]: [u32; 2], n: usize) -> Rgb {
         let c = Command::new("ffmpeg")
+            .stdio_only()
             .args(["-v", "error", "-i"])
             .arg(p)
             .args([

@@ -298,10 +298,10 @@ render_args! {
         /// "source" (default), or 24, 25, 29.97, 30, 60 (a number or its label)
         fps: Option<FpsArg>,
         /// voice denoise of the audio (RNNoise: wind, hiss, hum, rumble, engines down, speech kept), strength 0-1;
-        /// default 0, off: the source's audio copied (catalog: denoise)
+        /// default 0, off: the source's audio copied, 360° audio mixed to stereo (catalog: denoise)
         denoise: Option<f32>,
         /// wind filter on the audio (wind rumble down, surroundings, engines and voices kept; before denoise),
-        /// strength 0-1; default 0, off: the source's audio copied (catalog: wind)
+        /// strength 0-1; default 0, off: the source's audio copied, 360° audio mixed to stereo (catalog: wind)
         wind: Option<f32>,
         /// output flat only: the view turns onto the recording's main subject (people first, then animals, sports
         /// gear, vehicles), along the direction of travel where none wins; view keeps its projection, roll and fov.
@@ -1331,8 +1331,10 @@ fn shown_catalog(c: &Catalog, gpu: Value, raft: Option<&str>, blur: Option<&str>
         },
         "export": {
             "default": "the whole clip at default_preset",
-            "audio": "the source's AAC, copied; wind-filtered or denoised (wind or denoise above 0): decoded, filtered \
-                      (the wind filter first) and encoded again (AAC 192 kbit/s), in step with the video and as long",
+            "audio": "the source's AAC, copied; 360° audio (file_info: ambisonic): mixed to stereo, the \
+                      omnidirectional channel on both sides; that, and audio wind-filtered or denoised (wind or \
+                      denoise above 0), is decoded, filtered (the wind filter first) and encoded again (AAC 192 \
+                      kbit/s), in step with the video and as long",
             "allow_frozen": "false: a picture that can't be decoded fails the export",
             "auto_framing": "flat only: the view follows the main subject the detector picks (people first, then \
                              animals, sports gear, vehicles; a new one only once it clearly wins for a while), along \
@@ -4403,17 +4405,20 @@ pub(crate) mod tests {
         let x = call(&c, "export", json!({ "path": p, "name": "x" }))
             .await
             .unwrap();
+        h.sh.watch_quick(&x["job"], true);
         f.run(0).stuck.store(true, Relaxed);
         f.run(0).set(running(Phase::Frames, 3));
         // a still that does not move in its setup, stopped by a cancel
         let y = call(&c, "render_still", json!({ "path": p, "wait_s": 0 }))
             .await
             .unwrap();
+        h.sh.watch_quick(&y["job"], true);
         f.run(1).set(running(Phase::Setup, 0));
         // finishing its file
         let z = call(&c, "export", json!({ "path": p, "name": "z" }))
             .await
             .unwrap();
+        h.sh.watch_quick(&z["job"], true);
         f.run(2).set(running(Phase::Finishing, 10));
         let s = reads(&c, &y["job"], "failed").await;
         assert_eq!(s["error"], "stuck in setup: nothing for 1 s");
@@ -4494,6 +4499,7 @@ pub(crate) mod tests {
         let x = call(&c, "export", json!({ "path": p, "blur": "faces" }))
             .await
             .unwrap();
+        h.sh.watch_quick(&x["job"], true);
         let n = x["note"].as_str().unwrap();
         assert!(
             n.ends_with(
@@ -4582,6 +4588,7 @@ pub(crate) mod tests {
             "{n}"
         );
         // a pass that stops searching
+        h.sh.watch_quick(&y["job"], true);
         f.run(1).set(pass(3));
         let s = reads(&c, &y["job"], "failed").await;
         assert_eq!(s["error"], "stuck in detecting: nothing for 1 s");

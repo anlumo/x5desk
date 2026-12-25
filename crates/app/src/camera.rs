@@ -314,6 +314,16 @@ pub struct Cam {
     pub drew_ask: bool,
 }
 
+/// The model the panel's header names: the connected camera's own, else the X6 on USB, which the window doesn't connect
+/// (it would otherwise read as an X5 beside the X6's status), else the X5 this window is for.
+fn header_model(i: &Info) -> &str {
+    match (i.conn, &i.id, i.plug) {
+        (Conn::On, Some(id), _) => &id.model,
+        (Conn::Off, _, Some(Plug::X6)) => "Insta360 X6",
+        _ => "Insta360 X5",
+    }
+}
+
 /// The bar's camera state, and the rail's camera chip's tooltip. A mounted disk of the camera's own is the X5 in U-disk
 /// mode (Webcam Mode has no disk), whatever the bus scan says; the scan's [`Plug::Disk`] (`070a:4027`) is the X5 as a
 /// disk not mounted (yet), or the first seconds of app mode.
@@ -350,6 +360,11 @@ pub fn status(i: &Info) -> String {
             _ if p == Some(Plug::Other) => {
                 t("Insta360 camera in another USB mode: choose Android App on its USB menu").into()
             }
+            _ if p == Some(Plug::X6) => t(
+                "Insta360 X6 on USB in app mode: this window doesn't connect to an X6 yet (x5desk --x6-status in a \
+                 terminal reads its status)",
+            )
+            .into(),
             (_, Some(_)) => {
                 t("No camera: the Library shows a card; connect the X5 by USB in app mode").into()
             }
@@ -896,6 +911,7 @@ impl Cam {
             (_, _, Some(Plug::App)) => tr!("on USB in app mode · {auto}", auto),
             (_, _, Some(Plug::Disk)) => t("on USB in U-disk mode").into(),
             (_, _, Some(Plug::Other)) => t("on USB in another mode").into(),
+            (_, _, Some(Plug::X6)) => t("X6 on USB in app mode · not supported yet").into(),
             _ => tr!("not on USB · {auto}", auto),
         };
         (s, status(i))
@@ -923,7 +939,7 @@ impl Cam {
         if i.conn == Conn::Connecting || since.is_some() {
             ui.ctx().request_repaint_after(Duration::from_secs(1));
         }
-        let model = (i.id.as_ref().filter(|_| on)).map_or("Insta360 X5", |x| &x.model);
+        let model = header_model(i);
         let mut disc = false;
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
@@ -1114,6 +1130,7 @@ impl Cam {
             (_, Some(Plug::App)) => "X5 found on USB",
             (_, Some(Plug::Disk)) => "Camera in U-disk mode",
             (_, Some(Plug::Other)) => "Camera in another USB mode",
+            (_, Some(Plug::X6)) => "Insta360 X6 on USB",
             _ => "No camera connected",
         });
         let (s, waits) = match (i.conn, i.plug, &self.wait) {
@@ -1167,6 +1184,10 @@ impl Cam {
                             }
                         }
                         ui.add_space(14.0);
+                        // the ways below are the X5's: with an X6 on USB they'd point to connections it can't make
+                        if i.plug == Some(Plug::X6) && i.conn == Conn::Off {
+                            return;
+                        }
                         caps(ui, "Ways to connect");
                         for (k, v) in [
                             (
@@ -1199,6 +1220,11 @@ impl Cam {
         let usb = self.info.plug == Some(Plug::App);
         viewer::section(ui, false, |ui| {
             caps(ui, "USB");
+            // with an X6 on USB, the X5's instructions would have the user switch a camera already in app mode
+            if self.info.plug == Some(Plug::X6) && self.info.conn == Conn::Off {
+                viewer::text(ui, &status(&self.info), 12.0, SECOND);
+                return;
+            }
             let s = "Plug the X5 in and choose Android App on its USB menu.";
             viewer::text(ui, s, 12.0, SECOND);
             self.auto_row(ui);

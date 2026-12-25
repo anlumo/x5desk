@@ -96,6 +96,8 @@ pub struct Tr {
     marks: Option<Vec<f64>>,
     /// #132 1 H.264, 2 H.265, 3 MJPEG
     codec: u32,
+    /// a video recorded with the 360° audio setting (#61)
+    foa: bool,
 }
 
 /// A local file: its size and modification time (a change reads it again), its trailer if it has one.
@@ -120,6 +122,7 @@ fn trailer(p: &Path) -> Option<Tr> {
         group: (m.group.kind, m.group.index, m.group.identify.clone()),
         marks: video.then(|| t.marks().ok()).flatten(),
         codec: m.codec,
+        foa: video && m.audio_mode == media::foa::MODE,
     })
 }
 
@@ -2329,6 +2332,9 @@ impl Library {
                         };
                         rows.push(("Lenses", t(lens).into()));
                     }
+                    if tr.as_ref().is_some_and(|t| t.foa) {
+                        rows.push(("Audio", t("360° audio").into()));
+                    }
                     if let Some(m) = tr.as_ref().and_then(|t| t.marks.as_ref()).map(Vec::len) {
                         rows.push((
                             "Highlights",
@@ -2429,7 +2435,7 @@ impl Library {
     }
 
     /// A match's facts in the details: how it matches (its score, its rank among the matches, what it was judged by),
-    /// its tags, what it looks like, the AEB shot, its highlights, length, frames, size, video or picture.
+    /// its tags, what it looks like, the AEB shot, its highlights, length, frames, 360° audio, size, video or picture.
     fn facts(
         &self,
         e: Ent,
@@ -2513,6 +2519,9 @@ impl Library {
             if let Some(x) = tr.filter(|t| t.frames > 0) {
                 let s = tr!("{n} at {fps} fps", n = x.frames, fps = rate(x.fps));
                 v.push(("Frames", s));
+            }
+            if tr.is_some_and(|t| t.foa) {
+                v.push(("Audio", t("360° audio").into()));
             }
         }
         if bytes > 0 {

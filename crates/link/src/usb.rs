@@ -1,6 +1,6 @@
 //! USB app mode: vendor interface 0, bulk OUT 0x01 / IN 0x81; HTTP through the socket tunnel.
 
-use crate::{Error, Link, Msg, Pool, Result, wire};
+use crate::{Error, Link, Msg, Pool, Result, framing::Framing, wire};
 use futures_core::Stream;
 use nusb::{
     DeviceInfo, Endpoint, Interface, MaybeFuture,
@@ -45,28 +45,16 @@ pub(crate) struct Usb {
 }
 
 /// An Insta360 device on the bus: none, a camera as a USB disk (the X5's U-disk mode, also the first seconds after
-/// plug-in in app mode, without media then), one in another mode (Webcam Mode), or one in app mode.
+/// plug-in in app mode, without media then), one in another mode (Webcam Mode), an X6 in app mode, or one in app mode.
+/// The camera worker connects only the last: an X6 frames its packets otherwise, and only [`x6`](crate::x6) speaks
+/// that. Ordered so that [`scan`] reports the most useful one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Plug {
     None,
     Disk,
     Other,
-    App,
-}
-
-// Keep X6 control separate from the legacy camera worker and its auto-connect.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum DeviceMode {
-    Legacy(Plug),
     X6,
-}
-
-/// What the camera worker sees: it speaks only the X5's framing, so an X6 in app mode is [`Plug::Other`] to it.
-fn plug(d: &DeviceInfo) -> Plug {
-    match device_mode(d) {
-        DeviceMode::Legacy(p) => p,
-        DeviceMode::X6 => Plug::Other,
-    }
+    App,
 }
 
 /// The X5's PID is not fixed, so for it only the VID counts; Webcam Mode shares the VID but has no vendor interface. As
@@ -75,8 +63,8 @@ fn plug(d: &DeviceInfo) -> Plug {
 /// X6's): it stays unconfigured, without interfaces, until [`Usb::open`] configures it. The X5 gives up after about
 /// 15 s without a session ("switching mode failed") and goes back to `070a:4027`. Webcam Mode has its UVC interfaces
 /// there too (the system's composite driver configures it). Only the product string tells an X6 in app mode from an
-/// X5, so [`DeviceMode::X6`] needs it: a host that doesn't show it can't reach an X6.
-fn device_mode(d: &DeviceInfo) -> DeviceMode {
+/// X5, so [`Plug::X6`] needs it: a host that doesn't show it can't reach an X6.
+fn plug(d: &DeviceInfo) -> Plug {
     let app = d
         .interfaces()
         .any(|i| i.interface_number() == 0 && i.class() == 0xff)
@@ -84,18 +72,17 @@ fn device_mode(d: &DeviceInfo) -> DeviceMode {
     classify(d.vendor_id(), d.product_id(), d.product_string(), app)
 }
 
-fn classify(vid: u16, pid: u16, product: Option<&str>, app: bool) -> DeviceMode {
-    use DeviceMode::{Legacy, X6};
+fn classify(vid: u16, pid: u16, product: Option<&str>, app: bool) -> Plug {
     match vid {
         // X6 internal storage may appear before macOS publishes its interfaces.
-        0x2e1a if pid == 0x100a => Legacy(Plug::Other),
+        0x2e1a if pid == 0x100a => Plug::Other,
         // X5 and X6 share 2e1a:0002. Only use UCD2 for a positive match.
-        0x2e1a if pid == 2 && app && product == Some("Insta360 X6") => X6,
-        0x2e1a | 0x4255 if product == Some("Insta360 X6") => Legacy(Plug::Other),
-        0x2e1a | 0x4255 if app => Legacy(Plug::App),
-        0x2e1a | 0x4255 => Legacy(Plug::Other),
-        0x070a if product.is_some_and(|s| s.starts_with("Insta360")) => Legacy(Plug::Disk),
-        _ => Legacy(Plug::None),
+        0x2e1a if pid == 2 && app && product == Some("Insta360 X6") => Plug::X6,
+        0x2e1a | 0x4255 if product == Some("Insta360 X6") => Plug::Other,
+        0x2e1a | 0x4255 if app => Plug::App,
+        0x2e1a | 0x4255 => Plug::Other,
+        0x070a if product.is_some_and(|s| s.starts_with("Insta360")) => Plug::Disk,
+        _ => Plug::None,
     }
 }
 
@@ -194,17 +181,17 @@ pub fn watch(mut f: impl FnMut(Plug) -> bool + Send + 'static) -> Result<()> {
 
 impl Usb {
     pub fn open(tx: Sender<Msg>, pool: Pool) -> Result<Usb> {
-        Self::open_mode(tx, pool, DeviceMode::Legacy(Plug::App))
+        Self::open_mode(tx, pool, Plug::App)
     }
 
     pub(crate) fn open_x6(tx: Sender<Msg>, pool: Pool) -> Result<Usb> {
-        Self::open_mode(tx, pool, DeviceMode::X6)
+        Self::open_mode(tx, pool, Plug::X6)
     }
 
-    fn open_mode(tx: Sender<Msg>, pool: Pool, mode: DeviceMode) -> Result<Usb> {
+    fn open_mode(tx: Sender<Msg>, pool: Pool, mode: Plug) -> Result<Usb> {
         let di = nusb::list_devices()
             .wait()?
-            .find(|d| device_mode(d) == mode)
+            .find(|d| plug(d) == mode)
             .ok_or(Error::NoDevice)?;
         let dev = di.open().wait()?;
         configure(&dev)?;
@@ -250,7 +237,7 @@ impl Usb {
             })?;
         let now = Instant::now();
         Ok(Usb {
-            x6: mode == DeviceMode::X6,
+            x6: mode == Plug::X6,
             out,
             buf: None,
             v: vec![],
@@ -275,8 +262,11 @@ impl Usb {
 }
 
 impl Link for Usb {
-    fn ucd2(&self) -> bool {
-        self.x6
+    fn framing(&self) -> Framing {
+        match self.x6 {
+            true => Framing::Ucd2(0),
+            false => Framing::X5,
+        }
     }
     /// One packet per bulk OUT submission, never coalesced, no ZLP.
     fn send(&mut self, p: &[u8]) -> io::Result<()> {
@@ -359,20 +349,22 @@ impl Link for Usb {
 mod tests {
     use super::*;
 
+    /// An X6 in app mode is a [`Plug`] of its own, recognised by its product string alone; anything else of an X6's is
+    /// another mode. A scan that sees an X5 in app mode beside it picks the X5, which the camera worker can connect.
     #[test]
     fn x6_selection() {
-        use DeviceMode::{Legacy, X6};
         let x6 = Some("Insta360 X6");
-        assert_eq!(classify(0x2e1a, 2, x6, true), X6);
+        assert_eq!(classify(0x2e1a, 2, x6, true), Plug::X6);
         for name in [Some("Insta360 X5"), None] {
-            assert_eq!(classify(0x2e1a, 2, name, true), Legacy(Plug::App));
+            assert_eq!(classify(0x2e1a, 2, name, true), Plug::App);
         }
-        assert_eq!(classify(0x2e1a, 2, x6, false), Legacy(Plug::Other));
-        assert_eq!(classify(0x2e1a, 3, x6, true), Legacy(Plug::Other));
-        assert_eq!(classify(0x2e1a, 0x100a, None, true), Legacy(Plug::Other));
+        assert_eq!(classify(0x2e1a, 2, x6, false), Plug::Other);
+        assert_eq!(classify(0x2e1a, 3, x6, true), Plug::Other);
+        assert_eq!(classify(0x2e1a, 0x100a, None, true), Plug::Other);
         assert_eq!(
             classify(0x070a, 0x4027, Some("Insta360 X5"), false),
-            Legacy(Plug::Disk)
+            Plug::Disk
         );
+        assert!(Plug::Disk < Plug::Other && Plug::Other < Plug::X6 && Plug::X6 < Plug::App);
     }
 }

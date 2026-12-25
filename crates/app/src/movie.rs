@@ -76,7 +76,7 @@ impl Movie {
     ) -> Result<Movie, String> {
         let c = ctx.clone();
         let v = Video::open(g, &[p.to_path_buf()], move || c.request_repaint())?;
-        let (audio, clock, a_off, sound) = player::audio(p, v.end);
+        let (audio, clock, a_off, sound) = player::audio(p, v.end, None);
         let d = &g.device;
         let [x, y, w, h] = v.view;
         let rgba = d.create_texture(&wgpu::TextureDescriptor {
@@ -451,11 +451,13 @@ impl Drop for Movie {
 mod tests {
     use super::*;
     use crate::export::{Exp, Set, Spec};
+    use child::Only;
     use std::time::Instant;
 
     /// FFmpeg's decode of frame `k`: luma and the interleaved chroma, as codes in 8-bit units (10-bit codes / 4).
     fn ffmpeg(p: &Path, k: usize, deep: bool) -> Vec<f64> {
         let o = std::process::Command::new("ffmpeg")
+            .stdio_only()
             .args(["-v", "error", "-i"])
             .arg(p)
             .args(["-vf", &format!("select=eq(n\\,{k})")])

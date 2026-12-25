@@ -494,18 +494,43 @@ pub fn clock() -> (u64, i64, i32, String, String) {
 }
 
 /// Unix time, the favourite timestamp (unix + standard offset), offset from UTC in s, both from the system's zone
-/// rules (Windows: `GetTimeZoneInformation`; none known: UTC). No IANA zone or local time is made up, so the worker
-/// never sets the camera clock here.
+/// rules (Windows: `GetTimeZoneInformation`; none known: UTC), IANA zone, local time as text (unix time + offset).
+/// Windows names its zone in its own terms; its calendar (WinRT) gives the IANA name. Without one (that call failed,
+/// or not Windows) the zone is empty, as none is made up, and the worker leaves the camera clock alone.
 #[cfg(not(unix))]
 pub fn clock() -> (u64, i64, i32, String, String) {
     let t = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
     #[cfg(windows)]
-    let (std, off) = zone();
+    let ((std, off), tz) = (zone(), iana_time_zone::get_timezone().unwrap_or_default());
     #[cfg(not(windows))]
-    let (std, off) = (0, 0);
-    (t, t as i64 + std as i64, off, String::new(), String::new())
+    let ((std, off), tz) = ((0, 0), String::new());
+    (
+        t,
+        t as i64 + std as i64,
+        off,
+        tz,
+        stamp(t as i64 + off as i64),
+    )
+}
+
+/// Seconds since 1970 as a date and time, `YYYY-MM-DD hh:mm:ss`, proleptic Gregorian (no libc to ask outside unix).
+#[cfg(any(not(unix), test))]
+fn stamp(t: i64) -> String {
+    let (d, s) = (t.div_euclid(86400), t.rem_euclid(86400));
+    // days from 0000-03-01 in 400-year eras, so the leap day ends a year (H. Hinnant's civil_from_days)
+    let z = d + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    let (h, mi, se) = (s / 3600, s / 60 % 60, s % 60);
+    format!("{y:04}-{m:02}-{day:02} {h:02}:{mi:02}:{se:02}")
 }
 
 /// The standard and the current offset from UTC in s: UTC = local + bias (minutes), the standard or daylight bias
@@ -1105,11 +1130,12 @@ impl W {
 
     /// Sets the camera clock and zone to this computer's with two WRITE_SETTINGS, its answers not waited for:
     /// [`W::tick`] notes them, after `conn` and the notes of a sync still in flight, and reads the settings again once
-    /// the camera answered both, a refusal too (not after a garbled answer). Without an IANA zone (not unix: [`clock`])
+    /// the camera answered both, a refusal too (not after a garbled answer). Without an IANA zone ([`clock`]: none)
     /// the camera keeps its clock, said once: then `conn` comes back for the caller to note.
     fn time(&mut self, c: &Camera, mut conn: Vec<(String, bool)>) -> Vec<(String, bool)> {
         self.due = false;
-        if !cfg!(unix) {
+        let (t, _, off, tz, s) = clock();
+        if tz.is_empty() {
             if !std::mem::replace(&mut self.told, true) {
                 let s = "camera clock not set: no IANA time zone known on this system";
                 conn.push((s.into(), false))
@@ -1117,7 +1143,6 @@ impl W {
             self.acting();
             return conn;
         }
-        let (t, _, off, tz, s) = clock();
         let mut v = self.clk.take().map_or(vec![], |k| k.conn);
         v.extend(conn);
         self.clk = Some(Clk {
@@ -1388,7 +1413,7 @@ impl W {
         }
         // noted once the camera answered, the settings read again if it took both
         if let Cmd::Time = c {
-            if !cfg!(unix) {
+            if clock().3.is_empty() {
                 return self.note("time sync: no IANA time zone known on this system", true);
             }
             return drop(self.time(&cam, vec![]));

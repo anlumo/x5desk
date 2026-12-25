@@ -724,6 +724,7 @@ fn fakes() -> [r::Adapter; 2] {
 /// lines) and `@OK` (B passing) replaced; with a log of its own, the host's lines.
 #[cfg(unix)]
 fn kid(name: &str, body: &str) -> (Start, Arc<Mutex<Vec<String>>>) {
+    use child::Only;
     use std::os::unix::fs::PermissionsExt;
     let [a, b] = fakes();
     let ok = json!({ "v": 1, "ok": true, "info": GpuInfo {
@@ -747,7 +748,7 @@ fn kid(name: &str, body: &str) -> (Start, Arc<Mutex<Vec<String>>>) {
     std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o755)).unwrap();
     // a child another thread forked while the file was open for writing holds it until its exec, and an exec of the
     // file meanwhile fails (ETXTBSY); none forked after the write can, so once one exec passes every later one does
-    while let Err(e) = Command::new(&f).arg("probe").status() {
+    while let Err(e) = Command::new(&f).stdio_only().arg("probe").status() {
         assert_eq!(e.kind(), std::io::ErrorKind::ExecutableFileBusy, "{e}")
     }
     let said = Arc::new(Mutex::new(vec![]));

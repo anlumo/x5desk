@@ -18,6 +18,7 @@ use crate::{
         tests::{Cli, Dir, Win, client, end, until, wopts},
     },
 };
+use child::{ROOM, Range, bound, close_range, keeping, keeping_by};
 use rmcp::model::CallToolRequestParams;
 use serde_json::{Value, json};
 use std::sync::{
@@ -31,10 +32,14 @@ fn num(m: &str, k: &str) -> Option<u64> {
 }
 
 /// The worker child's fake backend, its mode from `X5_MCP_WORKER` (`frames=<n>`, `ms=<n>`, `submit-ms=<n>`,
-/// `trim-ms=<n>`, `probe-fail`, `lose`, `lose-still`, `stall`, `stall-still`, `start-dies`): plans as the host's
-/// fake's (a still one frame, an export `frames`, 10 by default); a start that comes up in 50 ms, said in its log (its
-/// cache dir too) and on stderr (`start-dies`: the process ends there, exit code 5); a submit said on stderr, answered
-/// after `submit-ms` (0); runs that make a frame every `ms` (50) into their `.part` and publish it (a still as a JPEG),
+/// `trim-ms=<n>`, `probe-fail`, `lose`, `lose-still`, `stall`, `stall-still`, `start-dies`, `start-held`, `no-raft`,
+/// `gate=<dir>`): plans as the host's fake's (a still one frame, an export `frames`, 10 by default), each check said on
+/// stderr with its RAFT wish; a start that comes up in 50 ms, said in its log (its cache dir too) and on stderr
+/// (`start-dies`: the process ends there, exit code 5; `start-held`: the first waits up to 10 s for its halt, which it
+/// says in its log and fails with, else comes up; `no-raft`: its GPU without RAFT; `gate`: it waits up to 10 s for
+/// `<dir>/start`); a submit
+/// said on stderr with its file, answered after `submit-ms` (0; `gate`: once `<dir>/submit` is there, up to 10 s);
+/// runs that make a frame every `ms` (50) into their `.part` and publish it (a still as a JPEG),
 /// stopped at the next frame by a cancel (an export with `lose`, a still with `lose-still`, fails as a lost device
 /// after 2 frames or its one, an export with `stall` or a still with `stall-still` makes none and takes no cancel);
 /// probes and trims (after `trim-ms`, 0) said in the log (a probe with `probe-fail` fails and the device reads dead);
@@ -50,6 +55,10 @@ struct Auto {
     stall: bool,
     stall_still: bool,
     dies: bool,
+    /// `start-held`, until its first start
+    held: AtomicBool,
+    no_raft: bool,
+    gate: Option<PathBuf>,
     gpu: Mutex<GpuSt>,
     log: Mutex<Option<Say>>,
 }
@@ -68,8 +77,20 @@ impl Auto {
             stall: on("stall"),
             stall_still: on("stall-still"),
             dies: on("start-dies"),
+            held: AtomicBool::new(on("start-held")),
+            no_raft: on("no-raft"),
+            gate: (m.split(',')).find_map(|w| Some(PathBuf::from(w.strip_prefix("gate=")?))),
             gpu: Mutex::new(GpuSt::Off),
             log: Mutex::default(),
+        }
+    }
+
+    /// Waits up to 10 s for `<gate>/<f>` (no gate: nothing to wait for).
+    fn pass(&self, f: &str) {
+        let Some(g) = &self.gate else { return };
+        let end = Instant::now() + Duration::from_secs(10);
+        while !g.join(f).exists() && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(10))
         }
     }
 
@@ -103,6 +124,7 @@ impl Render for Auto {
         cat()
     }
     fn check(&self, r: &Req) -> Result<Plan, String> {
+        eprintln!("fake: check raft={:?}", r.want.raft);
         let still = r.kind == Kind::Still;
         let stem = r.files[0].file_stem().unwrap().to_str().unwrap();
         Ok(Plan {
@@ -127,6 +149,18 @@ impl Render for Auto {
         if self.dies {
             crate::cli::quit(5)
         }
+        if self.held.swap(false, Relaxed) {
+            (s.log)("fake: start held".into());
+            let end = Instant::now() + Duration::from_secs(10);
+            while !s.halt.load(Relaxed) && Instant::now() < end {
+                std::thread::sleep(Duration::from_millis(10))
+            }
+            if s.halt.load(Relaxed) {
+                (s.log)("fake: start halted".into());
+                return Err("fake: the start halted".into());
+            }
+        }
+        self.pass("start");
         std::thread::sleep(Duration::from_millis(50));
         *self.log.lock().unwrap() = Some(s.log.clone());
         (s.log)("fake: up".into());
@@ -134,8 +168,12 @@ impl Render for Auto {
             (s.log)(format!("fake: cubecl {c:?}"))
         }
         eprintln!("fake: on stderr");
-        *self.gpu.lock().unwrap() = GpuSt::Ready(info());
-        Ok(info())
+        let mut i = info();
+        if self.no_raft {
+            i.raft = Some("fake: no RAFT".into())
+        }
+        *self.gpu.lock().unwrap() = GpuSt::Ready(i.clone());
+        Ok(i)
     }
     fn gpu(&self) -> GpuSt {
         self.gpu.lock().unwrap().clone()
@@ -160,7 +198,8 @@ impl Render for Auto {
         part: media::part::Part,
         _: Lane,
     ) -> Result<Arc<dyn Run>, String> {
-        eprintln!("fake: submitting");
+        eprintln!("fake: submitting {}", dst.display());
+        self.pass("submit");
         std::thread::sleep(Duration::from_millis(self.submit));
         let run = Arc::new(ARun {
             st: Mutex::new(RunSt::Queued),
@@ -239,8 +278,8 @@ impl Render for Auto {
 /// The worker child: this test binary run again with `X5_MCP_WORKER` set (else nothing), the loop `x5desk mcp
 /// render-worker` runs over [`Auto`], idle after `idle=<ms>` (a minute by default); `leave-on-request`: its first
 /// request but a trim finds the idle exit decided (`worker::LEAVE`); `linger=<s>`: a grandchild holds its protocol's
-/// pipe open for that long (its end not seen meanwhile, as a teardown hanging in the driver hides it); `ok-at-eof`:
-/// [`by_hand`] instead.
+/// pipe open for that long (its end not seen meanwhile, as a teardown hanging in the driver hides it); `ok-at-eof`,
+/// `bye-at-request`: [`by_hand`] instead.
 #[test]
 fn worker() {
     let Ok(m) = std::env::var("X5_MCP_WORKER") else {
@@ -259,8 +298,8 @@ fn worker() {
         )
         .unwrap();
     }
-    if on("ok-at-eof") {
-        by_hand(out)
+    if on("ok-at-eof") || on("bye-at-request") {
+        by_hand(out, on("bye-at-request"))
     }
     crate::worker::LEAVE.store(on("leave-on-request"), Relaxed);
     let r: Arc<dyn Render> = Arc::new(Auto::new(&m));
@@ -269,11 +308,17 @@ fn worker() {
 }
 
 /// A worker by hand (`ok-at-eof`), for a race the loop does not make at will: a start answered with the fake's info, a
-/// submit said on stderr and answered only at stdin's end, just before it ends; anything else answered `ok`.
-fn by_hand(mut out: std::fs::File) -> ! {
+/// submit said on stderr and answered only at stdin's end, just before it ends; anything else answered `ok`. With
+/// `bye` (`bye-at-request`) its first request goes unanswered: a log line, then the idle exit's `bye`, and it ends.
+fn by_hand(mut out: std::fs::File, bye: bool) -> ! {
     let mut input = std::io::stdin().lock();
     let mut l = String::new();
     while input.read_line(&mut l).is_ok_and(|n| n > 0) {
+        if bye {
+            let _ = writeln!(out, "{}", json!({ "v": V, "log": "by hand: leaving" }));
+            let _ = writeln!(out, "{}", json!({ "v": V, "bye": "idle" }));
+            crate::cli::quit(0)
+        }
         let v: Value = serde_json::from_str(&l).unwrap_or_default();
         l.clear();
         let ok = match v["call"].as_str() {
@@ -408,7 +453,7 @@ fn inherited_stay() {
     };
     let ((mut ra, wa), (mut rb, wb), (mut rc, wc)) = (pipe(), pipe(), pipe());
     let (a, b, c) = (wa.as_raw_fd(), wb.as_raw_fd(), wc.as_raw_fd());
-    let id = |n| crate::cli::ident(n).unwrap();
+    let id = |n| child::ident(n).unwrap();
     let mut cmd = Command::new("/bin/sh");
     cmd.arg("-c")
         .arg(format!("echo a >&{a}; echo b >&{b}; echo c >&{c}"))
@@ -427,6 +472,115 @@ fn inherited_stay() {
         (got(&mut ra), got(&mut rb), got(&mut rc)),
         ("a\n".to_string(), String::new(), String::new())
     );
+}
+
+/// What a shell started through [`keeping_by`] with `range` finds of this process's inheritable descriptors (pipe
+/// write ends): `k` kept, `u` not, `h` a copy of `u` far up under the bound the cleanup took, and `p` one made past
+/// that bound after it was taken (as another thread may while a child starts: [`ROOM`]; none where the limit leaves no
+/// room). The shell writes the names of the unkept ones it finds open to its stdout, `e` to its stderr and `k` to `k`:
+/// what each got, and whether there was a `p`.
+fn reach(range: Range) -> ((String, String, String), bool) {
+    use std::{
+        fs::File,
+        io::Read,
+        os::fd::{AsRawFd, FromRawFd},
+    };
+    let pipe = || {
+        let mut p = [0; 2];
+        // SAFETY: pipe(2) writes two descriptors into ours, each owned by a File below; inheritable, as inherited are
+        assert_eq!(unsafe { libc::pipe(p.as_mut_ptr()) }, 0);
+        // SAFETY: the descriptors just made, ours alone
+        unsafe { (File::from_raw_fd(p[0]), File::from_raw_fd(p[1])) }
+    };
+    // a copy of `u` from `at` up, inheritable (F_DUPFD), owned; None past the limit
+    let copy = |u: i32, at: i32| {
+        // SAFETY: F_DUPFD copies our descriptor to the lowest free number from `at`; the copy is the File's alone
+        let n = unsafe { libc::fcntl(u, libc::F_DUPFD, at) };
+        (n >= at).then(|| unsafe { File::from_raw_fd(n) })
+    };
+    // nothing marks them close-on-exec meanwhile (cli's start again)
+    let _l = crate::cli::tests::FDS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let ((mut rk, wk), (_ru, wu)) = (pipe(), pipe());
+    let (k, u) = (wk.as_raw_fd(), wu.as_raw_fd());
+    // SAFETY: a zeroed rlimit is a valid value; getrlimit(2) writes only into ours
+    let mut r: libc::rlimit = unsafe { std::mem::zeroed() };
+    assert_eq!(unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut r) }, 0);
+    if r.rlim_cur < 1 << 16 && r.rlim_cur < r.rlim_max {
+        // room for `p` above other tests' high copies (`stdio_alone`'s): a soft limit of 1024 or 4096 leaves little;
+        // other tests' bound is the highest open number's while that is under this limit
+        r.rlim_cur = r.rlim_max.min(1 << 16);
+        // SAFETY: setrlimit(2) with a soft limit under the hard one, for this process; where it fails (macOS past
+        // kern.maxfilesperproc) `p` may find no room, which only Linux's tests need
+        unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &r) };
+    }
+    let b0 = bound();
+    let h = copy(u, (b0 - ROOM - 1 + 700).clamp(3, b0 - 1)).unwrap();
+    let mut sh = Command::new("/bin/sh");
+    keeping_by(&mut sh, vec![(k, child::ident(k).unwrap())], range);
+    // past the bound just taken even if other tests closed their highest since: the bound then was at most `ROOM`
+    // above theirs, which is under ours now plus `ROOM`
+    let p = copy(u, bound() + ROOM);
+    let (h, pn) = (h.as_raw_fd(), p.as_ref().map_or(-1, |f| f.as_raw_fd()));
+    // each probe in a subshell of its own: a redirection the shell itself undoes later first saves the descriptor it
+    // replaces at the lowest free number from 10, which may be a probed one that is closed
+    let probe = |n: i32, s: &str| format!("(exec 2>/dev/null; exec >&{n}) && echo {s}; ");
+    let mut s = format!(
+        "echo k >&{k}; echo e >&2; {}{}",
+        probe(u, "u"),
+        probe(h, "h")
+    );
+    if p.is_some() {
+        s += &probe(pn, "p");
+    }
+    // whatever the last probe found
+    s += "exit 0";
+    sh.args(["-c", &s]).stdin(Stdio::null());
+    let o = spawn(sh.stdout(Stdio::piped()).stderr(Stdio::piped()))
+        .and_then(|k| k.wait_with_output())
+        .unwrap();
+    assert!(o.status.success(), "{o:?}");
+    drop((wk, wu, p));
+    // what the shell wrote is there now; a copy of `k` another test's child took would keep the pipe from its end
+    // SAFETY: F_SETFL on our own descriptor
+    assert_eq!(
+        unsafe { libc::fcntl(rk.as_raw_fd(), libc::F_SETFL, libc::O_NONBLOCK) },
+        0
+    );
+    let mut x = [0u8; 16];
+    let n = rk.read(&mut x).unwrap_or(0);
+    let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
+    ((text(&o.stdout), text(&o.stderr), text(&x[..n])), pn >= 0)
+}
+
+/// On Linux 5.11 and later the cleanup is close_range(2)'s: what it marks has no top, so even a descriptor made past
+/// the `fcntl` loop's bound after it was taken reaches no child.
+#[cfg(target_os = "linux")]
+#[test]
+fn cloexec_range() {
+    let (got, p) = reach(close_range);
+    assert!(p, "no room past the bound");
+    assert_eq!(got, (String::new(), "e\n".into(), "k\n".into()));
+}
+
+/// Where close_range(2) fails (ENOSYS before Linux 5.11; none outside Linux) the `fcntl` loop does the same up to the
+/// bound: only stdio and the kept descriptor reach the child, but for one made past that bound after it was taken
+/// (which tells this path from close_range(2)'s).
+#[test]
+fn cloexec_fallback() {
+    fn old(_: libc::c_uint) -> libc::c_long {
+        // SAFETY: errno is this thread's
+        #[cfg(target_os = "linux")]
+        unsafe {
+            *libc::__errno_location() = libc::ENOSYS
+        };
+        -1
+    }
+    let (got, p) = reach(old);
+    assert!(p || !cfg!(target_os = "linux"), "no room past the bound");
+    let out = if p { "p\n" } else { "" };
+    assert_eq!(got, (out.into(), "e\n".into(), "k\n".into()));
 }
 
 /// [`stdio_only`] keeps what [`inherit`] noted at the start: this test binary run again (`X5_MCP_INHERIT` naming the
@@ -479,7 +633,7 @@ fn inherited_noted() {
         });
     }
     // none of this process's other descriptors: the child's own startup finds `at` alone
-    keeping(&mut c, vec![(at, crate::cli::ident(wfd).unwrap())])
+    keeping(&mut c, vec![(at, child::ident(wfd).unwrap())])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -834,6 +988,7 @@ async fn dies_at_once() {
     }
     assert_eq!(n.load(SeqCst), 1, "no loop");
     tokio::time::sleep(RETRY[0]).await;
+    let t = Instant::now();
     assert_eq!(check().await.unwrap(), Err(e.clone()));
     assert_eq!(n.load(SeqCst), 2);
     let w = check().await.unwrap().unwrap_err();
@@ -841,10 +996,13 @@ async fn dies_at_once() {
         w.starts_with(&format!("{e}, 2 times in a row; started again in ")),
         "{w}"
     );
+    // RETRY[1] from the second failure, which came after `t`: what is left of it, with what went since `t`, is at
+    // least RETRY[1] (RETRY[0]'s schedule fell short of it however late the read came)
+    let g = r.gpu();
+    let since = t.elapsed();
     assert!(
-        matches!(r.gpu(), GpuSt::Failed { retry_in: Some(t), .. } if t > RETRY[0] && t <= RETRY[1]),
-        "{:?}",
-        r.gpu()
+        matches!(g, GpuSt::Failed { retry_in: Some(x), .. } if x <= RETRY[1] && x + since >= RETRY[1]),
+        "{g:?} {since:?}"
     );
     assert_eq!(n.load(SeqCst), 2);
     drop(c);
@@ -953,7 +1111,8 @@ async fn encoder() {
         .await
         .unwrap();
     assert_eq!(s["state"], "done", "a still renders meanwhile: {s}");
-    // past the watchdog's quiet and grace periods (test values: 1 s each)
+    // past the watchdog's quiet and grace periods (its test period for it, 1 s, and 1 s)
+    h.sh.watch_quick(&x["job"], true);
     tokio::time::sleep(Duration::from_millis(2500)).await;
     let v = call(&c, "job_status", json!({ "job": x["job"] }))
         .await
@@ -976,6 +1135,8 @@ async fn encoder() {
     assert_eq!(v["state"], "cancelled", "{v}");
     assert!(t.elapsed() < Duration::from_secs(1), "{:?}", t.elapsed());
     assert!(left(&v).is_empty(), "{:?}", left(&v));
+    // its run at the app's quiet period: a loaded machine holds a healthy one's steps up past a second
+    h.sh.watch_quick(&x["job"], false);
     *flag.lock().unwrap() = None;
     status(&c, &x["job"], 10.0, |v| !held(v)).await;
     let u = h.unfinished();
@@ -1166,7 +1327,11 @@ async fn hand_back_waiting() {
     let pid = r.pid().unwrap();
     drop((c, h));
     let (done, took) = end(hs, END).await;
-    assert!(done && took < crate::host::RENDERS, "{took:?}");
+    assert!(done && took < END, "{took:?}");
+    // settled by the sweep, not by the wind-down at `host::RENDERS` (the end's other steps take their own time, which
+    // load stretches past that)
+    let l = d.log();
+    assert!(!l.contains("at the host's end"), "{l}");
     assert!(gone(pid), "the worker is gone with the end");
     let (k, _) = Renders::load(d.state().join("mcp-renders")).unwrap();
     let e = (k.v.iter().find(|j| j.h == x["job"]))
@@ -1233,6 +1398,111 @@ fn eof() {
     assert_eq!(run.state(), RunSt::Cancelled);
 }
 
+/// A start under way halted (the host's end while the GPU starts): the halt reaches the worker's start, which ends
+/// there and is answered as halted, the GPU still off, well before the fake's own 10 s; the same worker then starts
+/// its GPU and renders an export to its end.
+#[test]
+fn halted() {
+    let d = Dir::new("rhalt");
+    let (r, n) = remote("start-held,frames=3");
+    let said = Arc::new(Mutex::new(Vec::<String>::new()));
+    let s2 = said.clone();
+    let halt = Arc::new(AtomicBool::new(false));
+    let s = Start {
+        cubecl: None,
+        child: None,
+        log: Arc::new(move |l| s2.lock().unwrap().push(l)),
+        halt: halt.clone(),
+    };
+    let r2 = r.clone();
+    let t = std::thread::spawn(move || r2.start(&s));
+    let has = |x: &str| said.lock().unwrap().iter().any(|l| l == x);
+    let end = Instant::now() + Duration::from_secs(10);
+    while !has("fake: start held") {
+        assert!(Instant::now() < end, "{:?}", said.lock().unwrap());
+        std::thread::sleep(Duration::from_millis(10))
+    }
+    let pid = r.pid().unwrap();
+    let at = Instant::now();
+    halt.store(true, Relaxed);
+    let got = t.join().unwrap();
+    let took = at.elapsed();
+    assert!(took < Duration::from_secs(5), "{took:?}");
+    assert_eq!(got.map(|_| ()), Err("fake: the start halted".into()));
+    assert!(has("fake: start halted"), "{:?}", said.lock().unwrap());
+    assert!(!matches!(r.gpu(), GpuSt::Ready(_)), "{:?}", r.gpu());
+    let (run, again) = direct(&r, &d, "x", 1);
+    assert_eq!((again, n.load(SeqCst)), (pid, 1), "the same worker");
+    let end = Instant::now() + Duration::from_secs(10);
+    while !matches!(run.state(), RunSt::Done { frames: 3, .. }) {
+        assert!(Instant::now() < end, "{:?}", run.state());
+        std::thread::sleep(Duration::from_millis(20))
+    }
+}
+
+/// On a host of x5desk's window, a job cancelled while the parked jobs are submitted one after another (its own submit
+/// not begun) ends cancelled without the plan's check again that a GPU without RAFT would have made it go through
+/// (RAFT left to its default); the job submitted before it checked again and rendered.
+#[tokio::test(flavor = "multi_thread")]
+async fn cancel_unchecked() {
+    let d = Dir::new("rcutck");
+    let g = d.0.join("gate");
+    std::fs::create_dir_all(&g).unwrap();
+    let (r, _) = remote(&format!("no-raft,frames=3,gate={}", g.display()));
+    let w = Win::new(&d, false).await;
+    let h = Host::attach(wremote(&d, &r), w.attach()).await.unwrap();
+    std::fs::create_dir_all(h.agent()).unwrap();
+    let c = client(&h).await;
+    // both parked behind the GPU's start, which waits for the gate
+    let mut x = vec![];
+    for _ in 0..2 {
+        x.push(
+            call(&c, "export", json!({ "path": rec(&d) }))
+                .await
+                .unwrap(),
+        );
+    }
+    std::fs::write(g.join("start"), b"").unwrap();
+    let sub = "gpu: render-worker: fake: submitting ";
+    assert!(until(10.0, || d.log().contains(sub)).await, "{}", d.log());
+    // the one whose submit waits in the worker goes on; the other, taken out to be submitted after it, is cancelled
+    let l = d.log();
+    let first = l.lines().find_map(|l| Some(l.split_once(sub)?.1)).unwrap();
+    let first = Path::new(first).file_name().unwrap();
+    let name = |v: &Value| {
+        PathBuf::from(v["path"].as_str().unwrap())
+            .file_name()
+            .unwrap()
+            .to_owned()
+    };
+    let (a, b) = match name(&x[0]) == *first {
+        true => (&x[0], &x[1]),
+        false => (&x[1], &x[0]),
+    };
+    assert_eq!(name(a), *first, "{x:?}");
+    let open = async {
+        let v = status(&c, &b["job"], 5.0, |v| v["cancel_requested"] == true).await;
+        assert_eq!(v["cancel_requested"], true, "{v}");
+        std::fs::write(g.join("submit"), b"").unwrap();
+    };
+    let (v, ()) = tokio::join!(call(&c, "job_cancel", json!({ "job": b["job"] })), open);
+    v.unwrap();
+    let v = status(&c, &b["job"], 10.0, |v| v["finished"] == true).await;
+    assert!(v["state"] == "cancelled" && v["error"].is_null(), "{v}");
+    assert!(left(&v).is_empty(), "{:?}", left(&v));
+    let v = status(&c, &a["job"], 10.0, |v| v["finished"] == true).await;
+    assert_eq!(v["state"], "done", "{v}");
+    // each export's check at its call, the first's again without RAFT; none for the cancelled one
+    let l = d.log();
+    let n = |x: &str| {
+        l.matches(&format!("gpu: render-worker: fake: check raft={x}\n"))
+            .count()
+    };
+    assert_eq!((n("None"), n("Some(false)")), (2, 1), "{l}");
+    drop(c);
+    h.shutdown().await;
+}
+
 /// A device lost in the worker: a run failing as a lost one makes the host probe it there; the probe fails, the host
 /// stops that worker's renders and the worker is retired: it ends by itself, the GPU no longer reads dead (GPU tools
 /// are not refused), a probe finds no device, and the next GPU call starts a new worker. That one's loss is handled
@@ -1292,6 +1562,7 @@ async fn stuck() {
     let x = call(&c, "export", json!({ "path": rec(&d) }))
         .await
         .unwrap();
+    h.sh.watch_quick(&x["job"], true);
     let pid = r.pid().expect("its worker");
     let v = status(&c, &x["job"], 10.0, |v| v["finished"] == true).await;
     let e = v["error"].as_str().unwrap_or_default();
@@ -1301,19 +1572,22 @@ async fn stuck() {
             && e.contains("the GPU's export lane is off"),
         "{v}"
     );
-    let l = d.log();
+    // the probe's lines come once it answers: under load after the run was settled at its grace's end
+    let probed = || {
+        let l = d.log();
+        l.contains("gpu: fake: probed") && l.contains("the GPU's probe passed")
+    };
+    assert!(until(5.0, probed).await, "{}", d.log());
+    // its end said once it is reaped, a moment after it is gone
+    let said = "ended (exit code 0): another took its place";
     assert!(
-        l.contains("gpu: fake: probed") && l.contains("the GPU's probe passed"),
-        "{l}"
-    );
-    assert!(
-        until(5.0, || gone(pid)).await,
+        until(5.0, || gone(pid) && d.log().contains(said)).await,
         "the worker with the stuck lane ends by itself"
     );
     let l = d.log();
     assert!(
         l.contains("gpu: x5desk's GPU worker for agents has a stuck lane (export): it ends")
-            && l.contains("ended (exit code 0): another took its place"),
+            && l.contains(said),
         "{l}"
     );
     let y = call(&c, "export", json!({ "path": rec(&d) }))
@@ -1359,6 +1633,7 @@ async fn wedged_waits() {
     let s = call(&c, "render_still", json!({ "path": rec(&d), "wait_s": 0 }))
         .await
         .unwrap();
+    h.sh.watch_quick(&s["job"], true);
     let v = status(&c, &s["job"], 10.0, |v| v["finished"] == true).await;
     let e = v["error"].as_str().unwrap_or_default();
     assert!(
@@ -1627,6 +1902,25 @@ fn lingers() {
     assert!(gone(pid));
 }
 
+/// A worker that dies while a grandchild holds its protocol's pipe open (`linger`): its reader reads what it left and
+/// ends then, not once the grandchild lets go of the pipe (6 s later), nor at `DRAIN`; its run fails with its end.
+#[test]
+fn reader_ends() {
+    let d = Dir::new("rreader");
+    let (r, _) = remote("stall,linger=6");
+    let (run, pid) = direct(&r, &d, "x", 0);
+    let k = r.me.slot.lock().unwrap().kid.clone().unwrap();
+    // SAFETY: kill(2) on the test's own child, not reaped yet (its watch reaps it)
+    assert_eq!(unsafe { libc::kill(pid as i32, libc::SIGKILL) }, 0);
+    let end = Instant::now() + DRAIN;
+    while !k.eof.load(Relaxed) {
+        assert!(Instant::now() < end, "its reader still waits on the pipe");
+        std::thread::sleep(Duration::from_millis(10))
+    }
+    assert!(k.wait(DRAIN), "its end told");
+    assert_eq!(run.state(), RunSt::Failed(ended("signal 9, SIGKILL")));
+}
+
 /// A trim does not hold the worker's idle exit off: a slow one (800 ms) within the idle period (1.5 s), and the worker
 /// still ends a period after its last answer, not a period after the trim.
 #[test]
@@ -1658,7 +1952,11 @@ fn trim_idle() {
 #[test]
 fn restarted_submit() {
     let d = Dir::new("rresub");
-    let (r, n) = remote("idle=300");
+    // the first workers end idle, the submit's does not: under load a worker can end idle before a request reached it,
+    // which then goes to the next one (`leave_race`)
+    let late = Arc::new(AtomicBool::new(false));
+    let l2 = late.clone();
+    let (r, n) = remote_by(move |_| if l2.load(SeqCst) { "" } else { "idle=300" }.into());
     let said = Arc::new(Mutex::new(vec![]));
     let s2 = said.clone();
     r.start(&Start {
@@ -1680,6 +1978,8 @@ fn restarted_submit() {
         assert!(Instant::now() < end, "it ends idle");
         std::thread::sleep(Duration::from_millis(20))
     }
+    late.store(true, SeqCst);
+    let first = n.load(SeqCst);
     let dst = d.0.join("x.mp4");
     let part = media::part::create(&dst).unwrap();
     let run = r.submit(req(), &p, &dst, part, Lane::Export).unwrap();
@@ -1694,7 +1994,7 @@ fn restarted_submit() {
         run.state()
     );
     assert!(dst.is_file());
-    assert_eq!(n.load(SeqCst), 2);
+    assert_eq!(n.load(SeqCst), first + 1, "one worker for the submit");
     let up = said
         .lock()
         .unwrap()
@@ -1718,6 +2018,32 @@ fn leave_race() {
     assert_eq!(r.check(&req).map(|p| p.frames), Ok(1));
     assert_eq!(n.load(SeqCst), 2);
     assert!(!matches!(r.gpu(), GpuSt::Failed { .. }), "{:?}", r.gpu());
+    let l = said.lock().unwrap().join("\n");
+    assert_eq!(l.matches("ended, idle").count(), 1, "{l}");
+    assert!(!l.contains("ended (exit"), "{l}");
+}
+
+/// The idle exit's `bye` read late (the reader held up 1.5 s in the log line before it, as a loaded machine holds a
+/// thread up, past the half second the exit alone was once given): the call it left unread still goes to the next
+/// worker, nothing fails, one line for the idle end.
+#[test]
+fn bye_late() {
+    let (r, n) = remote_by(|n| if n == 0 { "bye-at-request" } else { "" }.into());
+    let said = Arc::new(Mutex::new(vec![]));
+    let s2 = said.clone();
+    r.log(Some(Arc::new(move |l: String| {
+        if l == "by hand: leaving" {
+            std::thread::sleep(Duration::from_millis(1500))
+        }
+        s2.lock().unwrap().push(l)
+    })));
+    let req = Req {
+        kind: Kind::Still,
+        files: vec!["/v/x.insv".into()],
+        want: Want::default(),
+    };
+    assert_eq!(r.check(&req).map(|p| p.frames), Ok(1));
+    assert_eq!(n.load(SeqCst), 2);
     let l = said.lock().unwrap().join("\n");
     assert_eq!(l.matches("ended, idle").count(), 1, "{l}");
     assert!(!l.contains("ended (exit"), "{l}");
@@ -1976,6 +2302,8 @@ async fn release_none() {
         until(5.0, || r.pid().is_none() && gone(pid)).await,
         "it ends idle"
     );
+    // under load one can end idle before the export's first request reached it, which went to the next (`leave_race`)
+    let first = n.load(SeqCst);
     done.store(true, SeqCst);
     let v = status(&c, &x["job"], 5.0, |v| v["finished"] == true).await;
     assert_eq!(v["state"], "cancelled", "{v}");
@@ -1984,7 +2312,7 @@ async fn release_none() {
     assert!(!l.contains("x5desk's window no longer encodes"), "{l}");
     assert_eq!(
         (n.load(SeqCst), r.pid()),
-        (1, None),
+        (first, None),
         "no worker for nothing"
     );
     drop(c);
@@ -2117,6 +2445,7 @@ async fn lost_beside() {
     let s = call(&c, "render_still", json!({ "path": rec(&d), "wait_s": 0 }))
         .await
         .unwrap();
+    h.sh.watch_quick(&s["job"], true);
     let v = status(&c, &s["job"], 10.0, |v| v["finished"] == true).await;
     let e = v["error"].as_str().unwrap_or_default();
     assert!(
@@ -2187,6 +2516,7 @@ async fn stuck_timed() {
     let x = call(&c, "export", json!({ "path": rec(&d) }))
         .await
         .unwrap();
+    h.sh.watch_quick(&x["job"], true);
     let v = status(&c, &x["job"], 10.0, |v| v["finished"] == true).await;
     let e = v["error"].as_str().unwrap_or_default();
     assert!(

@@ -6,6 +6,8 @@
 
 use super::note;
 use crate::{l10n::t, theme::*};
+// plutil, ditto and the OBS lookups get none of the window's sockets
+use child::Only;
 use eframe::egui;
 use std::{
     path::{Path, PathBuf},
@@ -85,6 +87,7 @@ pub fn version(b: &Path) -> Option<(String, String)> {
         Ok(s) if !s.starts_with("bplist") => s,
         _ => {
             let o = Command::new("/usr/bin/plutil")
+                .stdio_only()
                 .args(["-convert", "xml1", "-o", "-"])
                 .arg(&p)
                 .output()
@@ -165,6 +168,7 @@ pub fn install(ours: &Path, theirs: &Path) -> Result<(), String> {
     }
     tidy(dir);
     let o = Command::new("/usr/bin/ditto")
+        .stdio_only()
         .arg("--noqtn")
         .arg(ours)
         .arg(&new)
@@ -265,7 +269,7 @@ fn rm(p: &Path) -> std::io::Result<()> {
 /// run. Two processes: never on the UI thread.
 pub fn obs_pids() -> Vec<i32> {
     let out = |c: &str, a: &[&str]| {
-        (Command::new(c).args(a).output().ok())
+        (Command::new(c).stdio_only().args(a).output().ok())
             .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
             .unwrap_or_default()
     };

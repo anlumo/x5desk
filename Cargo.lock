@@ -374,6 +374,7 @@ dependencies = [
  "ble",
  "bytemuck",
  "cam",
+ "child",
  "cpal",
  "edit",
  "effects",
@@ -1723,6 +1724,7 @@ dependencies = [
 name = "cam"
 version = "0.1.0"
 dependencies = [
+ "iana-time-zone",
  "libc",
  "link",
  "media",
@@ -1790,6 +1792,13 @@ dependencies = [
  "cfg-if",
  "cpufeatures 0.3.1",
  "rand_core 0.10.1",
+]
+
+[[package]]
+name = "child"
+version = "0.1.0"
+dependencies = [
+ "libc",
 ]
 
 [[package]]
@@ -3663,6 +3672,7 @@ dependencies = [
 name = "export"
 version = "0.1.0"
 dependencies = [
+ "child",
  "edit",
  "export",
  "fx",
@@ -5161,6 +5171,7 @@ version = "0.1.0"
 dependencies = [
  "ash",
  "block2 0.6.2",
+ "child",
  "libc",
  "mach2 0.6.0",
  "objc2 0.6.5",
@@ -5332,6 +5343,7 @@ name = "mcp"
 version = "0.1.0"
 dependencies = [
  "cam",
+ "child",
  "libc",
  "link",
  "media",

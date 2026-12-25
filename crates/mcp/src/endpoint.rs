@@ -710,13 +710,15 @@ mod unix {
         Nobody,
         /// a host: x5desk's window's, or a headless one; whether it holds the camera (a session, or one opening)
         Host { window: bool, camera: bool },
-        /// a host that does not say: an older x5desk mcp (METHOD_NOT_FOUND), one that does not answer within
-        /// [`SEEN`] or closes the connection
+        /// a host that does not say: an older x5desk mcp (METHOD_NOT_FOUND), one that closes the connection
         Unknown,
+        /// a host that did not answer within [`SEEN`]: a slow one (a busy machine) says later; not one that cannot
+        /// say, which a yield would make let go of a camera it may not hold
+        Silent,
     }
 
     /// How long [`seen`] waits for a host's answer.
-    const SEEN: Duration = Duration::from_secs(2);
+    pub const SEEN: Duration = Duration::from_secs(2);
 
     /// What hosts at `p` (blocking; no election, as [`client`]): asked with [`super::LOOK`], which yields nothing.
     pub fn seen(p: &Path, stop: &AtomicBool) -> io::Result<Seen> {
@@ -735,6 +737,7 @@ mod unix {
                 window: v["kind"] == "window",
                 camera: v["camera"] == true,
             },
+            Heard::Silent => Seen::Silent,
             _ => Seen::Unknown,
         })
     }
@@ -802,6 +805,11 @@ mod unix {
         /// Closes the socket, then removes its file if it is still this one: under the lock, not waiting for it (an
         /// election under way finds the socket stale and replaces it).
         fn drop(&mut self) {
+            // in this crate's tests no child of another test's is between its fork and its exec meanwhile: it would
+            // hold a copy of the listener, and of the election's lock if one was held then (`remote::FORKS`), and
+            // leave the file behind where a test checks that it is gone
+            #[cfg(test)]
+            let _f = crate::remote::no_forks();
             drop(self.l.take());
             if let Ok(Some(_l)) = lock(&self.path, false)
                 && std::fs::symlink_metadata(&self.path)
@@ -889,11 +897,8 @@ mod unix {
             let Role::Host(l) = elect(&p).await.unwrap() else {
                 panic!("stale: host")
             };
-            // nor holding the lock (a copy of the election's)
-            {
-                let _f = crate::remote::no_forks();
-                drop(l);
-            }
+            // with no child being started (its drop waits for those: `remote::FORKS`)
+            drop(l);
             assert!(!p.exists(), "removed with its host");
             std::fs::write(&p, b"").unwrap();
             let e = elect(&p).await.err().unwrap();
@@ -930,6 +935,28 @@ mod unix {
             std::fs::write(&p, b"").unwrap();
             let e = client(&p).err().unwrap();
             assert!(e.to_string().contains("not a socket"), "{e}");
+        }
+
+        /// In this crate's tests a listener's drop waits for the children being started (`remote::FORKS`): one between
+        /// its fork and its exec holds a copy of the election's lock, taken then, and the drop would leave the file.
+        #[tokio::test(flavor = "multi_thread")]
+        async fn drop_waits_forks() {
+            let d = Rm::new("epf");
+            let p = d.0.join("mcp.sock");
+            let Role::Host(l) = elect(&p).await.unwrap() else {
+                panic!("host")
+            };
+            // a child being started: the hold of a spawn, and its copy of the lock
+            let f = crate::remote::FORKS.read().unwrap();
+            let copy = lock(&p, false).unwrap().expect("the lock free");
+            let t = std::thread::spawn(move || drop(l));
+            std::thread::sleep(Duration::from_millis(200));
+            assert!(!t.is_finished(), "the drop waits for the child's exec");
+            // its exec: the copy closed, the spawn returns
+            drop(copy);
+            drop(f);
+            t.join().unwrap();
+            assert!(!p.exists(), "removed with its host");
         }
     }
 }

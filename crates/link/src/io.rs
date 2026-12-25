@@ -1,11 +1,12 @@
 //! The camera's I/O thread: sync, heartbeats, requests and responses, fragments, notifications, stream packets
-//! and HTTP transfers, over any [`Link`].
+//! and HTTP transfers, over any [`Link`], in its [`Framing`].
 
 use crate::{
     Done, Error, Event, Frame, Link, Msg, Note, Pool, Result,
+    framing::Framing,
     http::{Prog, Xfer},
     pb,
-    wire::{self, Pkt},
+    wire::Pkt,
 };
 use prost::Message;
 use std::{
@@ -32,7 +33,7 @@ pub(crate) struct Io<L> {
     rx: Vec<u8>,
     out: Vec<u8>,
     id: u32,
-    seq: u8,
+    fr: Framing,
     reqs: Vec<(u32, Instant, Done)>,
     frags: Vec<(u32, Vec<u8>)>,
     xs: Vec<Xfer>,
@@ -60,7 +61,7 @@ pub(crate) fn run<L: Link>(
         Err(e) => return drop(ready.send(Err(e))),
     };
     let now = Instant::now();
-    let ucd2 = l.ucd2();
+    let fr = l.framing();
     let mut s = Io {
         l,
         ch,
@@ -68,14 +69,8 @@ pub(crate) fn run<L: Link>(
         pool,
         rx: vec![],
         out: vec![],
-        // UCD2 has no sync marker to drop what the camera still queued for the last session: ids unlike that one's keep
-        // a late answer from completing a request of this one
-        id: if ucd2 {
-            RandomState::new().hash_one(()) as u32 & 0x3fff_ffff
-        } else {
-            0
-        },
-        seq: 0,
+        id: fr.first_id(),
+        fr,
         reqs: vec![],
         frags: vec![],
         xs: vec![],
@@ -118,11 +113,10 @@ impl<L: Link> Io<L> {
         }
     }
 
-    /// Sync handshake: drop everything before the marker, frame from the byte after it.
+    /// Sync handshake: drop everything before the stream's start ([`Framing::start`]), frame from there.
     fn sync(&mut self) -> Result<()> {
-        // X6 readiness is confirmed by the model read in x6::Session::open.
-        if !self.l.ucd2() {
-            self.l.send(wire::SYNC)?;
+        if let Some(p) = self.fr.hello() {
+            self.l.send(p)?;
         }
         self.heartbeat()?;
         let end = Instant::now() + Duration::from_secs(30);
@@ -143,26 +137,10 @@ impl<L: Link> Io<L> {
                     got += v.len();
                     self.rx.extend_from_slice(&v);
                     self.recycle(v);
-                    if self.l.ucd2() {
-                        // A previous download may have left a partial packet on the pipe.
-                        if let Some(i) = self.rx.windows(6).position(|w| w == b"UCD2\x01\x0c") {
-                            self.rx.drain(..i);
-                            self.seen = Instant::now();
-                            return self.parse();
-                        }
-                        self.rx.drain(..self.rx.len().saturating_sub(5));
-                        continue;
-                    }
-                    if self.rx.windows(8).any(|w| w == wire::BUSY) {
-                        return Err(Error::Busy);
-                    }
-                    if let Some(i) = wire::mark(&self.rx) {
-                        self.rx.drain(..i);
+                    if self.fr.start(&mut self.rx)? {
                         self.seen = Instant::now();
                         return self.parse();
                     }
-                    let k = self.rx.len().saturating_sub(wire::MARK.len() - 1);
-                    self.rx.drain(..k);
                 }
                 Ok(Msg::Close(tx)) => return Err(self.close(tx)),
                 Ok(Msg::Gone(e)) => return Err(e),
@@ -179,10 +157,8 @@ impl<L: Link> Io<L> {
 
     fn heartbeat(&mut self) -> Result<()> {
         self.hb = Instant::now();
-        if self.l.ucd2() {
-            return self.send_ucd2(5, &[]);
-        }
-        Ok(self.l.send(wire::HB)?)
+        let p = self.fr.heartbeat();
+        Ok(self.l.send(&p)?)
     }
 
     /// Wi-Fi only: an identity read (READ_SETTINGS), then AUTHORIZE; on status 1 (not authorized) wait for the user to
@@ -292,22 +268,12 @@ impl<L: Link> Io<L> {
         Ok(())
     }
 
-    fn send_ucd2(&mut self, kind: u8, body: &[u8]) -> Result<()> {
-        self.seq = crate::ucd2::next_host_seq(self.seq);
-        Ok(self.l.send(&crate::ucd2::encode(kind, self.seq, body))?)
-    }
-
     /// Frames every whole packet in `rx`.
     fn parse(&mut self) -> Result<()> {
         let rx = std::mem::take(&mut self.rx);
         let mut o = 0;
         let r = loop {
-            let packet = if self.l.ucd2() {
-                wire::next_ucd2(&rx[o..])
-            } else {
-                wire::next(&rx[o..])
-            };
-            match packet {
+            match self.fr.next(&rx[o..]) {
                 Ok(Some((p, n))) => {
                     o += n;
                     if let Err(e) = self.on(p) {
@@ -401,25 +367,8 @@ impl<L: Link> Io<L> {
             _ => {}
         }
         self.reqs.push((self.id, Instant::now() + t, done));
-        if self.l.ucd2() {
-            let mut p = Vec::with_capacity(9 + body.len());
-            p.extend(wire::message_header(code, self.id, true));
-            p.extend_from_slice(body);
-            return self.send_ucd2(4, &p);
-        }
-        let n = body.len().div_ceil(wire::FRAG).max(1);
-        for i in 0..n {
-            self.out.clear();
-            wire::msg(
-                &mut self.out,
-                code,
-                self.id,
-                i + 1 == n,
-                &body[i * wire::FRAG..((i + 1) * wire::FRAG).min(body.len())],
-            );
-            self.l.send(&self.out)?
-        }
-        Ok(())
+        let Io { l, fr, out, id, .. } = self;
+        Ok(fr.request(code, *id, body, out, |p| l.send(p))?)
     }
 
     fn get(
@@ -450,6 +399,13 @@ impl<L: Link> Io<L> {
         else {
             return Ok(());
         };
+        // cancelled since the last look (each step's, after its message): these bytes are written no more, nor any
+        // after them; else one message that came after a cancel still landed in the `.part`, up to a heartbeat late,
+        // after a host's end had handed the download on
+        if xs[xi].prog.cancel.load(Relaxed) {
+            self.fail(xi, Error::Cancelled);
+            return Ok(());
+        }
         let x = &mut xs[xi];
         let mut gone = false;
         x.cs[i].got += d.len() as u64;

@@ -67,6 +67,8 @@ proto.workspace = true
 cam = { workspace = true, features = ["sim"] }
 # `x5desk mcp`: the MCP server, dispatched first thing in `main`
 mcp.workspace = true
+# every child process starts with its stdio and what the window inherited only (the tests' too)
+child.workspace = true
 # `sim`: the simulated camera that replays a recorded live preview (the `replay=` hook, the capture tests)
 link = { workspace = true, features = ["sim"] }
 prost.workspace = true
@@ -116,3 +118,6 @@ objc2-app-kit = { version = "0.3", default-features = false, features = ["std", 
 winit = { version = "0.30", default-features = false }
 # `synth`: the synthetic X5 recording the MCP server's GPU tools render in the process tests (`tests/mcp.rs`)
 export = { workspace = true, features = ["synth"] }
+# its AAC tracks: alone for the editor's and the live outputs' sound, in the recording for the sheet's estimate, the
+# Library's details and `file_info`
+media = { workspace = true, features = ["synth"] }

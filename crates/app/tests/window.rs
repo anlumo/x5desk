@@ -247,7 +247,7 @@
 //! Stage 8b's cases drive the window's Viewer through the player tier (its tiers file with `player`):
 //! - `player`: an agent's `open_file` keeps the window's place (on Settings: no `tab:` line), the Viewer says "Opened
 //!   by an agent" once shown (the rail's Library pressed, `press=rail-library`); `seek` and `view_frame` (JPEGs that
-//!   differ between two times and two `set_view`s, on synth300 striped), `play`, `pause`; the user's own open
+//!   differ between two times and two `set_view`s, on synth300 patterned), `play`, `pause`; the user's own open
 //!   (`uopen=`) clears the label; the recents hold no agent's open; closed, a headless host answers "needs x5desk's
 //!   window".
 //! - `playermin`: minimised (`min=`), `open_file` and `view_frame` work (the picture, turned by `set_view`) and the
@@ -352,6 +352,7 @@ mod unix {
     /// The real-X5 run (`X5_CAMERA_WINDOW`) and its dry run on the simulated camera, in a file of its own.
     mod x5;
 
+    use child::Only;
     use serde_json::{Value, json};
     use std::{
         io::{BufRead, BufReader, Read, Write},
@@ -691,7 +692,8 @@ mod unix {
         /// `x5desk` with the case's dirs and endpoint `ep`; its `X5DESK_TEST` `test`.
         fn cmd(&self, ep: &Path, test: &str) -> Command {
             let mut c = Command::new(env!("CARGO_BIN_EXE_x5desk"));
-            c.env("X5DESK_MCP_ENDPOINT", ep)
+            c.stdio_only()
+                .env("X5DESK_MCP_ENDPOINT", ep)
                 .env("X5DESK_TEST", test)
                 .env("HOME", self.t.join("home"))
                 .env("CFFIXED_USER_HOME", self.t.join("home"))
@@ -1217,6 +1219,7 @@ mod unix {
     /// Process `pid`'s parent, by `ps`.
     fn ppid(pid: u32) -> Option<u32> {
         let o = Command::new("ps")
+            .stdio_only()
             .args(["-o", "ppid=", "-o", "stat=", "-p", &pid.to_string()])
             .output()
             .ok()?;
@@ -1230,6 +1233,7 @@ mod unix {
     /// Process `pid`'s resident memory, MB, by `ps`.
     fn rss(pid: u32) -> f64 {
         let o = Command::new("ps")
+            .stdio_only()
             .args(["-o", "rss=", "-p", &pid.to_string()])
             .output()
             .unwrap();
@@ -1247,6 +1251,7 @@ mod unix {
         #[cfg(target_os = "macos")]
         {
             let o = Command::new("ioreg")
+                .stdio_only()
                 .args(["-r", "-c", "IOUserClient", "-d", "1", "-l", "-w0"])
                 .output()
                 .unwrap();
@@ -1294,6 +1299,7 @@ mod unix {
             return format!("RSS {:.0} MB", rss(pid));
         }
         let o = Command::new("footprint")
+            .stdio_only()
             .args(["-p", &pid.to_string()])
             .output();
         let s = o
@@ -1314,6 +1320,7 @@ mod unix {
     /// Process `pid`'s command line, by `ps`.
     fn args(pid: u32) -> String {
         let o = Command::new("ps")
+            .stdio_only()
             .args(["-o", "args=", "-p", &pid.to_string()])
             .output()
             .unwrap();
@@ -7966,30 +7973,12 @@ mod unix {
         (v, px, [w, h])
     }
 
-    /// synth300 striped, in the agent folder: the top half of each macroblock of its pictures (its I_PCM samples, 8
-    /// rows of 16) another grey, so its picture has lines a view turns (synth's own lens pictures are one grey each,
-    /// which the stitch's colour fit evens out into one grey all round: every view of it the same).
-    fn striped(d: &Path) -> PathBuf {
-        let p = d.join("agent").join("striped300.insv");
+    /// synth300 with its patterns (`export::synth::Look::Pattern`), in the agent folder: lines a view turns (synth's
+    /// grey lens pictures come out one grey all round once the stitch's colour fit evened them: every view the same).
+    fn patterned(d: &Path) -> PathBuf {
+        let p = d.join("agent").join("pattern300.insv");
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
-        export::synth::insv(&p, 300, 256).unwrap();
-        let mut b = std::fs::read(&p).unwrap();
-        // an I_PCM macroblock's luma: 256 bytes of its grey (16 to 236, never 0 or the chroma's 128) between its
-        // aligned mb_type and its chroma
-        let (mut i, mut n) = (0, 0);
-        while i < b.len() {
-            let x = b[i];
-            let e = (i..b.len()).find(|&j| b[j] != x).unwrap_or(b.len());
-            if e - i == 256 && x != 0 && x != 128 {
-                let y = if x < 128 { x + 100 } else { x - 100 };
-                b[i..i + 128].fill(y);
-                n += 1;
-            }
-            i = e;
-        }
-        // an IDR a GOP (30 frames) per lens, 16 × 16 macroblocks each
-        assert_eq!(n, 10 * 2 * 256, "the macroblocks striped");
-        std::fs::write(&p, b).unwrap();
+        export::synth::insv_as(&p, 300, 256, export::synth::Look::Pattern).unwrap();
         p
     }
 
@@ -8023,7 +8012,7 @@ mod unix {
     }
 
     /// The player tools through the window (stage 8b), its tiers with `player`, the window on Settings: an agent's
-    /// `open_file` of a striped synth300 ([`striped`]) opens it in the Viewer with the window's place unchanged (no
+    /// `open_file` of a patterned synth300 ([`patterned`]) opens it in the Viewer with the window's place unchanged (no
     /// `tab:` line; no raise: `playermin`) and answers its recording (300 frames at 29.97 fps, 10.01 s, its lens
     /// pictures' size, opened by an agent); shown (the rail's Library pressed), the Viewer says "Opened by an agent";
     /// `seek` then `view_frame`: a JPEG of the picture as drawn, another at a time of another GOP (other greys) and one
@@ -8035,7 +8024,7 @@ mod unix {
     fn player() {
         let t = Tmp::new("player");
         let d = t.d.clone();
-        let (src, other) = (striped(&d), short(&d));
+        let (src, other) = (patterned(&d), short(&d));
         let ep = t.sock("e1");
         let uopen = t.t.join("uopen");
         let more = format!(
@@ -8162,14 +8151,14 @@ mod unix {
     }
 
     /// The player tools while the window is minimised (`min=`, before any): `open_file` goes through its pass and
-    /// opens synth300 striped ([`striped`]) without showing the window again (no raise), `view_frame` settles and
+    /// opens synth300 patterned ([`patterned`]) without showing the window again (no raise), `view_frame` settles and
     /// draws it off the screen (16:9: the Viewer never drew; its picture, not black), and again once `set_view` turned
     /// it (another picture: the draw follows the player while hidden), `play` is refused (it would only play sound),
     /// `status` says it is not shown.
     fn player_min() {
         let t = Tmp::new("playermin");
         let d = t.d.clone();
-        let src = striped(&d);
+        let src = patterned(&d);
         let ep = t.sock("e1");
         player_tier(&t);
         let mut w = t.window_with("playermin", &ep, &d, &d, ",stab=off,min=2");

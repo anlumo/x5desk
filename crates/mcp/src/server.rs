@@ -384,7 +384,9 @@ pub const TOOLS: &[Def] = &[
         name: "file_info",
         tier: Tier::Read,
         desc: "Size, time and metadata (camera, serial, firmware, dimensions, length, GPS, tracks) of a local X5 \
-               file (insv, insp, lrv, mp4, jpg, dng) under the read roots (status lists them).",
+               file (insv, insp, lrv, mp4, jpg, dng) under the read roots (status lists them). An AAC track's audio \
+               is \"mono\", \"stereo\", \"surround\" or \"ambisonic\" (the camera's 360° audio setting, audio_mode 10: \
+               four channels, played and exported as the omnidirectional one on both sides).",
         schema: input::<PathArgs>,
         ann: None,
         gpu: false,
@@ -713,6 +715,10 @@ fn plug(p: Option<Plug>) -> Value {
         Some(Plug::None) => "none".into(),
         Some(Plug::Disk) => "U-disk mode".into(),
         Some(Plug::Other) => "another USB mode (not Android App)".into(),
+        Some(Plug::X6) => {
+            "an Insta360 X6 in app mode, which x5desk doesn't connect to yet (`x5desk --x6-status` reads its status)"
+                .into()
+        }
         Some(Plug::App) => "app mode".into(),
     }
 }
@@ -1074,7 +1080,8 @@ fn item(it: &Item, have: Option<Vec<String>>, card: Option<&Path>) -> Value {
     })
 }
 
-/// What `file_info` reads: the file system's size and time, the trailer's metadata, the MP4's tracks.
+/// What `file_info` reads: the file system's size and time, the trailer's metadata, the MP4's tracks (an AAC one's
+/// channels, sample rate and kind, `foa::kind`; null channels and kind where the decoder refuses its layout).
 fn file_info(p: &Path) -> Result<Value, String> {
     let m = std::fs::metadata(p).map_err(|e| format!("{}: {e}", paths::shown(p)))?;
     let ext = p
@@ -1110,6 +1117,8 @@ fn file_info(p: &Path) -> Result<Value, String> {
                 "frames": x.frames,
                 "gps": gps,
                 "stabilised_in_camera": x.stabilised,
+                // 0: the trailer has none
+                "audio_mode": (x.audio_mode > 0).then_some(x.audio_mode),
             }),
         );
     }
@@ -1119,14 +1128,20 @@ fn file_info(p: &Path) -> Result<Value, String> {
         let s = |b: [u8; 4]| String::from_utf8_lossy(&b).into_owned();
         let tracks: Vec<Value> = (f.tracks.iter())
             .map(|t| {
-                json!({
+                let mut v = json!({
                     "handler": s(t.handler),
                     "codec": s(t.fourcc),
                     "width": t.width,
                     "height": t.height,
                     "duration_s": t.secs(),
                     "samples": t.samples.len(),
-                })
+                });
+                if let media::mp4::Codec::Aac { rate, ch, .. } = t.codec {
+                    v["channels"] = json!(media::foa::channels(ch));
+                    v["sample_rate"] = rate.into();
+                    v["audio"] = json!(media::foa::kind(t));
+                }
+                v
             })
             .collect();
         o.insert(
@@ -1990,6 +2005,16 @@ impl ServerHandler for Conn {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `status`'s `usb` names an X6 in app mode for what it is: told "another USB mode", an agent would have the user
+    /// switch the camera to the mode it is in.
+    #[test]
+    fn usb_x6() {
+        assert_eq!(
+            plug(Some(Plug::X6)),
+            "an Insta360 X6 in app mode, which x5desk doesn't connect to yet (`x5desk --x6-status` reads its status)"
+        );
+    }
 
     /// A call's wait: its default, clamped to 0..=50 s whatever is asked (a 240 s job_wait timed out in Claude Code).
     #[test]

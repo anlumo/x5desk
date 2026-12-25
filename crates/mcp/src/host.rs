@@ -121,10 +121,11 @@ const POLL: Duration = Duration::from_millis(200);
 /// A run that does not move this long is stuck (making frames; in its blur pass, setting up or compiling the first
 /// RAFT flow; never while it finishes its file): cancelled whatever the GPU's state. One not ended [`GRACE`] after a
 /// cancel of the watchdog's (or of a lost device's) is settled failed, its lane wedged when it was stuck.
-#[cfg(not(test))]
 const QUIET: [Duration; 2] = [Duration::from_secs(120), Duration::from_secs(180)];
+/// In this crate's tests, for the jobs a test watches ([`Shared::quick`]): any other render may go a second without a
+/// step its host sees under load (its worker, the pipe, the reader each held up), which made a healthy one stuck.
 #[cfg(test)]
-const QUIET: [Duration; 2] = [Duration::from_secs(1), Duration::from_secs(1)];
+const QUICK: Duration = Duration::from_secs(1);
 #[cfg(not(test))]
 const GRACE: Duration = Duration::from_secs(15);
 #[cfg(test)]
@@ -176,11 +177,13 @@ const GONE: &str =
 /// A camera write refused once the host's end began ([`Shared::ending`]).
 pub(crate) const SHUTTING: &str = "the host is shutting down: nothing sent to the camera";
 
-/// How long x5desk's window's wait to take over a busy host lasts without another ask of its ([`Lease`]).
+/// How long x5desk's window's wait to take over a busy host lasts without another ask of its ([`Lease`]). The test
+/// build's leaves its window's asks ([`RETRY`]) 3 s for a delay, as a stall of the whole test process under load took
+/// 2 s (the app's leaves 10 s).
 #[cfg(not(test))]
 pub const LEASE: Duration = Duration::from_secs(15);
 #[cfg(test)]
-pub const LEASE: Duration = Duration::from_millis(2500);
+pub const LEASE: Duration = Duration::from_secs(4);
 
 /// How often a waiting window asks a busy host again (its answer says so): well within [`LEASE`].
 #[cfg(not(test))]
@@ -632,6 +635,9 @@ pub(crate) struct Shared {
     /// one [`stop_own`] at a time: another waits for its outcome within its own bound (then nothing more to stop
     /// unless it failed)
     stopping: Mutex<()>,
+    /// the jobs a test watches at [`QUICK`] (each other render at the app's [`QUIET`])
+    #[cfg(test)]
+    pub(crate) quick: Mutex<std::collections::HashSet<String>>,
 }
 
 /// A render job of this host while it is unfinished ([`Shared::runs`]): where it publishes and the identity of its
@@ -932,6 +938,19 @@ impl Shared {
         }
     }
 
+    /// Job `j` (its handle as a tool says it) watched at the test period [`QUICK`], or (`on` false) no longer.
+    #[cfg(test)]
+    pub(crate) fn watch_quick(&self, j: &serde_json::Value, on: bool) {
+        let (mut q, h) = (
+            self.quick.lock().unwrap(),
+            j.as_str().expect("a job's handle"),
+        );
+        match on {
+            true => q.insert(h.into()),
+            false => q.remove(h),
+        };
+    }
+
     /// The end's sweep (also [`Host::closing`] at the hosting client's end, before the front's drain): no render job
     /// is reserved any more (`closing`, set under `jobs`, which every reservation checks under it, `runs` filled under
     /// it too), every unfinished one of this host cancelled: a parked or waiting one settled at once, a run told to
@@ -1051,6 +1070,11 @@ impl Shared {
                     },
                     _ => None,
                 };
+                #[cfg(test)]
+                let quiet = quiet.map(|(p, q)| match self.quick.lock().unwrap().contains(&h) {
+                    true => (p, QUICK),
+                    false => (p, q),
+                });
                 match (end, &l.stuck) {
                     (Some(end), _) => {
                         let still = r.kind == RKind::Still && end.state == "done";
@@ -2812,6 +2836,8 @@ impl Host {
             lease: Mutex::default(),
             wins: AtomicUsize::new(0),
             stopping: Mutex::default(),
+            #[cfg(test)]
+            quick: Mutex::default(),
         });
         // the backend's own lines (the window's render worker: its start, its end, its stderr) into this host's log,
         // before the pump that ends it starts
@@ -2834,6 +2860,14 @@ impl Host {
             e
         };
         let s4 = sh.clone();
+        // what a tee of the window's holds already, before the host serves: the camera worker put its newest report in
+        // when it took the tee, before it acked the lane, so the first call sees the window's camera as it is (not
+        // the default's "not connected" until the pump got to it)
+        if let Feed::Tee(r) = &feed {
+            while let Ok(u) = r.try_recv() {
+                sh.apply(u)
+            }
+        }
         let ch = std::thread::Builder::new()
             .name("x5-mcp-cap".into())
             .spawn(move || cap_pump(s4, cf))

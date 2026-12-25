@@ -13,8 +13,6 @@ use std::{
 /// until the clock is set, then the clock as set, by the time "camera clock set to …" is noted; the same after Sync
 /// time; after a refused sync it shows the clock still behind, after one that took the clock and refused the zone the
 /// clock as set, next to the refusal.
-// the connect's clock needs an IANA zone, which Windows has none of (`cam::camera::clock`)
-#[cfg(unix)]
 #[test]
 fn clock_row() {
     let f = card(&NAMES[..2]);
@@ -123,6 +121,22 @@ fn host_seams() {
     let i = &c.info;
     assert_eq!((i.plug, i.conn, i.tries), (Some(Plug::App), Conn::Off, 0));
     c.auto().store(true, Relaxed);
+    // an X6 on USB is named, and Auto-connect leaves it alone: the worker speaks only the X5's framing
+    let _ = c.cmds().send(Cmd::Plug(Plug::X6));
+    let t = Instant::now();
+    while c.info.plug != Some(Plug::X6) {
+        c.tick();
+        assert!(t.elapsed() < Duration::from_secs(5), "no X6 plug");
+        thread::sleep(Duration::from_millis(5));
+    }
+    let t = Instant::now();
+    while t.elapsed() < Duration::from_millis(300) {
+        c.tick();
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!((c.info.conn, c.info.tries), (Conn::Off, 0));
+    assert!(status(&c.info).contains("--x6-status"));
+    assert_eq!(header_model(&c.info), "Insta360 X6");
     let _ = c.cmds().send(Cmd::Plug(Plug::App));
     let t = Instant::now();
     while c.items().is_empty() {
@@ -569,6 +583,27 @@ fn link_named() {
             "{plug:?}: {r}"
         );
     }
+    drop(c);
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
+/// An X6 in app mode: the bar, the tooltip and the not-connected screen say what it is and that the window doesn't
+/// connect it, not that it is in another USB mode (it is in the mode an X5 would need); the header's line says so too.
+#[test]
+fn x6_on_usb() {
+    let i = Info {
+        plug: Some(Plug::X6),
+        ..Default::default()
+    };
+    assert_eq!(
+        status(&i),
+        "Insta360 X6 on USB in app mode: this window doesn't connect to an X6 yet (x5desk --x6-status in a terminal \
+         reads its status)"
+    );
+    let d = dir("x6");
+    let (mut c, ..) = headless(d.clone(), Arc::new(Mutex::new(dl::Queue::load(None))));
+    c.info.plug = Some(Plug::X6);
+    assert_eq!(c.line().0, "X6 on USB in app mode · not supported yet");
     drop(c);
     std::fs::remove_dir_all(&d).unwrap();
 }

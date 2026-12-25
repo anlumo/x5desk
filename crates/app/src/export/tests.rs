@@ -1,6 +1,7 @@
 use super::*;
 pub(super) use crate::ai::tests::no_cf_home;
 use crate::gpu::Engine;
+use child::Only;
 
 /// A host program the app starts under the AppImage's AppRun gets the host's environment back: the values AppRun saved,
 /// none of AppRun's where the host had none, no markers; without AppRun its environment is the app's, untouched.
@@ -967,8 +968,8 @@ fn estimate_audio() {
         return;
     };
     let v = d.join("v606.insv");
-    let a = sheet::aac(std::slice::from_ref(&v)).unwrap();
-    assert!((a - 189_375.0).abs() < 1000.0, "{a}");
+    let (a, copied) = sheet::aac(std::slice::from_ref(&v)).unwrap();
+    assert!(copied && (a - 189_375.0).abs() < 1000.0, "{a}");
     assert_eq!(sheet::aac(&["v.insv".into()]), None);
     let mut e = trip();
     e.tl.files[0].path = v.to_string_lossy().into();
@@ -1050,6 +1051,54 @@ fn estimate_audio() {
     };
     e.open(p);
     assert_eq!(e.sheet.as_ref().unwrap().abr(&e.set), None);
+}
+
+/// The estimate's audio for 360° audio (four channels, the synthetic recording): `ABR`, as the export mixes it to
+/// stereo, in a file's sheet and in a timeline's of plain cuts, also beside a stereo recording, whose own rate stands
+/// without it.
+#[test]
+fn estimate_quad() {
+    let (quad, two) = (fixture("quad.insv"), fixture("two.insv"));
+    let hz = [500.0, 700.0, 900.0, 1100.0];
+    for (p, hz) in [(&quad, &hz[..]), (&two, &hz[..2])] {
+        let _ = std::fs::remove_file(p);
+        ::export::synth::insv_aac(p, 60, 64, &media::synth::aac(hz, 2)).unwrap();
+    }
+    let abr = Some(ABR as f64);
+    let (q, copied) = sheet::aac(std::slice::from_ref(&quad)).unwrap();
+    let (t, whole) = sheet::aac(std::slice::from_ref(&two)).unwrap();
+    println!("360° audio {q:.0} bit/s, stereo {t:.0} bit/s");
+    assert!(!copied && whole);
+    let on = |fs: &[&PathBuf]| {
+        let mut e = trip();
+        let c = edit::Clip::new(0, 0.0, 1.0);
+        (e.tl.files, e.tl.clips) = (vec![], vec![]);
+        for (i, f) in fs.iter().enumerate() {
+            e.tl.files.push(edit::File {
+                path: f.to_string_lossy().into(),
+                dur: 2.0,
+            });
+            e.tl.clips.push(edit::Clip {
+                file: i as u32,
+                ..c.clone()
+            });
+        }
+        e.tl.fix();
+        sheet::soundtrack(&e)
+    };
+    assert_eq!(on(&[&quad]), abr);
+    assert_eq!(on(&[&two, &quad]), abr);
+    let own = on(&[&two]).unwrap();
+    assert!((own - t).abs() < 1.0 && Some(own) != abr, "{own} {t}");
+    let (_l, g, cx) = gpu();
+    let mut e = Exp::new(&g, &cx, &egui::Context::default(), None, false);
+    for (p, want) in [(&quad, abr), (&two, Some(t))] {
+        e.open(Spec::of(p).unwrap());
+        assert_eq!(e.sheet.as_ref().unwrap().abr(&Set::default()), want);
+    }
+    for p in [&quad, &two] {
+        std::fs::remove_file(p).unwrap();
+    }
 }
 
 /// The player's blur previews go into its export spec, faces and plates each on its own (the player on v606,
@@ -1929,6 +1978,7 @@ fn photo() {
 /// Frame `k` of a video as RGB24, decoded by FFmpeg (a test tool).
 pub(super) fn ff_frame(p: &Path, k: usize) -> Vec<u8> {
     let o = std::process::Command::new("ffmpeg")
+        .stdio_only()
         .args(["-v", "error", "-i"])
         .arg(p)
         .args([
@@ -2393,7 +2443,11 @@ fn denoise() {
     let (off, on) = (run(None, None), run(Some(1.0), None));
     let (wo, bo) = (run(None, Some(1.0)), run(Some(1.0), Some(1.0)));
     let tool = |cmd: &str, a: &[&str]| {
-        let o = std::process::Command::new(cmd).args(a).output().expect(cmd);
+        let o = std::process::Command::new(cmd)
+            .stdio_only()
+            .args(a)
+            .output()
+            .expect(cmd);
         assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
         o.stdout
     };

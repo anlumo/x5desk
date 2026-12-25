@@ -119,6 +119,28 @@ fn names() {
     assert_eq!(line(&f, None), "v635_flat1080 · 1080p");
 }
 
+/// The details' 360° audio comes from a video's trailer (audio mode 10): not a stereo recording's, nor one without
+/// sound.
+#[test]
+fn quad_known() {
+    let p = std::env::temp_dir().join(format!("x5desk-known-{}.insv", std::process::id()));
+    let hz = [500.0, 700.0, 900.0, 1100.0];
+    for (hz, want) in [
+        (Some(&hz[..]), true),
+        (Some(&hz[..2]), false),
+        (None, false),
+    ] {
+        let _ = std::fs::remove_file(&p);
+        match hz {
+            Some(hz) => ::export::synth::insv_aac(&p, 30, 64, &media::synth::aac(hz, 1)),
+            None => ::export::synth::insv(&p, 30, 64),
+        }
+        .unwrap();
+        assert_eq!(trailer(&p).unwrap().foa, want, "{hz:?}");
+    }
+    std::fs::remove_file(&p).unwrap();
+}
+
 fn put(p: &Path, t: u64) {
     std::fs::create_dir_all(p.parent().unwrap()).unwrap();
     std::fs::write(p, b"x").unwrap();
