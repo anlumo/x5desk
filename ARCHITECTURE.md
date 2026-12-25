@@ -313,7 +313,9 @@ code uses them.
   winit reports it), so the state stays current there too (read in the UI frame, it froze at "visible" once eframe
   stopped drawing, leaving the live thread's ticks of the player on immediate repaints).
 - Keys: egui's `command` is Cmd here (egui-winit), so Help and the editor's tooltips name Cmd for the shortcuts, Ctrl
-  elsewhere (`help.rs` `cmd!`); Ctrl-click is a plain click. The key Mac keyboards label delete is Backspace to winit
+  elsewhere (`help.rs` `cmd!`); Ctrl-click is a plain click. The menus' Cmd keys are the menu bar's (below), which
+  AppKit matches before egui sees them; Help writes macOS's keys "Control+", "Option+", "Cmd+", "Shift+" (Apple's
+  Control-Command-F), never "Ctrl+" (`menu::Key::text`). The key Mac keyboards label delete is Backspace to winit
   (fn+delete is Delete): the editor's clip delete takes both. wgpu's Metal adapter reports no driver: Settings' Driver
   row and About's Graphics line show the backend then (`settings::driver`).
 - Elsewhere in the app: Webcam Mode (V4L2 UVC), the PipeWire camera and the BLE wake advertisement (BlueZ) are Linux
@@ -642,18 +644,21 @@ code uses them.
   after), queues the paths and wakes the UI, which takes them each frame and opens the first in the Library whatever
   place shows (`main::route`: a drop on the Edit place goes onto its timeline, these never do), un-minimising the
   window.
-- Quit (M4 stage 7a, `finder.rs`): a plain Quit asks first, as the close button does (the quit question, below).
-  winit's app menu sends Quit (Cmd-Q) to `terminate:`, whose end nothing can stop; `finder::reroute` (from the app
-  creator, once winit's menu is up) gives that item a target and action of ours, which ask the window to close through
-  its inbox. kAEQuitApplication (the Dock's Quit, a script's `quit`, the session's end) gets a handler of ours beside
-  `odoc`'s: one whose kAEQuitReason (parameter or attribute, a type or an enumerated code) is kAELogOut,
-  kAEReallyLogOut, kAEShowRestartDialog, kAEShowShutdownDialog, kAERestart, kAEShutDown or kAEQuitAll (`finder::ends`)
-  goes on to `terminate:` at once with no question and no inbox: AppKit's applicationWillTerminate reaches eframe's
-  `on_exit` (bounded, the agents' hand-back included), then AppKit exits; any other (none: a plain Quit) becomes the
-  window's close. Before it asks for that close, while work a close would end is unfinished, the handler makes the
-  window able to draw, on the main thread (`finder::close`, stage S9d): a hidden app unhidden (the Dock's Quit reaches
-  an app hidden with Cmd-H without unhiding it, and `Focus` leaves a hidden app's ordered-out window as it is),
-  minimised windows restored (`deminiaturize:`), the app activated (`activateIgnoringOtherApps`). Stage 9's check by
+- Quit (M4 stage 7a, `finder.rs`): a plain Quit asks first, as the close button does (the unsaved project's question,
+  then the quit question, below).
+  The menu bar's Quit (Cmd-Q; the table's bar, below, or winit's one-menu bar under the hook's `menubar=off`) is built
+  as `terminate:`, whose end nothing can stop; `finder::reroute` (from the app creator, once the bar is up) gives that
+  item a target and action of ours, which ask the window to close through its inbox. kAEQuitApplication (the Dock's
+  Quit, a script's `quit`, the session's end) gets a handler of ours beside `odoc`'s: one whose kAEQuitReason (parameter
+  or attribute, a type or an enumerated code) is kAELogOut, kAEReallyLogOut, kAEShowRestartDialog,
+  kAEShowShutdownDialog, kAERestart, kAEShutDown or kAEQuitAll (`finder::ends`) goes on to `terminate:` at once with no
+  question and no inbox: AppKit's applicationWillTerminate reaches eframe's `on_exit` (bounded, the agents' hand-back
+  included), then AppKit exits; any other (none: a plain Quit) becomes the window's close. Before it asks for that
+  close, while work a close would end is unfinished, the handler makes the window able to draw, on the main thread
+  (`finder::close`, stage S9d, through `finder::front`, which the menus' commands that show something call alone, with
+  no gate, menus' stage 3): a hidden app unhidden (the Dock's Quit reaches an app hidden with Cmd-H without unhiding it,
+  and `Focus` leaves a hidden app's ordered-out window as it is), minimised windows restored (`deminiaturize:`), the app
+  activated (`activateIgnoringOtherApps`). Stage 9's check by
   hand found the Dock's Quit doing nothing on a minimised x5desk while an agent's export ran, until the user restored
   the window, when the question showed at once (Cmd-Q on a minimised window with x5desk in front too, `quitmin` without
   the fix): the window's pass took the close and held it up, but egui on macOS hears of a minimise only through its own
@@ -665,13 +670,17 @@ code uses them.
   says restored, the pass sends `Minimized(false)` to put egui's flag right (winit's restore of a window not
   miniaturised does nothing). The handler's restore makes the question show at once also when App Nap stretches a
   hidden window's pass (eframe's timer, at least 100 ms; App Nap is held off while long work runs, `cam::awake`, an
-  agent's renders included); what it counts as unfinished is the window's `quit::Work`: agents' renders and recording,
-  read at the quit through the hosting's `Local::unfinished` (an agent may begin or end work while the window runs no
-  pass), and the user's exports as the window's pass saw them last (`finder::EXPORTS`: they begin in a pass). That
+  agent's renders included); what it counts is what makes a close ask (`quit::would_ask`): agents' renders and
+  recording, read at the quit through the hosting's `Local::unfinished` (an agent may begin or end work while the
+  window runs no pass), and the pass's side as the window's pass saw it last (`finder::ASKS`, stored by `App::logic`
+  from `quit::pass_would_ask`: the user's exports, which begin in a pass, a running live output, and a project with
+  changes neither saved nor dropped, the menus' stage 1; agents are never part of that word, by the function's
+  signature and the store, so a pass a moment old never shows the window for agents who finished meanwhile). That
   read takes the hosting's and its host's locks on the main thread, as the pass does, none held into AppKit; a panic
   in it (a lock a host's task poisoned) is caught and counted as work unfinished, so nothing unwinds into AppKit's
-  dispatch (objc2's methods are `extern "C-unwind"`). With nothing unfinished it leaves the window as it is, and the
-  pass closes it unseen, as before stage S9d; should the pass find work after all, it restores the window itself.
+  dispatch (objc2's methods are `extern "C-unwind"`). With nothing unfinished and no live output or unsaved project
+  (`ASKS` false, agents idle) it leaves the window as it is, and the pass closes it unseen, as before stage S9d; should
+  the pass find something to ask about after all, it restores the window itself.
   Under the hook the handler says what it did before it asks for the close (`x5desk: finder: quit: unhidden <bool>,
   restored <n>, the app activated`, or `… nothing unfinished, the window left as it is`); with the hook's `norestore`
   the pass shows nothing of a close it holds up, so a window case (`quithand`) sees what the handler alone does. A
@@ -688,6 +697,68 @@ code uses them.
   x5desk quits without asking"), handed the endpoint back in 0.2 s and the window's process ended within about a second;
   the user then cancelled the logout, so its end and the time applicationWillTerminate is given were not seen. The
   Dock's Quit on a hidden x5desk asked by itself.
+- Menu bar (the menus' stages 3 and 5, `menu/mac.rs`): the table (`menu::BAR`, below) becomes the whole bar, x5desk,
+  File, Edit, View, Playback, Clip, Camera, Stream, Window and Help, built in the app creator in place of winit's
+  one-menu bar (`menu::mac::install`, `setMainMenu` once: a second would add AppKit's Edit extras again), then Quit
+  rerouted as before. Window is `NSApp.windowsMenu` and Help `NSApp.helpMenu` (AppKit adds the search field); Services
+  takes over the menu AppKit was given first (winit's: `setServicesMenu:` changes nothing after it, and AppKit fills
+  only that one). The bar is leaked, as finder.rs leaks its handler: AppKit keeps no hold on an item's target, a menu's
+  delegate or a view's next responder, and a thread-local's value would be dropped at `exit`, inside `terminate:`. Our
+  items target one `X5deskMenu` object (`run:`, the item's place among the table's as its tag), which asks for the
+  command through the window's inbox (`inbox::Ask::Menu`), so it runs in a `ui` pass as the keymap's do; a command that
+  shows something (`menu::Kind::Shows`) first makes the window able to draw (`finder::front`: unhidden, restored, the
+  app activated; `fronted`, so `logic` focuses it once shown). Its `validateMenuItem:` reads the state the last UI pass
+  published (`menu::state`) through `menu::enabled`, and a command on the window's content only while the egui
+  window is key (a minimised window, a native panel in front or the app inactive leave it not), sets the titles that
+  follow the state (Play or Pause, the shutter's words) and the place's checkmark, and keeps the shutter's state as
+  titled for `run:` (`SHUTTER`), so its press is for what the user saw. AppKit disables our items in an app-modal
+  session (rfd's panels: neither class implements `worksWhenModal`), so Cmd-1 under File › Open Project… strands no
+  pick. Undo, Redo, Cut, Copy, Paste and Select All are nil-target (`undo:` …): a native panel keeps its own, and our
+  `X5deskEdit` responder takes them for egui, between winit's view and the window (the view's `nextResponder` ours, ours
+  the window; `logic` re-asserts it each pass): NSWindow answers `undo:` from its own undo manager, so a responder after
+  the window never gets Undo (spike (a), with a real key window). Its validation puts the items' titles back too: a
+  native panel's window, while key, titles Undo and Redo from its own undo manager ("Undo Typing"). The second keys are
+  hidden items that AppKit still matches (`allowsKeyEquivalentWhenHidden`: Redo's Cmd-Y, Zoom In's Cmd-=, which also
+  keeps AppKit's second key-equivalent pass from giving Cmd-= to Cmd-+). Full screen is ours too (Control-Cmd-F): AppKit
+  makes an item of `toggleFullScreen:` show Fn-F, a key not every keyboard has, so one of those stands hidden before
+  ours, for Fn-F alone (`menu::mac::fn_f`: AppKit drops Fn from any other item's mask, and after ours that one would be
+  blanked for having the same key). Ours calls the window's `toggleFullScreen:` as it is chosen, not through the inbox:
+  a press while the window moves to its Space or back finds the item off (the window not key), where egui's command
+  would wait and undo the first; a held key's repeats are dropped too. The plain keys (Space, S, K, ⌫, the arrows) only
+  show: set on the items of the menu that opens in `menuWillOpen:` and cleared in `menuDidClose:`, the mask always set
+  too (an item with no key would take Cmd's), so AppKit never matches them and they stay the screens' (an arrow, which
+  goes to the menus first, reaches a text field as before); not in `menuNeedsUpdate:`, which AppKit's key-equivalent
+  search calls too. Apple's header asks for no item changed in those callbacks; by hand on macOS 27 the keys showed at
+  once, the arrows still moved between menus, Space and Return picked the highlighted item, letters type-selected, and a
+  closed menu matched none. A disabled item does not take its key on macOS 27 (real presses, as in-process CGEvent-made
+  events; hand-made `NSEvent.keyEvent` ones behave otherwise): winit's view, so egui, gets it, where no table command
+  runs (the keymap is off with the bar, `menu::native`; should the bar find no egui window, no AppKit handle, the keymap
+  stays on and runs the keys the bar's disabled items leave) and a widget's own reaction is the field's (Cmd-Z in a
+  focused field its own undo); Cmd-X, C and V become egui's Cut, Copy and Paste events there, which only a focused field
+  or a label's selection takes. Key equivalents are AppKit's, localised by the keyboard layout (a French layout shows
+  Cmd-& for Cmd-1 and Cmd-À for Cmd-0 and takes the digit row unshifted): Help's cards write each key of a row as the
+  bar holds it where the localisation changed its characters alone (`menu::mac::relabel`, `menu::relabel_keys`; the
+  hidden second keys too, an Austrian layout making Zoom In's Cmd-= Cmd-*). Cmd-? (Shift-Cmd-/) is x5desk Help's, but on
+  a US layout the system's own Show Help menu takes it and opens the Help menu's search, and AppKit then blanks the
+  item's key; Help's row says so (`menu::HELP_MAC`). Before AppKit starts (`menu::mac::prepare`) the Edit menu's extras
+  are switched off in the registration domain only (never stored, x5desk's alone): Emoji & Symbols and Start Dictation…
+  (their text comes through winit's `insertText:`, which takes text only while composing: an Emoji pick never reached
+  egui's focused field, by hand), AutoFill (`NSAutoFillSystemInsertMenuEnabled`, undocumented, as found in AppKit) and
+  Writing Tools (`NSMenuDoesNotAutomaticallyInsertWritingToolsItems`; not available on the Mac it was built on);
+  automatic window tabbing is off (no tab items). A language switched in Settings retitles the bar at the end of the
+  next UI pass (`menu::mac::retitle`: `setTitle:` only, from inside the pass); AppKit's own items follow the bundle's
+  language. File › Open Recent is built as it opens, in `menuNeedsUpdate:` (`X5deskMenu` is its delegate; AppKit's
+  key-equivalent search calls it too, and its items have no key), from the entries the last UI pass published
+  (`menu::publish_recents`: a `Mutex<Vec<menu::Recent>>` that `ui` replaces when the Library's recent list, or whether
+  one of its files is there, changed; both sides on the main thread, so the lock never waits), again only when they
+  changed or the language did: a file's item each (titled by its name, as macOS's apps do, two of one name told apart by
+  their folder's, `menu::recent_titles`; off while its file is gone, as the Library greys it), a separator, then Clear
+  Menu (alone and off with no file). Their tags lie above the table's (`RECENT_TAG + n`, `CLEAR_TAG`), which `run:` and
+  `validateMenuItem:` read first; a file's `run:` carries the mark of the file its item was built for (`Cmd::Recent(n,
+  menu::mark(path))`), so the file opened is the one the user saw, wherever the list has it by then (`menu::pick`), or
+  none. Help's search and VoiceOver find them as any item. While the project has changes not saved the window is marked
+  edited, the dot in its close button (`menu::mac::unsaved`, from `App.modified` at the end of a UI pass). A video plays
+  on while a menu is open (by hand: frames kept coming).
 - Tests: `video`'s `tests/mac.rs` round-trips synthetic pictures through encode and decode (H.264, H.265, Main 10,
   RTMP's low-latency settings) with key requests, checked with `ffprobe`; `cbr` checks the rate within 10 % at 100 ms
   and 1 s and no filler, `renew` an invalidated session (`Encoder::invalidate`, a hidden hook), `hardware` every
@@ -721,29 +792,30 @@ code uses them.
 ## App (`crates/app`)
 
 - One eframe window on `video::Gpu` (`WgpuSetup::Existing`), in the redesign's Darkroom look (`theme.rs`: its tokens as
-  egui `Style` / `Visuals`, which every screen picks up, plus colours for what is drawn by hand; Inter 4.001 and
-  JetBrains Mono 2.304 compiled in from `crates/app/fonts/`, each weight a family of its own through the variable fonts'
-  `wght`, egui's fonts behind them for symbols and emoji). A rail of places (`main.rs` `PLACES`; the design's stroke
-  icons, SVG path data drawn by `theme::icon`) switches screens; until the redesign's later stages merge them, a place
-  with two screens has a switch at its top, and a place opens the screen it showed last: Library (the browser of the
-  x5desk folder, the export folder, the recent list, the camera's album and a mounted card; the open item in its place,
-  with a way back), Edit (the editor, its inspector's tabs Clip, Reframe, Colour, Audio and Effects), Camera (one
-  screen: the header, the live preview, the panel's faces shooting, the camera's details and connecting), Stream (the
-  source cards, the preview as sent, the output cards RTMP, OBS source, Syphon (macOS) and PipeWire camera, one
-  Go live), Activity (one list, `activity.rs`, of the camera worker's queue by item, `Cam::rows`, the exports,
-  `Exp::rows`, and the agents' jobs, `activity::Agents` in `activity/host.rs`: the MCP host's files, `mcp-jobs`,
-  `mcp-renders`, `mcp-downloads`, read with mcp's loaders whenever they change, one host's jobs of one ms as made
-  (`job::seq`, as `job_list` orders them), its `mcp-downloads.lock` telling whether it runs, its `job_list` once a
-  second only while Activity shows an unfinished agent job, Cancel as its `job_cancel` once the connection answered
-  (none goes into the backlog of a host that does not serve yet), over the window's own connection while the window
-  has a host (`activity::Own`, `mcp::window::Local::way`: client `window`, whose job tools no tier turns off and whose
-  `job_list` is not logged), none between the window's bind and its host (its socket is read by nobody yet: a Cancel
-  waits), else over a non-electing endpoint connection, changed over within a second (the way read before the lock: the
-  window stores its host after its attach took the lock, so a Cancel kept for it is not failed as no host's); All,
-  Downloads, Exports, Agents, the Agents filter with the window's Agents header above the list while it has a hosting
-  (`activity::head`, stage 7b, below; All shows only that agents are paused, with Resume);
-  Running, Waiting, Finished today, Earlier; the side panel: the folders, the disk's bar, the camera's downloads,
-  agents; running and waiting jobs of all kinds counted on the rail), Settings
+  egui `Style` / `Visuals`, which every screen picks up, plus colours for what is drawn by hand; selected text on a
+  colour of its own, `SELECTED`, while the picked button of a set, which egui fills alike, keeps the lines' (`Buttons`,
+  through egui's `experimental` widget styles); Inter 4.001 and JetBrains Mono 2.304 compiled in from
+  `crates/app/fonts/`, each weight a family of its own through the variable fonts' `wght`, egui's fonts behind them for
+  symbols and emoji). A rail of places (`main.rs` `PLACES`; the design's stroke icons, SVG path data drawn by
+  `theme::icon`) switches screens; until the redesign's later stages merge them, a place with two screens has a switch
+  at its top, and a place opens the screen it showed last: Library (the browser of the x5desk folder, the export folder,
+  the recent list, the camera's album and a mounted card; the open item in its place, with a way back), Edit (the
+  editor, its inspector's tabs Clip, Reframe, Colour, Audio and Effects), Camera (one screen: the header, the live
+  preview, the panel's faces shooting, the camera's details and connecting), Stream (the source cards, the preview as
+  sent, the output cards RTMP, OBS source, Syphon (macOS) and PipeWire camera, one Go live), Activity (one list,
+  `activity.rs`, of the camera worker's queue by item, `Cam::rows`, the exports, `Exp::rows`, and the agents' jobs,
+  `activity::Agents` in `activity/host.rs`: the MCP host's files, `mcp-jobs`, `mcp-renders`, `mcp-downloads`, read with
+  mcp's loaders whenever they change, one host's jobs of one ms as made (`job::seq`, as `job_list` orders them), its
+  `mcp-downloads.lock` telling whether it runs, its `job_list` once a second only while Activity shows an unfinished
+  agent job, Cancel as its `job_cancel` once the connection answered (none goes into the backlog of a host that does not
+  serve yet), over the window's own connection while the window has a host (`activity::Own`, `mcp::window::Local::way`:
+  client `window`, whose job tools no tier turns off and whose `job_list` is not logged), none between the window's bind
+  and its host (its socket is read by nobody yet: a Cancel waits), else over a non-electing endpoint connection, changed
+  over within a second (the way read before the lock: the window stores its host after its attach took the lock, so a
+  Cancel kept for it is not failed as no host's); All, Downloads, Exports, Agents, the Agents filter with the window's
+  Agents header above the list while it has a hosting (`activity::head`, stage 7b, below; All shows only that agents are
+  paused, with Resume); Running, Waiting, Finished today, Earlier; the side panel: the folders, the disk's bar, the
+  camera's downloads, agents; running and waiting jobs of all kinds counted on the rail), Settings
   (language, download folder, default export preset, audio output of the player and the editor's preview, thumbnail
   cache, Graphics with GPU to use (`Prefs::gpu`), client id, AI agents (that agents work through the open window and
   share its camera, and who hosts them now: a line from `Hosting::state`, `settings::hosts`, or why the window hosts
@@ -762,17 +834,19 @@ code uses them.
   and the export folder picked last, `export_dest` (`Exp::picked`; taken at start while it is a directory), and the
   text's locale, `lang` (a tag of `l10n::LOCALES`; none: the system's), written at the end of the frame in which one
   changes, once a slider is released and no sheet is open; the range, view, subject and stabilisation come with each
-  clip, and a blur the player previews adds to the user's) and Help (by the rail's places: every place's keys from one
-  table, `KEYS`, a page per place of headed paragraphs with its keys beside them, About with the licences of the models
-  and the fonts in the design's table). Under 530 points of window height the rail shows icons only, the names as
-  tooltips. The camera chip at its foot shows the link and battery on every screen, the battery in the danger colour at
-  20 % or less and not charging (`camera::low`).
+  clip, and a blur the player previews adds to the user's) and Help (by the rail's places: every place's keys from
+  `KEYS` and from the menus' table, `menu::help_rows`, which gives the Edit card's Undo and Redo and the Keys page's
+  Menu commands card; a page per place of headed paragraphs with its keys beside them, About with the licences of the
+  models and the fonts in the design's table). Under 530 points of window height the rail shows icons only, the names as
+  tooltips. The logo at its top is a picture on macOS, left out in such a window; on Linux and Windows it is the menus'
+  button (the logo's popup, below), smaller there. The camera chip at its foot shows the link and battery on every
+  screen, the battery in the danger colour at 20 % or less and not charging (`camera::low`).
 - One module per screen: `library.rs` (`browse.rs`: the browser's sources, tiles and details; the album through
   `camera::Cam`: `items`, `have`, `thumb` / `drawn` on a `camera::Shelf`, `download`, `delete`, `fav`, `file`, `source`,
-  no copy of its logic; the local folders looked at every 2 s on a thread with the recent list's files, each file's
-  trailer read once per size and mtime, grouped by `album::group`, a file without one dated by its mtime; local
-  thumbnails from trailers, lens file then proxy, or a decoded photo, on a thread, in the thumbnail cache; a plain
-  export has none; Grab still's job, `Library::shot`, confirmed over the player's picture by `viewer::toast`;
+  no copy of its logic; the local folders looked at every 2 s on a thread with the recent list's files and the editor's
+  media, each file's trailer read once per size and mtime, grouped by `album::group`, a file without one dated by its
+  mtime; local thumbnails from trailers, lens file then proxy, or a decoded photo, on a thread, in the thumbnail cache;
+  a plain export has none; Grab still's job, `Library::shot`, confirmed over the player's picture by `viewer::toast`;
   `agent.rs`: the Viewer's player as agents drive it, "Player for agents" in Agents) /
   `player.rs`, `photo.rs`, `movie.rs`, drawn as the Viewer (`viewer.rs`: the side panel, the View section, seek bar,
   transport, overlays and the Darkroom controls they use; `player::Lens` and `Eye` for the lens presets on edit's
@@ -999,20 +1073,20 @@ code uses them.
 - Disk work stays off the UI thread: the Settings screen measures and trims the thumbnail cache on a thread of its own;
   the Downloads list takes whether an import waits for its card from the camera worker's mounted volumes, and an import
   whose card is mounted without its file fails ("not on the card"). The Library looks for the files of its Recent and
-  Downloaded lists on a thread every 2 s and greys out the ones not there (on a card that is not mounted), keeping them
-  out of the editor's media, until they are back. The download queue file is written only when its text changes. The
-  library search (`library/find.rs`, made on the search box's or the tag filter's first use) embeds, on a worker of its
-  own, one item at a time, a query before the next: the recordings of the browser's local sources (the x5desk folder,
-  Exports, Recent; a few sync frames each, decoded and stitched level, unchanged), their photos (the equirect scaled by
-  a whole factor to at least 2048 px wide, `photo::shrink`; an `.insp` the app can't stitch by its trailer's thumbnail)
-  and the album's items with no file here (camera or card) by the 320 × 160 thumbnail the camera worker fetched for the
-  browser: from the thumbnail cache, else as `Cam::sink` hands it over, no requests of its own; a downloaded item's file
-  takes over once embedded; an AEB shot once, by its first bracket. Through crate track's TinyCLIP on the app's models
-  (`ai::MODELS`, `GATE` around the decode, `BURN` around the network), kept per file or thumbnail in
-  `<cache>/x5desk/search`, the kind in each name (recordings' unchanged, `… photo 2048`, `… thumb` with the serial or
-  `card`, the first URI, size and date; never trimmed: 32 kB a recording); tags and near-duplicates are worked out on
-  the UI thread from those embeddings, and `library/browse.rs` ranks the entries (an item listed by several sources
-  once, a camera twin with its local file; names holding the words first).
+  Downloaded lists and of the editor's media on a thread every 2 s, greys out the ones not there (on a card that is not
+  mounted) and keeps them out of the editor's media, until they are back. The download queue file is written only when
+  its text changes. The library search (`library/find.rs`, made on the search box's or the tag filter's first use)
+  embeds, on a worker of its own, one item at a time, a query before the next: the recordings of the browser's local
+  sources (the x5desk folder, Exports, Recent; a few sync frames each, decoded and stitched level, unchanged), their
+  photos (the equirect scaled by a whole factor to at least 2048 px wide, `photo::shrink`; an `.insp` the app can't
+  stitch by its trailer's thumbnail) and the album's items with no file here (camera or card) by the 320 × 160 thumbnail
+  the camera worker fetched for the browser: from the thumbnail cache, else as `Cam::sink` hands it over, no requests of
+  its own; a downloaded item's file takes over once embedded; an AEB shot once, by its first bracket. Through crate
+  track's TinyCLIP on the app's models (`ai::MODELS`, `GATE` around the decode, `BURN` around the network), kept per
+  file or thumbnail in `<cache>/x5desk/search`, the kind in each name (recordings' unchanged, `… photo 2048`, `… thumb`
+  with the serial or `card`, the first URI, size and date; never trimmed: 32 kB a recording); tags and near-duplicates
+  are worked out on the UI thread from those embeddings, and `library/browse.rs` ranks the entries (an item listed by
+  several sources once, a camera twin with its local file; names holding the words first).
 - Config: every save to `<config>/x5desk` makes that dir owner-only (`cam::dirs::private`), also when it exists
   already; the `live` file (stream key) is 0600. A stream key in the RTMP URL (key field empty: the last path
   segment after the app, trailing '/' ignored as `live::rtmp::Rtmp::start` does, whitespace around the URL trimmed by
@@ -1063,13 +1137,13 @@ code uses them.
 - Test hooks: `X5DESK_SHOT=<file.png>` (plus `X5DESK_SHOT_AFTER=<s>`) saves a screenshot of the window through egui's
   `ViewportCommand::Screenshot` and exits; the Camera place is ready for it once the capture worker reported on the
   camera's session (after its `/CONF` attempt, which may fail). `X5DESK_TEST=<tokens>` drives the app; under it nothing
-  of the user's config or cache is read, written or trimmed (app and camera settings, the recent list; the download
-  queue is the run's own; no thumbnail cache: `settings::Prefs::thumbs`; burn's cache is the hook's shared
-  `x5desk-cubecl` dir, or memory only; macOS: Core ML keeps its Neural Engine cache in `~/Library/Caches/x5desk` anyway,
-  named after the process, and the face model's compiled form is the temp dir's shared one), `prefs=<file>` gives a hook
-  run a settings file of its own (read and saved as the user's would be, still no thumbnail cache) and `xset=<export=
-  tokens>` sets the Export sheet's settings at start as the user would, and `dest=` is also the download folder.
-  Tokens:
+  of the user's config or cache is read, written or trimmed (app and camera settings, the recent list, the editor's
+  media; the download queue is the run's own; no thumbnail cache: `settings::Prefs::thumbs`; burn's cache is the hook's
+  shared `x5desk-cubecl` dir, or memory only; macOS: Core ML keeps its Neural Engine cache in `~/Library/Caches/x5desk`
+  anyway, named after the process, and the face model's compiled form is the temp dir's shared one), `prefs=<file>`
+  gives a hook run a settings file of its own (read and saved as the user's would be, still no thumbnail cache) and
+  `xset=<export= tokens>` sets the Export sheet's settings at start as the user would, and `dest=` is also the download
+  folder. Tokens:
   - player: `play`, `loop`, `vol=`, `view=` (in the Viewer a preset: perspective Linear with Dewarp, panini Wide with
     Dewarp, equirect the whole sphere, planet Tiny Planet), `lens=planet|wide|linear|narrow`, `dewarp=on|off`,
     `marks=<s>[/<s>…]` (highlight marks shown in place of the file's, display only), `seek=`, `proxy`, `stats=<s>`,
@@ -1124,50 +1198,139 @@ code uses them.
     order as clicks on them, one a UI pass, `press.rs`: the Agents header's `take`, `retry`, `pause`, `resume`, `stop`,
     `log`, its Stop confirmation's `stop-yes`, `stop-no`, Settings' AI agents line's `take`, `retry`, the Camera place's
     `connect` (not connected, the camera on USB in app mode; stage 9), `disconnect`, its question's `disc-yes`,
-    `disc-no`, the Library's `back`, the quit question's `quit-when-done`, `quit-now`, `quit-cancel` (stage S9d);
-    `x5desk: press: <name>` once a button drawn in that pass took it, `… <name>: not shown` otherwise; the file removed,
-    so written whole, by a rename), `mslow=<code>/<ms>` (the window's simulated camera answers that request code of
-    `link::code` so much later: an agent's slow photo, delete or stop), `shotgate=<file>` (with `X5DESK_SHOT` the
-    screenshot waits for the file); a hook run says what these parts show, as drawn, as it changes (`x5desk: activity:
-    head: <the header's texts and buttons in drawing order joined by " | ">` while Activity shows, `head::Head::drew`;
-    `x5desk: camera: wait: <text>` by the not-connected Camera place, `x5desk: camera: deleting: <text>` by its header's
-    chip, `x5desk: capture: agent: <text>` by the Capture screen's shutter and `x5desk: capture: preview: <n> pictures
-    shown` by its live preview, in steps of 150 pictures (stage 9: a line every few seconds while it runs) while the
-    Camera place shows, `x5desk: library: note: <text>` by the Library's head; `… none` once gone), its questions
-    (`x5desk: activity: stop asked: <text> <lines joined by "; ">`, `… stop answered yes|no`, `… stop: agents paused`
-    once its yes paused them, `… stopped agents' jobs: <n>; their recording: <what came of it>`; `x5desk: disconnect:
-    asked: <text>`, `… answered yes|no`, `… agents paused` once its yes paused them, `… the agent's recording: <what
-    came of it>; disconnecting`, `… withdrawn: <why>` when its camera is no longer connected or the recording ended, `…
-    pressed again: the agent's recording is being stopped` while its yes stops it), and Show log's path instead of
-    showing it in a file manager (`x5desk: activity: show log: <path>`);
-  - quit: `askclose=<file>` (a close as by the close button once the file exists, through the window's inbox: the quit
-    question may come first; with `X5DESK_SHOT` the screenshot waits until the question has shown for 0.5 s),
-    `askquit=<file>` (macOS: the app menu's Quit pressed as Cmd-Q presses it), `hide=<file>` (macOS: the app hidden as
-    by Cmd-H), `aequit=<file>` (macOS: each time the file appears, a kAEQuitApplication sent to the process by its pid,
-    its kAEQuitReason the file's four characters, e.g. `rlgo`, none when empty; the file then removed, so it is written
-    whole, by a rename), `aeopen=<file>` (macOS: likewise a kAEOpenDocuments with the file whose path the file holds;
-    `x5desk: finder: asked to open <path>` once the window takes it, `x5desk: finder: <path> shown, the Library idle`
-    once the Library is idle with it), `minfile=<file>` (macOS: each time the file appears, the window minimised as by
-    its yellow button, AppKit's own minimise, which egui does not hear of; with `away` in the file another app then in
-    front: the app hidden, which activates another, and unhidden without being activated, as `deactivate` alone left
-    it active; with `restore` instead the minimised windows restored and the app activated as a click on the Dock tile
-    does; a second later, from the main thread's run loop, `x5desk: minfile: windows miniaturized: <n>; the app
-    active|inactive`; written whole, by a rename), `norestore` (macOS: the pass that holds up a close for the question
-    restores, unhides, activates and focuses nothing, so only a plain Quit's handler shows the window),
-    `quitq=<answer>[+<answer>…]` (`when-done`, `now`, `cancel`: the next answer at each showing, Quit when done's wait
-    a showing of its own that `when-done` leaves unanswered, the last answer again once they are spent); a hook run
-    says on macOS what a plain Quit's handler did to show the window before the close (`x5desk: finder: quit: unhidden
-    <bool>, restored <n>, the app activated`, or `… nothing unfinished, the window left as it is` when nothing a close
-    would end runs), the question's lines when it shows (`x5desk: quit: <lines joined by "; ">`, while Quit when done
-    waits `x5desk: quit: waiting: <lines>`), its answers once they took effect (`x5desk: quit: answered <answer>`),
-    Quit when done's close (`x5desk: quit: the work is done; closing`), the window hidden or
-    shown again with the UI passes drawn so far (`x5desk: window: hidden after <n> UI passes`, `… shown again after <n>
-    UI passes`, on macOS with AppKit's occlusion then, `(AppKit: all covered|visible)`, as it shows again also how often
+    `disc-no`, the Library's `back`, the quit question's `quit-when-done`, `quit-now`, `quit-cancel` (stage S9d), the
+    Edit place's Project popup `project` (it opens), its New `project-new` and its Open… `project-open`, the unsaved
+    project's question's `unsaved-save`, `unsaved-dont`, `unsaved-cancel` (the menus' stage 1), the Library's search
+    field `search` (it gets the focus) and the Camera place's Sync time… `sync-time` (the menus' stage 2), and where no
+    menu bar of the table's is up the logo `logo` (it opens the menus' popup and leaves an open one open; none in a
+    modal state), the popup's submenus `menu-<menu id>` and its items `menu-<item id>` (a disabled one says `x5desk:
+    menu: <id>: disabled`; the menus' stage 4), File › Open Recent's submenu `menu-file.recent` and its items
+    `menu-file.recent.<n>` and `menu-file.recent.clear` (stage 5); `x5desk: press: <name>` once a button drawn in that
+    pass took it, `… <name>: not shown` otherwise; the file removed, so written whole, by a rename), `mslow=<code>/<ms>`
+    (the window's simulated camera answers that request code of `link::code` so much later: an agent's slow photo,
+    delete or stop), `shotgate=<file>` (with `X5DESK_SHOT` the screenshot waits for the file); a hook run says what
+    these parts show, as drawn, as it changes (`x5desk: activity: head: <the header's texts and buttons in drawing order
+    joined by " | ">` while Activity shows, `head::Head::drew`; `x5desk: camera: wait: <text>` by the not-connected
+    Camera place, `x5desk: camera: deleting: <text>` by its header's chip, `x5desk: capture: agent: <text>` by the
+    Capture screen's shutter and `x5desk: capture: preview: <n> pictures shown` by its live preview, in steps of 150
+    pictures (stage 9: a line every few seconds while it runs) while the Camera place shows, `x5desk: library: note:
+    <text>` by the Library's head; `… none` once gone), its questions (`x5desk: activity: stop asked: <text> <lines
+    joined by "; ">`, `… stop answered yes|no`, `… stop: agents paused` once its yes paused them, `… stopped agents'
+    jobs: <n>; their recording: <what came of it>`; `x5desk: disconnect: asked: <text>`, `… answered yes|no`, `… agents
+    paused` once its yes paused them, `… the agent's recording: <what came of it>; disconnecting`, `… withdrawn: <why>`
+    when its camera is no longer connected or the recording ended, `… pressed again: the agent's recording is being
+    stopped` while its yes stops it), and Show log's path instead of showing it in a file manager (`x5desk: activity:
+    show log: <path>`);
+  - quit: `askclose=<file>` (each time the file appears, a close as by the close button, through the window's inbox: the
+    unsaved project's question or the quit question may come first; with `X5DESK_SHOT` the screenshot waits until the
+    quit question has shown for 0.5 s; the file then removed, the menus' stage 1), `pedit=<file>` (each time the file
+    appears, the project changed as an edit changes it, its denoise, through the inbox, by the next UI pass as every
+    edit is, none while the window is hidden: `x5desk: pedit: the project changed`; the file then removed),
+    `askquit=<file>` (macOS: the app menu's Quit pressed as Cmd-Q presses it),
+    `hide=<file>` (macOS: the app hidden as by Cmd-H), `aequit=<file>` (macOS:
+    each time the file appears, a kAEQuitApplication sent to the process by its pid, its kAEQuitReason the file's four
+    characters, e.g. `rlgo`, none when empty; the file then removed, so it is written whole, by a rename),
+    `aeopen=<file>` (macOS: likewise a kAEOpenDocuments with the file whose path the file holds; `x5desk: finder: asked
+    to open <path>` once the window takes it, `x5desk: finder: <path> shown, the Library idle` once the Library is idle
+    with it), `minfile=<file>` (macOS: each time the file appears, the window minimised as by its yellow button,
+    AppKit's own minimise, which egui does not hear of; with `away` in the file another app then in front: the app
+    hidden, which activates another, and unhidden without being activated, as `deactivate` alone left it active; with
+    `restore` instead the minimised windows restored and the app activated as a click on the Dock tile does; a second
+    later, from the main thread's run loop, `x5desk: minfile: windows miniaturized: <n>; the app active|inactive`;
+    elsewhere, from the menus' stage 2, egui's own `Minimized`, as `min=` minimises, whatever the file holds: `x5desk:
+    minfile=<file>: the window iconified through egui`; written whole, by a rename), `norestore` (macOS: the pass that
+    holds up a close for the question restores, unhides, activates and focuses nothing, so only a plain Quit's handler
+    shows the window), `quitq=<answer>[+<answer>…]` (`when-done`, `now`, `cancel`: the next answer at each showing, Quit
+    when done's wait a showing of its own that `when-done` leaves unanswered, as it does a question with only live
+    outputs, the last answer again once they are spent); a hook run says on macOS what a plain
+    Quit's handler did to show the window before the close (`x5desk: finder: quit: unhidden <bool>, restored <n>, the
+    app activated`, or `… nothing unfinished, the window left as it is` when a close would not ask: nothing
+    unfinished, no live output, no unsaved project), the
+    unsaved project's question when it first shows and once answered (`x5desk: unsaved: asked close|new|open`, `x5desk:
+    unsaved: answered save|dont|cancel`), the quit question's lines when it shows (`x5desk: quit: <lines joined by ";
+    ">`, while Quit when done waits `x5desk: quit: waiting: <lines>`), its answers once they took effect (`x5desk: quit:
+    answered <answer>`), Quit when done's close (`x5desk: quit: the work is done; closing`), the window hidden or shown
+    again with the UI passes drawn so far (`x5desk: window: hidden after <n> UI passes`, `… shown again after <n> UI
+    passes`, on macOS with AppKit's occlusion then, `(AppKit: all covered|visible)`, as it shows again also how often
     the passes read that while it was hidden, `(AppKit: visible; read <k> times while hidden)`), a window restored to
     ask focused once it shows (`x5desk: window: focused again once restored`) and, on macOS, AppKit's occlusion, the
     app's Cmd-H state and whether another app is in front as they change (`x5desk: window: AppKit says all
     covered|visible`, `x5desk: window: the app hidden|shown`, `x5desk: window: the app inactive|active`); every other
     close of the hook's (`close=`, the screenshot's, the run's end with its queue) skips the question;
+  - menus (the menus' stages 2 to 4, `menu.rs`, `menu/popup.rs`, `menu/mac.rs`): `menu=<file>` (each time the file
+    appears, the menu items whose ids it names, a word each, in order, clicked in the logo's popup by their press names
+    (`menu::popup::names`: `logo`, `menu-<menu id>`, `menu-<item id>`, below), one name a UI pass, so none while the
+    window is hidden; of Edit's Cut, Copy and Paste a file names at most one, last, as eframe's event for it comes two
+    passes after the pick and closes the popup opened for a next item, as the key typed does, `Popup::typed`; `x5desk:
+    menu: ran <id>` once a command runs, `… <id>: disabled` by the popup, which stays open, or as a command would run,
+    `… <id>: not in the popup` for macOS's own items (Hide, Minimize), `… <id>: no such item`; File › Open Recent's
+    items `file.recent.<n>` (the list's n-th file, newest first) and `file.recent.clear` (Clear Menu) one level deeper,
+    after its submenu's name `menu-file.recent` (which `file.recent` names alone), an item saying the file it opens,
+    `x5desk: menu: file.recent.<n>: opens <path>`, or `… changed` when the list no longer holds the file it showed, `…
+    gone` while the Library's last look finds it not there (stage 5); with macOS's bar up, through the bar instead, from
+    the main thread's run loop: the app activated as a click would (2 s for the window to be key, none while it is
+    minimised; `x5desk: menu: key yes|no (app active)|no (app inactive)` as the items are then validated), each item's
+    menu validated and its state said, `… <id>: enabled|disabled`, then performed as a click performs it,
+    `performActionForItemAtIndex:`, its `run:` action with `finder::front` and `fronted` or AppKit's, none when
+    disabled; `… <id>: window shown first` when `front` restored or unhid something, `… <id>: refocus [fronted] [min]`
+    as the inbox takes one that shows something and the window is to be focused once shown, for `run:`'s restore
+    (`fronted`) or as it is minimised now (`min`), `… <id>: window hidden` for one on the window's content taken while
+    it is hidden; Open Recent's items found once its submenu was built as AppKit builds it as it opens, through its
+    delegate's `menuNeedsUpdate:`, and `file.recent` itself refused, `… <id>: a submenu`, as Services is),
+    `menudump=<file>` (each time the file appears, the table as it wants the menus in the state the last UI pass
+    published, its side alone while no menu bar of ours is up: a line per menu, `x5desk: menu: <menu id> | want
+    "<title>" menu`, and one per item and second key, `x5desk: menu: <id> | want "<title>" <action> "<key>" <mask>
+    <on|off|appkit> <✓|-> <shown|hidden>`, titles (through l10n) and key characters quoted, the action `run:` for ours,
+    AppKit's selector, `terminate:` for Quit, the key and mask as AppKit's key equivalent, `"-"` for a plain key the
+    menus only show, `-` for none, `appkit` for an item with no command of ours; Open Recent's own line, `… | want "Open
+    Recent" recent …`, followed by a line per file of the list as published, titled as the menus title it, then Clear
+    Menu's; off macOS without macOS's own items; with macOS's bar up, activated as `menu=` is, Open Recent built first
+    as opening it would, the file's steps taken first, one a line (`open <menu id>` and `close <menu id>`: its delegate
+    told the menu opens or closed, as AppKit tells it; `title <identifier> <title>`: the item retitled as a native
+    panel's window retitles Undo; `validate <identifier>`: the item validated by ours, the target's or the Edit
+    responder's, said `on`, `off` or `not ours`; `unchain`: winit's view's next responder the window again, as winit may
+    leave it, then a UI pass asked for, whose `logic` puts the Edit responder back, `menu::mac::rechain`; each said,
+    `x5desk: menu: dump: <step>: done` or what it found), each menu validated, each line gaining ` | got "<title>"
+    <action> "<key>" <mask> <on|off|appkit-on|appkit-off> <✓|-> <shown|hidden|hidden when-hidden>` as AppKit holds the
+    item (AppKit's own items as AppKit validated them, not counted; `when-hidden`: a hidden item whose key AppKit still
+    matches, as each second key's must be), ` MISMATCH` where they differ (the keys' case exact; the window key counted,
+    as the dump finds it on the main thread (its `x5desk: menu: key …` line): an item on the window's content is off
+    without it; Quit's `quit:` at finder's handler and our items' target checked), AppKit's own rewrite said and not
+    counted (x5desk Help's key blanked), a plain key wanted shown while its menu is open, then Open Recent's items in
+    order as AppKit holds them, `x5desk: menu: dump: file.recent items: <ids, separator>` (` | want <…> MISMATCH`,
+    counted, where it holds anything else: an item of an older list, a separator with no file), `x5desk: menu: dump: <n>
+    mismatches`, `… dump: fn-f on|off` (Fn-F on AppKit's hidden full-screen item), `… dump: edit extras: <titles>|none`,
+    `… view extras: …`, `… window extras: …` (AppKit's additions to Edit, View and Window, Window's list of windows left
+    out), `… dump: window tabbing on|off`, `… dump: responder ours|not ours` (the Edit responder between winit's view
+    and the window) and `… dump: services ours|not ours, windows …, help …`, the whole dump in one write), `keys=<file>`
+    (each time the file appears, its lines, not trimmed, empty lines skipped, a key spec each, or several keys typed in
+    one pass, a space between them, `text:` typing the rest of its line with its spaces: `cmd+shift+z`, `space`, `left`,
+    `f10`, `cmd+1 cmd+e`, `text:a b`; `cmd` is egui's COMMAND, Cmd on macOS and Ctrl elsewhere, `ctrl` Control on macOS
+    and Ctrl elsewhere, `alt`, `shift`, with macOS's bar up `fn` too, and `repeat:<spec>` a held key's repeat; each a
+    press and its release as egui-winit sends them, `text:` a character's key and its text, given to egui through
+    `menu::INJECT` and `App::raw_input_hook`, the keymap's layer, one line a UI pass, `x5desk: keys: <line>` once
+    delivered, `… <line>: no such key`, the input saying from the first on that the window has the focus, as it has when
+    a real key comes, whatever app is in front (egui's menus ask); the popup's own ↓ after F10 in a pass of its own,
+    `x5desk: keys: down (f10)`; with macOS's bar up a key spec is a real press instead, one after another: the app
+    activated as `menu=` is (`x5desk: keys: key yes|no (…)` as the key is sent), a CGEvent made in the process (never
+    posted) with the key's US ANSI position and the modifiers, wrapped by NSEvent, so AppKit takes its characters from
+    the layout as from a real press, down and up through `NSApp.sendEvent:` (the bar's key-equivalent search with its
+    validation, then winit's view), said once sent, two UI passes waited for; `text:` still egui's events, typing being
+    no menu's), `menubar=off` (no menu bar of the table's, on macOS winit's one-menu bar kept: the keymap takes its
+    keys, the logo opens the menus' popup, `menu=` goes through it and `keys=` gives egui's events, as off macOS),
+    `setlang=<file>` (each time the file appears, the text's locale switched to the tag it holds, e.g. `en-GB`, as
+    Settings' Language does: on macOS the end of the next UI pass retitles the bar); a hook run also says macOS's
+    keyboard layout once the bar is up (`x5desk: menu: layout <input source id>`, read once) and its close button's dot
+    as it changes (`x5desk: window: the unsaved dot on|off`), the keymap's F10 with no modal state (`x5desk: menu:
+    f10`), the menus' shutter press dropped (`x5desk: menu: camera.shutter: changed` when this pass's shutter does
+    something else, `… not drawn` when none showed), the editor's undo and redo depths as they change (`x5desk: editor:
+    history <undo>/<redo>`, the steps not synced yet counted), the Library's search words once used (`x5desk: library:
+    search: <words>`), and as they change the interface's size (`x5desk: window: zoom <factor>`), full screen (`x5desk:
+    window: full screen on|off`), Help's page (`x5desk: help: page <name>`, `help=`'s names), and while the Viewer shows
+    a player or a movie whether it plays (`x5desk: viewer: playing|paused`) and, paused, its frame (`x5desk: viewer:
+    frame <n>`), and while the Library shows, the file its Viewer shows (`x5desk: library: shows: <path>`, `… none` once
+    the browser shows again) and, once its search field or tag filter made the picture search, whether that has done
+    its work (`x5desk: library: picture search: running|done`: a window closed while it works waits for it);
   - live: `live` (the Stream place), `end` (its columns scrolled to their ends), `rtmp=<url>`, `res=`, `fps=`, `kbps=`,
     `obs` (the OBS source; macOS: served as `io.github.anlumo.x5desk.test.hook.<pid>` unless `obsaddr=`), `syphon`
     (macOS: the Syphon servers), `obsaddr=<socket path|service name>` (where the OBS source is served: a plugin under
@@ -1189,7 +1352,9 @@ code uses them.
   - editor: `editor`, `project=<file>`, `clip=<file>` (repeatable), `undo=<n>`, `redo=<n>`, `at=<s>`, `sel=<k>`,
     `etab=clip|reframe|colour|audio|effects|overlays` (or a tab's label, e.g. `color`; overlays: the Effects tab's),
     `e360`, `epreset=<preset>`, `esave=<file>`, `tlexport=<preset>[:noraft][:qp=<n>]` (queued at once, no sheet),
-    `eplay`;
+    `eplay`; once set up the editor says `x5desk editor: settled` when its frame first shows with its RAFT stitch (a
+    case that closes the window waits for it: a close during the first stitch, burn tuning its kernels, can outlast the
+    exit's bound in the teardown);
   - AI and Effects: `box=<x0>/<y0>/<x1>/<y1>`, `restab=off|free|horizon|direction[/<σ>]`, `ebox=<x0>/<y0>/<x1>/<y1>`,
     `blur`, `plates` (the player's plate blur preview), `autoedit[=<preset>[:faces][:plates]]`, `lab=<effect>` (the
     Effects tab; the first file the timeline's clip unless `clip=` or `project=` set it up), `lrange=<a>/<b>` (instead
@@ -1773,22 +1938,38 @@ code uses them.
   minimised as AppKit says; agents' `status` `window.shown`), the window's inbox (`inbox.rs`: what other threads and
   AppKit's callbacks ask, finder.rs's style, each push a repaint, taken with `mem::take`; `Ask::Close`, a close as by
   the close button, from macOS's plain Quit and the hook's `askclose=`; `Ask::Open`, an agent's `open_file` with its
-  answer (stage 8b); `Ask::Show`, the hook's `uopen=`: a file opened as the user opens one, the Library shown with it),
-  and the quit trigger. A close requested (the close button, Alt-F4 as eframe delivers them, the macOS Quit rerouted)
-  while work would end with it (`quit::Work`: agents' renders and a recording an agent started through the window's
-  host, `Hosting::unfinished`, only while the window hosts, so none while another process hosts and none on Windows; the
-  user's exports running or waiting, `Exp::busy`) is held up with `CancelClose`, a minimised window restored
-  (`Minimized(false)`, and `Focus` again once the pass no longer sees it minimised: winit's macOS focus does nothing
+  answer (stage 8b); `Ask::Show`, the hook's `uopen=`: a file opened as the user opens one, the Library shown with it;
+  `Ask::Edit`, the hook's `pedit=`: the project changed as an edit changes it, only counted here and made by the next
+  UI pass, so no ask touches the project and `finder::ASKS` misses no edit), and the quit trigger. A close requested
+  (the close button, Alt-F4 as eframe delivers them, the macOS Quit rerouted) while work would end with it
+  (`quit::Work`: agents' renders and a recording an agent started through the window's host, `Hosting::unfinished`, only
+  while the window hosts, so none while another process hosts and none on Windows; the user's exports running or
+  waiting, `Exp::busy`; a running live output, `Work::live`, Go live on, `Live::is_live`, the menus' stage 1), or while
+  the project has changes neither saved nor dropped (`quit::would_ask`, both read fresh at the close:
+  `Editor::modified`, `App::work`), is held up with `CancelClose`, a minimised window restored (`Minimized(false)`, and
+  `Focus` again once the pass no longer sees it minimised: winit's macOS focus does nothing
   while the window is still miniaturised, and both went out in one batch; on macOS the pass asks AppKit whether it is,
   as egui hears only of its own `Minimized`, stage S9d), on macOS a hidden app unhidden and the app activated
   (`activateIgnoringOtherApps`, as winit's `Focus` does for a window that is not minimised: the Dock's Quit leaves
-  another app in front), the window focused, and `ui` shows the quit question (macOS's plain Quit has restored the
-  window and activated the app already, above): each agent's render with its share made and its file, an agent's
-  recording with its time (and when its timer stops it), "Your export: N running", and, beside those, "Downloads
-  continue when an agent next uses x5desk" while agents' downloads are unfinished (`Unfinished::downloads`; a quit does
-  not end them, so they alone ask nothing). An agent's export the window's encoder holds back (`Unfinished::held`, the
-  renders' `waits`) says what it waits for: "waits for your export" (waited for: it starts once the user's export ended)
-  or, while the RTMP stream runs (`Work::stream`), "waits for your RTMP stream, which ends with x5desk": the stream ends
+  another app in front), the window focused, and `ui` shows the unsaved project's question first while the project
+  has such changes (below; the trigger's last step chooses, `unsaved::first`), else the quit question (macOS's plain
+  Quit has restored the window and activated the app already, above): each agent's render with its share made and its
+  file, an agent's recording with its time (and when its timer stops it), "Your export: N running", "Live outputs: they
+  stop", and, beside those, "Downloads continue when an agent next uses x5desk" while agents' downloads are unfinished
+  (`Unfinished::downloads`; a quit does not end them, so they alone ask nothing). Live outputs run until they are
+  stopped, so Quit when done never waits for them (`Work::done`): with only those running the question offers Quit now
+  and Cancel (`Work::waits`), and with agents' work or the user's exports too the outputs stop when the window closes.
+  Whether it offers Quit when done is settled as it first shows (`quit::Ask::first`, `Ask::offer`), so its buttons
+  stay put under the pointer while the work changes: one that showed for live outputs alone does not gain it when an
+  agent's render begins, one whose work ended keeps it ("Nothing is running anymore."). A close while the quit
+  question is up leaves it alone, even with changes made under it since: its own close asks about those (below).
+  Not asked at all: the session's end, which quits at once (on macOS through `finder.rs`, unsaved changes lost, as the
+  user decided; whether Linux's and Windows' session's end reaches the window as an ordinary close, which would then
+  ask, is not known yet: their checks by hand), and the lost GPU alert's restart (`MAY_CLOSE`), whose alert shows only
+  at a start, over a new project, before anything is edited. An agent's export the window's encoder holds back
+  (`Unfinished::held`, the renders' `waits`) says what it waits for: "waits for your export" (waited for: it starts once
+  the user's export ended) or, while the RTMP stream runs (`Work::stream`), "waits for your RTMP stream, which ends with
+  x5desk": the stream ends
   only with the window and the question is modal, so nobody could stop it, and Quit when done waits for neither (the
   close's end sweeps the export). While it shows, the screen under it takes no keys, as under the Export sheet (the
   Capture place's Space would press the shutter); Escape and a click outside it are its Cancel; it is drawn again each
@@ -1800,13 +1981,19 @@ code uses them.
   ran past its timer for `quit::GRACE` (10 s: the host's timer stops it then and tries again every 5 s while that fails,
   the link lost; the close's end makes the last try; one the camera has not shown capturing runs out `host::LATE` and
   its seconds after the start's answer at the latest, `Rec::ends_in`, so a camera gone before it began holds the quit up
-  no longer), looked at every 250 ms meanwhile, hidden too; its wait shows Quit now and Cancel. Quit now closes at once;
-  both go through `on_exit` as any close (agents' renders swept "x5desk's window closed", the agent's recording stopped,
-  the user's exports cancelled by `Exp`'s drop); Cancel lets agents on again after Quit when done (agents' Pause
-  untouched), also while it waits. Nothing unfinished: no question, the close goes on. Closes that must go through set
-  `main::MAY_CLOSE` first: the test hooks' (`close=`, the screenshot's, the run's end with its queue), the lost GPU
-  alert's restart, the question's own answers. Nothing new repaints at frame rate (Linux's frames as before: the pass
-  draws nothing and asks for nothing unless a close is held up; the question's fade-in is egui's Modal's, a repaint each
+  no longer), looked at every 250 ms meanwhile, hidden too; its wait shows Quit now and Cancel. Quit now closes at once.
+  Both closes (`App::quit_close`) first read the project again: changes made under the question that are neither saved
+  nor dropped (`unsaved::pending`: a tracking, auto framing or auto edit run that ended meanwhile, an editor dialog's
+  pick on Linux or Windows) end the question (Quit when done's wait too, agents let on again) and make it a close as
+  any other, without `MAY_CLOSE`: the trigger holds it up, the window shown, for the unsaved project's question, whose
+  Save or Don't Save asks for the close again (the quit question then follows while work runs). Both go through
+  `on_exit` as any close (agents' renders swept "x5desk's window closed", the agent's recording stopped, the user's
+  exports cancelled by `Exp`'s drop); Cancel lets agents on again after Quit when done (agents' Pause untouched), also
+  while it waits. Nothing unfinished: no question, the close goes on. Closes that must
+  go through set `main::MAY_CLOSE` first: the test hooks' (`close=`, the screenshot's, the run's end with its queue),
+  the lost GPU alert's restart, the question's own answers. Nothing new repaints at frame rate (Linux's frames as
+  before: the pass draws nothing and asks for nothing unless a close is held up; the question's fade-in is egui's
+  Modal's, a repaint each
   pass for about 0.2 s, unpaced by vsync on a locked screen). macOS's Quit reroute is in macOS, above. Tests
   (`app/tests/window.rs`, answers by `quitq=`): `quit` (an agent's export of synth1800, the close asked by `askclose=`:
   `cancel` leaves the window, the export and agents' calls (`camera_status` answered), a hook's close after it asks
@@ -1824,7 +2011,8 @@ code uses them.
   host's client while it runs an agent's export: no question, the export goes on there; with the user's export running
   in the window the question lists that alone), `quitrtmp` (the window streams to RTMP, `rtmp=` to a port nothing
   listens on, so its publisher keeps trying and the stream runs: an agent's export held back by it is listed as waiting
-  for the stream, and `when-done` closes at once, the export settled as the window's close), `hidden` (minimised by
+  for the stream, then the live outputs' line, Go live being on, and `when-done` closes at once, waiting for neither,
+  the export settled as the window's close), `hidden` (minimised by
   `min=`: `status` (`window.shown` false), `camera_status`, `job_list` and an `album_download` answered with no UI pass
   drawn; a close asked then restores it and asks, the UI passes unchanged until it showed again, on macOS AppKit's
   occlusion read by the passes run while it was hidden (counted under the hook, whatever AppKit reports, so a locked
@@ -1849,22 +2037,340 @@ code uses them.
   Dock's Quit on the minimised window leaves it as it is, `nothing unfinished`, and it closes unseen with no question,
   which fails with the handler restoring whatever is unfinished), `quithand` (macOS, stage S9d: the handler's effects
   alone, the pass showing nothing under the hook's `norestore`, only the user's own export running; the Dock's Quit on
-  the window minimised with another app in front: `restored 1`, which fails with `finder::EXPORTS` never stored, the
-  question, `status` shown again, which fails without the handler's `deminiaturize:`, the app active again; then on the
-  app hidden by `hide=`: `unhidden true`, the pass saying the app shown, which fails with neither the handler's unhide
-  nor its activation, as activating a hidden app unhides it too; Quit now cancels the export). A locked screen or a
-  sleeping display keeps the app from becoming active, so `quitmin`'s two checks of that and `quithand`'s one then say
-  "not reached" (`window: <case>: NOT REACHED …`, and the run's last line `window: done in … s; NOT REACHED: …` instead
-  of `window: passed …`; the run still passes) while their rounds go on; `quithand`'s also
+  the window minimised with another app in front: `restored 1`, which fails with `finder::ASKS` never stored (the
+  pass's word, which counts the user's exports), the question, `status` shown again, which fails without the handler's
+  `deminiaturize:`, the app active again; then on the app hidden by `hide=`: `unhidden true`, the pass saying the app
+  shown, which fails with neither the handler's unhide nor its activation, as activating a hidden app unhides it too;
+  Quit now cancels the export), `unsaved` (the menus' stage 1, below: the unsaved project's question and live outputs as
+  work). A locked screen or a sleeping display keeps the app from becoming active, so `quitmin`'s two checks of that and
+  `quithand`'s one then say "not reached" (`window: <case>: NOT REACHED …`, and the run's last line `window: done in …
+  s; NOT REACHED: …` instead of `window: passed …`; the run still passes) while their rounds go on; `quithand`'s also
   where macOS's cooperative activation refuses the app's own quit event (`aequit=`) on an unlocked screen (`reached_or`;
-  the Dock's real Quit activated x5desk, by hand on 2026-12-14); all else there is a plain check, as AppKit
-  minimises and restores and the window draws on a locked screen too; app's `quit::tests::work`, `held`, `buttons` (the
-  question's buttons, Escape and a click outside it answer as they say, by AccessKit's nodes; no Quit when done in the
-  wait; drawn again within a second), `pressed` (the hook's presses of them by name), `answers`, `inbox::tests::asks`,
-  `finder::tests::quit_reasons`, `finder::tests::poisoned_read` (the handler's read of agents' work through a poisoned
-  lock caught, counted as unfinished), `l10n::tests::gb` (the source's "anymore", en-GB's "any more"); mcp's
-  `tests/attached.rs` `unfinished_downloads`, `quitting`, `tools` (`window.shown`), `remote::tests::encoder`
-  (`Unfinished::held`).
+  the Dock's real Quit activated x5desk, by hand on 2026-12-14); all else there is a plain check, as AppKit minimises
+  and restores and the window draws on a locked screen too; app's `quit::tests::work`, `held`, `live` (a live output is
+  work, listed, never waited for), `asks` (`would_ask` and `pass_would_ask`), `buttons` (the question's buttons, Escape
+  and a click outside it answer as they say, by AccessKit's nodes; no Quit when done in the wait, nor with only live
+  outputs; drawn again within a second), `pressed` (the hook's presses of them by name), `offer` (Quit when done's offer
+  settled as it first shows: kept once the user's export ended, not gained by a live-only question when an agent's
+  render begins), `answers`, `inbox::tests::asks`, `finder::tests::quit_reasons`, `finder::tests::poisoned_read` (the
+  handler's read of agents' work through a poisoned lock caught, counted as unfinished), `l10n::tests::gb` (the source's
+  "anymore", en-GB's "any more"); mcp's `tests/attached.rs` `unfinished_downloads`, `quitting`, `tools`
+  (`window.shown`), `remote::tests::encoder` (`Unfinished::held`).
+- The unsaved project's question (the menus' stage 1, `unsaved.rs`; the user's decision "ask everywhere"): Save, Don't
+  Save or Cancel, the window's own question in the quit question's look (`quit::frame`, `quit::BACKDROP`), drawn by
+  `App::ui` after the CentralPanel over whatever place shows, before the editor's New and Open… (its Project popup's
+  `Editor::want`: with changes not saved it only asks, `Editor::replace`, the window answers and goes on) and before
+  every close while the project has changes neither saved nor dropped (the trigger above; its last step chooses this
+  question over the quit question). Save switches to the Edit place and saves to the project's file, a failed save's
+  error shown there and the close (or New, Open…) cancelled; an untitled project goes through Save As: the question
+  waits hidden (`Ask::saving`) for the editor's pick, which it takes whatever place shows (`Editor::save_as`,
+  `Editor::saved_as`; the editor's other picks wait for the Edit place), and goes on once saved, cancelled with the
+  dialog. Save As, and Open… after the question, are refused while another of the editor's dialogs is up (Linux,
+  Windows: their dialogs leave the window usable): "Close the other file dialog first." on the Edit place, the question
+  cancelled; so are the Project popup's Open… and the menus' Open Project…, Add Recording… and Save Project As… (and
+  Save Project on an untitled project) when they would open their dialog at once (`Editor::open_dialog`,
+  `Editor::add_dialog`, `Editor::save_dialog`). While the question is up, Save As's wait included, the Project popup's
+  New and Open… are disabled (`Editor::asking`). Open…'s pick asks too when the project got changes not saved since its
+  dialog opened (Linux and Windows leave the window usable under it; macOS's panel is modal): `Editor::pick` holds the
+  file (`Editor::opening`) and asks for the question, whose Save or Don't Save then loads it on the Edit place and whose
+  Cancel drops it (as a new project does); changes it had when the dialog opened (the question's Don't Save let them go)
+  and changes saved since ask nothing. Don't Save goes on: before New or Open… just to them (a new project edited
+  afterwards asks again; Open…'s dialog cancelled leaves the changes, and a close asks); on a close it marks the changes
+  dropped (`Editor::dropped`, the project's, so `Editor::take`, which New and every load go through, clears it) and asks
+  for the close again, which then goes on to the quit question while work runs, else closes. Every cancelled close (this
+  question's Cancel, its Save As's, the quit question's after Don't Save) clears `dropped`, so the next close asks
+  again. A close while the question is up for New or Open… takes it over (`unsaved::ask`, `Ask::close`: Don't Save then
+  drops the changes and closes; a pending Save As goes on to the close). Escape or a click outside is Cancel. While it
+  shows, the screen under it takes no keys (the key swallowing's `asks`, beside the quit question's), so the editor's S,
+  K or Delete cannot change the project under it; the camera's and Bluetooth's questions draw inside the CentralPanel
+  and keep their own. `App.modified` (`Editor::modified`, a serialisation of the whole project compared with the saved
+  text) is read once a UI pass, at its end after every edit of the pass, and fresh where a project could be dropped (the
+  trigger, New, Open…); `logic` takes it for `finder::ASKS` (macOS): no edit is made between a UI pass and the next
+  `logic`, whose asks touch no project (the hook's `pedit=` is only counted there and made by the next UI pass). Its
+  cost in a debug build: about 0.2 ms for 20 clips, 0.9 ms for 100 and 2.6 ms for 300 (156 KB of JSON; a release build
+  about a fifth of that), measured once with a synthetic project. The test hook says `x5desk: unsaved: asked
+  close|new|open` when it first shows (again after a close took it over) and `x5desk: unsaved: answered
+  save|dont|cancel`, and presses its buttons by name (`unsaved-save`, `unsaved-dont`, `unsaved-cancel`) and the Project
+  popup's (`project` opens it, `project-new`, `project-open`). Tests: app's `unsaved::tests::decisions` (a close for
+  each of changes not saved, agents' work, a live output and each answer: which question comes next or whether the
+  window closes; a failed save keeps the window), `under_quit` (what the quit question's close reads: changes made under
+  it pending, none after Don't Save, again after its Cancel), `save_as`, `dropped` (its scope: Open…'s Don't Save sets
+  nothing, its dialog cancelled leaving a close to ask, nor New's; a load clears it, a cancelled close clears it),
+  `close_over_new` (`unsaved::ask`), `buttons` and `pressed` (as the quit question's); `editor::tests::save_as` (Save
+  As's pick, stood in for by a channel, on the Edit place and off it: saved, cancelled, failed, said once; Save As and
+  Open… refused while another dialog is up), `editor::tests::open_held` (Open…'s pick, stood in for likewise, held after
+  changes made under its dialog and loaded once the question goes on, dropped by its Cancel; loaded at once without such
+  changes), `editor::tests::want` (the Project popup's New and Open… with changes not saved only ask, the project kept
+  and no dialog opened; New without them at once); `app/tests/window.rs` `unsaved` (`clip=` leaves the project modified:
+  a close by the repeatable `askclose=` asks, the Project popup opened under the question takes no press of its New or
+  Open…, Cancel keeps the window, the Project popup's New and then its Open… ask, Cancel keeps the clips, New asks again
+  and a close takes its question over, whose Don't Save closes with no quit question; Save on a titled project
+  (`esave=`, then `project=` with a second clip) asked from the Library shows the Edit place again, writes both clips
+  and closes; with an agent's export, Don't Save then the quit question, whose Cancel keeps the window and the next
+  close asks again; a saved project (`esave=`) with an agent's export, the quit question up and the project changed
+  under it (`pedit=`): a close meanwhile raises no second question, Quit now asks about the change first and keeps the
+  window, its Don't Save brings the quit question back, whose Quit now closes; likewise Quit when done's wait ended by
+  the agent's cancel asks first, and Don't Save closes; with only `rtmp=` live the quit question with the outputs' line
+  and no Quit when done (its press not shown); macOS, under `norestore`, the Dock's Quit on the window minimised with
+  another app in front shows it for the live output alone and for the unsaved project alone, `restored 1`, Cmd-Q on the
+  hidden app `unhidden true`, a logout's quit, `rlgo`, quits without asking, by no handler, the process ending cleanly,
+  and the hook's change (`pedit=`) on a saved project waits while the window is minimised, is made once it is restored,
+  and the Dock's Quit on the window minimised again shows it for the change, `restored 1`). Each failed with its code
+  taken out: the trigger without the unsaved project, `ASKS` without the live output or without the unsaved project,
+  `Work::live` never set, a one-shot `askclose=`, the Project popup's press, the quit question's Cancel leaving
+  `dropped` set, a close leaving New's question as it was (in `unsaved::ask` and in `App::ask_unsaved`), Save not
+  showing the Edit place or not asking for the close again, Save As's pick taken only on the Edit place or not said, the
+  dialogs not refused, Quit when done's offer following the work pass by pass, Open…'s Don't Save setting `dropped`,
+  either of `App::quit_close`'s closes going through without reading the project, the trigger raising this question
+  under a quit question that is up, New or Open… taking its press under the question, Open… going to its dialog with
+  changes not saved (`Editor::want`) or its press not taken, the hook's change made by `logic` (a logic-only pass while
+  minimised), the session's end not told apart (`rlgo` asked like the Dock's Quit), and Open…'s pick not held, or held
+  by the wrong measure (no note of the project as the dialog found it, or changes saved since counted), or its held file
+  not loaded or not dropped.
+- Menus and shortcuts (the menus' stages 2 to 5, `menu.rs`, `menu/run.rs`, the logo's popup `menu/popup.rs`, macOS's bar
+  `menu/mac.rs` above; the user's request: every shortcut works on Linux and Windows with Ctrl in place of Cmd, from one
+  command table, none firing twice). `menu::BAR` is that table, built on every OS: x5desk, File, Edit, View, Playback,
+  Clip, Camera, Stream, Window and Help, each item an id (`file.save`, the hooks' and tests' name), a US English title
+  (a l10n source: "Minimise" is en-GB's one entry), what runs it (`Do`: a `Cmd` of ours, AppKit's nil-target selector
+  with or without one, macOS's Quit, which stays `finder.rs`'s, File › Open Recent's submenu, built from the Library's
+  recent list), its key on each OS (`Keys`, `Key`: `cmd` is egui's COMMAND, Cmd on macOS and Ctrl elsewhere, `ctrl`
+  macOS's Control) and its second keys (`also`: Redo's Cmd/Ctrl+Y, Zoom In's Cmd/Ctrl+=, Refresh's F5 off macOS); off
+  macOS Full Screen is F11 and x5desk Help F1. `menu::enabled` decides over `menu::State`, which each `ui` pass
+  publishes at its end (`App::menu_state`, `menu::publish`: an `AtomicU64` for the hooks' threads; `App.menu` keeps it
+  for the next pass's keymap and popup): the place; a modal state (the Export sheet, the quit question, the unsaved
+  project's, Stop agents' jobs, Disconnect, the camera's and Bluetooth's questions as the last pass drew them,
+  `Cam::asking` over `Cam::drew_ask`, so one asked and not drawn, on another place or behind another face, holds no key,
+  a start's alerts while one asks, the lost GPU's and the GPU check's, `Settings::alerting`, not `lost` or `check`,
+  which stay for Graphics after the choice); a text field focused and text to copy (a label's selection too); full
+  screen; what the Viewer shows and whether it exports; the editor's clips, selection, undo and redo (`Editor::depths`:
+  with the steps not in its history yet, so an edit of the last pass is undoable at once) and changes not saved
+  (`App.modified`, from the same end of the pass); the camera; the shutter as drawn in the last pass
+  (`Capture::drew_shutter`) and recording in a mode that marks (`Capture::marking`); whether the Library's recent list
+  has a file; live, and an output ready for Go live (`Live::is_live`, `Live::can_go`: the Stream place's button's
+  condition). Under a modal state only Quit, zoom, full screen and text editing stay on. `menu::kind` sorts the commands
+  for macOS's bar, which acts without a window too: Shows (they show something, so a minimised window comes back first:
+  Find…, Open Recent's items, Clear Menu, Go Live and Stop Streaming among them), Content, Device (Mark Highlight, which
+  needs no window) and Always (Quit).
+  - Each key has one owner. The keymap (`menu::keymap`, a pure function of a pass's input, the state, `menu::native` and
+    the OS's keys) runs at the start of each `ui` pass, before anything reads the events, on every OS while no menu bar
+    of ours is up: on Linux and Windows always; on macOS the bar takes the Cmd keys and the keymap takes none, and only
+    before the bar is up or under the hook's `menubar=off` does it run there, besides winit's menu, which keeps Cmd-Q,
+    Cmd-H and Option-Cmd-H (the keymap leaves those, Quit going on through `finder::reroute`). It matches the table's
+    keys as AppKit matches key equivalents (`Key::matches`: Cmd or Ctrl, and on macOS Control, as the key's; Alt exact,
+    so AltGr's Ctrl+Alt runs nothing; Shift exact but for an extra Shift on Plus, Equals, Minus, Comma and Questionmark,
+    which some layouts type with it), in one order: the place digits and Actual Size by the key's position first
+    (`By::Physical`: French AZERTY's Ctrl+4, Czech QWERTZ's Ctrl+1; not a key whose logical key is an arrow, Home, End,
+    PageUp, PageDown, Insert, Delete or Clear, as the keypad's digits are with Num Lock off, so Ctrl+keypad-4 stays a
+    text field's word back), then every key by its logical key (`By::Logical`: Swiss Ctrl+Shift+1 and German
+    Ctrl+Shift+0 zoom in, French Ctrl+"-" zooms out). A key it matches is taken whether its command is enabled or not: a
+    disabled one runs nothing, and nothing else acts on it (Ctrl+Shift+Z with nothing to redo is no Undo). macOS's bar,
+    with which the keymap is off, differs there: a disabled item leaves its key to the view (the Menu bar bullet). Where
+    the keymap runs, a focused text field keeps its own keys (`Key.field`: Undo's and Redo's, and off macOS Ctrl+W,
+    which deletes the word before the cursor there; Cmd-W closes the window on macOS as everywhere on the Mac) and Cut,
+    Copy, Paste and Select All are egui's (`Key.egui`: egui-winit makes events of Cmd/Ctrl+X, C and V, TextEdit selects
+    all on Cmd/Ctrl+A; taken, Select All's injected key would come back to the keymap). With macOS's bar up the Edit
+    menu's items take those keys while enabled and hand them to egui (a field's Undo, Redo and Select All injected, Cut,
+    Copy and Paste as egui's `Request…` commands); egui-winit gets the key itself only while the item is off (the Menu
+    bar bullet). F10 alone (no modifier) is taken and opens or closes the logo's popup; under a modal state it is only
+    taken. egui's own keyboard zoom and its Cmd/Ctrl+Q are off (`Options::zoom_with_keyboard`, `quit_shortcuts`): the
+    table has those keys. The editor's own Cmd-Z and Cmd-Y code is gone: Undo and Redo are the table's. The plain keys
+    (Space, S, K, Delete or ⌫, ← and →, Shift with them) stay the screens', which the menus only show: the editor's, the
+    player's and the movie's (`editor::keys`, `player::keys`, `movie::keys`, pure functions of a pass's input) and the
+    shutter's Space act only with no widget focused, no popup open and no question up (`menu::busy`: a menu's or a combo
+    box's arrows and Space are its own; a question is any `egui::Modal` of the last pass, so the camera's and
+    Bluetooth's, drawn in the screen, hold them too), and never with Cmd held (Ctrl off macOS; `menu::bare`: macOS's
+    Control alone leaves them the screens', as before the table, whose only key with Control has Cmd too; the shutter
+    refuses it, as before) nor, off macOS, with Alt (Alt+Space opens the window's own menu there). The Export sheet, the
+    window's own questions (quit, the unsaved project, Stop agents' jobs, Disconnect) and a start's alert on the GPU
+    also take the pass's keys from the screen under them (`App::ui`). The keymap takes no plain key, so each key reaches
+    one owner.
+  - Commands run in a `ui` pass. The keymap's and the popup's picks go onto `App.due`; macOS's bar asks through the
+    inbox (`inbox::Ask::Menu { cmd, fronted }`: its `run:` action, `fronted` when `finder::front` restored or unhid
+    something first; its Edit responder's, with `fronted` false), which `logic` takes (`App::menu_ask`, by the pure
+    `menu::taken`): Mark Highlight runs there at once, against the state published last, also while the window is
+    minimised; a Content command is dropped while the window is hidden; a Shows command brings a minimised window back
+    (`Minimized(false)`, focused once it shows) and waits; the rest waits on `due`. `ui` runs `due` right after the
+    editor's tick (`App::run_due`, `App::run`), each command checked against the state as it is then (the place, the
+    editor and the camera this pass's; the shutter and `modified` the last pass's; the text focus a popup's pick found,
+    `menu::Due::state`), before Auto Edit, Add to Timeline and both Exports are taken and before the screens draw: what
+    a command sets for a screen is taken in that pass, never left by a `logic` pass that draws nothing (a minimised
+    window, a compositor withholding frames). The shutter's press (`Cmd::Shutter(want)`: the state its item showed,
+    `menu::Shutter`) presses only if this pass's shutter is drawn, usable and still does that (`capture::menu_press`,
+    which the shutter applies as it draws, `Capture::menu_hit`), else it is dropped at the pass's end
+    (`Capture::drop_press`): a Stop Recording seen before the recording ended by itself starts no new one. Undo, Redo
+    and Select All for a focused text field hand it their key (`menu::inject`: a press and its release, `menu::INJECT`),
+    which `App::raw_input_hook` gives egui in the next pass, logic-only passes too, and which that pass's keymap leaves
+    (`menu::fresh`), so an Undo for a field that lost the focus meanwhile is never the editor's; Cut, Copy and Paste ask
+    egui through `ViewportCommand::RequestCut`, `RequestCopy`, `RequestPaste`; once a command shows another place, a
+    text field left there gives the focus up at once, as egui notices a pass later that it is gone and a next Ctrl+Z
+    would be left to it; Close Window and Quit close as the close button does, so the questions come first. Find… shows
+    the Library's browser, its search field focused as it draws in that same pass (`Library::find`, the pass's number
+    kept: a command after it in the pass that shows another place leaves nothing for a later visit), so after a popup's
+    pick has given the focus back to what the popup found; the focus is no use of the field, so the picture search
+    starts at the first word typed, not at Cmd/Ctrl+F. An Open Recent item opens the file it showed
+    (`Cmd::Recent(n, mark)`, `Library::open_recent`, `menu::pick` over the list as it is then: never another file, none
+    once the list has lost it, none while the Library's last look finds it gone, as the browser's greyed tile takes no
+    click: no stat on the UI thread of a file on a pulled card) as the user's open does (the Library shown, the recents
+    get it); Clear Menu empties the list, its file too (`Library::clear_recents`), and so the browser's Recent source,
+    but not the Edit place's media: the user's opens go into a list of their own for those too (`Library::opened`,
+    `Library::videos`; `<config>/x5desk/media` beside `recent`, whose files it lacks it takes over at each start,
+    `Recent::load`: all of them on the first start with it, later an older x5desk's opens). Go Live and Stop Streaming
+    are the Stream place's buttons' (`Live::go_live`, `Live::stop`), handed to the output thread at once, as no pass of
+    the Stream place may follow. Disconnect while the window hosts agents leaves its agent question to
+    `App::agents_acts`, which reads `Hosting::recording` as that pass ends, so it asks on any place (`Cam::agent_rec` is
+    the Camera place's reading, as old as its last pass). Help's keys cards come from the table too (`menu::help_rows`):
+    the Edit card's Undo and Redo, and on the Keys page a Menu commands card with every other key (Find…'s Cmd/Ctrl+F
+    too) with Cmd or Ctrl, Option or Alt, or Control, and the function keys, off macOS F10 too, "Open the menu"
+    (`menu::F10`).
+  - The logo's popup (stage 4, `menu/popup.rs`; the user's request: on Linux and Windows a click on the icon at the top
+    left opens the menus). Drawn only while no menu bar of the table's is up (`menu::native`: on Linux and Windows, on
+    macOS under the hook's `menubar=off`), from the same table, so no title, key or rule is written twice: File, Edit,
+    View, Playback, Clip, Camera, Stream and Help as egui submenus (`SubMenuButton`), File › Open Recent a submenu of
+    File's (the entries published with the state, `App.recent`, a gone file's off, then Clear Menu), then About x5desk,
+    Settings… and Quit x5desk; neither macOS's own items nor its Window menu. A row is the item's title, its first key
+    as Help writes it (`Key::text`) and, for a place, the rail's checkmark, enabled by `menu::enabled` over the state
+    the last pass published; a menu higher than the window scrolls. The logo is then a button and the rail's first Tab
+    stop; a click opens the popup beside the rail or closes it, F10 too (the keymap's `Keymap.f10`, once a press, not at
+    its repeats): opened so, the logo gets the focus and ↓ is injected for the next pass (`menu::down`, egui's way into
+    a menu from its button), so the first entry is highlighted, arrows move, → opens a submenu and Enter or Space picks,
+    Escape closes. Opened by Enter, Space or a screen reader the logo has the focus too, and the arrows enter the menu
+    from there; an arrow typed in the opening pass already moves the focus nowhere. A screen reader's Expand and
+    Collapse on the logo or a submenu count as clicks (`popup::unfold`): AccessKit offers Windows' ones those two and no
+    click on a widget that is expanded or not, and egui acts on neither. It opens in no modal state, and one that begins
+    closes it; a click on a disabled item or between two does nothing. The focus gone to a widget outside while it is
+    open (a drag in a text field, which is no click outside; Tab past its last entry) closes it, as its items follow the
+    widget found. Opening it takes the focus from a text field, so it keeps what it found as it opened (`menu::Found`:
+    the widget with the focus, whether it is a text field, whether there is text to copy, as they are then, not as
+    published; and what was selected in the field, which egui drops with its focus), shows Edit's items by that, and
+    gives the focus and the selection back (`Popup::give_back`, at the start of the pass after it closed, before the
+    keymap, which then has the field's text state again): not in the closing pass, whose click elsewhere or Enter would
+    take it from the field once more and whose Space would be typed. It goes back only while nothing, the logo or the
+    popup's own entry has the focus: a text field the closing click went into keeps it (egui gives it that at the press,
+    the popup closing at the release). With nothing found, or a widget the last pass no longer drew (the closing click
+    was on another place of the rail), nothing has it afterwards. A pick waits on `App.due` with what was found and runs
+    in that next pass, so the key or clipboard request it hands the field (`run::hand`) comes a pass after the focus
+    did. The shutter's carries the state its title had when the mouse button went down on it, for a key the last pass's
+    (`popup::seen`): its title turning under the click never makes a Stop Recording a Start. A key with Ctrl, or a
+    function key of the table's, typed while the popup is open closes it and acts as without it, the focus given back
+    first (`Popup::typed`): Ctrl+Z is the field's. Ctrl alone closes nothing: Windows sends it as a key with Ctrl set,
+    and it stops a screen reader's speech. A key injected for the field closes nothing (the hook's `menu=` has the popup
+    open again for its next item by then). An arrow in the closing pass, F10's ↓ when the next key came a pass after it,
+    moves the focus nowhere, unless a widget outside the popup has it (`Popup::closed`). While nothing has the focus
+    then (Escape took it) the logo has it for the rest of that pass, so a letter typed in the same pass, for the popup
+    or the field, is no screen's key: an S meant for the field never splits the clip. For screen readers (AccessKit,
+    after each widget's own node): the logo a button "Menu" with a popup menu, expanded while open; the entries menu
+    items, the places radio items with the current one checked, the key in the node's shortcut property and not in its
+    name.
+  - Tests: app's `menu::tests` `table` (ids, `ALL` against the variants `Cmd` declares, read from the source, every
+    command in one item, the app menu's order, one Quit, title case, ellipses, each Cmd/Ctrl key once per OS as
+    `Key::matches` tells them apart there), `screen_keys` (the plain keys shown are the screens'; no table key one that
+    egui's widgets act on but those handed to them), `plain_keys` (the screens' key functions: alone and with macOS's
+    Control or Option they act, with Cmd (Ctrl, Alt off macOS), a focus, a popup or a question not), `appkit_keys`,
+    `key_text` (Ctrl before Alt off macOS), `matcher` (both modes), `rules`, `kinds`, `state_bits`,
+    `keymap` (on Linux's keys and
+    macOS's: exact modifiers, second keys, a disabled command's key taken, AltGr and F10 with any modifier left, the
+    digits' order with French, Czech, Swiss, German and US events as egui-winit builds them, winit's menu's keys left on
+    macOS, Ctrl+W a field's off macOS, egui's keys and an injected Select All left, plain keys left, the keypad's digits
+    with Num Lock off left, keys injected for a field left whatever the state, F10 under a modal state, nothing with a
+    menu bar of ours), `field_keys` (a focused TextEdit undoes its typing, deletes a word, moves a word back on the
+    keypad's ← with Num Lock off and selects all through the keymap's pass), `key_specs`, `injected` (the hook's lines
+    one a UI pass, the window said to have the focus; what was injected handed to the next UI pass's keymap; the popup's
+    ↓ alone in its pass), `due` (a pick's state: the text state found over the fresh one), `asks` (what `logic` does
+    with the bar's asks, `menu::taken`), `ids` (Open Recent's formatted, the rest static), `recent` (Open Recent's
+    titles, two files of one name by their folders; a pick against a list that changed opens the file shown or none; the
+    published copy), `recent_dump` (Open Recent's lines: a file's each, a gone one off, then Clear Menu, alone and off
+    with no file); `menu::popup::tests`, passes as `App::ui` runs them with real and injected events over two text
+    fields and the screens' keys: `content` (each submenu and the foot against the table, on each OS's keys in four
+    states, a line an entry), `low` (either logo's tooltip says F10; the small one opens it; a submenu higher than the
+    window scrolls to the entry the keys reach), `presses` (the hook's names, the submenu staying open with no pointer
+    over it, the shutter's state, none in a modal state), `shutter` (its title turning under the click or before the
+    key: the pick as the user saw it), `f10` (held too, and with an arrow in its pass, or in that of an Enter on the
+    logo), `gives_back` (Escape, F10, the logo; the key that closes it, Ctrl+Z too, a pass after F10; a screen reader's
+    click, Expand and Collapse; the text state as it is, not as published), `picks` (Select All by a click, Undo by
+    Enter and by Space, Redo, Cut, Copy and Paste with a text field's focus found: the field has it again, with its
+    selection, before the key comes, nothing typed, nothing the editor's; two of Edit's items in one `menu=` file),
+    `outside` (a click into another field keeps it there, one on nothing gives it back, one on another place gives it to
+    no field that is gone, one on a disabled item or between two closes nothing), `away` (a drag in a field and Tab past
+    the last entry close it, a second Tab a pass later going on from there), `label` (text selected in a label copied by
+    F10 and the keys; a click on the logo takes the selection away, as egui does, so Copy is off), `typed` (Ctrl alone
+    and AltGr close nothing), `still` (no key of the popup's reaches a screen, nor one typed in the pass that closes
+    it), `recent` (File › Open Recent: its files and Clear Menu, a gone file's off, by press name, pointer and keys, the
+    file shown carried in the pick; Clear Menu alone and off with no file, no separator above it); `tests::logo_keys`
+    (main.rs: the logo the first Tab stop, Enter, ↓, Escape, the AccessKit nodes, no stop with the bar up);
+    `capture::tests::menu_press` (the rule, and the shutter drawn applying it, `Capture::menu_hit`),
+    `camera::tests::asking_drawn` (a question counts as drawn), `editor::tests::depths` (the menus' undo and redo
+    depths, steps not synced yet included), `help::tests::menu_card` (the rows as a multiset of titles and keys),
+    `help::tests::modifier` (no Ctrl+ in macOS's rows, no Cmd+ in Linux's and Windows'), `editor::tests::save_as` (the
+    menus' Save Project As…, Open Project… and Add Recording… refused while another of the editor's dialogs is up),
+    `settings::tests::alerting`, `inbox::tests::asks`, `live::tests::menus_go` (the menus' Go Live enabled exactly as
+    the Stream place's button is; it and Stop Streaming handed to the output thread at once, with no pass of the Stream
+    place; the button the same), `library::tests::recent` (Clear Menu's empty list kept), `media` (the editor's, which
+    take over the recents they lack at each start and keep them), `clear_keeps_media` (they stay after Clear Menu, not
+    while a file is gone), `library::tests::open_recent` (an Open Recent item opens the file it showed wherever the list
+    has it now, nothing once it left the list or the last look found it gone), `library::tests::head_still` (Find…'s
+    focus moves nothing in the header and makes no picture search; a Find… whose pass leaves the browser undrawn focuses
+    nothing later), `menu::tests::appkit_text` (AppKit's keys as Help writes macOS's: the table's as `Key::text` does, a
+    French layout's Cmd-&), `menu::tests::relabel` (Help's keys as the bar holds them, key by key: a localised first
+    key, the second kept; a localised hidden second key, Austrian's and Swedish's for Zoom In's Cmd-=, the first kept;
+    the table's where AppKit blanked the key or gave it a mask of its own), `menu::mac::tests::cg_keys` (the hook's
+    specs as a US ANSI keyboard sends them); `app/tests/window.rs` on macOS's bar (stage 3; the hooks activate the app,
+    so these take the focus, and a step that needs the window key is not reached when the screen shows nothing or the
+    app was not activated, another app staying in front, and fails when the app is active without the window key; the
+    keys are a US layout's, so with another keyboard layout, said by the window, the cases are not reached either):
+    `menubar` (the dump: no mismatch, the keys' case exact, Quit last and rerouted, the only `terminate:` or `quit:`,
+    the hidden second keys, matched while hidden, the plain keys' items keyless, shown with their masks while their menu
+    is open and keyless again once it closed, the full-screen item ours, Fn-F on AppKit's hidden one, Services, Windows
+    and Help ours, no Edit extras, no tab items in View or Window, the Edit responder in its slot and, taken out by the
+    dump's `unchain`, back there after the next pass, the logo no button and nothing of its popup there, no defaults
+    file written), `menuplaces` (Cmd-1 to Cmd-5 and Cmd-, by real presses and their items, x5desk Help's, About's and
+    Keyboard Shortcuts' pages, each once; the sizes' keys with the hidden Cmd-=, each once; a US Shift-Cmd-0 matching no
+    item and running nothing, then Cmd-0 Actual Size's, once (German's "=" as egui gets it is `menu::tests::keymap`'s);
+    with `X5_MENU_FULLSCREEN=1` full screen on and off by Control-Cmd-F and by Fn-F, the item's title following),
+    `menutext` (a disabled Undo's Cmd-Z on the Library runs nothing and leaves the editor's step, its action never
+    performed; in the search field Cmd-Z is the field's undo; Undo's and Redo's titles ours again after a native panel's
+    window retitled them; ← moves its cursor; Cmd-A is the bar's Select All; `X5_MENU_CLIPBOARD=1` cuts and pastes; the
+    commands run counted once all settled, none late of a key that runs none), `menuedit` (Clip and Playback opened and
+    closed first; S splits, Cmd-Z, Shift-Cmd-Z, Cmd-Z and the hidden Cmd-Y undo and redo, Shift-Cmd-Z with nothing to
+    redo runs nothing, Redo's action never performed, Split Clip's item, Cmd-S writes the project and the close button's
+    dot goes, ⌫ deletes and it is back; the commands run counted once all settled, six, none late of → or the disabled
+    Redo's key), `menumin` (minimised as by its yellow button, a content item off, Settings' item shows the window first
+    and focuses it for that, `refocus fronted`, Cmd-M minimises again), `menumodal` (under the quit question the places,
+    file and content items off, Quit and AppKit's Hide on, with the window key Minimize and full screen on, Cmd-1 runs
+    nothing and performs no item, on again after Cancel), `menugb` (Minimise in a British start and after `setlang=`),
+    `menuextras` (stage 5; on macOS through the bar, then with `menubar=off` through the popup, as everywhere else: two
+    recordings of one name opened as the user opens them; the older file's item, picked on the Edit place before any
+    dump built the bar's Open Recent, opens it with the Library shown, through the bar on the window minimised, shown
+    first and focused for that; Open Recent's items told apart by their folders, Clear Menu, as the dump has them, on
+    the bar in that order; Go Live with RTMP waiting for it, to a local port nothing listens on, puts the stream live
+    and the output thread runs it, Stop Streaming stops it; a file renamed away has its item off, the bar's too, which
+    runs nothing; Clear Menu leaves Clear Menu alone, off, nothing else on the bar, no first file's item to pick, the
+    recents none, while the editor's media keep the recording opened; Cmd/Ctrl+F on the Stream place shows the Library's
+    browser with its search field focused and makes no picture search, through the popup too, where the popup gives the
+    focus back to the logo first), `menushutterbar` (`menushutter` through the bar's items: the shutter elsewhere
+    disabled on the bar's side, never performed; Mark Highlight within 2 s on the window minimised, which stays
+    minimised; Undo's item disabled then; the Library's shows the window first and focuses it for that), `unsavedbar`
+    (`unsaved`'s New Project's, Open Project…'s and Close Window's items, Cmd-N and Cmd-W ask first about the unsaved
+    project, Cancel keeping it) and `reroute`'s Quit performed through the bar; `menukeys` (through `keys=` on the
+    keymap, `menubar=off`: Cmd/Ctrl+Shift+Z with nothing to redo runs nothing and leaves the history, Cmd/Ctrl+Z and
+    Cmd/Ctrl+Y undo and redo the editor's step, Cmd/Ctrl+1 and +2 run their places once each, the Export sheet holds
+    Cmd/Ctrl+1 until Escape closes it, Cmd/Ctrl+1 and Cmd/Ctrl+E typed in one pass each checked against the state as it
+    runs, in the Library's search field Cmd/Ctrl+Z undoes the typing, on Linux Ctrl+W deletes a word), `popup` (the
+    logo's popup, `menubar=off`: in a window that shows the small logo, over the Viewer, F10, the arrows, Space and
+    Escape in it neither step nor play, its Next Frame and Play do; View's Edit, a disabled item, macOS's own items not
+    in it; F10, →, Enter run New Project once; Cmd/Ctrl+2 typed while it is open closes it; with a clip its Undo and
+    Redo are the editor's, in the Library's search field the field's, Cmd/Ctrl+Z typed while it is open too, typing
+    going on there after Escape, over what was selected, and after a pick; Undo and Redo in one `menu=` file; Cmd/Ctrl+Z
+    in the pass after Cmd/Ctrl+2 left that field is the editor's; on Linux Ctrl+W deletes a word), `menushutter` (the
+    simulated camera, through the popup: the shutter takes one photo on the Camera place, is dropped when the rail's
+    Library is pressed in the pass it waits in and takes none later, and is disabled elsewhere; Space in the popup over
+    it takes none; Mark Highlight runs once; minimised it is `menushutterbar`'s), `discmenu` (the menus' Disconnect on
+    the Library asks while an agent records, the Camera place never having read that recording; on macOS through the
+    bar's item), `unsaved`'s key steps (S, F10 and the logo under the question do nothing; once it is cancelled F10
+    opens the popup, under which S does nothing, and closes it, and S splits; Cmd/Ctrl+W asks as a close does, off macOS
+    Ctrl+Q too, Cmd/Ctrl+N and the popup's Open Project… ask first and Cancel keeps the project; under the quit question
+    F10 and Cmd/Ctrl+1 do nothing) and the place keys held under the Disconnect question and a camera's question
+    (`disc`), Stop agents' jobs (`headstop`) and the lost GPU alert (`lost`), and run once each is answered (`menudump=`
+    says when); nor does Space play the recording in the Viewer under the camera's question or the alert.
 - What the window shows and asks while it hosts agents (M4 stage 7b; `activity/head.rs`, `confirm.rs`, `press.rs`,
   `App::agents_state` and `App::agents_acts` in main.rs). Each UI pass fills in what the shown place says from `Hosting`
   (unix; nothing on Windows, where the window hosts none). Activity's Agents header (the Agents filter, redrawn each
@@ -1893,11 +2399,11 @@ code uses them.
   its own only if the first failed, none while the first still runs then; so the end's stop, which waits too, stays
   within `host::WINDOW_STOPPING` and the end within `window::END`).
   The Camera place's Disconnect while an agent's recording runs on the window's camera (`Hosting::recording`, set as
-  `Cam::agent_rec`) asks first (`confirm::disconnect`, its time); yes pauses agents (`Host::pause`), then a thread stops
-  that recording (`stop_own`) and only then sends the camera worker's `Disconnect` (Disconnect pressed again
-  meanwhile asks nothing, `App::discing`); Cancel changes nothing; the
-  question goes by itself once its camera is no longer connected (an unplug: the recording runs on in the camera,
-  `capture_status` says so) or the recording ended (then the Disconnect goes as without one); with no agent's
+  `Cam::agent_rec`; the menus' Disconnect, on any place, reads it as the pass ends) asks first (`confirm::disconnect`,
+  its time); yes pauses agents (`Host::pause`), then a thread stops that recording (`stop_own`) and only then sends
+  the camera worker's `Disconnect` (Disconnect pressed again meanwhile asks nothing, `App::discing`); Cancel changes
+  nothing; the question goes by itself once its camera is no longer connected (an unplug: the recording runs on in the
+  camera, `capture_status` says so) or the recording ended (then the Disconnect goes as without one); with no agent's
   recording Disconnect goes as before. Pause holds for calls already under way too: the host looks at it again where a
   job or recording begins (`server::held_off`: a render's reservation and a download's registration under `jobs`, a
   recording's start under `st` in `Shared::ask_with`, whose closure may refuse), which Stop's `stop_jobs` and the
@@ -2063,26 +2569,26 @@ code uses them.
   recents, marked opened by an agent. The Viewer then says "Opened by an agent" (amber, under the file's name) until the
   user opens a file (`Library::open`, which clears the mark; the same file too, which then joins the recents as the
   user's); the window closing answers an open not taken yet `Error::Closing`. Playing while hidden is as before (mcp
-  refuses `play` then). Hook lines: `tab: <place>`, `library: agent: <label>`, at the end `library: recent [...]`;
-  `uopen=<file>` opens as the user; `press=` presses the rail's places (`rail-library`, …); none of it looked for or
-  formatted without the hook. Tests: `agent::tests::aims`, `shapes`, `checks` (the open's checks again), `opening`
-  (taken before or while it waits, given up and never taken afterwards, taken but never finished), `refusals` (an output
-  streaming, the read roots, a Grab still of a player no longer shown, nothing open); `library::tests::agent_open` (a
-  file without a trailer refused with the user's kept; an open given up (`Late`) that the window's pass takes afterwards
-  not carried out; exactly the files given, its `.lrv` beside it not paired; its length and rate, the mark, the recents,
-  a change asking for a pass, the frame read back, a seek by time and past the end, a zoom or a preset keeping a view
-  that follows a subject and a yaw taking over, the GPU lock held past the bound (the Viewer's own in GATE's place,
-  `Viewer::gated`, waited for 100 ms in unit tests: GATE held so long would stall the other tests' GPU work), the
-  changes refused under the lock while an output streams, a tracking run and auto framing's analysis refusing an open in
-  the window's pass, the user's open of the same file, its Grab still running refusing an open and one of another
-  recording not, a change on a player another open replaced refused, a `.lrv` alone playing its proxy with its path as
-  given, a photo); `live::tests::running_now`, `picked` (the source picked: the Viewer streamed from Go live;
-  `Live::now`, which `main::uses` counts for `camera_release`, still the output thread's published state) and `syphon`
-  (Stop with the card on streams nothing); `tests/window.rs` `player` (its length and rate; the sphere turned a quarter
-  round is its picture shifted a quarter of its width; on synth's patterned recording, `synth::Look::Pattern`, whose
-  views differ: synth's flat lens greys come out one grey once the stitch's colour fit evened them), `playermin` (the
-  picture and a turned one while minimised), `playerlib` (on the Library's browser; the user's open of the same file; a
-  photo), `playerout`.
+  refuses `play` then). Hook lines: `tab: <place>`, `library: agent: <label>`, at the end `library: recent [...]` and
+  `library: media [...]` (the editor's, `Library::videos`); `uopen=<file>` opens as the user; `press=` presses the
+  rail's places (`rail-library`, …); none of it looked for or formatted without the hook. Tests: `agent::tests::aims`,
+  `shapes`, `checks` (the open's checks again), `opening` (taken before or while it waits, given up and never taken
+  afterwards, taken but never finished), `refusals` (an output streaming, the read roots, a Grab still of a player no
+  longer shown, nothing open); `library::tests::agent_open` (a file without a trailer refused with the user's kept; an
+  open given up (`Late`) that the window's pass takes afterwards not carried out; exactly the files given, its `.lrv`
+  beside it not paired; its length and rate, the mark, the recents, a change asking for a pass, the frame read back, a
+  seek by time and past the end, a zoom or a preset keeping a view that follows a subject and a yaw taking over, the GPU
+  lock held past the bound (the Viewer's own in GATE's place, `Viewer::gated`, waited for 100 ms in unit tests: GATE
+  held so long would stall the other tests' GPU work), the changes refused under the lock while an output streams, a
+  tracking run and auto framing's analysis refusing an open in the window's pass, the user's open of the same file, its
+  Grab still running refusing an open and one of another recording not, a change on a player another open replaced
+  refused, a `.lrv` alone playing its proxy with its path as given, a photo); `live::tests::running_now`, `picked` (the
+  source picked: the Viewer streamed from Go live; `Live::now`, which `main::uses` counts for `camera_release`, still
+  the output thread's published state) and `syphon` (Stop with the card on streams nothing); `tests/window.rs` `player`
+  (its length and rate; the sphere turned a quarter round is its picture shifted a quarter of its width; on synth's
+  patterned recording, `synth::Look::Pattern`, whose views differ: synth's flat lens greys come out one grey once the
+  stitch's colour fit evened them), `playermin` (the picture and a turned one while minimised), `playerlib` (on the
+  Library's browser; the user's open of the same file; a photo), `playerout`.
 - GPU tools (`server::render`). `catalog` (read): what the other two accept, from the app's tables (presets, the video
   sizes: 360 widths without the photos' 11904 and the flat sizes, codecs, rates and ranges, frame rates, looks with
   their names and aliases, the editor's adjustments, stabilisation modes, the flat projections and the Viewer's lens

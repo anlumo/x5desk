@@ -179,14 +179,22 @@ fn folders() {
         dl.join("VID_20260116_152935_00_603.insv"),
         old.join("VID_20260101_100000_00_500.insv"),
     ];
+    // the editor's media: a recent one, and two the recents no longer have, one of them gone, which are no items
+    let lost = d.join("card/VID_20260103_100000_00_502.insv");
+    let media = [
+        gone.clone(),
+        lost.clone(),
+        dl.join("VID_20260116_152935_00_603.insv"),
+    ];
     let f = look(
         &recent,
         &down,
+        &media,
         &[dl.clone(), ex.clone()],
         &HashMap::new(),
         0,
     );
-    assert_eq!(f.gone, HashSet::from([gone.clone()]));
+    assert_eq!(f.gone, HashSet::from([gone.clone(), lost]));
     let names = |v: &[Item]| -> Vec<Vec<String>> {
         v.iter()
             .map(|it| it.uris.iter().map(|u| album::name(u).to_owned()).collect())
@@ -228,7 +236,14 @@ fn folders() {
     // the one not there: dated by its name
     assert_eq!(f.items[2][1].date, 20260102100000);
     assert_eq!(f.facts.len(), 6, "{:?}", f.facts.keys());
-    let f2 = look(&recent, &down, &[dl.clone(), ex.clone()], &f.facts, 0);
+    let f2 = look(
+        &recent,
+        &down,
+        &media,
+        &[dl.clone(), ex.clone()],
+        &f.facts,
+        0,
+    );
     assert_eq!(f2.items, f.items);
     std::fs::remove_dir_all(&d).unwrap();
 }

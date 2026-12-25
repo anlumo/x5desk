@@ -10,17 +10,19 @@
 //! files (both tried). The handler queues the paths and wakes the UI, which takes them each frame ([`take`]) and opens
 //! them in the Library, never as a drop onto the Edit place's timeline; the launch's wait for its first frame.
 //!
-//! Quit: a plain Quit becomes the window's close, which the quit question may hold up (`quit.rs`), instead of AppKit's
-//! `terminate:`, whose end no question can stop. The app menu's Quit (Cmd-Q), which winit's menu sends to `terminate:`,
-//! is retargeted at the app's start ([`reroute`]); kAEQuitApplication (the Dock's Quit, a script's `quit`, the
-//! session's end) gets a handler of ours beside `odoc`'s. The menu's Quit and a plain quit event both ask for the close
-//! through the window's inbox (`inbox.rs`), having made the window able to draw first while work is unfinished
-//! ([`close`]: the app unhidden if it was hidden, Cmd-H, which the Dock's Quit leaves so; minimised windows restored;
-//! the app activated), so the quit question shows at once; with nothing unfinished the window is left as it is and
-//! closes unseen. A quit whose reason (kAEQuitReason) says the session ends (log out, restart, shut down, quit
-//! all: [`ends`]) goes on to `terminate:` at once instead, with no question, no inbox and nothing shown: its
-//! applicationWillTerminate reaches eframe's `on_exit`, whose end is bounded (the agents' hand-back too), then AppKit
-//! exits.
+//! Quit: a plain Quit becomes the window's close, which the questions may hold up (an unsaved project's, `unsaved.rs`,
+//! and the quit question, `quit.rs`), instead of AppKit's `terminate:`, whose end no question can stop. The app menu's
+//! Quit (Cmd-Q), built as `terminate:` (the menu bar of the table's, `menu/mac.rs`; winit's one-menu bar under the
+//! hook's `menubar=off`), is retargeted at the app's start ([`reroute`]); kAEQuitApplication (the Dock's Quit, a
+//! script's `quit`, the session's end) gets a handler of ours beside `odoc`'s. The menu's Quit and a plain quit event
+//! both ask for the close through the window's inbox (`inbox.rs`), having made the window able to draw first while a
+//! close would ask ([`close`], through [`front`]: the app unhidden if it was hidden, Cmd-H, which the Dock's Quit
+//! leaves so; minimised windows restored; the app activated), so the question shows at once; with nothing to ask
+//! about the window is left as it is and closes unseen. The menus' commands that show something call [`front`] alone,
+//! with no such gate. A quit whose reason (kAEQuitReason) says the
+//! session ends (log out, restart, shut down, quit all: [`ends`]) goes on to `terminate:` at once instead, with no
+//! question, no inbox and nothing shown, unsaved changes to the project lost: its applicationWillTerminate reaches
+//! eframe's `on_exit`, whose end is bounded (the agents' hand-back too), then AppKit exits.
 //!
 //! Safe: Apple events and menu actions arrive on the main thread from the event loop, between winit's callbacks, not
 //! inside an egui pass (the test hooks' presses and events too: [`press_quit`], [`send_quit`], [`send_open`], [`hide`],
@@ -32,8 +34,8 @@
 //! (objc2's methods are `extern "C-unwind"`). Launching and reopening (a click on the Dock icon) stay AppKit's, and
 //! AppKit still sends `applicationDidFinishLaunching:` after a launch `odoc` of ours (tried). NSAppleEventManager's
 //! `setEventHandler:…` is the documented way to override an AppKit handler (from `applicationWillFinishLaunching:`,
-//! which winit's delegate lacks: its notification is the same point), and winit's own classes stay untouched (its menu
-//! item only gets another target and action).
+//! which winit's delegate lacks: its notification is the same point), and winit's own classes stay untouched (the
+//! Quit item, ours or winit's, only gets another target and action).
 
 use crate::inbox::{self, Ask};
 use eframe::egui;
@@ -58,10 +60,11 @@ use std::{
 /// Under the test hook (main sets it): a plain Quit's close says on stderr what it did to show the window ([`close`]).
 pub static HOOK: AtomicBool = AtomicBool::new(false);
 
-/// The user's exports run or wait, as the window's pass saw them last (`App::logic`; they begin in a pass): with
-/// agents' unfinished work ([`AGENTS`]) what a close would ask about, and a plain Quit's handler shows the window
-/// first only then ([`close`]).
-pub static EXPORTS: AtomicBool = AtomicBool::new(false);
+/// A close would ask by the window's pass's side of the work, as the pass saw it last (`App::logic`, from
+/// `quit::pass_would_ask`): the user's exports run or wait (they begin in a pass), a live output runs, or the project
+/// has changes neither saved nor dropped. With agents' unfinished work ([`AGENTS`], never part of this word) what a
+/// close would ask about, and a plain Quit's handler shows the window first only then ([`close`]).
+pub static ASKS: AtomicBool = AtomicBool::new(false);
 
 /// The window's hosting of agents, once it hosts ([`agents`]): their unfinished work read at the quit itself, as an
 /// agent may begin or end some while the window runs no pass.
@@ -113,7 +116,7 @@ define_class!(
         }
 
         /// kAEQuitApplication: the session ends ([`ends`]): AppKit's own quit at once, else the window's close, shown
-        /// first while work is unfinished ([`close`]). Only an event this process sent itself from another thread,
+        /// first while the close would ask ([`close`]). Only an event this process sent itself from another thread,
         /// which nothing does ([`send_quit`] sends from the main thread's run loop), comes off the main thread, where
         /// nothing of AppKit's may be touched: the window's close alone.
         #[unsafe(method(quitEvent:reply:))]
@@ -228,8 +231,8 @@ define_class!(
             }
         }
 
-        /// The app menu's Quit (Cmd-Q), retargeted here ([`reroute`]): the window's close, shown first while work is
-        /// unfinished ([`close`]).
+        /// The app menu's Quit (Cmd-Q), retargeted here ([`reroute`]): the window's close, shown first while the close
+        /// would ask ([`close`]).
         #[unsafe(method(quit:))]
         fn quit(&self, _sender: Option<&AnyObject>) {
             close(MainThreadMarker::from(self))
@@ -238,23 +241,34 @@ define_class!(
 );
 
 /// A plain Quit's close (the menu's, a quit event's but the session's end), from the handler on the main thread, asked
-/// through the window's inbox. While work a close would end is unfinished (the user's exports, [`EXPORTS`]; agents'
-/// renders or recording, [`AGENTS`], a panic in that read counted so: [`caught`]) the window is made able to draw
-/// first (a hidden app unhidden, minimised windows restored, the app activated), so the quit question shows at once:
-/// the pass that takes the close would restore the window too (`App::logic`, which asks AppKit: egui never hears of a
-/// minimise the user made), but a hidden window's pass runs on eframe's timer, which App Nap may stretch. With nothing
-/// unfinished the window is left as it is, and the pass closes it unseen. Under the hook ([`HOOK`]) what it did is
-/// said before the close is asked: `x5desk: finder: quit: unhidden <bool>, restored <n>, the app activated`, or `…
-/// nothing unfinished, the window left as it is`.
+/// through the window's inbox. While the close would ask (by the pass's side, [`ASKS`]: the user's exports, a live
+/// output, an unsaved project; or agents' renders or recording, [`AGENTS`], a panic in that read counted so:
+/// [`caught`]) the window is made able to draw first ([`front`]), so the question shows at once: the pass that takes
+/// the close would restore the window too (`App::logic`, which asks AppKit: egui never hears of a minimise the user
+/// made), but a hidden window's pass runs on eframe's timer, which App Nap may stretch. With nothing to ask about the
+/// window is left as it is, and the pass closes it unseen. Under the hook ([`HOOK`]) what it did is said before the
+/// close is asked: `x5desk: finder: quit: unhidden <bool>, restored <n>, the app activated`, or `… nothing
+/// unfinished, the window left as it is`.
 fn close(mtm: MainThreadMarker) {
     let agents = || AGENTS.get().is_some_and(|h| !h.unfinished().is_empty());
-    let busy = EXPORTS.load(Relaxed) || caught(agents);
+    let busy = ASKS.load(Relaxed) || caught(agents);
     if !busy {
         if HOOK.load(Relaxed) {
             eprintln!("x5desk: finder: quit: nothing unfinished, the window left as it is")
         }
         return inbox::push(Ask::Close);
     }
+    let (hidden, n) = front(mtm);
+    if HOOK.load(Relaxed) {
+        eprintln!("x5desk: finder: quit: unhidden {hidden}, restored {n}, the app activated")
+    }
+    inbox::push(Ask::Close)
+}
+
+/// Makes the window able to draw, on the main thread, with no gate: the app unhidden if it was hidden (Cmd-H),
+/// minimised windows restored, the app activated (a plain Quit's [`close`] while it would ask; the menus' commands
+/// that show something, `menu/mac.rs`); whether it unhid the app, and how many windows it restored.
+pub(crate) fn front(mtm: MainThreadMarker) -> (bool, usize) {
     let app = NSApplication::sharedApplication(mtm);
     let hidden = app.isHidden();
     if hidden {
@@ -268,10 +282,7 @@ fn close(mtm: MainThreadMarker) {
     // (`activate` is macOS 14's; winit's `Focus` calls this one too)
     #[allow(deprecated)]
     app.activateIgnoringOtherApps(true);
-    if HOOK.load(Relaxed) {
-        eprintln!("x5desk: finder: quit: unhidden {hidden}, restored {n}, the app activated")
-    }
-    inbox::push(Ask::Close)
+    (hidden, n)
 }
 
 /// Whether `busy` says work is unfinished, a panic in it counted so (the window then shown, and the pass decides):
@@ -324,7 +335,8 @@ fn reason(ev: &NSAppleEventDescriptor) -> Option<u32> {
         .or(Some(d.enumCodeValue()).filter(|&c| c != 0))
 }
 
-/// The app menu's Quit item: winit's (`terminate:`), or ours once [`reroute`]d.
+/// The app menu's Quit item: as built (`terminate:`: the table's, `menu/mac.rs`, or winit's under `menubar=off`), or
+/// ours once [`reroute`]d.
 fn quit_items(
     mtm: MainThreadMarker,
 ) -> Vec<(Retained<objc2_app_kit::NSMenu>, isize, Retained<NSMenuItem>)> {
@@ -347,8 +359,8 @@ fn quit_items(
     v
 }
 
-/// Retargets the app menu's Quit (winit's, `terminate:`) at the window's close; main thread, once winit's menu is up
-/// (the app creator). Said on stderr when there is none.
+/// Retargets the app menu's Quit (`terminate:`: the table's bar's, or winit's under the hook's `menubar=off`) at the
+/// window's close; main thread, once the bar is up (the app creator). Said on stderr when there is none.
 pub fn reroute() {
     let Some(mtm) = MainThreadMarker::new() else {
         return;

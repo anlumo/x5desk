@@ -412,6 +412,12 @@ impl Gone {
             auto: None,
         }
     }
+
+    /// Its alert shows: the start avoided the lost GPU and nothing was chosen yet (`lost` stays for Graphics after the
+    /// choice, which only sets `chose`).
+    pub fn alerting(&self) -> bool {
+        self.chose.is_none() && matches!(self.ask, gpu::Ask::Other { .. })
+    }
 }
 
 /// What the window's start check failed on ([`gpu::CHECK`]) as this start found it: Graphics says it, the alert
@@ -1218,6 +1224,13 @@ fn anyway(run: &str, flag: &Option<String>) -> String {
     }
 }
 
+/// Whether [`alerts`] has one to show: the lost GPU's, else the start check's, not once x5desk starts again for the
+/// lost one.
+fn alerting(lost: Option<&Gone>, check: Option<&Check>) -> bool {
+    let again = lost.is_some_and(|g| g.chose == Some(Choice::Again));
+    lost.is_some_and(Gone::alerting) || (!again && check.is_some_and(|k| k.chose.is_none()))
+}
+
 /// The alerts at a start ([`Settings::alert`]) with x5desk on the GPU named `run`, one at a time, each until answered:
 /// the lost GPU's first ([`gpu::Ask::Other`]: what happened, the GPU and when; [`chosen`]), as its Try the lost one
 /// again starts x5desk again, whose start checks the GPUs again; then the start check's ([`Check`]: the GPU it passed
@@ -1922,6 +1935,11 @@ impl Settings {
         );
     }
 
+    /// An alert of a start asks ([`alerting`]): a modal state for the menus.
+    pub fn alerting(&self) -> bool {
+        alerting(self.lost.as_ref(), self.check.as_ref())
+    }
+
     /// The alerts at a start ([`alerts`]). True: start again (Try the lost one again).
     pub fn alert(&mut self, ctx: &egui::Context) -> bool {
         let (run, fell) = (&self.run.name, self.fell);
@@ -2055,6 +2073,79 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A start's alerts ask (the menus' modal state, `Settings::alerting`) exactly while [`alerts`] shows one: the lost
+    /// GPU's only while the start avoided that GPU and nothing was chosen yet (not after a choice, `lost` staying for
+    /// Graphics; not when the start took another GPU or the lost one as the only one); the start check's until
+    /// answered, after the lost GPU's, not once x5desk starts again.
+    #[test]
+    fn alerting() {
+        let l = || gpu::Lost {
+            name: "GPU".into(),
+            vendor: 0,
+            device: 0,
+            driver: String::new(),
+            at: 0,
+            why: String::new(),
+        };
+        let g = |ask| Gone::new(l(), ask, PathBuf::new());
+        assert!(g(gpu::Ask::Other { here: true }).alerting());
+        assert!(g(gpu::Ask::Other { here: false }).alerting());
+        for c in [Choice::Keep, Choice::Always, Choice::Again] {
+            let mut x = g(gpu::Ask::Other { here: true });
+            x.chose = Some(c);
+            assert!(!x.alerting(), "{c:?}");
+        }
+        assert!(!g(gpu::Ask::No).alerting());
+        assert!(!g(gpu::Ask::Only).alerting());
+        // both alerts, against what `alerts` draws (its modal's buttons), faded in or out; no choice is made, so no
+        // settings file is written
+        let mut p = Prefs::load(None);
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx);
+        ctx.enable_accesskit();
+        let mut t = 0.0;
+        let mut shows = |lost: &mut Option<Gone>, check: &mut Option<Check>| {
+            let mut on = false;
+            for _ in 0..5 {
+                t += 0.1;
+                let raw = egui::RawInput {
+                    time: Some(t),
+                    ..Default::default()
+                };
+                let mut o = ctx.run_ui(raw, |ui| {
+                    alerts(ui.ctx(), &mut p, "GPU", false, lost, check);
+                });
+                o.textures_delta.clear();
+                let u = o.platform_output.accesskit_update.expect("AccessKit is on");
+                on = (u.nodes.iter()).any(|(_, x)| x.role() == egui::Role::Button)
+            }
+            on
+        };
+        let over = gpu::Failed::Over("B".into(), "why".into());
+        let mut seen = [0; 2];
+        for ask in [
+            None,
+            Some(gpu::Ask::No),
+            Some(gpu::Ask::Only),
+            Some(gpu::Ask::Other { here: true }),
+        ] {
+            for chose in [None, Some(Choice::Keep), Some(Choice::Again)] {
+                for k in [None, Some(None), Some(Some(Choice::Keep))] {
+                    let mut lost = ask.map(|a| Gone { chose, ..g(a) });
+                    let mut check = k.map(|chose| Check {
+                        f: over.clone(),
+                        chose,
+                        auto: None,
+                    });
+                    let a = super::alerting(lost.as_ref(), check.as_ref());
+                    assert_eq!(a, shows(&mut lost, &mut check), "{ask:?} {chose:?} {k:?}");
+                    seen[a as usize] += 1;
+                }
+            }
+        }
+        assert!(seen[0] > 5 && seen[1] > 5, "{seen:?}");
+    }
 
     /// Saved and read back; a new file gets an id of its own, kept across loads; unknown lines are skipped. The
     /// language: none (System) until picked, a tag of `l10n::LOCALES` after, an unknown one System again; under a

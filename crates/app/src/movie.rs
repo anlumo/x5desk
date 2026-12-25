@@ -20,6 +20,18 @@ use std::{
 use stitch::{Ctx, Preview, View};
 use video::Gpu;
 
+/// The movie's plain keys in input `i`, none while `busy` (`menu::busy`) and none with Cmd held (off macOS
+/// Ctrl, nor Alt there): Space plays or pauses, ← and → (with Shift too: a movie has no hop) a frame.
+pub fn keys(i: &egui::InputState, busy: bool) -> (bool, Option<isize>) {
+    use crate::menu::bare;
+    use egui::Key as K;
+    if busy {
+        return (false, None);
+    }
+    let step = (bare(i, K::ArrowLeft).map(|_| -1)).or(bare(i, K::ArrowRight).map(|_| 1));
+    (bare(i, K::Space).is_some(), step)
+}
+
 pub struct Movie {
     g: Arc<Gpu>,
     pub path: PathBuf,
@@ -270,28 +282,32 @@ impl Movie {
         rp.draw(0..3, 0..1);
     }
 
+    /// Whether it plays.
+    pub fn playing(&self) -> bool {
+        self.playing
+    }
+
+    /// The frame sought, else the one shown (0 before the first).
+    pub(crate) fn at(&self) -> usize {
+        self.want.or(self.held.map(|p| p.k)).unwrap_or(0)
+    }
+
     /// Shows frame `k` ± 1, paused.
-    fn step(&mut self, d: isize) {
+    pub(crate) fn step(&mut self, d: isize) {
         self.play(false);
-        let k = self.want.or(self.held.map(|p| p.k)).unwrap_or(0);
-        self.seek(k.saturating_add_signed(d));
+        self.seek(self.at().saturating_add_signed(d));
     }
 
     /// The side panel's View section (a flat video: it shows as it is), the seek bar and the transport row, the
     /// picture with its overlays.
     pub fn ui(&mut self, ui: &mut egui::Ui, rs: &RenderState) {
-        let (space, left, right) = ui.input(|i| {
-            (
-                i.key_pressed(egui::Key::Space),
-                i.key_pressed(egui::Key::ArrowLeft),
-                i.key_pressed(egui::Key::ArrowRight),
-            )
-        });
-        if space {
+        let busy = crate::menu::busy(ui.ctx());
+        let (play, step) = ui.input(|i| keys(i, busy));
+        if play {
             self.play(!self.playing);
         }
-        if left || right {
-            self.step(if left { -1 } else { 1 });
+        if let Some(d) = step {
+            self.step(d);
         }
         let sphere = self.sphere();
         viewer::side(ui, |ui| {

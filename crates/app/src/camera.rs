@@ -307,9 +307,11 @@ pub struct Cam {
     pub agent_del: Option<String>,
     pub disc: bool,
     /// the wait text as the not-connected state drew it in the last pass, the delete's as the header did (the test
-    /// hook says them)
+    /// hook says them); a question of its or Bluetooth's drawn in the last pass (the menus' modal state,
+    /// [`Cam::asking`])
     pub drew_wait: Option<String>,
     pub drew_del: Option<String>,
+    pub drew_ask: bool,
 }
 
 /// The model the panel's header names: the connected camera's own, else the X6 on USB, which the window doesn't connect
@@ -542,6 +544,7 @@ impl Cam {
             disc: false,
             drew_wait: None,
             drew_del: None,
+            drew_ask: false,
         }
     }
 
@@ -637,6 +640,22 @@ impl Cam {
 
     pub fn refresh(&self) {
         let _ = self.w.tx.send(Cmd::Refresh);
+    }
+
+    /// Disconnect (the header's, the menus' while the window hosts no agents): while an agent's recording runs on the
+    /// camera (`agent_rec`, as the Camera place read it this pass) the window asks first (`disc`, `App::agents_acts`).
+    pub fn disconnect(&mut self) {
+        match self.agent_rec {
+            Some(_) => self.disc = true,
+            None => drop(self.w.tx.send(Cmd::Disconnect)),
+        }
+    }
+
+    /// One of its questions shows: a camera change's (on the Library and the Camera place), Bluetooth's station mode
+    /// (on the Link face), as the last pass drew them (`drew_ask`, which the window clears before each pass's screens):
+    /// one asked and not drawn (another place shows, the camera connected meanwhile) holds no key of the menus'.
+    pub fn asking(&self) -> bool {
+        self.drew_ask
     }
 
     /// Copies the items' files into the download folder: from the camera, or a card's imported.
@@ -921,6 +940,7 @@ impl Cam {
             ui.ctx().request_repaint_after(Duration::from_secs(1));
         }
         let model = header_model(i);
+        let mut disc = false;
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
             tile(ui, 36.0);
@@ -1075,12 +1095,15 @@ impl Cam {
                 && (btn(ui, None, s, false, false, None, true).clicked()
                     || (s == "Disconnect" && crate::press::hit("disconnect")))
             {
-                match (s, self.agent_rec) {
-                    ("Disconnect", Some(_)) => self.disc = true,
+                match s {
+                    "Disconnect" => disc = true,
                     _ => drop(self.w.tx.send(Cmd::Disconnect)),
                 }
             }
         });
+        if disc {
+            self.disconnect()
+        }
     }
 
     /// Auto-connect's switch.
@@ -1210,7 +1233,8 @@ impl Cam {
         viewer::section(ui, true, |ui| {
             caps(ui, "Bluetooth and Wi-Fi");
             if let Some(b) = &mut self.bt {
-                a = b.ui(ui, usb)
+                a = b.ui(ui, usb);
+                self.drew_ask |= b.asking()
             }
         });
         match a {
@@ -1271,6 +1295,7 @@ impl Cam {
             if btn(ui, None, "Sync time…", false, false, None, true)
                 .on_hover_text(t("Set the camera clock and time zone to this computer's"))
                 .clicked()
+                || crate::press::hit("sync-time")
             {
                 self.ask = Some(Ask::Time);
             }
@@ -1533,7 +1558,7 @@ impl Cam {
         q.save();
     }
 
-    /// The confirmation of a camera change (the Library's too).
+    /// The confirmation of a camera change (the Library's too); `drew_ask` set while it shows.
     pub fn dialog(&mut self, ctx: &egui::Context) {
         let Some(a) = &self.ask else { return };
         let mut go = None;
@@ -1610,6 +1635,8 @@ impl Cam {
                 let _ = self.w.tx.send(c);
             }
         }
+        // drawn, and not answered in this pass
+        self.drew_ask |= self.ask.is_some();
     }
 }
 

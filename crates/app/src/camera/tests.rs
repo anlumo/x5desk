@@ -264,6 +264,39 @@ fn connect_press() {
     assert!(cmd.try_recv().is_err(), "no Connect shown");
 }
 
+/// The menus' modal state takes a question as drawn ([`Cam::asking`], over `drew_ask`, which the window clears before
+/// each pass's screens): a camera change's is one while it shows, and none while still asked on another place;
+/// Bluetooth's station-mode question likewise on the Link face, and none behind another face (the camera connected).
+#[test]
+fn asking_drawn() {
+    let q = Arc::new(Mutex::new(dl::Queue::load(None)));
+    let (mut c, _up, _cmd) = headless(std::env::temp_dir().join("x5desk-none"), q);
+    let ctx = egui::Context::default();
+    let pass = |c: &mut Cam, f: &dyn Fn(&mut Cam, &mut egui::Ui)| {
+        c.drew_ask = false;
+        let mut o = ctx.run_ui(Default::default(), |ui| f(c, ui));
+        o.textures_delta.clear();
+    };
+    c.ask = Some(Ask::Time);
+    assert!(!c.asking(), "asked, not drawn yet");
+    pass(&mut c, &|c, ui| c.dialog(ui.ctx()));
+    assert!(c.asking(), "shown");
+    pass(&mut c, &|_, _| {});
+    assert!(
+        !c.asking() && c.ask.is_some(),
+        "another place: asked, not shown"
+    );
+    c.ask = None;
+    let mut b = bt::Bt::new(&ctx, bt::off(), "client-id".into(), vec![]);
+    b.ask_join();
+    c.bt = Some(b);
+    pass(&mut c, &|c, ui| c.link(ui));
+    assert!(c.asking(), "the Link face: shown");
+    pass(&mut c, &|_, _| {});
+    let asked = c.bt.as_ref().is_some_and(bt::Bt::asking);
+    assert!(!c.asking() && asked, "another face: asked, not shown");
+}
+
 /// The header's Webcam Mode pill where its UVC capture doesn't run ([`crate::webcam::UVC`]: V4L2) is shown disabled,
 /// and a click on it leaves the live preview picked (it stopped a running one); on Linux the click picks it. A capture
 /// replayed (the hook's `webcam=<file>`) is picked anywhere.

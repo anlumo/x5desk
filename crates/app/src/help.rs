@@ -1,4 +1,5 @@
-//! Help, by the rail's places: Keyboard and mouse (every place's keys, [`KEYS`]), a page per place ([`guide`]: headed
+//! Help, by the rail's places: Keyboard and mouse (every place's keys, [`KEYS`], with the menus' commands' from their
+//! table, `menu::help_rows`), a page per place ([`guide`]: headed
 //! paragraphs, the place's keys beside them) and About: versions, the licences of every bundled model and table with
 //! what is known about their training data (texts from `crates/*/models/`), of the fonts (`fonts/`) and, on macOS, of
 //! what x5desk.app carries besides (Syphon.framework, our OBS plugin). The texts here are source text, looked up where
@@ -115,6 +116,11 @@ impl Page {
     fn title(self) -> &'static str {
         PAGES[self as usize].1
     }
+
+    /// Its hook name (`help=`, the hook's `help: page <name>`).
+    pub fn name(self) -> &'static str {
+        PAGES[self as usize].3
+    }
 }
 
 /// The test hook's `help=<page>[:<row>]`: the page by its hook name (today's or one of [`OLD`]) or title, else Keys;
@@ -129,8 +135,9 @@ fn hook(h: &str) -> (Page, Option<usize>) {
     (Page::parse(p).unwrap_or(Page::Keys), r)
 }
 
-/// Place (a page's title, or the window), keys, what.
-const KEYS: [(&str, &str, &str); 31] = [
+/// Place (a page's title, or the window), keys, what: the keys of no menu command (those are the table's,
+/// `menu::help_rows`, on the cards beside these).
+const KEYS: [(&str, &str, &str); 28] = [
     ("Library", "Click", "Select an item"),
     (
         "Library",
@@ -180,8 +187,6 @@ const KEYS: [(&str, &str, &str); 31] = [
         "K",
         "Reframing key at the playhead from the viewer's view",
     ),
-    ("Edit", concat!(cmd!(), "+Z"), "Undo"),
-    ("Edit", concat!(cmd!(), "+Shift+Z, ", cmd!(), "+Y"), "Redo"),
     ("Edit", "← / →", "Playhead one frame back / forward"),
     ("Edit", "Shift+← / →", "Playhead one second back / forward"),
     (
@@ -197,7 +202,7 @@ const KEYS: [(&str, &str, &str); 31] = [
     (
         "Camera",
         "Space",
-        "Press the shutter (no field or button focused)",
+        "Press the shutter (no field or button focused, no menu open)",
     ),
     (
         "Camera",
@@ -223,11 +228,6 @@ const KEYS: [(&str, &str, &str); 31] = [
         "Window",
         "Drop a file",
         "Open it (on Edit: a recording onto the timeline, a music file as the music)",
-    ),
-    (
-        "Window",
-        concat!(cmd!(), "+Plus / ", cmd!(), "+Minus / ", cmd!(), "+0"),
-        "Make the interface larger / smaller / normal",
     ),
     (
         "Window",
@@ -425,10 +425,12 @@ fn guide(p: Page) -> Guide {
                 (
                     "Timeline",
                     "Edit on the rail holds the editor. Drag recordings from Media onto the timeline, or \
-                     double-click one to append it (Media lists the timeline's recordings, then the Library's recent \
-                     and downloaded ones; + adds a file). Trim clips at their edges, split them at the playhead (S), \
-                     reorder them by dragging, delete the selected one (Delete); a clip's menu (right click) moves, \
-                     splits, duplicates or deletes it. Click the project's name for New, Open, Save and Save as.",
+                     double-click one to append it (Media lists the timeline's recordings, then those downloaded and \
+                     those you opened in the Library, which File › Open Recent › Clear Menu leaves there; + adds a \
+                     file). Trim clips at their edges, split them at the playhead (S), reorder them by dragging, \
+                     delete the selected one (Delete); a clip's menu (right click) moves, splits, duplicates or \
+                     deletes it. Click the project's name for New, Open, Save and Save as. With changes not saved, \
+                     New, Open and closing x5desk ask first: Save, Don't Save or Cancel.",
                 ),
                 (
                     "Clip and Reframe",
@@ -659,10 +661,12 @@ fn guide(p: Page) -> Guide {
                 ),
                 (
                     "Quitting",
-                    "Closing x5desk while your exports, or an agent's render or recording, still run asks first and \
-                     lists them: Quit when done (agents get no new requests meanwhile, and x5desk quits once they \
-                     end), Quit now (they end, your exports too) or Cancel. Agents' downloads go on when an agent \
-                     next uses x5desk.",
+                    "Closing x5desk while your exports, a live output, or an agent's render or recording still run \
+                     asks first and lists them: Quit when done (agents get no new requests meanwhile, and x5desk quits \
+                     once they end; the live outputs stop then), Quit now (they end, your exports and the live \
+                     outputs too) or Cancel; with only live outputs running, Quit now or Cancel. Agents' downloads go \
+                     on when an agent next uses x5desk. A project with changes not saved is asked about first: Save, \
+                     Don't Save or Cancel.",
                 ),
                 (
                     "Where files go",
@@ -1117,7 +1121,7 @@ impl Help {
             keys(ui);
             return;
         }
-        let keys = KEYS.iter().any(|k| k.0 == title);
+        let keys = !rows(Some(title)).is_empty();
         if keys && w >= 420.0 + 24.0 + 260.0 {
             let aw = (w - 24.0 - 740.0).clamp(260.0, 340.0);
             let tw = (w - 24.0 - aw).min(740.0);
@@ -1130,7 +1134,7 @@ impl Help {
                 });
                 ui.allocate_ui_with_layout(vec2(aw, 0.0), col, |ui| {
                     ui.set_width(aw);
-                    if card(ui, head, title, true) {
+                    if card(ui, head, Some(title), true) {
                         self.page = Page::Keys
                     }
                 });
@@ -1140,7 +1144,7 @@ impl Help {
             text(ui);
             if keys {
                 ui.add_space(14.0);
-                if card(ui, head, title, true) {
+                if card(ui, head, Some(title), true) {
                     self.page = Page::Keys
                 }
             }
@@ -1438,14 +1442,15 @@ impl Help {
     }
 }
 
-/// Every place's keys, a card each, in two columns when they fit; the window's last.
+/// Every place's keys, a card each, in two columns when they fit; the window's, then the menu commands' last.
 fn keys(ui: &mut Ui) {
-    let mut places: Vec<&str> = vec![];
+    let mut places: Vec<Option<&str>> = vec![];
     for k in KEYS {
-        if !places.contains(&k.0) {
-            places.push(k.0)
+        if !places.contains(&Some(k.0)) {
+            places.push(Some(k.0))
         }
     }
+    places.push(None);
     let n = if ui.available_width() >= 2.0 * 300.0 + 16.0 {
         2
     } else {
@@ -1454,13 +1459,36 @@ fn keys(ui: &mut Ui) {
     ui.spacing_mut().item_spacing = vec2(16.0, 16.0);
     ui.columns(n, |c| {
         // each card into the shorter column
-        let mut rows = [0; 2];
-        for w in places {
-            let i = (n == 2 && rows[1] < rows[0]) as usize;
-            rows[i] += 2 + KEYS.iter().filter(|k| k.0 == w).count();
-            card(&mut c[i], w, w, false);
+        let mut h = [0; 2];
+        for p in places {
+            let i = (n == 2 && h[1] < h[0]) as usize;
+            h[i] += 2 + rows(p).len();
+            card(&mut c[i], p.unwrap_or(MENU), p, false);
         }
     });
+}
+
+/// The Keys page's card of the menus' commands' keys.
+const MENU: &str = "Menu commands";
+
+/// A keys card's rows, key and what (source texts): `place`'s own ([`KEYS`]), then the menus' commands' with it
+/// (`menu::help_rows`, built once: Undo and Redo on Edit's; on macOS their first key as the bar shows it,
+/// `menu::mac::relabel`); with none the menus' commands' of no place (Keys page's last card).
+fn rows(place: Option<&str>) -> Vec<(String, &'static str)> {
+    static MENU: std::sync::LazyLock<Vec<crate::menu::Row>> =
+        std::sync::LazyLock::new(|| crate::menu::help_rows(crate::menu::OS));
+    let own = (KEYS.iter())
+        .filter(|k| Some(k.0) == place)
+        .map(|k| (t(k.1).to_string(), k.2));
+    // macOS: the keys as the bar shows them, AppKit's localisation for the keyboard layout included
+    #[cfg(target_os = "macos")]
+    let shown = |r: &crate::menu::Row| crate::menu::mac::relabel(r.id, &r.keys);
+    #[cfg(not(target_os = "macos"))]
+    let shown = |_: &crate::menu::Row| None;
+    let menu = (MENU.iter())
+        .filter(|r| r.tag == place)
+        .map(|r| (shown(r).unwrap_or_else(|| r.keys.clone()), r.title));
+    own.chain(menu).collect()
 }
 
 /// `s` wrapped in a column `w` wide.
@@ -1471,10 +1499,11 @@ fn cell(ui: &mut Ui, w: f32, s: impl Into<egui::WidgetText>) {
     });
 }
 
-/// The design's keys card: `head` in small caps over `place`'s keys; `more`: the link to every place's keys, true
-/// when clicked.
-fn card(ui: &mut Ui, head: &str, place: &str, more: bool) -> bool {
+/// The design's keys card: `head` in small caps over `place`'s keys ([`rows`]; none: the menus' commands'); `more`: the
+/// link to every place's keys, true when clicked.
+fn card(ui: &mut Ui, head: &str, place: Option<&str>, more: bool) -> bool {
     let mut go = false;
+    let rows = rows(place);
     egui::Frame::new()
         .fill(SURFACE)
         .stroke((1.0, DIVIDER))
@@ -1487,10 +1516,10 @@ fn card(ui: &mut Ui, head: &str, place: &str, more: bool) -> bool {
             let w = ui.available_width();
             let mono = FontId::monospace(12.0);
             // the keys' column as wide as its widest, at most two fifths of the card
-            let kw = (KEYS.iter().filter(|k| k.0 == place))
+            let kw = (rows.iter())
                 .map(|k| {
                     ui.painter()
-                        .layout_no_wrap(t(k.1).into(), mono.clone(), TEXT)
+                        .layout_no_wrap(k.0.clone(), mono.clone(), TEXT)
                         .size()
                         .x
                 })
@@ -1499,17 +1528,24 @@ fn card(ui: &mut Ui, head: &str, place: &str, more: bool) -> bool {
                 .ceil();
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing = vec2(14.0, 8.0);
-                for (_, k, d) in KEYS.iter().filter(|k| k.0 == place) {
+                for (k, d) in &rows {
                     ui.horizontal_top(|ui| {
-                        cell(ui, kw, RichText::new(t(k)).font(mono.clone()).color(TEXT));
+                        cell(ui, kw, RichText::new(k).font(mono.clone()).color(TEXT));
                         let s = RichText::new(t(d)).size(12.0).color(SECOND);
                         ui.add(Label::new(s).wrap());
                     });
                 }
             });
-            if place == "Edit" {
-                let s = "The editor's keys act while no text field has the focus.";
-                ui.add(Label::new(RichText::new(t(s)).size(12.0).color(QUIET)).wrap());
+            let note = match place {
+                Some("Viewer") => "The Viewer's keys act while no field or button has the focus and no menu is open.",
+                Some("Edit") => {
+                    "The keys without {cmd} act while no field or button has the focus and no menu is open; in a \
+                     text field {cmd}+Z and {cmd}+Shift+Z undo and redo the typing."
+                }
+                _ => "",
+            };
+            if !note.is_empty() {
+                ui.add(Label::new(RichText::new(para(note)).size(12.0).color(QUIET)).wrap());
             }
             if more {
                 let s = RichText::new(t("Every place's keys: Keyboard and mouse"))
@@ -1670,17 +1706,30 @@ mod tests {
         assert!(env!("X5_DEPS").contains("eframe 0.37"));
     }
 
-    /// The shortcuts name the modifier egui's `command` is on this system, the keys table and the texts alike.
+    /// The shortcuts name the modifier egui's `command` is on this system, the keys table and the texts alike, and the
+    /// menus' rows (`menu::help_rows`) the one of each OS.
     #[test]
     fn modifier() {
         let (on, off) = match cfg!(target_os = "macos") {
             true => ("Cmd+", "Ctrl+"),
             false => ("Ctrl+", "Cmd+"),
         };
+        // Undo's row is the menus' (their table's), on the Edit card
         assert!(
-            KEYS.iter()
-                .any(|k| k.1 == format!("{on}Z") && k.2 == "Undo")
+            rows(Some("Edit"))
+                .iter()
+                .any(|k| k.0 == format!("{on}Z") && k.1 == "Undo")
         );
+        use crate::menu::Os;
+        for (os, off) in [
+            (Os::Mac, "Ctrl+"),
+            (Os::Linux, "Cmd+"),
+            (Os::Windows, "Cmd+"),
+        ] {
+            for r in &crate::menu::help_rows(os) {
+                assert!(!r.keys.contains(off), "{os:?}: {r:?}");
+            }
+        }
         let texts: Vec<String> = (PAGES.iter())
             .flat_map(|p| {
                 let (a, b, c) = guide(p.0);
@@ -1699,6 +1748,135 @@ mod tests {
         }
         assert!(para(PAGES[0].2).contains(&format!("{on}Plus")));
         assert!((guide(Page::Library).2.iter()).any(|t| para(t.1).contains(&format!("{on}click"))));
+    }
+
+    /// The menus' commands on Help's cards (`menu::help_rows`), for each OS: exactly the table's items whose key there
+    /// has Cmd, Ctrl, Control or Alt, or is a function key, with its second keys (Shift alone, as Shift+←, is none of
+    /// them), on macOS AppKit's own items of the bar too (Hide, Hide Others, Minimize) and x5desk Help's row saying
+    /// what Cmd-? does there, elsewhere F10's row, which opens the logo's menu; no key of theirs on a card twice, nor
+    /// on a card beside a row of its own (`KEYS`); Undo and Redo on the Edit card, the rest on the Keys page's Menu
+    /// commands card.
+    #[test]
+    fn menu_card() {
+        use crate::menu::{Cmd, F10, HELP_MAC, Os, help_rows, items};
+        for os in [Os::Mac, Os::Linux, Os::Windows] {
+            let mut rows = help_rows(os);
+            let mac = os == Os::Mac;
+            // off macOS F10's, the logo's menu, last: no item's
+            if !mac {
+                let r = rows.pop().unwrap();
+                assert_eq!(
+                    (r.keys.as_str(), r.title, r.tag),
+                    ("F10", "Open the menu", None)
+                );
+            }
+            assert!(rows.iter().all(|r| r.id != F10.0), "{os:?}");
+            // the rows as a multiset: each such item's title once (macOS's Help row its own), with its key first
+            let title = |i: &crate::menu::Item| match i.cmd() {
+                Some(Cmd::Help) if mac => HELP_MAC,
+                _ => i.title,
+            };
+            let mut want: Vec<(&str, String)> = items()
+                .filter(|i| !i.mac_only || mac)
+                .filter_map(|i| Some((title(i), i.keys.on(os).filter(|k| !k.bare())?.text(os))))
+                .collect();
+            let mut got: Vec<(&str, String)> = (rows.iter())
+                .map(|r| (r.title, r.keys.split(", ").next().unwrap().to_string()))
+                .collect();
+            want.sort();
+            got.sort();
+            assert_eq!(got, want, "{os:?}: {rows:#?}");
+            let row = |t: &str| {
+                rows.iter()
+                    .find(|r| r.title == t)
+                    .unwrap_or_else(|| panic!("{t}"))
+            };
+            let (z, y) = if mac {
+                ("Cmd+Z", "Cmd+Shift+Z, Cmd+Y")
+            } else {
+                ("Ctrl+Z", "Ctrl+Shift+Z, Ctrl+Y")
+            };
+            assert_eq!(
+                (row("Undo").keys.as_str(), row("Undo").tag),
+                (z, Some("Edit"))
+            );
+            assert_eq!(
+                (row("Redo").keys.as_str(), row("Redo").tag),
+                (y, Some("Edit"))
+            );
+            let (full, help) = if mac {
+                ("Control+Cmd+F", "Cmd+?")
+            } else {
+                ("F11", "F1")
+            };
+            assert_eq!(row("Enter Full Screen").keys, full);
+            assert_eq!(row(if mac { HELP_MAC } else { "x5desk Help" }).keys, help);
+            let refresh = if mac { "Cmd+R" } else { "Ctrl+R, F5" };
+            assert_eq!(row("Refresh").keys, refresh);
+            // Find… on the Menu commands card
+            let find = if mac { "Cmd+F" } else { "Ctrl+F" };
+            assert_eq!((row("Find…").keys.as_str(), row("Find…").tag), (find, None));
+            assert_eq!(
+                row("Zoom In").keys,
+                if mac {
+                    "Cmd+Plus, Cmd+="
+                } else {
+                    "Ctrl+Plus, Ctrl+="
+                }
+            );
+            assert!(
+                rows.iter()
+                    .all(|r| r.tag.is_none() || r.tag == Some("Edit"))
+            );
+            // AppKit's rows on macOS alone (the bar's Hide, Hide Others, Minimize); no plain key (Delete, Space, ←,
+            // Shift+←)
+            let appkit = [
+                ("Hide x5desk", "Cmd+H"),
+                ("Hide Others", "Option+Cmd+H"),
+                ("Minimize", "Cmd+M"),
+            ];
+            for (t, k) in appkit {
+                match mac {
+                    true => assert_eq!((row(t).keys.as_str(), row(t).tag), (k, None)),
+                    false => assert!(rows.iter().all(|r| r.title != t), "{os:?}: {t}"),
+                }
+            }
+            for t in ["Delete", "Play", "Back One Second", "Take Photo"] {
+                assert!(rows.iter().all(|r| r.title != t), "{t}");
+            }
+            // each row names its item
+            for r in &rows {
+                assert!(crate::menu::find(r.id).is_some(), "{r:?}");
+            }
+        }
+        // per card on this OS: the menus' keys once, and none of a row of the card's own
+        let split = |k: &str| -> Vec<String> {
+            k.split(", ")
+                .flat_map(|x| x.split(" / "))
+                .map(String::from)
+                .collect()
+        };
+        let mut places: Vec<Option<&str>> = KEYS.iter().map(|k| Some(k.0)).collect();
+        places.push(None);
+        for p in places {
+            let own: Vec<String> = KEYS
+                .iter()
+                .filter(|k| Some(k.0) == p)
+                .flat_map(|k| split(k.1))
+                .collect();
+            let mut seen = std::collections::HashSet::new();
+            for r in crate::menu::help_rows(crate::menu::OS)
+                .iter()
+                .filter(|r| r.tag == p)
+            {
+                for k in split(&r.keys) {
+                    assert!(!own.contains(&k) && seen.insert(k.clone()), "{p:?}: {k}");
+                }
+            }
+        }
+        let edit: Vec<&str> = rows(Some("Edit")).iter().map(|r| r.1).collect();
+        assert!(edit.contains(&"Undo") && edit.contains(&"Redo"), "{edit:?}");
+        assert!(rows(None).iter().any(|r| r.1 == "Save Project"));
     }
 
     /// The test hook's page names and About's rows: today's, the old ones mapped, a model or font by part of its name.

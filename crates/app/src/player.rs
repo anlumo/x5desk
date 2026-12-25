@@ -856,6 +856,35 @@ impl Drop for Tgt {
 
 const NS: usize = 4096;
 
+/// The Viewer's plain keys pressed in a pass ([`keys`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Pressed {
+    pub play: bool,
+    /// a frame back or on (-1, 1)
+    pub step: Option<isize>,
+    /// with Shift a second back or on
+    pub hop: Option<f64>,
+}
+
+/// The player's plain keys in input `i`, none while `busy` (`menu::busy`: a menu's arrows and Space are its own) and
+/// none with Cmd held (the menus' keys; off macOS Ctrl, nor Alt there): Space plays or pauses, ← and → a frame, with
+/// Shift a second.
+pub fn keys(i: &egui::InputState, busy: bool) -> Pressed {
+    use crate::menu::bare;
+    use egui::Key as K;
+    if busy {
+        return Pressed::default();
+    }
+    let arrow = bare(i, K::ArrowLeft)
+        .map(|s| (-1, s))
+        .or(bare(i, K::ArrowRight).map(|s| (1, s)));
+    Pressed {
+        play: bare(i, K::Space).is_some(),
+        step: arrow.filter(|a| !a.1).map(|a| a.0),
+        hop: arrow.filter(|a| a.1).map(|a| a.0 as f64),
+    }
+}
+
 /// Pacing statistics over the last `NS` UI frames while playing.
 struct Stats {
     last: Option<Instant>,
@@ -1345,18 +1374,22 @@ impl Player {
         }
     }
 
-    fn step(&mut self, d: isize) {
+    /// The frame sought, else the one shown (0 before the first).
+    pub(crate) fn at(&self) -> usize {
+        self.want.or(self.held.map(|p| p.k)).unwrap_or(0)
+    }
+
+    /// A frame back or on (`d`), paused.
+    pub(crate) fn step(&mut self, d: isize) {
         if self.playing {
             self.pause();
         }
-        let k = self.want.or(self.held.map(|p| p.k)).unwrap_or(0);
-        self.seek(k.saturating_add_signed(d));
+        self.seek(self.at().saturating_add_signed(d));
     }
 
     /// A second back or on (`dt`) from the frame shown, as the editor's Shift+arrows; playing goes on.
-    fn hop(&mut self, dt: f64) {
-        let k = self.want.or(self.held.map(|p| p.k)).unwrap_or(0);
-        let j = hop(&self.s().v.times, k, dt);
+    pub(crate) fn hop(&mut self, dt: f64) {
+        let j = hop(&self.s().v.times, self.at(), dt);
         self.seek(j);
     }
 
@@ -1906,26 +1939,20 @@ impl Player {
 
     /// The player; the picture's rect.
     pub fn ui(&mut self, ui: &mut egui::Ui, rs: &RenderState) -> egui::Rect {
-        let (space, left, right, shift) = ui.input(|i| {
-            (
-                i.key_pressed(egui::Key::Space),
-                i.key_pressed(egui::Key::ArrowLeft),
-                i.key_pressed(egui::Key::ArrowRight),
-                i.modifiers.shift,
-            )
-        });
-        if space {
+        let busy = crate::menu::busy(ui.ctx());
+        let p = ui.input(|i| keys(i, busy));
+        if p.play {
             if self.playing {
                 self.pause()
             } else {
                 self.play()
             }
         }
-        // a frame, with Shift a second
-        match (left || right, shift) {
-            (true, true) => self.hop(if left { -1.0 } else { 1.0 }),
-            (true, false) => self.step(if left { -1 } else { 1 }),
-            _ => {}
+        if let Some(d) = p.step {
+            self.step(d)
+        }
+        if let Some(d) = p.hop {
+            self.hop(d)
         }
         viewer::side(ui, |ui| self.side(ui));
         egui::Panel::bottom("controls")
