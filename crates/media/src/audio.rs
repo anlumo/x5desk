@@ -1503,12 +1503,12 @@ mod tests {
         let default = cpal::default_host().default_output_device().map(|d| id(&d));
         assert_eq!(device(None).as_ref().map(id), default);
         assert_eq!(
-            device(Some("x5desk")).as_ref().map(id),
+            device(Some("xodesk")).as_ref().map(id),
             default,
             "an id that does not parse"
         );
         assert_eq!(
-            device(Some("alsa:x5desk-none")).as_ref().map(id),
+            device(Some("alsa:xodesk-none")).as_ref().map(id),
             default,
             "no such device"
         );

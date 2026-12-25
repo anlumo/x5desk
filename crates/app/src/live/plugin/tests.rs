@@ -6,7 +6,7 @@ struct Rm(PathBuf);
 
 impl Rm {
     fn new(name: &str) -> Rm {
-        let d = std::env::temp_dir().join(format!("x5desk-plugin-{name}-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("xodesk-plugin-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         Rm(d)
@@ -30,11 +30,11 @@ fn built(b: &Path, short: &str, build: &str) {
     let p = format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \
          \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n\t\
-         <key>CFBundleExecutable</key>\n\t<string>x5desk-obs</string>\n\t<key>CFBundleShortVersionString</key>\n\t\
+         <key>CFBundleExecutable</key>\n\t<string>xodesk-obs</string>\n\t<key>CFBundleShortVersionString</key>\n\t\
          <string>{short}</string>\n\t<key>CFBundleVersion</key>\n\t<string>{build}</string>\n</dict>\n</plist>\n"
     );
     std::fs::write(plist(b), p).unwrap();
-    std::fs::write(b.join("Contents/MacOS/x5desk-obs"), build).unwrap();
+    std::fs::write(b.join("Contents/MacOS/xodesk-obs"), build).unwrap();
 }
 
 fn tool(cmd: &str, args: &[&str]) -> std::process::Output {
@@ -47,13 +47,13 @@ fn tool(cmd: &str, args: &[&str]) -> std::process::Output {
     o
 }
 
-/// The bundle x5desk carries: x5desk.app's Contents/PlugIns before its Contents/Resources, then
-/// `$X5DESK_OBS_PLUGIN`, then the script's output; only one with an Info.plist counts.
+/// The bundle XoDesk carries: XoDesk.app's Contents/PlugIns before its Contents/Resources, then
+/// `$XODESK_OBS_PLUGIN`, then the script's output; only one with an Info.plist counts.
 #[test]
 fn found() {
     let d = Rm::new("found");
-    let c = d.0.join("x5desk.app/Contents");
-    let exe = c.join("MacOS/x5desk");
+    let c = d.0.join("XoDesk.app/Contents");
+    let exe = c.join("MacOS/xodesk");
     let (env, dev) = (d.0.join("env").join(BUNDLE), d.0.join("dev").join(BUNDLE));
     assert_eq!(find(Some(&exe), Some(env.clone()), dev.clone()), None);
     bundle(&dev, "1");
@@ -89,7 +89,7 @@ fn found() {
         .unwrap()
         .parent()
         .unwrap();
-    assert_eq!(super::dev(), ws.join("target/obs-plugin/x5desk-obs.plugin"));
+    assert_eq!(super::dev(), ws.join("target/obs-plugin/xodesk-obs.plugin"));
 }
 
 /// OBS's copy goes into the home this run has (the scratch HOME of the tests, `CFFIXED_USER_HOME` as OBS's Cocoa
@@ -104,7 +104,7 @@ fn dest() {
         d,
         fixed
             .unwrap_or(home.clone())
-            .join("Library/Application Support/obs-studio/plugins/x5desk-obs.plugin")
+            .join("Library/Application Support/obs-studio/plugins/xodesk-obs.plugin")
     );
     if std::env::var_os("CFFIXED_USER_HOME").is_none_or(|f| f == home) {
         assert!(d.starts_with(&home), "{}", d.display());
@@ -178,7 +178,7 @@ fn states() {
 }
 
 /// Install into a home of the test's: the plugins folder made, the copy without the quarantine the source had (a
-/// quarantined x5desk.app); an update over it replaces the old bundle (a file only the old one had is gone), no
+/// quarantined XoDesk.app); an update over it replaces the old bundle (a file only the old one had is gone), no
 /// sibling left behind, nor what a killed install left (another running one's kept). A failed install leaves OBS's
 /// copy as it was and no sibling: the old bundle can't be moved aside (immutable), the folder can't be written
 /// (ditto's message named once), the source isn't there. An old bundle that can't be removed stays aside and stops no
@@ -189,8 +189,8 @@ fn installs() {
     let (ours, theirs) = (d.0.join("app").join(BUNDLE), at(&d.0.join("home")));
     let dir = theirs.parent().unwrap().to_owned();
     bundle(&ours, "1.0");
-    let q = "0081;00000000;x5desk;";
-    for p in [ours.clone(), ours.join("Contents/MacOS/x5desk-obs")] {
+    let q = "0081;00000000;XoDesk;";
+    for p in [ours.clone(), ours.join("Contents/MacOS/xodesk-obs")] {
         tool(
             "/usr/bin/xattr",
             &["-w", "com.apple.quarantine", q, p.to_str().unwrap()],
@@ -230,7 +230,7 @@ fn installs() {
     install(&ours, &theirs).unwrap();
     assert_eq!(state(Some(&ours), &theirs), State::Current("2.0".into()));
     assert!(!old.exists(), "merged into the old bundle");
-    let bin = || std::fs::read_to_string(theirs.join("Contents/MacOS/x5desk-obs")).unwrap();
+    let bin = || std::fs::read_to_string(theirs.join("Contents/MacOS/xodesk-obs")).unwrap();
     assert_eq!(bin(), "2.0");
     assert_eq!(qs(&theirs), 0);
     assert_eq!(names(), [BUNDLE]);
@@ -291,18 +291,18 @@ fn installs() {
 /// What an install leaves beside OBS's copy, by pid; OBS's processes from lsappinfo's and pgrep's output.
 #[test]
 fn names() {
-    assert_eq!(left(".x5desk-obs.plugin.new-123-0"), Some(123));
-    assert_eq!(left(".x5desk-obs.plugin.old-7-12"), Some(7));
+    assert_eq!(left(".xodesk-obs.plugin.new-123-0"), Some(123));
+    assert_eq!(left(".xodesk-obs.plugin.old-7-12"), Some(7));
     for n in [
-        "x5desk-obs.plugin",
-        ".x5desk-obs.plugin.new-",
-        ".x5desk-obs.plugin.new-1",
-        ".x5desk-obs.plugin.new-1-",
-        ".x5desk-obs.plugin.new-0-0",
-        ".x5desk-obs.plugin.new-1x-0",
-        ".x5desk-obs.plugin.new-1-0x",
+        "xodesk-obs.plugin",
+        ".xodesk-obs.plugin.new-",
+        ".xodesk-obs.plugin.new-1",
+        ".xodesk-obs.plugin.new-1-",
+        ".xodesk-obs.plugin.new-0-0",
+        ".xodesk-obs.plugin.new-1x-0",
+        ".xodesk-obs.plugin.new-1-0x",
         ".other.plugin.new-1-0",
-        ".x5desk-obs.plugin.tmp-1-0",
+        ".xodesk-obs.plugin.tmp-1-0",
     ] {
         assert_eq!(left(n), None, "{n}");
     }
@@ -400,7 +400,7 @@ fn card() {
     let restart = "Installed while OBS ran: restart OBS to load it.";
     let (_, m) = until(
         &mut p,
-        "OBS doesn't have the plugin yet: x5desk-obs.plugin 1.1",
+        "OBS doesn't have the plugin yet: xodesk-obs.plugin 1.1",
         false,
         Some("Install in OBS"),
     );
@@ -420,7 +420,7 @@ fn card() {
     go.send(()).unwrap();
     let (x, _) = until(
         &mut p,
-        "OBS has the plugin: x5desk-obs.plugin 1.1",
+        "OBS has the plugin: xodesk-obs.plugin 1.1",
         false,
         Some("Reinstall"),
     );
@@ -431,7 +431,7 @@ fn card() {
     p.at = None;
     let (_, m) = until(
         &mut p,
-        "OBS has x5desk-obs.plugin 1.1; this x5desk carries 1.2",
+        "OBS has xodesk-obs.plugin 1.1; this XoDesk carries 1.2",
         false,
         Some("Update in OBS"),
     );
@@ -440,7 +440,7 @@ fn card() {
     frame(&mut p, click(m.unwrap()));
     until(
         &mut p,
-        "OBS has the plugin: x5desk-obs.plugin 1.2",
+        "OBS has the plugin: xodesk-obs.plugin 1.2",
         false,
         Some("Reinstall"),
     );

@@ -49,7 +49,7 @@ impl Gpu {
             return Err(err(&"no 16-bit normalised textures (P010 planes)"));
         }
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-            label: Some("x5desk"),
+            label: Some("xodesk"),
             required_features: features,
             required_limits: limits,
             experimental_features: unsafe { wgpu::ExperimentalFeatures::enabled() },

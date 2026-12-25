@@ -75,11 +75,11 @@ fn aside(p: &Path, what: &str) -> PathBuf {
     ))
 }
 
-/// Where compiled models are kept between runs: `x5desk-coreml` in the temp dir, if it is a dir of this user's that
+/// Where compiled models are kept between runs: `xodesk-coreml` in the temp dir, if it is a dir of this user's that
 /// no other can write to (made 0700 when missing; in a shared tmp another user may have made it first, or put a
 /// symlink there: then the model would be someone else's, so none is kept).
 pub(crate) fn root() -> Option<PathBuf> {
-    let d = std::env::temp_dir().join("x5desk-coreml");
+    let d = std::env::temp_dir().join("xodesk-coreml");
     let _ = std::fs::DirBuilder::new().mode(0o700).create(&d);
     let m = d.symlink_metadata().ok()?;
     // SAFETY: geteuid has no preconditions
@@ -140,7 +140,7 @@ impl Yunet {
             Some(r) => Yunet::at(wd, &r),
             // nowhere to keep it: a dir of this process's own, removed with the model
             None => {
-                let d = aside(&std::env::temp_dir().join("x5desk-coreml"), "own");
+                let d = aside(&std::env::temp_dir().join("xodesk-coreml"), "own");
                 std::fs::DirBuilder::new()
                     .mode(0o700)
                     .create(&d)

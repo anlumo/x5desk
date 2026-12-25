@@ -1,15 +1,15 @@
-//! The front: every `x5desk mcp` speaks MCP on its own stdio and passes whole JSON-RPC lines to a host, the one in this
+//! The front: every `xodesk mcp` speaks MCP on its own stdio and passes whole JSON-RPC lines to a host, the one in this
 //! process (over a duplex: hosting and proxying look alike here) or another's over the endpoint ([`Elect`]). It keeps
 //! the client's `initialize` and `notifications/initialized` (clients on 2025-11-25 handshake once; a service that
 //! never saw `initialize` refuses them) and replays them to every later host, under an id of its own whose answer the
 //! client never sees, then tells the client `notifications/tools/list_changed` (when that host says it tells of
 //! changes: another host's tools may differ); 2026-07-28 clients send none. When the host goes, each request it had not
 //! answered gets an error (-32603, [`ENDED`]) and the front elects again: it binds the endpoint and hosts, or connects
-//! to whoever did; the switch goes to stderr. A host of its own that yielded to x5desk's window is shut down first, the
+//! to whoever did; the switch goes to stderr. A host of its own that yielded to XoDesk's window is shut down first, the
 //! GPU's idle memory freed once it elected again (on a thread of its own, not waited for); with a GPU device its
 //! backend keeps in the process ([`crate::render::Render::held`]) the front ends instead, for its process to start
 //! again ([`Elect::restarts`], `cli`), the client's handshake handed over ([`Front::handshake`], [`Front::resumed`]).
-//! x5desk's own methods (`x5desk/yield`) from its client it answers itself (-32601), so no agent asks a host to yield
+//! XoDesk's own methods (`xodesk/yield`) from its client it answers itself (-32601), so no agent asks a host to yield
 //! through it. At stdin's end the front sends nothing more (a host of this process stops its renders then, so a call
 //! waiting for one answers at once) and passes on what the host still answers, until every open request (not one the
 //! client cancelled: rmcp drops an answer not sent yet) has its answer, the link ends or [`DRAIN`] passes. A host also
@@ -140,7 +140,7 @@ fn narrowed(mut v: Value, t: Tiers) -> Value {
 
 /// The `_meta` key of a tool call that narrows it by a client's `--tiers` (only ever narrows: a client gains nothing
 /// by sending it).
-pub const NARROW: &str = "x5desk/tiers";
+pub const NARROW: &str = "xodesk/tiers";
 
 fn line(v: &Value) -> Vec<u8> {
     let mut b = serde_json::to_vec(v).unwrap_or_default();
@@ -167,7 +167,7 @@ pub(crate) trait Attach {
     /// The client's stdin ended: a host of this process stops its renders before the drain ([`Host::closing`]).
     fn closing(&self) {}
     /// The link to the host ended: whether the process starts itself again instead of electing (a host of its own
-    /// yielded to x5desk's window, shut down here, and its backend holds a GPU device only the process's end lets go
+    /// yielded to XoDesk's window, shut down here, and its backend holds a GPU device only the process's end lets go
     /// of: [`crate::render::Render::held`]).
     async fn again(&mut self) -> bool {
         false
@@ -270,7 +270,7 @@ impl<A: Attach> Front<A> {
         let mut back = Duration::ZERO;
         loop {
             let k = self.at.attach().await?;
-            eprintln!("x5desk mcp: {}", k.name);
+            eprintln!("xodesk mcp: {}", k.name);
             let (tx, mut rx) = pipe(k.r, k.w);
             self.replay(&tx);
             let (mut tx, mut heard) = (Some(tx), false);
@@ -321,14 +321,14 @@ impl<A: Attach> Front<A> {
                     return Ok(());
                 }
                 eprintln!(
-                    "x5desk mcp: the host went away, {n} open requests answered with an error; this process starts \
+                    "xodesk mcp: the host went away, {n} open requests answered with an error; this process starts \
                      again to let go of its GPU device"
                 );
                 self.again = true;
                 return Ok(());
             }
             eprintln!(
-                "x5desk mcp: the host went away, {n} open requests answered with an error; electing again"
+                "xodesk mcp: the host went away, {n} open requests answered with an error; electing again"
             );
             // a host that drops us before a word (one dying, its socket still there): not at once again
             back = match heard {
@@ -353,7 +353,7 @@ impl<A: Attach> Front<A> {
             return;
         };
         self.replays += 1;
-        let id = json!(format!("x5desk-replay-{}", self.replays));
+        let id = json!(format!("xodesk-replay-{}", self.replays));
         self.swallow = Some(id.to_string());
         i["id"] = id;
         let _ = tx.send(line(&i));
@@ -393,12 +393,12 @@ impl<A: Attach> Front<A> {
         let v = serde_json::from_slice::<Value>(&l).ok();
         match v {
             Some(v) if v.is_object() => match msg(&v) {
-                // x5desk's own methods (the window's yield) are for a host's own connections, never a client's
-                Msg::Request { id, method } if method.starts_with("x5desk/") => {
+                // XoDesk's own methods (the window's yield) are for a host's own connections, never a client's
+                Msg::Request { id, method } if method.starts_with("xodesk/") => {
                     let e = json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32601, "message": method } });
                     return out.send(line(&e)).map_err(|_| End::Client);
                 }
-                Msg::Note(m) if m.starts_with("x5desk/") => return Ok(()),
+                Msg::Note(m) if m.starts_with("xodesk/") => return Ok(()),
                 Msg::Request { id, method } => {
                     if let Some(mut r) = self.refused(&method, &v) {
                         r["jsonrpc"] = json!("2.0");
@@ -452,9 +452,9 @@ impl<A: Attach> Front<A> {
             if self.swallow.as_ref() == Some(&k) {
                 self.swallow = None;
                 if let Some(e) = v.get("error") {
-                    eprintln!("x5desk mcp: the new host refused the client's initialize: {e}");
+                    eprintln!("xodesk mcp: the new host refused the client's initialize: {e}");
                 }
-                // another host's tools may differ (its tiers, x5desk's window's): the client lists them again, if
+                // another host's tools may differ (its tiers, XoDesk's window's): the client lists them again, if
                 // the host says it tells of changes
                 if v.pointer("/result/capabilities/tools/listChanged") == Some(&json!(true)) {
                     let n =
@@ -488,7 +488,7 @@ pub(crate) struct Elect {
     opts: Opts,
     ep: Option<PathBuf>,
     hosting: Option<Hosting>,
-    /// its host yielded to x5desk's window: the GPU's idle memory to free after the election
+    /// its host yielded to XoDesk's window: the GPU's idle memory to free after the election
     gave: bool,
     /// a host of its own that yielded is shut down and not said yet ([`Elect::end`] says it)
     took: bool,
@@ -538,8 +538,8 @@ impl Elect {
         }
     }
 
-    /// Once a host of this process yielded to x5desk's window while its backend holds a GPU device, the front ends for
-    /// the process to start itself again (`x5desk mcp`'s, which then proxies to the window) rather than elect: only
+    /// Once a host of this process yielded to XoDesk's window while its backend holds a GPU device, the front ends for
+    /// the process to start itself again (`xodesk mcp`'s, which then proxies to the window) rather than elect: only
     /// the process's end lets go of that device (R1: hundreds of MB the window's GPU shares, for the agent's whole
     /// session). Without it the device stays and its idle memory is freed ([`Elect::trim`]).
     pub fn restarts(self, on: bool) -> Elect {
@@ -556,7 +556,7 @@ impl Elect {
     }
 
     /// Stops accepting (the socket goes first, so a proxy's election finds it stale), then shuts the host down; one
-    /// that yielded to x5desk's window is kept to be said ([`Elect::end`]).
+    /// that yielded to XoDesk's window is kept to be said ([`Elect::end`]).
     async fn shut(&mut self) {
         if let Some(h) = self.hosting.take() {
             h.stop.cancel();
@@ -588,7 +588,7 @@ impl Elect {
         let host = Host::new(o).await?;
         if host.tiers().is_empty() {
             eprintln!(
-                "x5desk mcp: no tools enabled; the user enables them with `x5desk mcp enable --tiers read,local`"
+                "xodesk mcp: no tools enabled; the user enables them with `xodesk mcp enable --tiers read,local`"
             );
         }
         let stop = CancellationToken::new();
@@ -642,7 +642,7 @@ impl Attach for Elect {
         match r {
             Ok(Role::Proxy(r, w)) => {
                 if !self.opts.allow.is_empty() {
-                    eprintln!("x5desk mcp: --allow-dir counts only while this process hosts");
+                    eprintln!("xodesk mcp: --allow-dir counts only while this process hosts");
                 }
                 let name = format!("proxy to the host at {}", ep.display());
                 return Ok(Link { r, w, name });
@@ -650,7 +650,7 @@ impl Attach for Elect {
             Ok(Role::Host(l)) => self.host(Some(l)).await?,
             Err(e) => {
                 eprintln!(
-                    "x5desk mcp: endpoint {}: {e}; hosting without it",
+                    "xodesk mcp: endpoint {}: {e}; hosting without it",
                     ep.display()
                 );
                 self.host(None).await?
@@ -688,12 +688,12 @@ impl Attach for Elect {
         held
     }
 
-    /// [`Elect::shut`], then a yield to x5desk's window said: the GPU's idle memory freed once the election that
+    /// [`Elect::shut`], then a yield to XoDesk's window said: the GPU's idle memory freed once the election that
     /// follows is done ([`Elect::trim`]; this process proxies to the window then).
     async fn end(&mut self) {
         self.shut().await;
         if std::mem::take(&mut self.took) {
-            eprintln!("x5desk mcp: x5desk's window took over");
+            eprintln!("xodesk mcp: XoDesk's window took over");
             self.gave = true
         }
     }
@@ -861,13 +861,13 @@ mod tests {
         let r = next(&mut h2).await;
         assert_eq!(
             (r["method"].clone(), r["id"].clone()),
-            (json!("initialize"), json!("x5desk-replay-1"))
+            (json!("initialize"), json!("xodesk-replay-1"))
         );
         assert_eq!(r["params"], init["params"]);
         assert_eq!(next(&mut h2).await["method"], "notifications/initialized");
         say(
             &mut h2,
-            json!({"jsonrpc": "2.0", "id": "x5desk-replay-1", "result": {}}),
+            json!({"jsonrpc": "2.0", "id": "xodesk-replay-1", "result": {}}),
         )
         .await;
         send(
@@ -999,7 +999,7 @@ mod tests {
         let r = next(&mut h2).await;
         assert_eq!(
             (&r["method"], &r["id"]),
-            (&json!("initialize"), &json!("x5desk-replay-1"))
+            (&json!("initialize"), &json!("xodesk-replay-1"))
         );
         assert_eq!(next(&mut h2).await, inited);
         assert_eq!(
@@ -1010,7 +1010,7 @@ mod tests {
         let caps = json!({ "tools": { "listChanged": true } });
         say(
             &mut h2,
-            json!({"jsonrpc": "2.0", "id": "x5desk-replay-1", "result": {"capabilities": caps}}),
+            json!({"jsonrpc": "2.0", "id": "xodesk-replay-1", "result": {"capabilities": caps}}),
         )
         .await;
         let n: Value =
@@ -1154,7 +1154,7 @@ mod tests {
         assert!(orx.try_recv().is_err(), "nothing more");
     }
 
-    /// x5desk's own methods from its client never reach the host: a request answered here (-32601), a notification
+    /// XoDesk's own methods from its client never reach the host: a request answered here (-32601), a notification
     /// dropped.
     #[tokio::test(flavor = "multi_thread")]
     async fn own_methods() {
@@ -1167,8 +1167,8 @@ mod tests {
         let t = tokio::spawn(async move { f.run(&mut irx, &otx, &s2).await });
         let y = json!({ "force": true, "want_camera": true, "token": "agent" });
         let send = |v: Value| itx.send(line(&v)).unwrap();
-        send(json!({"jsonrpc": "2.0", "method": "x5desk/yield", "params": y}));
-        send(json!({"jsonrpc": "2.0", "id": 1, "method": "x5desk/yield", "params": y}));
+        send(json!({"jsonrpc": "2.0", "method": "xodesk/yield", "params": y}));
+        send(json!({"jsonrpc": "2.0", "id": 1, "method": "xodesk/yield", "params": y}));
         let r: Value =
             serde_json::from_slice(&orx.recv_timeout(Duration::from_secs(5)).unwrap()).unwrap();
         assert_eq!(

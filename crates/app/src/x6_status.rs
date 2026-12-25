@@ -48,7 +48,7 @@ pub fn run(args: &[OsString]) -> i32 {
         [] => false,
         [a] if a == "--watch" => true,
         _ => {
-            eprintln!("Usage: x5desk --x6-status [--watch]");
+            eprintln!("Usage: xodesk --x6-status [--watch]");
             return 2;
         }
     };

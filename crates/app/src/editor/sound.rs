@@ -704,7 +704,7 @@ mod tests {
             return;
         };
         let v = d.join("v606.insv");
-        let w = std::env::temp_dir().join(format!("x5desk-mix-{}.wav", std::process::id()));
+        let w = std::env::temp_dir().join(format!("xodesk-mix-{}.wav", std::process::id()));
         crate::editor::tests::chord(&w, 10.0);
         let mk = |speed: f64, mute: bool, music: Option<bool>, dn: Option<f32>| {
             let mut tl = edit::Timeline::new(edit::Rate {
@@ -833,7 +833,7 @@ mod tests {
             &[500.0, 700.0, 900.0, 1100.0],
         ] {
             let c = f.len();
-            let p = d.join(format!("x5desk-voice-{c}-{}.m4a", std::process::id()));
+            let p = d.join(format!("xodesk-voice-{c}-{}.m4a", std::process::id()));
             let asc = media::synth::m4a(&p, f);
             let (tl, m) = (one(&p), Mp4::open(&p).unwrap());
             let mut v = Voice::new(&tl, &m, 0, 0, tl.frames(0).start, None, None).unwrap();
@@ -873,7 +873,7 @@ mod tests {
     #[test]
     fn mix_quad() {
         let d = std::env::var_os("X5_FIXTURES").map_or_else(std::env::temp_dir, PathBuf::from);
-        let p = d.join(format!("x5desk-mix-4-{}.m4a", std::process::id()));
+        let p = d.join(format!("xodesk-mix-4-{}.m4a", std::process::id()));
         let asc = media::synth::m4a(&p, &[500.0, 700.0, 900.0, 1100.0]);
         let (tl, x) = (one(&p), planes(&p, &asc));
         let (a0, n) = (
@@ -918,7 +918,7 @@ mod tests {
             &[500.0, 700.0, 900.0, 1100.0],
         ] {
             let c = f.len();
-            let p = d.join(format!("x5desk-peaks-{c}-{}.m4a", std::process::id()));
+            let p = d.join(format!("xodesk-peaks-{c}-{}.m4a", std::process::id()));
             let asc = media::synth::m4a(&p, f);
             let got = peaks(&p).unwrap();
             let x = planes(&p, &asc);
@@ -949,7 +949,7 @@ mod tests {
     #[test]
     fn pce_refused() {
         let d = std::env::var_os("X5_FIXTURES").map_or_else(std::env::temp_dir, PathBuf::from);
-        let p = d.join(format!("x5desk-voice-pce-{}.m4a", std::process::id()));
+        let p = d.join(format!("xodesk-voice-pce-{}.m4a", std::process::id()));
         let asc = media::synth::m4a(&p, &[]);
         let (tl, m) = (one(&p), Mp4::open(&p).unwrap());
         let e = Voice::new(&tl, &m, 0, 0, tl.frames(0).start, None, None).err();
@@ -967,13 +967,13 @@ mod tests {
     #[test]
     fn resampled() {
         let d = std::env::var_os("X5_FIXTURES").map_or_else(std::env::temp_dir, PathBuf::from);
-        let w = d.join(format!("x5desk-chord-{}.wav", std::process::id()));
+        let w = d.join(format!("xodesk-chord-{}.wav", std::process::id()));
         crate::editor::tests::chord(&w, 3.0);
         let mut tl = edit::Timeline::new(edit::Rate {
             num: 30000,
             den: 1001,
         });
-        for p in [d.join("x5desk-nowhere.mp4"), w.clone()] {
+        for p in [d.join("xodesk-nowhere.mp4"), w.clone()] {
             tl.files.push(edit::File {
                 path: p.to_string_lossy().into(),
                 dur: 3.0,
@@ -1033,7 +1033,7 @@ mod tests {
         }
         let d = std::env::var_os("X5_FIXTURES")
             .map_or_else(std::env::temp_dir, PathBuf::from)
-            .join(format!("x5desk-fifo-{}", std::process::id()));
+            .join(format!("xodesk-fifo-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
         let _rm = Rm(d.clone());
         let mut tl = edit::Timeline::new(edit::Rate {

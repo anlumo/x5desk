@@ -1,10 +1,10 @@
-# x5desk
+# <picture><source media="(prefers-color-scheme: dark)" srcset="docs/logo/logo-dark.svg"><img src="docs/logo/logo-light.svg" alt="XoDesk" width="360"></picture>
 
-An unofficial desktop app for the Insta360 X5 360° camera: a player, an editor, camera control, live output and export.
-It runs on Linux (Wayland or X11, Vulkan), on macOS (Metal) and, experimentally, on Windows (Vulkan); everything from
-decoding to the AI models runs on the GPU, and no FFmpeg is involved. The interface follows your system's language:
-British English where that is the custom (spelling, number plates, dates and a 24-hour clock), US English otherwise
-(Settings › General › Language overrides it).
+XoDesk (x5desk until December 2026) is an unofficial desktop app for the Insta360 X5 360° camera: a player, an editor,
+camera control, live output and export. It runs on Linux (Wayland or X11, Vulkan), on macOS (Metal) and, experimentally,
+on Windows (Vulkan); everything from decoding to the AI models runs on the GPU, and no FFmpeg is involved. The interface
+follows your system's language: British English where that is the custom (spelling, number plates, dates and a 24-hour
+clock), US English otherwise (Settings › General › Language overrides it).
 
 [![The Viewer showing a 360° recording of the Brandenburg Gate in the Wide lens preset with Dewarp, paused, the seek bar
 below it and the View, Stabilize, Follow a subject and Privacy settings beside it](docs/screenshots/viewer.webp)](docs/screenshots/viewer.webp)
@@ -37,12 +37,12 @@ below it and the View, Stabilize, Follow a subject and Privacy settings beside i
   </tr>
 </table>
 
-x5desk is a personal project. It is not affiliated with, endorsed by or supported by Insta360 (Arashi Vision Inc.).
+XoDesk is a personal project. It is not affiliated with, endorsed by or supported by Insta360 (Arashi Vision Inc.).
 "Insta360" and "X5" are their trademarks and are used here only to say which camera the app works with.
 
 ## What it does
 
-- **Library and player.** One browser of the recordings and photos in your x5desk folder, exports and recent files, on
+- **Library and player.** One browser of the recordings and photos in your XoDesk folder, exports and recent files, on
   the connected camera and on a card, by day, with details and the next action beside them. Opens X5 recordings
   (`.insv`, `.lrv`) and photos (`.insp`, `.jpg`) and stitches the two lenses live. Views: the X5's lens presets (Tiny
   Planet, Wide, Linear, Narrow) with Dewarp, a zoom, or the whole sphere. Stabilization from the camera's gyro: free,
@@ -73,21 +73,21 @@ x5desk is a personal project. It is not affiliated with, endorsed by or supporte
   the range, a look, the seam, stabilization, blur and audio filters, and where the file goes, with its size estimated;
   for a flat export that follows a person, a color, a picture or a blur behind them. The camera's stereo audio is
   copied where nothing changes it; 360° audio is mixed to stereo.
-  The job runs in Activity, with the camera's downloads and the jobs agents start through `x5desk mcp`; there you
-  follow, cancel or retry it. Closing x5desk while exports run asks first: quit when they're done, quit now (they're
+  The job runs in Activity, with the camera's downloads and the jobs agents start through `xodesk mcp`; there you
+  follow, cancel or retry it. Closing XoDesk while exports run asks first: quit when they're done, quit now (they're
   canceled) or cancel.
-- **For AI agents.** `x5desk mcp` is an MCP server that lets an agent list and download the album, render stills and run
+- **For AI agents.** `xodesk mcp` is an MCP server that lets an agent list and download the album, render stills and run
   exports (the 360 sphere or a flat view, the Viewer's lens presets too), in tiers you enable in Settings › AI agents
-  (or `x5desk mcp enable`); the command that adds x5desk to Claude Code is there too (`x5desk mcp --print-config` also
-  prints Claude Desktop's entry). While the x5desk window is open (Linux and macOS), agents work through it and share
+  (or `xodesk mcp enable`); the command that adds XoDesk to Claude Code is there too (`xodesk mcp --print-config` also
+  prints Claude Desktop's entry). While the XoDesk window is open (Linux and macOS), agents work through it and share
   its camera, their renders in a helper process rather than on the window's GPU; when it closes, an agent's
-  `x5desk mcp` takes over. The Player tier (on only once you switch it on) lets agents open files in the Viewer, play,
-  seek, turn the view and see its picture; it needs the x5desk window open (without it the player tools say so), and an
-  older `x5desk mcp` doesn't know it (Settings warns while it's on). A file an agent opens shows in the Viewer, marked
+  `xodesk mcp` takes over. The Player tier (on only once you switch it on) lets agents open files in the Viewer, play,
+  seek, turn the view and see its picture; it needs the XoDesk window open (without it the player tools say so), and an
+  older `xodesk mcp` doesn't know it (Settings warns while it's on). A file an agent opens shows in the Viewer, marked
   "Opened by an agent" until you open a file yourself (that one too); it doesn't take you to the Library from another
   place, bring the window forward or join your recent files, and while a live output streams the Viewer agents can only
   see its picture. Settings › AI agents says who hosts them: if another program holds the camera when the window
-  starts, the window hosts agents once its own camera is connected; while an agent's `x5desk mcp` finishes a job
+  starts, the window hosts agents once its own camera is connected; while an agent's `xodesk mcp` finishes a job
   first, Take over now cancels it, and after a failure Retry tries again.
   In Activity, Agents shows the same at the top, with Pause agents while this window is open and Resume (switch tiers
   off in Settings for a lasting stop), Stop agents' jobs (it asks first, then pauses agents, cancels their renders and
@@ -99,29 +99,29 @@ x5desk is a personal project. It is not affiliated with, endorsed by or supporte
   when done (agents get no new jobs meanwhile, and the window closes once they end; an agent's export waiting for your
   RTMP stream, which ends only with the window, isn't waited for, nor are live outputs: with only those running it
   offers Quit now and Cancel), Quit now (renders canceled, the recording and the live outputs stopped) or Cancel;
-  agents' downloads go on when an agent next uses x5desk. With unsaved changes to the project, New, Open and quitting
+  agents' downloads go on when an agent next uses XoDesk. With unsaved changes to the project, New, Open and quitting
   ask first whether to save them: Save, Don't Save or Cancel. On macOS Cmd-Q and the Dock's Quit ask the same way,
-  bringing a minimized, hidden or background x5desk to the front to ask (with nothing running and nothing unsaved it
-  just quits); logging out, restarting or shutting down doesn't ask (x5desk hands the agents over and quits).
+  bringing a minimized, hidden or background XoDesk to the front to ask (with nothing running and nothing unsaved it
+  just quits); logging out, restarting or shutting down doesn't ask (XoDesk hands the agents over and quits).
 
 The app's Help has a page for each place, with its keys. Every command with a keyboard shortcut, apart from Escape, is
-in the menus, shown with its main key: on macOS in the menu bar, on Linux and Windows under the x5desk logo at the top
-left (or F10). Help › Keyboard Shortcuts lists every key, second keys and Escape included. Settings x5desk has not been
+in the menus, shown with its main key: on macOS in the menu bar, on Linux and Windows under the XoDesk logo at the top
+left (or F10). Help › Keyboard Shortcuts lists every key, second keys and Escape included. Settings XoDesk has not been
 run with on a real X5 are marked untested in the app. `ARCHITECTURE.md` describes the code, `TODO.md` what is open.
 
 ## Requirements
 
 - Linux on x86-64 with Wayland or X11, PipeWire (1.2 or newer for the archive, see Install), ALSA and D-Bus (BlueZ
   for Bluetooth); file dialogs come from xdg-desktop-portal.
-- A GPU whose Vulkan driver decodes and encodes H.265 and H.264 (Vulkan Video). x5desk is developed on AMD graphics with
+- A GPU whose Vulkan driver decodes and encodes H.265 and H.264 (Vulkan Video). XoDesk is developed on AMD graphics with
   Mesa's RADV (Mesa 26). On NVIDIA it has been run on one card, an RTX 4090 with driver 620.73, without a display
-  attached: playback, stills and exports work there. That driver now and then leaves a picture half decoded; x5desk
+  attached: playback, stills and exports work there. That driver now and then leaves a picture half decoded; XoDesk
   notices and decodes it again (Settings → Graphics counts them). Intel graphics are untested. Settings → Graphics shows
   what the app found; on a machine with two GPUs the app takes the faster one, or the other when the faster one doesn't
   come up (Settings → Graphics then says why). Settings → Graphics › GPU to use picks one from the next start (if it
   doesn't come up, the app starts on the fastest that does and Graphics says why),
-  `x5desk --gpu <number or part of the name>` (e.g. `--gpu radeon`) overrides it for one start, and `x5desk --gpu list`
-  lists the GPUs with what they decode and encode; `x5desk mcp` takes `--gpu` too.
+  `xodesk --gpu <number or part of the name>` (e.g. `--gpu radeon`) overrides it for one start, and `xodesk --gpu list`
+  lists the GPUs with what they decode and encode; `xodesk mcp` takes `--gpu` too.
 - An Insta360 X5. Other Insta360 cameras have not been tried.
 - macOS 15 or later on Apple silicon also works (Metal, VideoToolbox); see "macOS" below and in `ARCHITECTURE.md`.
 - Windows 10 or later is experimental. It needs a GPU driver with Vulkan Video (tried on an NVIDIA RTX 3080, driver
@@ -132,17 +132,17 @@ run with on a real X5 are marked untested in the app. `ARCHITECTURE.md` describe
 
 ## Install
 
-x5desk has no published release yet. Until it has one, build it from source (below); this section describes the
+XoDesk has no published release yet. Until it has one, build it from source (below); this section describes the
 release's downloads.
 
-Download `x5desk-<version>-x86_64.AppImage` from the Releases page, make it executable and run it:
+Download `xodesk-<version>-x86_64.AppImage` from the Releases page, make it executable and run it:
 
 ```bash
-chmod +x x5desk-<version>-x86_64.AppImage
+chmod +x xodesk-<version>-x86_64.AppImage
 ```
 
 ```bash
-./x5desk-<version>-x86_64.AppImage
+./xodesk-<version>-x86_64.AppImage
 ```
 
 The AppImage is built in Debian 12, so it needs glibc 2.36 or newer (Debian 12, Ubuntu 24.04, Fedora, Arch and later),
@@ -151,17 +151,17 @@ and brings PipeWire's client library, so the system's PipeWire may be older than
 `--appimage-extract` unpacks it into `squashfs-root`, with this README, the license and the license texts of everything
 bundled (`licenses/`).
 
-`x5desk-<version>-x86_64-linux.tar.gz` holds the binary on its own: unpack it and run `x5desk`. It takes the system's
+`xodesk-<version>-x86_64-linux.tar.gz` holds the binary on its own: unpack it and run `xodesk`. It takes the system's
 PipeWire library and so needs PipeWire 1.2 or newer as well as glibc 2.36 (Debian 13, Ubuntu 25.04, Fedora 42, Arch and
-later). The archive also holds the desktop entry (`x5desk.desktop`), the icon, the udev rule (`70-x5desk.rules`), this
+later). The archive also holds the desktop entry (`xodesk.desktop`), the icon, the udev rule (`70-xodesk.rules`), this
 README, the license and the license texts of everything bundled (`licenses/`).
 
-To use the camera over USB, choose **Android App** on the camera's USB menu. x5desk talks to the camera directly, so
-your user needs access to the USB device. If the camera is not found, add the rule (the archive's `70-x5desk.rules`)
+To use the camera over USB, choose **Android App** on the camera's USB menu. XoDesk talks to the camera directly, so
+your user needs access to the USB device. If the camera is not found, add the rule (the archive's `70-xodesk.rules`)
 and plug the camera in again:
 
 ```
-# /etc/udev/rules.d/70-x5desk.rules
+# /etc/udev/rules.d/70-xodesk.rules
 SUBSYSTEM=="usb", ATTR{idVendor}=="2e1a", TAG+="uaccess"
 ```
 
@@ -169,7 +169,7 @@ SUBSYSTEM=="usb", ATTR{idVendor}=="2e1a", TAG+="uaccess"
 
 You need:
 
-- Rust 1.100.1 (what x5desk is developed with) or newer, from [rustup](https://rustup.rs).
+- Rust 1.100.1 (what XoDesk is developed with) or newer, from [rustup](https://rustup.rs).
 - Git LFS. Two model files are stored in LFS; without it the checkout holds pointer files and the build fails while
   importing the models.
 - A C toolchain, pkg-config, clang (for bindgen) and the development files of ALSA, D-Bus and PipeWire 1.2 or newer
@@ -192,14 +192,14 @@ git lfs install
 ```
 
 ```bash
-git clone https://github.com/anlumo/x5desk.git
+git clone https://github.com/anlumo/XoDesk.git
 ```
 
 ```bash
-cd x5desk && cargo build --release --locked -p app
+cd XoDesk && cargo build --release --locked -p app
 ```
 
-The app is `target/release/x5desk`. The workspace's release profile keeps line tables, which makes that binary about
+The app is `target/release/xodesk`. The workspace's release profile keeps line tables, which makes that binary about
 1.1 GB; `CARGO_PROFILE_RELEASE_DEBUG=0 CARGO_PROFILE_RELEASE_STRIP=debuginfo cargo build --release --locked -p app`
 builds it without them.
 
@@ -207,7 +207,7 @@ The release archive and the AppImage are built by `.github/release-linux.sh` in 
 runner for every `v<version>` tag (`.github/workflows/release.yml`) or by hand:
 
 ```bash
-docker run --rm -v "$PWD:/src" -e CARGO_HOME=/src/target/cargo -e RUST=1.100.1 -e DIR=x5desk-local-x86_64-linux -e IMG=x5desk-local-x86_64.AppImage -e CARGO_PROFILE_RELEASE_DEBUG=0 -e CARGO_PROFILE_RELEASE_STRIP=debuginfo debian:12 /src/.github/release-linux.sh
+docker run --rm -v "$PWD:/src" -e CARGO_HOME=/src/target/cargo -e RUST=1.100.1 -e DIR=xodesk-local-x86_64-linux -e IMG=xodesk-local-x86_64.AppImage -e CARGO_PROFILE_RELEASE_DEBUG=0 -e CARGO_PROFILE_RELEASE_STRIP=debuginfo debian:12 /src/.github/release-linux.sh
 ```
 
 It links PipeWire 1.4 from bookworm-backports. The AppImage is the AppImage project's runtime
@@ -215,14 +215,14 @@ It links PipeWire 1.4 from bookworm-backports. The AppImage is the AppImage proj
 its SHA-256) followed by a squashfs of an AppDir: `AppRun`, the app, PipeWire's client library with the plugins, modules
 and `client.conf` it loads (and libselinux, which one of the modules links), the desktop entry and icon, and the
 archive's README and license texts plus those of the runtime, PipeWire and libselinux. `AppRun`, the desktop entry and
-the udev rule are in `packaging/`. `packaging/aur` holds the `PKGBUILD` of an AUR package, `x5desk-bin`, which is not
+the udev rule are in `packaging/`. `packaging/aur` holds the `PKGBUILD` of an AUR package, `xodesk-bin`, which is not
 published.
 
 The OBS source plugin is built separately and is not part of the release archive. It is licensed under the GPL,
 version 2 or later (`crates/obs/LICENSE`), as OBS requires of its plugins: `cargo build --release --locked -p
-obs` makes `target/release/libx5desk_obs.so`, which OBS loads as
-`~/.config/obs-studio/plugins/x5desk-obs/bin/64bit/x5desk-obs.so`. On macOS it is a bundle, `x5desk-obs.plugin`,
-which x5desk.app carries and copies into OBS (macOS, below).
+obs` makes `target/release/libxodesk_obs.so`, which OBS loads as
+`~/.config/obs-studio/plugins/xodesk-obs/bin/64bit/xodesk-obs.so`. On macOS it is a bundle, `xodesk-obs.plugin`,
+which XoDesk.app carries and copies into OBS (macOS, below).
 
 `cargo test --workspace` runs the tests. Those that need footage read X5 recordings of your own from the folder named
 by `X5_SAMPLES` and skip without it; the repository contains no footage. On macOS crate obs's `layout` test, which
@@ -246,8 +246,8 @@ packaging/macos/obs-plugin.sh --sign -
 ```
 
 `obs-plugin.sh` builds crate obs for release (arm64, macOS 13 as OBS 33 needs, in `target/obs-plugin/build`) and lays
-out `target/obs-plugin/x5desk-obs.plugin` (`--out <dir>` puts it elsewhere): the binary, its Info.plist
-(`packaging/macos/obs-plugin.plist`; its CFBundleVersion is the build's UTC time, so x5desk tells a new build from the
+out `target/obs-plugin/xodesk-obs.plugin` (`--out <dir>` puts it elsewhere): the binary, its Info.plist
+(`packaging/macos/obs-plugin.plist`; its CFBundleVersion is the build's UTC time, so XoDesk tells a new build from the
 copy in OBS), the GPL text, the commit it was built from and the notices of the crates compiled into it. It checks the
 binary (arm64 only, system libraries only, every libobs symbol it imports present in `/Applications/OBS.app`'s libobs
 (or `X5_OBS_APP_DIR`'s; without an OBS.app only a note), no build paths, a notice for every crate) and signs the bundle
@@ -257,7 +257,7 @@ keychain. `--install` copies it into `~/Library/Application Support/obs-studio/p
 OBS again).
 
 `cargo packager --release` (`cargo install cargo-packager --locked`) runs both scripts too, then makes
-`target/release/x5desk.app` with the framework and the plugin inside, and a disk image. It signs them with
+`target/release/XoDesk.app` with the framework and the plugin inside, and a disk image. It signs them with
 `signing-identity`: put your own there, one with a Team ID (Apple Development or Developer ID Application). The plugin
 goes into Contents/Resources (cargo-packager 0.11.8 fills no Contents/PlugIns), and the packager signs it again, as a
 bundle, with the app's identity, the hardened runtime and a timestamp: that signature ships. An ad hoc identity (`-`)
@@ -278,19 +278,19 @@ image and to the app (should the submission come back Invalid, `xcrun notarytool
 --keychain-profile <profile>` says why):
 
 ```bash
-xcrun notarytool submit target/release/x5desk_<version>_aarch64.dmg --keychain-profile <profile> --wait
+xcrun notarytool submit target/release/XoDesk_<version>_aarch64.dmg --keychain-profile <profile> --wait
 ```
 
 ```bash
-xcrun stapler staple target/release/x5desk_<version>_aarch64.dmg
+xcrun stapler staple target/release/XoDesk_<version>_aarch64.dmg
 ```
 
 ```bash
-xcrun stapler staple target/release/x5desk.app
+xcrun stapler staple target/release/XoDesk.app
 ```
 
-`spctl -a -vv target/release/x5desk.app` and `spctl -a -vv -t open --context context:primary-signature
-target/release/x5desk_<version>_aarch64.dmg` then say "source=Notarized Developer ID" (a plain `spctl -a` rejects any
+`spctl -a -vv target/release/XoDesk.app` and `spctl -a -vv -t open --context context:primary-signature
+target/release/XoDesk_<version>_aarch64.dmg` then say "source=Notarized Developer ID" (a plain `spctl -a` rejects any
 disk image as not an app). The app inside the disk image carries no ticket of its own (`syspolicy_check distribution`
 says so); spctl accepts it all the same, by its code's hash. No notarized copy has been launched yet, from Finder or
 otherwise, online or offline. With `APPLE_KEYCHAIN_PROFILE=<profile>` in the environment (or the Apple credentials
@@ -298,31 +298,31 @@ listed in `crates/app/Cargo.toml`'s comment), `cargo packager --release` notariz
 it makes the disk image, which it signs but doesn't notarize, so the image's app would carry its own ticket; that is
 untried, and the disk image still needs the steps above.
 
-OBS gets x5desk's picture through our plugin, as on Linux, in OBS 33 or later (its Apple silicon build) on both of its
-renderers, OpenGL and Metal. On the Stream place the **OBS source** card says whether OBS has the plugin x5desk
+OBS gets XoDesk's picture through our plugin, as on Linux, in OBS 33 or later (its Apple silicon build) on both of its
+renderers, OpenGL and Metal. On the Stream place the **OBS source** card says whether OBS has the plugin XoDesk
 carries; **Install in OBS** (**Update in OBS** when OBS has another build) copies it into OBS's plugin folder, and OBS
 loads it at its next start: restart OBS if it was running. Switch the card on and Go live; in OBS add **X5 Camera
-(x5desk)** and pick `360` (the 3840 × 1920 equirect) or `view` (the 1920 × 1080 view) in its properties. Frames reach
+(XoDesk)** and pick `360` (the 3840 × 1920 equirect) or `view` (the 1920 × 1080 view) in its properties. Frames reach
 OBS as IOSurfaces without a copy, with the Player's sound in sync; the background behind a followed person set to
 Transparent needs nothing checked in OBS. For heavy OBS scenes keep OBS on its OpenGL renderer: there the plugin hands
-a replaced frame back to x5desk once OBS's GPU is done with it, while on Metal nothing tells it when, so it hands it
-back two OBS frames later, and a scene that keeps OBS's GPU further behind may then show a frame x5desk is already
+a replaced frame back to XoDesk once OBS's GPU is done with it, while on Metal nothing tells it when, so it hands it
+back two OBS frames later, and a scene that keeps OBS's GPU further behind may then show a frame XoDesk is already
 drawing over. A scene that heavy (30 sharpened 4K items on an M4) also slows the source itself to about 8 to 11 fps
 on OpenGL, while OBS keeps its own rate.
 
 Syphon is the other way, for OBS's Syphon Client source and other Syphon apps; it is off by default. On the Stream place
-switch on **Syphon** and Go live; in OBS add a **Syphon Client** source and pick `[x5desk] view` or `[x5desk] 360`.
+switch on **Syphon** and Go live; in OBS add a **Syphon Client** source and pick `[XoDesk] view` or `[XoDesk] 360`.
 Frames stay on the GPU; each renders while a Syphon client on it exists, shown or hidden, and Stop clears it in OBS. The
-servers stay while the card is on, so OBS keeps them across Stop and Go live; switching the card off or quitting x5desk
-retires them. Set x5desk's frame rate to OBS's. With the background behind a followed person set to Transparent, check
+servers stay while the card is on, so OBS keeps them across Stop and Go live; switching the card off or quitting XoDesk
+retires them. Set XoDesk's frame rate to OBS's. With the background behind a followed person set to Transparent, check
 **Allow Transparency** on the Syphon Client source. Syphon works only on OBS's default OpenGL renderer: OBS 33's Metal
 renderer shows a Syphon source as a single color. Sound doesn't go through Syphon: the OBS source carries it (with
-Syphon alone, add a **macOS Audio Capture** source in OBS with Application x5desk; OBS needs the Screen Recording
-permission, and x5desk must play the sound).
+Syphon alone, add a **macOS Audio Capture** source in OBS with Application XoDesk; OBS needs the Screen Recording
+permission, and XoDesk must play the sound).
 
 The plugin's end-to-end test (`crates/obs/tests/e2e.rs`) runs OBS.app with the plugin, once per renderer, and drives
 it over obs-websocket: a test sender's sources compared pixel for pixel, straight alpha, a restart of the sender, the
-sound, and x5desk itself serving OBS (`app`). It runs only with `X5_OBS` set, `app` on any x5desk binary (here a debug
+sound, and XoDesk itself serving OBS (`app`). It runs only with `X5_OBS` set, `app` on any XoDesk binary (here a debug
 build):
 
 ```bash
@@ -330,7 +330,7 @@ cargo build -p app
 ```
 
 ```bash
-X5_OBS=<scratch>/obs X5_OBS_APP=<scratch>/obs-app X5_APP=$PWD/target/debug/x5desk X5_SAMPLES=<samples> cargo test -p obs --test e2e -- --test-threads=1
+X5_OBS=<scratch>/obs X5_OBS_APP=<scratch>/obs-app X5_APP=$PWD/target/debug/xodesk X5_SAMPLES=<samples> cargo test -p obs --test e2e -- --test-threads=1
 ```
 
 - `X5_OBS`: a fresh dir the test owns (it deletes only trees it marked as its own). OBS runs on a throwaway home in it
@@ -341,8 +341,8 @@ X5_OBS=<scratch>/obs X5_OBS_APP=<scratch>/obs-app X5_APP=$PWD/target/debug/x5des
   not checked.
 - `X5_OBS_RENDERER`: `OpenGL`, `Metal` or `both` (the default).
 - `X5_OBS_BUNDLE`: a bundle to install as it is, such as the script's, instead of one made from the test build. The
-  shipped pieces: `X5_OBS_BUNDLE=$PWD/target/release/x5desk.app/Contents/Resources/x5desk-obs.plugin` with
-  `X5_APP=$PWD/target/release/x5desk.app/Contents/MacOS/x5desk`.
+  shipped pieces: `X5_OBS_BUNDLE=$PWD/target/release/XoDesk.app/Contents/Resources/xodesk-obs.plugin` with
+  `X5_APP=$PWD/target/release/XoDesk.app/Contents/MacOS/xodesk`.
 - `X5_OBS_LOAD`: the scene items of the load phases at the end of `obs` on OpenGL, rising (default `12,30`); the
   heaviest must put OBS's GPU behind. The test sets `X5_OBS_PROBE=1` in OBS's environment: on OpenGL a debug build of
   the plugin then checks that it handed no frame back before OBS's GPU was done with it (a release bundle has no such
@@ -361,21 +361,21 @@ driver, or over USB once Windows' WinUSB driver is bound to it.
 
 ### The camera over Wi-Fi
 
-In station mode the camera joins your Wi-Fi network and x5desk reaches it there, so Windows needs no driver. On the
+In station mode the camera joins your Wi-Fi network and XoDesk reaches it there, so Windows needs no driver. On the
 Camera place, open **Bluetooth and Wi-Fi** (it shows by itself while no camera is connected; otherwise it is under
 **Connection**). Under **Wi-Fi: station mode**:
 
 - If the camera is already on your network, type the address your router gave it and press **Connect over Wi-Fi**.
-- Otherwise x5desk can make the camera join: connect and pair it under **Bluetooth** first, as the network's name and
+- Otherwise XoDesk can make the camera join: connect and pair it under **Bluetooth** first, as the network's name and
   password go to the camera over Bluetooth, then enter them and press **Join…**.
 
 Allow the computer on the camera's screen when it asks. Bluetooth has not been tried on Windows yet, and waking the
-camera over Bluetooth isn't there: if pairing doesn't work, let the camera join your network once from x5desk on Linux
+camera over Bluetooth isn't there: if pairing doesn't work, let the camera join your network once from XoDesk on Linux
 or macOS, then type its address on Windows. Without Bluetooth, the camera's Wi-Fi has to be on already.
 
 ### The camera over USB, with Zadig
 
-Over USB, x5desk talks to the camera's app mode through Windows' own WinUSB driver, which Windows doesn't bind to the
+Over USB, XoDesk talks to the camera's app mode through Windows' own WinUSB driver, which Windows doesn't bind to the
 camera by itself. [Zadig](https://zadig.akeo.ie) binds it, once, with administrator rights:
 
 1. Plug the camera in and choose **Android App** on its USB menu.
@@ -391,7 +391,7 @@ remove its driver ticked.
 
 ## X6 USB status (experimental)
 
-The window doesn't connect to an Insta360 X6 yet. To read an X6's status over USB, run `x5desk --x6-status --watch`
+The window doesn't connect to an Insta360 X6 yet. To read an X6's status over USB, run `xodesk --x6-status --watch`
 before choosing Control with Android on the camera. The first X6 found is identified by its USB product name and the
 model and firmware it reports. The command prints one JSON object per successful reading to stdout: model, firmware,
 battery, storage and capture state. Battery and storage are null when the camera leaves them out. The capture state is
@@ -404,27 +404,27 @@ another camera client. Without `--watch` it reads once and closes. Exit codes ar
 
 ## Contributors
 
-Thanks to everyone who has helped build x5desk:
+Thanks to everyone who has helped build xodesk:
 
-- [Joey Babcock](https://github.com/joeybab3) started the Windows port ([#2](https://github.com/anlumo/x5desk/pull/2)).
+- [Joey Babcock](https://github.com/joeybab3) started the Windows port ([#2](https://github.com/anlumo/XoDesk/pull/2)).
 
 ## License
 
-x5desk is licensed under the [PolyForm Noncommercial License 1.0.0](LICENSE): you may use, change and share it for any
+XoDesk is licensed under the [PolyForm Noncommercial License 1.0.0](LICENSE): you may use, change and share it for any
 non-commercial purpose. The OBS source plugin (`crates/obs`) is the exception: it is licensed under the
 GPL, version 2 or later, and the files it shares with the app (`crates/live/src/obs.rs` with its transports
 `obs_unix.rs` and `obs_mach.rs`, the frame protocol between them) and those that build the macOS plugin
 (`packaging/macos/obs-plugin.sh` and `obs-plugin.plist`) are available under either license. The macOS bundle,
-`x5desk-obs.plugin`, carries in its Contents/Resources the GPL's text (`LICENSE`), `SOURCE` (this repository and the
+`xodesk-obs.plugin`, carries in its Contents/Resources the GPL's text (`LICENSE`), `SOURCE` (this repository and the
 commit it was built from, whose source is the plugin's), `THIRD-PARTY.txt` (the notices of libc and mach2, and of
 addr2line and object, which Rust's standard library compiles in) and `RUST-STD-COPYRIGHT.html` (rustc's notice for the
-standard library); x5desk's About page shows its license text too.
+standard library); XoDesk's About page shows its license text too.
 
-That covers what you do with the app, not only its code: making videos for a commercial purpose with x5desk (paid
+That covers what you do with the app, not only its code: making videos for a commercial purpose with XoDesk (paid
 work, footage for sale, a monetized channel) is a commercial use and not permitted. The license makes no claim on what
 you export: a video made for a non-commercial purpose is yours without conditions.
 
-Required Notice: Copyright 2026 Andreas Monitzer (https://github.com/anlumo/x5desk)
+Required Notice: Copyright 2026 Andreas Monitzer (https://github.com/anlumo/XoDesk)
 
 It is non-commercial because of what it bundles. The neural networks compiled into the app are published under
 permissive licenses, but several were trained on datasets whose terms allow non-commercial use only, and one on data
@@ -450,7 +450,7 @@ The interface's fonts, Inter (4.001) and JetBrains Mono (2.304), are compiled in
 licensed under the SIL Open Font License 1.1. The About page and the release archive (`licenses/fonts`) carry their
 license texts; `crates/app/fonts/README` records where they came from.
 
-On macOS, x5desk.app carries Syphon.framework for the Syphon output, built unmodified from
+On macOS, XoDesk.app carries Syphon.framework for the Syphon output, built unmodified from
 [Syphon-Framework](https://github.com/Syphon/Syphon-Framework) at commit f476167 by `packaging/macos/syphon.sh`. It is
 under a BSD license (3-clause; its Metal files 2-clause), whose text the About page shows
 (`crates/live/LICENSE-syphon`).
@@ -459,12 +459,12 @@ The Rust crates the app is built from are under permissive licenses (MIT, Apache
 a few under MPL-2.0 (Symphonia and three small crates, used unmodified from crates.io). The release archive carries
 their license texts in `licenses/crates`, with an index of every crate, its license and its source.
 
-x5desk contains its own AAC encoder and reads and writes H.264 and H.265 streams through the GPU. These formats are
+XoDesk contains its own AAC encoder and reads and writes H.264 and H.265 streams through the GPU. These formats are
 covered by patents in some countries; the license above grants no rights to third parties' patents.
 
 ## Why releasing this app is legitimate
 
-x5desk is an independent program that works with a camera its user owns. This is how the author understands the legal
+XoDesk is an independent program that works with a camera its user owns. This is how the author understands the legal
 position; it is not legal advice.
 
 - **It is its own work.** All code in this repository was written for this project. The repository contains no
@@ -484,13 +484,13 @@ position; it is not legal advice.
   allows for that aim (Article 8). In the US, 17 U.S.C. § 1201(f) and the case law on interoperability (Sega v.
   Accolade, Sony v. Connectix) recognize the same aim.
 - **Nothing is circumvented.** The camera's recordings are ordinary MP4 and JPEG files with unencrypted metadata, and
-  its protocol is not encrypted. x5desk breaks no encryption, copy protection or license check and does not touch the
+  its protocol is not encrypted. XoDesk breaks no encryption, copy protection or license check and does not touch the
   camera's firmware. It connects the way the camera offers: over USB once its owner picks the mode on the camera's
   menu, over Wi-Fi once the owner allows the computer on the camera's screen.
 - **The names say what it is compatible with.** "Insta360" and "X5" identify the camera; nothing suggests that the
   app comes from or is approved by Insta360.
 
-What this means for you: use x5desk with your own camera and for non-commercial purposes, and expect no warranty.
+What this means for you: use XoDesk with your own camera and for non-commercial purposes, and expect no warranty.
 It is not the vendor's software, so it can behave differently from the official app and may stop working with a
 firmware update.
 

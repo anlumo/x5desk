@@ -113,14 +113,14 @@ impl Opening {
             if now >= end {
                 if taken {
                     return Err(Error::Failed(format!(
-                        "x5desk's window took the open but did not finish it within {} s; it may still open: status \
+                        "XoDesk's window took the open but did not finish it within {} s; it may still open: status \
                          or view_frame shows what the Viewer shows",
                         (bound + apply).as_secs()
                     )));
                 }
                 if (self.claim.compare_exchange(ASKED, GAVE_UP, AcqRel, Acquire)).is_ok() {
                     return Err(Error::Late(format!(
-                        "x5desk's window did not take the open within {} s: withdrawn, nothing opened; call again",
+                        "XoDesk's window did not take the open within {} s: withdrawn, nothing opened; call again",
                         bound.as_secs()
                     )));
                 }
@@ -149,7 +149,7 @@ impl PartialEq for Opening {
     }
 }
 
-/// x5desk's window's Viewer as the player tools drive it (module doc).
+/// XoDesk's window's Viewer as the player tools drive it (module doc).
 pub struct Viewer {
     slot: Slot,
     /// the live outputs streaming the Viewer's player now (`live::Live::streams`)
@@ -200,7 +200,7 @@ impl Viewer {
         let runs = p.and_then(|p| locked(&p, |p| p.runs()));
         if let Some(r) = runs.or(grab) {
             return Err(Error::Busy(format!(
-                "x5desk's Viewer runs {r} on the file it shows, which opening another would end; call again once it \
+                "XoDesk's Viewer runs {r} on the file it shows, which opening another would end; call again once it \
                  is done"
             )));
         }
@@ -228,7 +228,7 @@ impl Viewer {
     fn streaming(&self) -> Result<(), Error> {
         match (self.streams)() {
             Some(o) => Err(Error::Busy(format!(
-                "x5desk's window is streaming this player; stop the output first ({o})"
+                "XoDesk's window is streaming this player; stop the output first ({o})"
             ))),
             None => Ok(()),
         }
@@ -336,7 +336,7 @@ impl mp::Player for Viewer {
             let s = p.shows();
             let none = || {
                 Error::Failed(
-                    "x5desk's Viewer shows no frame yet (a seek under way); call again".into(),
+                    "XoDesk's Viewer shows no frame yet (a seek under way); call again".into(),
                 )
             };
             let (k, t) = s.held.ok_or_else(none)?;
@@ -384,7 +384,7 @@ fn gate(l: &'static RwLock<()>) -> Result<RwLockReadGuard<'static, ()>, Error> {
             }
             Err(TryLockError::WouldBlock) => {
                 return Err(Error::Failed(
-                    "x5desk's window is setting up its picture again (its GPU surface); call again"
+                    "XoDesk's window is setting up its picture again (its GPU surface); call again"
                         .into(),
                 ));
             }
@@ -627,7 +627,7 @@ mod tests {
     /// extension, a proxy in place of a main file, missing, relative, nothing: refused.
     #[test]
     fn checks() {
-        let d = std::env::temp_dir().join(format!("x5desk-agent-open-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("xodesk-agent-open-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         let (inn, out) = (d.join("in"), d.join("out"));
         for x in [&inn, &out] {
@@ -743,7 +743,7 @@ mod tests {
             lrv: None,
         };
         let v = Viewer::new(Slot::default(), || Some("RTMP".into()));
-        let out = "x5desk's window is streaming this player; stop the output first (RTMP)";
+        let out = "XoDesk's window is streaming this player; stop the output first (RTMP)";
         assert_eq!(v.may_open(&w), Err(Error::Busy(out.into())));
         assert_eq!(mp::Player::state(&v).streaming.as_deref(), Some("RTMP"));
         // the host's read roots: not set yet, gone, the file outside them

@@ -91,7 +91,7 @@ define_class!(
     // SAFETY: NSObject has no subclassing requirements, and Handler implements no Drop
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
-    #[name = "X5deskAppleEvents"]
+    #[name = "XodeskAppleEvents"]
     struct Handler;
 
     impl Handler {
@@ -129,7 +129,7 @@ define_class!(
                 return close(m);
             }
             let w = r.map_or(String::new(), |c| String::from_utf8_lossy(&c.to_be_bytes()).into_owned());
-            eprintln!("x5desk: quit: the session ends ({w}): x5desk quits without asking");
+            eprintln!("xodesk: quit: the session ends ({w}): XoDesk quits without asking");
             NSApplication::sharedApplication(m).terminate(None)
         }
 
@@ -143,7 +143,7 @@ define_class!(
             let r: Option<Retained<NSAppleEventDescriptor>> =
                 unsafe { msg_send![ev, sendEventWithOptions: 1usize, timeout: 10.0f64, error: none] };
             if r.is_none() {
-                eprintln!("x5desk: the test hook's Apple event was not sent")
+                eprintln!("xodesk: the test hook's Apple event was not sent")
             }
         }
 
@@ -155,7 +155,7 @@ define_class!(
             };
             match quit_items(mtm).into_iter().next() {
                 Some((m, n, _)) => m.performActionForItemAtIndex(n),
-                None => eprintln!("x5desk: askquit: the app menu has no Quit"),
+                None => eprintln!("xodesk: askquit: the app menu has no Quit"),
             }
         }
 
@@ -222,12 +222,12 @@ define_class!(
             }
         }
 
-        /// What came of the test hook's minimise or restore, on stderr: `x5desk: minfile: windows miniaturized: <n>;
+        /// What came of the test hook's minimise or restore, on stderr: `xodesk: minfile: windows miniaturized: <n>;
         /// the app active|inactive`.
         #[unsafe(method(minimised:))]
         fn minimised(_: Option<&AnyObject>) {
             if let Some(mtm) = MainThreadMarker::new() {
-                eprintln!("x5desk: minfile: {}", state(mtm))
+                eprintln!("xodesk: minfile: {}", state(mtm))
             }
         }
 
@@ -247,20 +247,20 @@ define_class!(
 /// the close would restore the window too (`App::logic`, which asks AppKit: egui never hears of a minimise the user
 /// made), but a hidden window's pass runs on eframe's timer, which App Nap may stretch. With nothing to ask about the
 /// window is left as it is, and the pass closes it unseen. Under the hook ([`HOOK`]) what it did is said before the
-/// close is asked: `x5desk: finder: quit: unhidden <bool>, restored <n>, the app activated`, or `… nothing
+/// close is asked: `xodesk: finder: quit: unhidden <bool>, restored <n>, the app activated`, or `… nothing
 /// unfinished, the window left as it is`.
 fn close(mtm: MainThreadMarker) {
     let agents = || AGENTS.get().is_some_and(|h| !h.unfinished().is_empty());
     let busy = ASKS.load(Relaxed) || caught(agents);
     if !busy {
         if HOOK.load(Relaxed) {
-            eprintln!("x5desk: finder: quit: nothing unfinished, the window left as it is")
+            eprintln!("xodesk: finder: quit: nothing unfinished, the window left as it is")
         }
         return inbox::push(Ask::Close);
     }
     let (hidden, n) = front(mtm);
     if HOOK.load(Relaxed) {
-        eprintln!("x5desk: finder: quit: unhidden {hidden}, restored {n}, the app activated")
+        eprintln!("xodesk: finder: quit: unhidden {hidden}, restored {n}, the app activated")
     }
     inbox::push(Ask::Close)
 }
@@ -368,7 +368,7 @@ pub fn reroute() {
     let v = quit_items(mtm);
     if v.is_empty() {
         return eprintln!(
-            "x5desk: the app menu has no Quit to reroute: Cmd-Q quits without asking"
+            "xodesk: the app menu has no Quit to reroute: Cmd-Q quits without asking"
         );
     }
     // SAFETY: NSObject's init
@@ -429,7 +429,7 @@ pub fn send_quit(why: Option<u32>) {
 /// any thread, as [`send_quit`].
 pub fn send_open(p: &std::path::Path) {
     let Some(u) = objc2_foundation::NSURL::from_file_path(p) else {
-        return eprintln!("x5desk: aeopen: no file URL for {}", p.display());
+        return eprintln!("xodesk: aeopen: no file URL for {}", p.display());
     };
     let l = NSAppleEventDescriptor::listDescriptor();
     l.insertDescriptor_atIndex(&NSAppleEventDescriptor::descriptorWithFileURL(&u), 0);

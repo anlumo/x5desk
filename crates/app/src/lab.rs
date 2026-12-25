@@ -419,11 +419,11 @@ impl Lab {
                 match PRESETS.iter().position(|p| p.0 == key) {
                     Some(i) if PRESETS[i].2 => self.pano = i,
                     Some(i) => self.flat = i,
-                    None => eprintln!("x5desk lab: no preset {key}"),
+                    None => eprintln!("xodesk lab: no preset {key}"),
                 }
                 let x = crate::export::parse(Default::default(), &k);
                 if let Err(e) = x.and_then(|x| self.export(Some(x))) {
-                    eprintln!("x5desk lab: {e}");
+                    eprintln!("xodesk lab: {e}");
                     self.err = Some(e);
                 }
             } else {
@@ -431,7 +431,7 @@ impl Lab {
                 let sheet = h.sheet;
                 self.hook = None;
                 if let Err(e) = if sheet { self.export(None) } else { Ok(()) } {
-                    eprintln!("x5desk lab: {e}");
+                    eprintln!("xodesk lab: {e}");
                     self.err = Some(e);
                 }
             }

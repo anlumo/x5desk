@@ -84,7 +84,7 @@ fn run(d: [u8; 24], stop: &AtomicBool, ready: &SyncSender<Result<()>>) -> Result
         .map(|o| o.0)
         .min()
         .ok_or(Error::NoAdapter)?;
-    let me = Path::from(format!("/x5desk/wake{}", N.fetch_add(1, Relaxed)));
+    let me = Path::from(format!("/xodesk/wake{}", N.fetch_add(1, Relaxed)));
     let props = props(d);
     let reg = c
         .send(call(&a, MGR, "RegisterAdvertisement").append2(&me, PropMap::new()))

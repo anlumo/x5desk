@@ -462,7 +462,7 @@ fn entry(v: &mut Vec<u8>, k: &Trk) {
                 if k.sph {
                     fbx(v, b"st3d", 0, 0, |v| v.push(0)); // monoscopic
                     bx(v, b"sv3d", |v| {
-                        fbx(v, b"svhd", 0, 0, |v| v.extend_from_slice(b"x5desk\0"));
+                        fbx(v, b"svhd", 0, 0, |v| v.extend_from_slice(b"xodesk\0"));
                         bx(v, b"proj", |v| {
                             fbx(v, b"prhd", 0, 0, |v| put(v, &[0u32; 3])); // yaw, pitch, roll
                             fbx(v, b"equi", 0, 0, |v| put(v, &[0u32; 4])); // no cropping bounds

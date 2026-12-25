@@ -43,7 +43,7 @@ use std::{
 use stitch::{Ctx, Mode, Preview, View};
 use video::{Codec, Gpu, Rate};
 
-// the agents' render engine (`x5desk mcp`): the sheet's tables and jobs on lanes of its own
+// the agents' render engine (`xodesk mcp`): the sheet's tables and jobs on lanes of its own
 mod activity;
 pub mod agent;
 pub(crate) use activity::reveal;
@@ -1007,7 +1007,7 @@ impl Exp {
         while let Some(i) = self.items.get(*n).filter(|i| i.over()) {
             match i.st() {
                 St::Done(p, s) => println!(
-                    "x5desk export: {}: done, {} frames in {s:.1} s ({:.2} frames/s steady) → {}{}",
+                    "xodesk export: {}: done, {} frames in {s:.1} s ({:.2} frames/s steady) → {}{}",
                     i.name,
                     p.done,
                     p.fps,
@@ -1017,7 +1017,7 @@ impl Exp {
                         n => format!(" ({n})"),
                     }
                 ),
-                s => println!("x5desk export: {}: {s:?}", i.name),
+                s => println!("xodesk export: {}: {s:?}", i.name),
             }
             *n += 1;
         }

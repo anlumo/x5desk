@@ -221,7 +221,7 @@ fn wifi_real() {
             (false, Err(_)) => assert_eq!(
                 c.note,
                 Some((
-                    "Wi-Fi: X5DESK_TEST without realcam reaches no real camera".into(),
+                    "Wi-Fi: XODESK_TEST without realcam reaches no real camera".into(),
                     true
                 ))
             ),
@@ -270,7 +270,7 @@ fn connect_press() {
 #[test]
 fn asking_drawn() {
     let q = Arc::new(Mutex::new(dl::Queue::load(None)));
-    let (mut c, _up, _cmd) = headless(std::env::temp_dir().join("x5desk-none"), q);
+    let (mut c, _up, _cmd) = headless(std::env::temp_dir().join("xodesk-none"), q);
     let ctx = egui::Context::default();
     let pass = |c: &mut Cam, f: &dyn Fn(&mut Cam, &mut egui::Ui)| {
         c.drew_ask = false;
@@ -305,7 +305,7 @@ fn webcam_pill() {
     let g = Arc::new(video::Gpu::new().unwrap());
     let cx = stitch::Ctx::new(&g.device, &g.queue);
     let q = Arc::new(Mutex::new(dl::Queue::load(None)));
-    let (mut c, _up, _cmd) = headless(std::env::temp_dir().join("x5desk-none"), q);
+    let (mut c, _up, _cmd) = headless(std::env::temp_dir().join("xodesk-none"), q);
     let ctx = egui::Context::default();
     ctx.enable_accesskit();
     let mut t = 0.0;
@@ -597,7 +597,7 @@ fn x6_on_usb() {
     };
     assert_eq!(
         status(&i),
-        "Insta360 X6 on USB in app mode: this window doesn't connect to an X6 yet (x5desk --x6-status in a terminal \
+        "Insta360 X6 on USB in app mode: this window doesn't connect to an X6 yet (xodesk --x6-status in a terminal \
          reads its status)"
     );
     let d = dir("x6");
@@ -979,7 +979,7 @@ fn real_camera() {
     drop(w);
 }
 
-/// The Camera screen in a window against the fake card, through the screenshots of `X5DESK_UI_SIM=<dir>` (thumbnails
+/// The Camera screen in a window against the fake card, through the screenshots of `XODESK_UI_SIM=<dir>` (thumbnails
 /// from wave 1's real captures in `X5_LINK` if set): downloads of the album's newest three in flight (Activity's rows),
 /// the camera's details, the delete and format confirmations. Under XWayland when the display is off (no frame callbacks on Wayland then).
 /// Linux only: elsewhere winit runs its event loop on the main thread alone.
@@ -987,8 +987,8 @@ fn real_camera() {
 #[test]
 fn ui_sim() {
     use winit::platform::{wayland::EventLoopBuilderExtWayland, x11::EventLoopBuilderExtX11};
-    let Some(out) = std::env::var_os("X5DESK_UI_SIM").map(PathBuf::from) else {
-        eprintln!("X5DESK_UI_SIM not set: skipping");
+    let Some(out) = std::env::var_os("XODESK_UI_SIM").map(PathBuf::from) else {
+        eprintln!("XODESK_UI_SIM not set: skipping");
         return;
     };
     let d = dir("ui");
@@ -1142,7 +1142,7 @@ fn ui_sim() {
     let opts = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1280.0, 800.0])
-            .with_title("x5desk camera test"),
+            .with_title("XoDesk camera test"),
         // no vsync: with the display off, presenting waits on a vblank that comes about once a second
         wgpu_options: eframe::egui_wgpu::WgpuConfiguration {
             surface: eframe::egui_wgpu::SurfaceConfig {
@@ -1168,7 +1168,7 @@ fn ui_sim() {
         busy: false,
     };
     eframe::run_native(
-        "x5desk camera test",
+        "XoDesk camera test",
         opts,
         Box::new(move |_| Ok(Box::new(ui))),
     )

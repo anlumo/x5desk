@@ -39,7 +39,7 @@ pub static PICK: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
 pub static PREFER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// The test hook's (`X5DESK_TEST=gpu-open-fail`): the device of the first adapter `Gpu::first` tries does not open.
+/// The test hook's (`XODESK_TEST=gpu-open-fail`): the device of the first adapter `Gpu::first` tries does not open.
 #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
 pub static FAIL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -163,7 +163,7 @@ impl Gpu {
             |(k, a)| {
                 if k == 0 && FAIL.load(std::sync::atomic::Ordering::Relaxed) {
                     return Err(Error::Gpu(
-                        "its device did not open (X5DESK_TEST=gpu-open-fail)".into(),
+                        "its device did not open (XODESK_TEST=gpu-open-fail)".into(),
                     )
                     .into());
                 }
@@ -227,7 +227,7 @@ fn table(a: &[(wgpu::AdapterInfo, [String; 2], bool)]) -> String {
     s
 }
 
-/// `x5desk --gpu list`: every adapter, as [`table`] shows them.
+/// `xodesk --gpu list`: every adapter, as [`table`] shows them.
 #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
 pub fn gpus() -> String {
     table(&list(&gpu::instance()))

@@ -927,7 +927,7 @@ fn obs_dmabuf() {
     use crate::obs::*;
     let _q = beside();
     let (g, pat) = (gpu(), Pat::new(gpu()));
-    let d = Run::new("x5desk-dmabuf", "");
+    let d = Run::new("xodesk-dmabuf", "");
     let p = d.0.join("obs.sock");
     let mut s = Server::bind(&p).unwrap();
     s.add(1, "360");
@@ -1030,7 +1030,7 @@ fn obs_mods() {
     use crate::obs::*;
     let _q = beside();
     let (g, pat) = (gpu(), Pat::new(gpu()));
-    let d = Run::new("x5desk-mods", "");
+    let d = Run::new("xodesk-mods", "");
     let p = d.0.join("obs.sock");
     let mut s = Server::bind(&p).unwrap();
     s.add(1, "360");
@@ -1310,7 +1310,7 @@ impl Sink {
     ) -> Sink {
         unsafe {
             pw::pw_init(ptr::null_mut(), ptr::null_mut());
-            let tl = pw::pw_thread_loop_new(c"x5desk-sink".as_ptr(), ptr::null());
+            let tl = pw::pw_thread_loop_new(c"xodesk-sink".as_ptr(), ptr::null());
             let st = Box::into_raw(Box::new(SinkSt {
                 s: ptr::null_mut(),
                 mode: None,
@@ -1326,7 +1326,7 @@ impl Sink {
                 (c"media.type", c"Video"),
                 (c"media.category", c"Capture"),
                 (c"media.role", c"Camera"),
-                (c"node.name", c"x5desk-test-sink"),
+                (c"node.name", c"xodesk-test-sink"),
                 (c"target.object", t.as_c_str()),
             ] {
                 pw::pw_properties_set(p, k.as_ptr(), v.as_ptr());
@@ -1430,7 +1430,7 @@ fn pw_linear() {
     let cam = Cam::new(g.clone(), "X5 test linear", &pw::SIZES, 30).unwrap();
     let id = node(&cam);
     let sink = Sink::new(
-        "x5desk.x5-test-linear",
+        "xodesk.x5-test-linear",
         Fmt::Nv12,
         1920,
         1080,
@@ -1496,7 +1496,7 @@ fn pw_two() {
     node(&cam);
     let mk = || {
         Sink::new(
-            "x5desk.x5-test-two",
+            "xodesk.x5-test-two",
             Fmt::Nv12,
             1920,
             1080,
@@ -1540,7 +1540,7 @@ fn pw_tiled() {
         .iter()
         .map(|m| m.0)
         .collect();
-    let sink = Sink::new("x5desk.x5-test-tiled", Fmt::Rgba, w, h, Some(&all), true);
+    let sink = Sink::new("xodesk.x5-test-tiled", Fmt::Rgba, w, h, Some(&all), true);
     let (n, _, cpu) = produce(&cam, &pat, || sink.with(|s| s.got.len() >= 10));
     let m = cam.mode().unwrap();
     println!(
@@ -1595,7 +1595,7 @@ fn pw_memfd() {
     ] {
         let cam = Cam::new(g.clone(), name, &pw::SIZES, 30).unwrap();
         node(&cam);
-        let target = format!("x5desk.{}", name.to_lowercase().replace(' ', "-"));
+        let target = format!("xodesk.{}", name.to_lowercase().replace(' ', "-"));
         let sink = Sink::new(&target, fmt, 1920, 1080, None, false);
         let t = Instant::now();
         let (n, _, cpu) = produce(&cam, &pat, || sink.with(|s| s.got.len() >= 20));
@@ -1630,7 +1630,7 @@ fn pw_burst() {
     ] {
         let cam = Cam::new(g.clone(), name, &pw::SIZES, 30).unwrap();
         node(&cam);
-        let target = format!("x5desk.{}", name.to_lowercase().replace(' ', "-"));
+        let target = format!("xodesk.{}", name.to_lowercase().replace(' ', "-"));
         let nap = Duration::from_millis(20);
         let sink = Sink::slow(&target, Fmt::Bgra, 1920, 1080, mods, false, Some(nbuf), nap);
         let t = Instant::now();
@@ -1684,7 +1684,7 @@ fn pw_drop() {
         let name = format!("X5 test drop {i}");
         let cam = Cam::new(g.clone(), &name, &pw::SIZES, 30).unwrap();
         node(&cam);
-        let target = format!("x5desk.x5-test-drop-{i}");
+        let target = format!("xodesk.x5-test-drop-{i}");
         let _sink = Sink::new(&target, Fmt::Bgra, 1920, 1080, mods, false);
         let t = Instant::now();
         let mut n = 0;
@@ -1773,7 +1773,7 @@ fn pw_late() {
     ] {
         let cam = Cam::new(g.clone(), name, &pw::SIZES, 30).unwrap();
         node(&cam);
-        let target = format!("x5desk.{}", name.to_lowercase().replace(' ', "-"));
+        let target = format!("xodesk.{}", name.to_lowercase().replace(' ', "-"));
         let _sink = Sink::new(&target, Fmt::Rgba, 1920, 1080, mods, false);
         // WirePlumber links it, only after seconds when it waits for a busy disk
         let t = Instant::now();
@@ -1824,7 +1824,7 @@ fn pw_gst() {
     // the rate it announces is the one asked for
     let cam = Cam::new(g.clone(), "X5 test gst", &pw::SIZES, 60).unwrap();
     node(&cam);
-    let out = Run::new("x5desk-gst", ".nv12");
+    let out = Run::new("xodesk-gst", ".nv12");
     let dcc = modifiers(g, Fmt::Rgba, U, 3840, 1920)[0].0;
     let runs = [
         (
@@ -1848,7 +1848,7 @@ fn pw_gst() {
                 .args([
                     "-v",
                     "pipewiresrc",
-                    "target-object=x5desk.x5-test-gst",
+                    "target-object=xodesk.x5-test-gst",
                     "num-buffers=8",
                     "!",
                 ])

@@ -79,7 +79,7 @@ fn gb() {
         "colour",
         "color",
         "cancelled",
-        "x5desk: not maximised in 3 s; going on at {:.0} × {:.0}",
+        "xodesk: not maximised in 3 s; going on at {:.0} × {:.0}",
     ];
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut src = vec![];

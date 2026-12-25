@@ -35,7 +35,7 @@ pub enum Failed {
 }
 
 /// What `open(.., attach: false)` says instead of attaching.
-pub const NOATTACH: &str = "attach turned off (X5DESK_TEST=mcp-noattach)";
+pub const NOATTACH: &str = "attach turned off (XODESK_TEST=mcp-noattach)";
 /// Log lines a minute at most (warn and up).
 const LINES: u32 = 20;
 
@@ -402,7 +402,7 @@ mod tests {
     fn marker() {
         let d = std::env::var_os("X5_FIXTURES")
             .map_or_else(std::env::temp_dir, std::path::PathBuf::from)
-            .join(format!("x5desk-marker-{}", std::process::id()));
+            .join(format!("xodesk-marker-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
         let f = Lost::file(&d.join("settings"));
         assert_eq!(f, d.join("gpu-lost"));

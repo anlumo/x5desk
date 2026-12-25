@@ -344,7 +344,7 @@ fn run(
         let mut h = lock();
         h.c.bad += 1;
         if h.err.is_none() {
-            eprintln!("x5desk: live preview: {m}");
+            eprintln!("xodesk: live preview: {m}");
             h.err = Some(m);
         }
     };

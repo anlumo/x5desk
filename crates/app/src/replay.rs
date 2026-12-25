@@ -196,19 +196,19 @@ pub fn cdrop(r: Arc<Replay>, after: Duration, off: Duration, bus: Sender<Cmd>) {
                 break s;
             }
             if t0.elapsed() > Duration::from_secs(120) {
-                return eprintln!("x5desk: cdrop: no session in 120 s");
+                return eprintln!("xodesk: cdrop: no session in 120 s");
             }
             thread::sleep(Duration::from_millis(20));
         };
         thread::sleep(after);
-        eprintln!("x5desk: cdrop: the camera stalls");
+        eprintln!("xodesk: cdrop: the camera stalls");
         s.stall();
         thread::sleep(off);
-        eprintln!("x5desk: cdrop: the camera leaves the bus");
+        eprintln!("xodesk: cdrop: the camera leaves the bus");
         s.unplug();
         let _ = bus.send(Cmd::Plug(Plug::None));
         thread::sleep(Duration::from_secs(3));
-        eprintln!("x5desk: cdrop: the camera is back as a disk");
+        eprintln!("xodesk: cdrop: the camera is back as a disk");
         let _ = bus.send(Cmd::Plug(Plug::Disk));
     });
 }

@@ -386,7 +386,7 @@ mod tests {
     fn persist() {
         let d = std::env::var_os("X5_FIXTURES")
             .map_or_else(std::env::temp_dir, PathBuf::from)
-            .join(format!("x5desk-q-{}", std::process::id()));
+            .join(format!("xodesk-q-{}", std::process::id()));
         let f = d.join("downloads");
         let mut q = Queue::load(Some(f.clone()));
         assert!(q.v.is_empty());
@@ -423,7 +423,7 @@ mod tests {
     fn unchanged() {
         let d = std::env::var_os("X5_FIXTURES")
             .map_or_else(std::env::temp_dir, PathBuf::from)
-            .join(format!("x5desk-q2-{}", std::process::id()));
+            .join(format!("xodesk-q2-{}", std::process::id()));
         let f = d.join("downloads");
         let mut q = Queue::load(Some(f.clone()));
         q.add("/DCIM/Camera01/a.insv", d.join("a"));
@@ -493,7 +493,7 @@ mod tests {
     fn quit() {
         let d = std::env::var_os("X5_FIXTURES")
             .map_or_else(std::env::temp_dir, PathBuf::from)
-            .join(format!("x5desk-q3-{}", std::process::id()));
+            .join(format!("xodesk-q3-{}", std::process::id()));
         let f = d.join("downloads");
         let mut q = Queue::load(Some(f.clone()));
         q.add("/DCIM/Camera01/a.insv", d.join("a"));
@@ -534,7 +534,7 @@ mod tests {
     fn unfit() {
         let d = std::env::var_os("X5_FIXTURES")
             .map_or_else(std::env::temp_dir, PathBuf::from)
-            .join(format!("x5desk-q4-{}", std::process::id()));
+            .join(format!("xodesk-q4-{}", std::process::id()));
         let f = d.join("downloads");
         let mut q = Queue::load(Some(f.clone()));
         q.add("/DCIM/Camera01/a.insv", d.join("a"));
@@ -570,7 +570,7 @@ mod tests {
     fn quit_running() {
         let d = std::env::var_os("X5_FIXTURES")
             .map_or_else(std::env::temp_dir, PathBuf::from)
-            .join(format!("x5desk-q5-{}", std::process::id()));
+            .join(format!("xodesk-q5-{}", std::process::id()));
         let src = d.join("card/DCIM/Camera01/VID_20260116_152935_00_603.insv");
         std::fs::create_dir_all(src.parent().unwrap()).unwrap();
         // sparse: no disk for the source; the copy stops long before its end

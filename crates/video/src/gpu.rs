@@ -240,7 +240,7 @@ impl Gpu {
             adapter.create_device_from_hal(
                 open,
                 &wgpu::DeviceDescriptor {
-                    label: Some("x5desk"),
+                    label: Some("xodesk"),
                     required_features: features,
                     required_limits: limits,
                     experimental_features: wgpu::ExperimentalFeatures::enabled(),

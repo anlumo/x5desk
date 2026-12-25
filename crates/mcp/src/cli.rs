@@ -1,35 +1,35 @@
-//! `x5desk mcp …`, which the app hands its arguments after `mcp` before anything of its own runs or prints:
-//! - `x5desk mcp [--sim] [--tiers a,b] [--allow-dir DIR]…` serves MCP on stdio: the stdout guard first (`out`), then
+//! `xodesk mcp …`, which the app hands its arguments after `mcp` before anything of its own runs or prints:
+//! - `xodesk mcp [--sim] [--tiers a,b] [--allow-dir DIR]…` serves MCP on stdio: the stdout guard first (`out`), then
 //!   the front (`front`) electing a host on the endpoint (`endpoint`). `--tiers` only narrows, and only this
 //!   process's client (`front`); `--allow-dir` adds read roots of the host (each must exist). `--sim`: the simulated
-//!   camera in temp dirs, no endpoint unless `X5DESK_MCP_ENDPOINT` names one, the tiers from `X5DESK_MCP_TIERS` (else
-//!   `read,local,camera`). `X5DESK_TEST` likewise uses no endpoint, and without `--sim` keeps the agent
-//!   folder and log in a temp dir (`Opts::dir`: a real camera, so `X5DESK_MCP_TIERS` gives at most `read,local`; with
+//!   camera in temp dirs, no endpoint unless `XODESK_MCP_ENDPOINT` names one, the tiers from `XODESK_MCP_TIERS` (else
+//!   `read,local,camera`). `XODESK_TEST` likewise uses no endpoint, and without `--sim` keeps the agent
+//!   folder and log in a temp dir (`Opts::dir`: a real camera, so `XODESK_MCP_TIERS` gives at most `read,local`; with
 //!   its token `realcam` only, else none: `Opts::nocam`, no USB bus, mount table or connect), with its token
-//!   `mcp-dir=<dir>` in `<dir>`, which several processes (x5desk's window's `agents=` too) share, its tiers then from
+//!   `mcp-dir=<dir>` in `<dir>`, which several processes (XoDesk's window's `agents=` too) share, its tiers then from
 //!   `<dir>/mcp` as a host reads its tiers file (the window test's real-X5 run, `X5_CAMERA_WINDOW`); its token
 //!   `mcp-print` prints a line through `println!` before serving, which the guard sends to stderr; with `--sim`, its
-//!   token `mcp-sim-dir` keeps the simulated camera's dirs in `$TMPDIR/x5desk-mcp-<pid>` (process tests read the agent
-//!   folder after the end), `mcp-sim-dir=<dir>` in `<dir>`, which several processes (x5desk's window's `msim=` too)
+//!   token `mcp-sim-dir` keeps the simulated camera's dirs in `$TMPDIR/xodesk-mcp-<pid>` (process tests read the agent
+//!   folder after the end), `mcp-sim-dir=<dir>` in `<dir>`, which several processes (XoDesk's window's `msim=` too)
 //!   share: one camera (`sim`'s `usb.lock`), one fake card (`sim::ALBUM`) and one kept state; `mcp-sim-rate=<MB/s>`
-//!   the simulated camera's rate per tunnel connection. Once its host yielded to x5desk's window while its backend
+//!   the simulated camera's rate per tunnel connection. Once its host yielded to XoDesk's window while its backend
 //!   holds a GPU device (`front::Elect::restarts`, unix), the process starts itself again (`exec`: its pid, stdio and
 //!   arguments), handing over the client's handshake, what stdin's reader took and nobody passed on, and the
-//!   protocol's stdout (`X5DESK_MCP_AGAIN`; stdout itself stays stderr's), so the device goes with the old image (every
+//!   protocol's stdout (`XODESK_MCP_AGAIN`; stdout itself stays stderr's), so the device goes with the old image (every
 //!   descriptor it opened is closed at the exec; one it inherited is kept: an AppImage runtime's keepalive pipe and
 //!   mount dir); the new one proxies to the window (its token `mcp-noexec`: an exec that fails, so the process goes on
 //!   as it is), and ends (1) if it cannot read the hand-over. Not when poll(2) cannot wait on stdin (macOS's ttys):
 //!   its reader would not stop; nor once the executable's path names another file (macOS: an update in place).
-//! - `x5desk mcp enable --tiers read,local[,camera][,delete][,untested][,player]` writes `<config>/x5desk/mcp` (the
-//!   set replaced) and prints what is enabled; `x5desk mcp disable` turns every tier off.
-//! - `x5desk mcp --print-config` prints the Claude Code command and Claude Desktop's `mcpServers` entry for this
+//! - `xodesk mcp enable --tiers read,local[,camera][,delete][,untested][,player]` writes `<config>/xodesk/mcp` (the
+//!   set replaced) and prints what is enabled; `xodesk mcp disable` turns every tier off.
+//! - `xodesk mcp --print-config` prints the Claude Code command and Claude Desktop's `mcpServers` entry for this
 //!   executable, under an AppImage the AppImage (`$APPIMAGE`); refused from a disk image (`/Volumes/`), a translocated
 //!   copy (`/AppTranslocation/`) or an AppImage's mount (`/.mount_`, `/appimage_extracted_`), gone later.
-//! - `x5desk mcp gpu-check [--skip=<adapter>]…` (not in the usage): the GPU self-test child a host's backend runs
+//! - `xodesk mcp gpu-check [--skip=<adapter>]…` (not in the usage): the GPU self-test child a host's backend runs
 //!   before it opens the device itself, passing over the adapters the host skips (`render::Adapter` as JSON): a
 //!   [`trying`] line on stdout before it touches each adapter, then [`gpu_check`]'s line. It ends at stdin's EOF (its
 //!   parent gone) and after 25 s.
-//! - `x5desk mcp render-worker` (not in the usage): the helper child that renders for a host of x5desk's window
+//! - `xodesk mcp render-worker` (not in the usage): the helper child that renders for a host of XoDesk's window
 //!   (`remote::Remote` starts it), so a GPU fault in agents' work never reaches the window. The stdout guard first,
 //!   then the app's backend behind `worker`'s protocol: JSON lines on stdin and stdout, `"v": 1` in each, its own
 //!   `gpu-check` child for the self-test; driver prints on stderr, which the parent passes on to its host's log. It
@@ -64,14 +64,14 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 const USAGE: &str = "\
-usage: x5desk mcp [--sim] [--tiers <tiers>] [--allow-dir <dir>]... [--gpu <gpu>]  serve MCP on stdin and stdout
-       x5desk mcp enable --tiers <tiers>  enable tiers for agents (replaces the enabled set)
-       x5desk mcp disable                 turn every tier off
-       x5desk mcp --print-config          how to add x5desk to Claude Code and Claude Desktop
-       x5desk mcp --gpu list              the GPUs, with what they decode and encode
+usage: xodesk mcp [--sim] [--tiers <tiers>] [--allow-dir <dir>]... [--gpu <gpu>]  serve MCP on stdin and stdout
+       xodesk mcp enable --tiers <tiers>  enable tiers for agents (replaces the enabled set)
+       xodesk mcp disable                 turn every tier off
+       xodesk mcp --print-config          how to add XoDesk to Claude Code and Claude Desktop
+       xodesk mcp --gpu list              the GPUs, with what they decode and encode
 <tiers>: a comma list of read, local, camera, delete, untested, player (the last three only by their names); when
-         serving, --tiers only narrows. untested: modes and settings x5desk has not run on an X5; player: the
-         x5desk window's Viewer (open, seek, play, view, its picture), only while the window is open
+         serving, --tiers only narrows. untested: modes and settings XoDesk has not run on an X5; player: the
+         XoDesk window's Viewer (open, seek, play, view, its picture), only while the window is open
 <gpu>:   the GPU stills and exports run on: its index in --gpu list or a part of its name (radeon, 4090); without
          --gpu, the faster one
 ";
@@ -166,7 +166,7 @@ fn parse(a: &[OsString]) -> Result<Cmd, String> {
     })
 }
 
-/// Runs `x5desk mcp` with the arguments after `mcp`; returns the exit code. `b`: the GPU tools' backend (the app's
+/// Runs `xodesk mcp` with the arguments after `mcp`; returns the exit code. `b`: the GPU tools' backend (the app's
 /// engine; none: no GPU tools).
 pub fn main(args: Vec<OsString>, b: Backend) -> i32 {
     match parse(&args) {
@@ -177,23 +177,23 @@ pub fn main(args: Vec<OsString>, b: Backend) -> i32 {
         Ok(Cmd::Enable(t)) => match config::enable(t) {
             Ok((p, t)) => {
                 println!(
-                    "x5desk mcp: enabled: {t} ({}); running servers follow within 2 s",
+                    "xodesk mcp: enabled: {t} ({}); running servers follow within 2 s",
                     p.display()
                 );
                 0
             }
             Err(e) => {
-                eprintln!("x5desk mcp: {e}");
+                eprintln!("xodesk mcp: {e}");
                 1
             }
         },
         Ok(Cmd::Disable) => match config::disable() {
             Ok(p) => {
-                println!("x5desk mcp: every tier off ({})", p.display());
+                println!("xodesk mcp: every tier off ({})", p.display());
                 0
             }
             Err(e) => {
-                eprintln!("x5desk mcp: {e}");
+                eprintln!("xodesk mcp: {e}");
                 1
             }
         },
@@ -202,7 +202,7 @@ pub fn main(args: Vec<OsString>, b: Backend) -> i32 {
         Ok(Cmd::RenderWorker) => worker_cmd(b),
         Ok(Cmd::Serve { sim, tiers, allow }) => serve(sim, tiers, allow, b),
         Err(e) => {
-            eprint!("x5desk mcp: {e}\n{USAGE}");
+            eprint!("xodesk mcp: {e}\n{USAGE}");
             2
         }
     }
@@ -213,18 +213,18 @@ fn refused(exe: &Path) -> Option<String> {
     let s = exe.to_string_lossy();
     if s.contains("/AppTranslocation/") {
         Some(format!(
-            "{s}: macOS runs this x5desk from a temporary copy (App Translocation, a downloaded app not moved yet): \
-             move x5desk.app to /Applications in Finder, open it from there once, then run \
-             /Applications/x5desk.app/Contents/MacOS/x5desk mcp --print-config"
+            "{s}: macOS runs this XoDesk from a temporary copy (App Translocation, a downloaded app not moved yet): \
+             move XoDesk.app to /Applications in Finder, open it from there once, then run \
+             /Applications/XoDesk.app/Contents/MacOS/xodesk mcp --print-config"
         ))
     } else if s.starts_with("/Volumes/") {
         Some(format!(
-            "{s}: x5desk runs from a disk image or another volume: copy x5desk.app to /Applications, then run \
-             /Applications/x5desk.app/Contents/MacOS/x5desk mcp --print-config"
+            "{s}: XoDesk runs from a disk image or another volume: copy XoDesk.app to /Applications, then run \
+             /Applications/XoDesk.app/Contents/MacOS/xodesk mcp --print-config"
         ))
     } else if s.contains("/.mount_") || s.contains("/appimage_extracted_") {
         Some(format!(
-            "{s}: x5desk runs from its AppImage's mount, which goes when it ends: run the AppImage file itself with \
+            "{s}: XoDesk runs from its AppImage's mount, which goes when it ends: run the AppImage file itself with \
              mcp --print-config"
         ))
     } else {
@@ -248,14 +248,14 @@ fn quote(s: &str) -> String {
 /// The Claude Code command that adds the executable at `exe`: `--print-config`'s first, the app's Settings' too.
 pub fn claude_code(exe: &str) -> String {
     format!(
-        "claude mcp add --transport stdio x5desk -- {} mcp",
+        "claude mcp add --transport stdio xodesk -- {} mcp",
         quote(exe)
     )
 }
 
 /// The client configs for the executable at `exe`.
 fn configs(exe: &str) -> String {
-    let j = json!({ "mcpServers": { "x5desk": { "command": exe, "args": ["mcp"] } } });
+    let j = json!({ "mcpServers": { "xodesk": { "command": exe, "args": ["mcp"] } } });
     format!(
         "# Claude Code\n{}\n\n\
          # Claude Desktop: in claude_desktop_config.json, edited while Claude Desktop is quit (running, it may\n\
@@ -296,7 +296,7 @@ fn print_config() -> i32 {
             0
         }
         Err(e) => {
-            eprintln!("x5desk mcp: {e}");
+            eprintln!("xodesk mcp: {e}");
             1
         }
     }
@@ -324,13 +324,13 @@ fn line(r: &Result<GpuInfo, (Option<u8>, String)>) -> String {
     .to_string()
 }
 
-/// What `x5desk mcp gpu-check` prints last: `{"v":1,"ok":true,"info":GpuInfo}` or
+/// What `xodesk mcp gpu-check` prints last: `{"v":1,"ok":true,"info":GpuInfo}` or
 /// `{"v":1,"ok":false,"step":…,"why":…}` on one line. A panic in the self-test is a failure without a step.
 pub fn gpu_check(b: &Backend) -> String {
     line(&selftest(b, &[], &|_| {}))
 }
 
-/// What `x5desk mcp gpu-check` prints before it touches adapter `a`: `{"v":1,"trying":Adapter}` on one line.
+/// What `xodesk mcp gpu-check` prints before it touches adapter `a`: `{"v":1,"trying":Adapter}` on one line.
 pub fn trying(a: &Adapter) -> String {
     json!({ "v": 1, "trying": a }).to_string()
 }
@@ -371,7 +371,7 @@ pub(crate) fn quit(code: i32) -> ! {
     std::process::exit(code)
 }
 
-/// `x5desk mcp gpu-check`: stdout guarded (a driver's prints go to stderr), the self-test (`skip` passed over, a
+/// `xodesk mcp gpu-check`: stdout guarded (a driver's prints go to stderr), the self-test (`skip` passed over, a
 /// [`trying`] line out before each other adapter is touched, so the parent knows which one a crash or hang was on),
 /// its line, gone. It also ends at stdin's EOF (the parent gone: a SIGKILLed host takes it along) and after 25 s (a
 /// driver that hangs).
@@ -379,12 +379,12 @@ fn gpu_cmd(b: &Backend, skip: &[Adapter]) -> i32 {
     let mut out = match out::guard() {
         Ok(f) => f,
         Err(e) => {
-            eprintln!("x5desk mcp gpu-check: {e}");
+            eprintln!("xodesk mcp gpu-check: {e}");
             return 1;
         }
     };
     fn gone(why: &str) -> ! {
-        eprintln!("x5desk mcp gpu-check: {why}");
+        eprintln!("xodesk mcp gpu-check: {why}");
         quit(1)
     }
     let _ = std::thread::Builder::new()
@@ -408,7 +408,7 @@ fn gpu_cmd(b: &Backend, skip: &[Adapter]) -> i32 {
         });
     // one write each, unbuffered: in the pipe before the device opens
     let on = |a: &Adapter| {
-        eprintln!("x5desk mcp gpu-check: testing {}", a.name);
+        eprintln!("xodesk mcp gpu-check: testing {}", a.name);
         if let Err(e) = (&out).write_all(format!("{}\n", trying(a)).as_bytes()) {
             gone(&format!("stdout: {e}"))
         }
@@ -420,7 +420,7 @@ fn gpu_cmd(b: &Backend, skip: &[Adapter]) -> i32 {
     quit(if r.is_ok() { 0 } else { 1 })
 }
 
-/// `x5desk mcp render-worker`: SIGCHLD as it should be for its `gpu-check` child, stdout guarded, then the worker over
+/// `xodesk mcp render-worker`: SIGCHLD as it should be for its `gpu-check` child, stdout guarded, then the worker over
 /// the app's backend until stdin's end or its idle exit; gone without teardown (a lane may be in the driver).
 fn worker_cmd(b: Backend) -> i32 {
     #[cfg(unix)]
@@ -431,7 +431,7 @@ fn worker_cmd(b: Backend) -> i32 {
     let out = match out::guard() {
         Ok(f) => f,
         Err(e) => {
-            eprintln!("x5desk mcp render-worker: {e}");
+            eprintln!("xodesk mcp render-worker: {e}");
             return 1;
         }
     };
@@ -439,7 +439,7 @@ fn worker_cmd(b: Backend) -> i32 {
     quit(code)
 }
 
-/// The `gpu-check` child's executable (and the render worker's, x5desk's window's): this one (Linux by
+/// The `gpu-check` child's executable (and the render worker's, XoDesk's window's): this one (Linux by
 /// /proc/self/exe, which still names it once the file is replaced or gone).
 pub fn exe() -> Option<PathBuf> {
     match cfg!(target_os = "linux") {
@@ -448,12 +448,12 @@ pub fn exe() -> Option<PathBuf> {
     }
 }
 
-/// Whether the comma list `X5DESK_TEST` has token `t`.
+/// Whether the comma list `XODESK_TEST` has token `t`.
 fn token(test: Option<&str>, t: &str) -> bool {
     test.is_some_and(|x| x.split(',').any(|w| w.trim() == t))
 }
 
-/// The value of token `t=<value>` in the comma list `X5DESK_TEST`, the last one's.
+/// The value of token `t=<value>` in the comma list `XODESK_TEST`, the last one's.
 fn valued<'a>(test: Option<&'a str>, t: &str) -> Option<&'a str> {
     let w = test?.split(',').map(str::trim);
     w.filter_map(|w| w.strip_prefix(t)?.strip_prefix('='))
@@ -466,9 +466,9 @@ fn nocam(test: Option<&str>, sim: bool) -> bool {
 }
 
 /// A test-hook host without `--sim`: its agent folder, log and kept files in `mine` (this process's), or with the
-/// token `mcp-dir=<dir>` in that dir, which several processes share (x5desk's window's `agents=` too), and then its
+/// token `mcp-dir=<dir>` in that dir, which several processes share (XoDesk's window's `agents=` too), and then its
 /// tiers from `<dir>/mcp` as a host reads its tiers file (the environment gives a real camera at most `read,local`;
-/// the file, the test's own, as `x5desk mcp enable` writes one, may give more). None for the others.
+/// the file, the test's own, as `xodesk mcp enable` writes one, may give more). None for the others.
 fn hook_dir(
     test: Option<&str>,
     sim: bool,
@@ -706,7 +706,7 @@ fn signals(stop: CancellationToken) {
         }
         // first: a closed terminal fails the write
         stop.cancel();
-        let _ = writeln!(std::io::stderr(), "x5desk mcp: stopping");
+        let _ = writeln!(std::io::stderr(), "xodesk mcp: stopping");
     });
 }
 
@@ -730,7 +730,7 @@ fn serve(sim: bool, narrow: Option<Tiers>, allow: Vec<PathBuf>, backend: Backend
     let out = match w.map_or_else(out::guard, Ok) {
         Ok(f) => f,
         Err(e) => {
-            eprintln!("x5desk mcp: {e}");
+            eprintln!("xodesk mcp: {e}");
             return 1;
         }
     };
@@ -740,32 +740,32 @@ fn serve(sim: bool, narrow: Option<Tiers>, allow: Vec<PathBuf>, backend: Backend
     let kept = inherited();
     #[cfg(unix)]
     crate::remote::inherit();
-    let test = std::env::var("X5DESK_TEST").ok();
+    let test = std::env::var("XODESK_TEST").ok();
     if token(test.as_deref(), "mcp-print") {
-        println!("x5desk mcp: X5DESK_TEST=mcp-print: a line printed on stdout");
+        println!("xodesk mcp: XODESK_TEST=mcp-print: a line printed on stdout");
     }
     // an --allow-dir is checked now, also by a process that only proxies (it may host later); started again, only said
     // (its client's session goes on)
     for d in &allow {
         if let Err(e) = std::fs::canonicalize(d) {
-            eprintln!("x5desk mcp: --allow-dir {}: {e}", d.display());
+            eprintln!("xodesk mcp: --allow-dir {}: {e}", d.display());
             if !again {
                 return 1;
             }
         }
     }
-    let mine = std::env::temp_dir().join(format!("x5desk-mcp-{}", std::process::id()));
+    let mine = std::env::temp_dir().join(format!("xodesk-mcp-{}", std::process::id()));
     let (dir, tiers) = hook_dir(test.as_deref(), sim, mine.clone());
     if let Some(d) = &dir {
         eprintln!(
-            "x5desk mcp: X5DESK_TEST: the agent folder and the log in {}",
+            "xodesk mcp: XODESK_TEST: the agent folder and the log in {}",
             d.display()
         );
     }
     let nocam = nocam(test.as_deref(), sim);
     if nocam {
         eprintln!(
-            "x5desk mcp: {}: no USB bus, mount table or connect (--sim simulates the X5; realcam reaches the real one)",
+            "xodesk mcp: {}: no USB bus, mount table or connect (--sim simulates the X5; realcam reaches the real one)",
             cam::camera::NOREAL
         );
     }
@@ -779,14 +779,14 @@ fn serve(sim: bool, narrow: Option<Tiers>, allow: Vec<PathBuf>, backend: Backend
     };
     if let Some(d) = &keep {
         eprintln!(
-            "x5desk mcp: X5DESK_TEST=mcp-sim-dir: the simulated camera's dirs in {}",
+            "xodesk mcp: XODESK_TEST=mcp-sim-dir: the simulated camera's dirs in {}",
             d.display()
         );
     }
     let ep = endpoint(sim || test.is_some());
     if std::io::IsTerminal::is_terminal(&std::io::stdin()) {
         eprintln!(
-            "x5desk mcp: serving MCP on stdin and stdout, for MCP clients (`x5desk mcp --print-config`)"
+            "xodesk mcp: serving MCP on stdin and stdout, for MCP clients (`xodesk mcp --print-config`)"
         );
     }
     let rt = match tokio::runtime::Builder::new_multi_thread()
@@ -797,7 +797,7 @@ fn serve(sim: bool, narrow: Option<Tiers>, allow: Vec<PathBuf>, backend: Backend
     {
         Ok(rt) => rt,
         Err(e) => {
-            eprintln!("x5desk mcp: {e}");
+            eprintln!("xodesk mcp: {e}");
             return 1;
         }
     };
@@ -856,7 +856,7 @@ fn serve(sim: bool, narrow: Option<Tiers>, allow: Vec<PathBuf>, backend: Backend
             let e;
             (e, out) = exec_again(w, &h, &kept, me.as_ref(), noexec);
             eprintln!(
-                "x5desk mcp: starting again: {e}; this process goes on as it is (its GPU device kept, its idle \
+                "xodesk mcp: starting again: {e}; this process goes on as it is (its GPU device kept, its idle \
                  memory freed)"
             );
         }
@@ -879,7 +879,7 @@ fn rate(test: Option<&str>) -> Option<u64> {
 /// The endpoint, or none (tests, or an error said on stderr: this process then hosts alone).
 fn endpoint(test: bool) -> Option<PathBuf> {
     crate::endpoint::path(test).unwrap_or_else(|e| {
-        eprintln!("x5desk mcp: endpoint: {e}; hosting without it");
+        eprintln!("xodesk mcp: endpoint: {e}; hosting without it");
         None
     })
 }
@@ -902,7 +902,7 @@ async fn run(
     let (otx, done) = match writer(out) {
         Ok(w) => w,
         Err(e) => {
-            eprintln!("x5desk mcp: {e}");
+            eprintln!("xodesk mcp: {e}");
             return (1, None);
         }
     };
@@ -919,7 +919,7 @@ async fn run(
         (Ok(()), Some(w)) if again && !stop.is_cancelled() => (0, Some((f.handshake(), w))),
         (Ok(()), _) => (0, None),
         (Err(e), _) => {
-            eprintln!("x5desk mcp: {e}");
+            eprintln!("xodesk mcp: {e}");
             (1, None)
         }
     }
@@ -956,11 +956,11 @@ const HANDOVER: u32 = 1;
 /// The environment variable of a process started again: `<pid>:<fd>:<fd>`, its pid (an exec keeps it, a child's
 /// differs: the variable stays in the environment), [`Handover`]'s descriptor and the protocol's stdout.
 #[cfg(unix)]
-const AGAIN: &str = "X5DESK_MCP_AGAIN";
+const AGAIN: &str = "XODESK_MCP_AGAIN";
 
-/// What a front hands the process it starts again after its host yielded to x5desk's window (`front::Elect::restarts`:
+/// What a front hands the process it starts again after its host yielded to XoDesk's window (`front::Elect::restarts`:
 /// the same pid, stdio and arguments, without the GPU device): the client's handshake, the lines stdin's reader took
-/// and nobody passed on, the line under way. In an unlinked temp file whose descriptor `X5DESK_MCP_AGAIN` names.
+/// and nobody passed on, the line under way. In an unlinked temp file whose descriptor `XODESK_MCP_AGAIN` names.
 #[derive(serde::Serialize, serde::Deserialize, Default, Debug, PartialEq)]
 struct Handover {
     v: u32,
@@ -987,11 +987,11 @@ fn handover() -> (Option<Handover>, Option<File>) {
         let (h, o) = match again_fds(&v, std::process::id()) {
             Ok((h, o)) if open(h) && open(o) => (h, o),
             Ok(_) => {
-                eprintln!("x5desk mcp: {AGAIN}={v}: no open descriptor; starting afresh");
+                eprintln!("xodesk mcp: {AGAIN}={v}: no open descriptor; starting afresh");
                 return (None, None);
             }
             Err(why) => {
-                eprintln!("x5desk mcp: {AGAIN}={v}: {why}; starting afresh");
+                eprintln!("xodesk mcp: {AGAIN}={v}: {why}; starting afresh");
                 return (None, None);
             }
         };
@@ -1036,7 +1036,7 @@ const UNHANDED: &str = "the client's session not handed over; ending";
 fn handed(mut f: File) -> Option<Handover> {
     use std::os::unix::fs::MetadataExt;
     if !f.metadata().is_ok_and(|m| m.is_file() && m.nlink() == 0) {
-        eprintln!("x5desk mcp: {AGAIN}: not an unlinked file; {UNHANDED}");
+        eprintln!("xodesk mcp: {AGAIN}: not an unlinked file; {UNHANDED}");
         return None;
     }
     let mut b = vec![];
@@ -1044,17 +1044,17 @@ fn handed(mut f: File) -> Option<Handover> {
     match h.and_then(|_| serde_json::from_slice::<Handover>(&b).map_err(|e| e.to_string())) {
         Ok(h) if h.v == HANDOVER => {
             eprintln!(
-                "x5desk mcp: started again: its client's handshake and {} lines taken over",
+                "xodesk mcp: started again: its client's handshake and {} lines taken over",
                 h.lines.len()
             );
             Some(h)
         }
         Ok(h) => {
-            eprintln!("x5desk mcp: {AGAIN}: version {} unknown; {UNHANDED}", h.v);
+            eprintln!("xodesk mcp: {AGAIN}: version {} unknown; {UNHANDED}", h.v);
             None
         }
         Err(e) => {
-            eprintln!("x5desk mcp: {AGAIN}: {e}; {UNHANDED}");
+            eprintln!("xodesk mcp: {AGAIN}: {e}; {UNHANDED}");
             None
         }
     }
@@ -1065,7 +1065,7 @@ fn handed(mut f: File) -> Option<Handover> {
 fn handover_file(h: &Handover) -> std::io::Result<File> {
     use std::os::unix::fs::OpenOptionsExt;
     let p = std::env::temp_dir().join(format!(
-        "x5desk-mcp-again-{}-{}",
+        "xodesk-mcp-again-{}-{}",
         std::process::id(),
         crate::job::random()
     ));
@@ -1118,7 +1118,7 @@ fn exe_ident() -> Option<Exe> {
 /// protocol's stdout `w` named by [`AGAIN`]; stdout itself stays stderr's, so nothing another thread prints meanwhile
 /// reaches the client. Only while its executable `me` is still the file it started from: macOS names it by its path,
 /// where an update in place would start another binary (Linux's /proc/self/exe is the running one). Returns only when
-/// it did not start: why, and `w` (closed at an exec again). `noexec` (`X5DESK_TEST=mcp-noexec`): an exec that fails.
+/// it did not start: why, and `w` (closed at an exec again). `noexec` (`XODESK_TEST=mcp-noexec`): an exec that fails.
 #[cfg(unix)]
 fn exec_again(
     w: File,
@@ -1136,7 +1136,7 @@ fn exec_again(
         return (format!("{} is another file now", exe.display()), w);
     }
     let exe = match noexec {
-        true => PathBuf::from("/nonexistent/x5desk-mcp-noexec"),
+        true => PathBuf::from("/nonexistent/xodesk-mcp-noexec"),
         false => exe.clone(),
     };
     let f = match handover_file(h) {
@@ -1430,14 +1430,14 @@ pub(crate) mod tests {
         assert_eq!(fl, libc::FD_CLOEXEC);
     }
 
-    /// No start again once the executable's path names another file than at the start (macOS: x5desk updated in
+    /// No start again once the executable's path names another file than at the start (macOS: XoDesk updated in
     /// place): said, and nothing exec'd (the file here is not executable, so an exec would fail otherwise).
     #[cfg(unix)]
     #[test]
     fn exec_moved() {
         use std::os::unix::fs::MetadataExt;
         let _l = FDS.lock().unwrap_or_else(PoisonError::into_inner);
-        let p = std::env::temp_dir().join(format!("x5desk-mcp-moved-{}", std::process::id()));
+        let p = std::env::temp_dir().join(format!("xodesk-mcp-moved-{}", std::process::id()));
         std::fs::write(&p, b"old").unwrap();
         let m = std::fs::metadata(&p).unwrap();
         let me = (p.clone(), (m.dev(), m.ino()));
@@ -1517,7 +1517,7 @@ pub(crate) mod tests {
             ..Default::default()
         };
         assert_eq!(handed(handover_file(&newer).unwrap()), None);
-        let p = std::env::temp_dir().join(format!("x5desk-mcp-linked-{}", std::process::id()));
+        let p = std::env::temp_dir().join(format!("xodesk-mcp-linked-{}", std::process::id()));
         let ok = Handover {
             v: HANDOVER,
             ..Default::default()
@@ -1564,7 +1564,7 @@ pub(crate) mod tests {
     /// `--sim` and a host without the hook have none of it (`mcp-sim-dir=` is not `mcp-dir=`).
     #[test]
     fn hook_dirs() {
-        let mine = || PathBuf::from("/tmp/x5desk-mcp-1");
+        let mine = || PathBuf::from("/tmp/xodesk-mcp-1");
         let (d, t) = hook_dir(Some("realcam"), false, mine());
         assert_eq!(d, Some(mine()));
         assert!(t.is_none());
@@ -1710,7 +1710,7 @@ pub(crate) mod tests {
         assert_eq!(gpu_trying(""), None);
         for bad in [
             "",
-            "x5desk: oops",
+            "xodesk: oops",
             r#"{"v":2,"ok":true}"#,
             r#"{"v":1}"#,
             r#"{"v":1,"ok":true}"#,
@@ -1769,51 +1769,51 @@ pub(crate) mod tests {
     fn print_config() {
         assert!(
             refused(Path::new(
-                "/Volumes/x5desk/x5desk.app/Contents/MacOS/x5desk"
+                "/Volumes/XoDesk/XoDesk.app/Contents/MacOS/xodesk"
             ))
             .is_some()
         );
-        let tr = "/private/var/folders/x/T/AppTranslocation/ABC/d/x5desk.app/Contents/MacOS/x5desk";
+        let tr = "/private/var/folders/x/T/AppTranslocation/ABC/d/XoDesk.app/Contents/MacOS/xodesk";
         assert!(refused(Path::new(tr)).unwrap().contains("Translocation"));
         assert_eq!(
-            refused(Path::new("/Applications/x5desk.app/Contents/MacOS/x5desk")),
+            refused(Path::new("/Applications/XoDesk.app/Contents/MacOS/xodesk")),
             None
         );
         // AppImages are Linux's
         #[cfg(unix)]
         {
             // an AppImage: the file, never its mount; without the runtime's variables the mount is refused
-            let (m, img) = ("/tmp/.mount_x5deskAbC12", "/home/a/x5desk.AppImage");
-            let bin = PathBuf::from(m).join("usr/bin/x5desk");
+            let (m, img) = ("/tmp/.mount_xodeskAbC12", "/home/a/xodesk.AppImage");
+            let bin = PathBuf::from(m).join("usr/bin/xodesk");
             let os = |s: &str| Some(OsString::from(s));
             assert_eq!(named(bin.clone(), os(img), os(m)), PathBuf::from(img));
             assert_eq!(named(bin.clone(), None, None), bin);
-            assert_eq!(named(bin.clone(), os("x5desk.AppImage"), os(m)), bin);
+            assert_eq!(named(bin.clone(), os("xodesk.AppImage"), os(m)), bin);
             assert!(refused(&bin).unwrap().contains("AppImage"));
-            let x = PathBuf::from("/tmp/appimage_extracted_0520453c/usr/bin/x5desk");
+            let x = PathBuf::from("/tmp/appimage_extracted_0520453c/usr/bin/xodesk");
             assert!(refused(&x).is_some());
             assert_eq!(
                 named(x, os(img), os("/tmp/appimage_extracted_0520453c")),
                 PathBuf::from(img)
             );
-            let usr = PathBuf::from("/usr/bin/x5desk");
+            let usr = PathBuf::from("/usr/bin/xodesk");
             assert_eq!(named(usr.clone(), os(img), os(m)), usr);
             assert_eq!(refused(&usr), None);
         }
-        let exe = "/Users/a b/it's/x5desk";
+        let exe = "/Users/a b/it's/xodesk";
         let c = configs(exe);
         // Claude Desktop on Linux writes its config over while it runs: an entry added then is dropped
         assert!(c.contains("edited while Claude Desktop is quit"), "{c}");
         if !cfg!(windows) {
             assert!(
-                c.contains(r"x5desk -- '/Users/a b/it'\''s/x5desk' mcp"),
+                c.contains(r"xodesk -- '/Users/a b/it'\''s/xodesk' mcp"),
                 "{c}"
             );
-            assert!(configs("/usr/bin/x5desk").contains("x5desk -- /usr/bin/x5desk mcp"));
+            assert!(configs("/usr/bin/xodesk").contains("xodesk -- /usr/bin/xodesk mcp"));
         }
         let j: serde_json::Value = serde_json::from_str(&c[c.find('{').unwrap()..]).unwrap();
         assert_eq!(
-            j["mcpServers"]["x5desk"],
+            j["mcpServers"]["xodesk"],
             json!({ "command": exe, "args": ["mcp"] })
         );
     }

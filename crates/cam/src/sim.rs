@@ -219,7 +219,7 @@ fn merge(to: &mut pb::Params, from: &pb::Params, ts: &[i32]) {
 pub fn dir(n: &str) -> PathBuf {
     let d = std::env::var_os("X5_FIXTURES")
         .map_or_else(std::env::temp_dir, PathBuf::from)
-        .join(format!("x5desk-{n}-{}", std::process::id()));
+        .join(format!("xodesk-{n}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
     d

@@ -1,5 +1,5 @@
 //! The takeover in process: temp sockets under the temp dir (flock conflicts between separate opens hold in one
-//! process too), simulated cameras, mcp's fake render backend for busy renders. Headless hosts as `x5desk mcp` runs
+//! process too), simulated cameras, mcp's fake render backend for busy renders. Headless hosts as `xodesk mcp` runs
 //! them: a front over `Elect`, or a host with its accept loop whose end after a yield comes as its front's would; the
 //! window a test-owned camera worker and capture worker on a simulated X5 of its own.
 
@@ -192,7 +192,7 @@ async fn raw_yield(p: &Path) -> Value {
             "io.modelcontextprotocol/clientInfo": { "name": "t", "version": "1" },
         });
         let y = json!({ "force": false, "want_camera": false, "token": "raw", "_meta": meta });
-        let m = json!({ "jsonrpc": "2.0", "id": 1, "method": "x5desk/yield", "params": y });
+        let m = json!({ "jsonrpc": "2.0", "id": 1, "method": "xodesk/yield", "params": y });
         writeln!(&s, "{m}").unwrap();
         s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
         let mut r = std::io::BufReader::new(&s);
@@ -253,7 +253,7 @@ fn on(w: &Win) -> bool {
     w.conn() == Link::On && clocked(&w.sim)
 }
 
-/// x5desk's window as the test plays it: its camera worker and capture worker on a simulated X5 of its own, plugged in
+/// XoDesk's window as the test plays it: its camera worker and capture worker on a simulated X5 of its own, plugged in
 /// for the app and not connected (its auto-connect turned on only after the plug, as when another process held the
 /// camera), its queue, its own reports read for its camera's state.
 pub(crate) struct Win {
@@ -278,7 +278,7 @@ impl Win {
         Win::with(d, auto, plug, false).await
     }
 
-    /// A window as x5desk's starts one that hosts: its camera plugged in for the app with its auto-connect on, which
+    /// A window as XoDesk's starts one that hosts: its camera plugged in for the app with its auto-connect on, which
     /// its takeover defers (`Tap::defer`).
     async fn deferring(d: &Dir) -> Win {
         Win::with(d, true, Plug::App, true).await
@@ -449,7 +449,7 @@ impl Stdio {
     }
 }
 
-/// A front over `Elect` (`x5desk mcp` with options `o` at the dir's endpoint) and its 2025-11-25 client, initialized.
+/// A front over `Elect` (`xodesk mcp` with options `o` at the dir's endpoint) and its 2025-11-25 client, initialized.
 async fn front(d: &Dir, o: Opts) -> (Stdio, CancellationToken, JoinHandle<Result<(), String>>) {
     let (tx, mut irx) = tokio::sync::mpsc::unbounded_channel();
     let (otx, rx) = std::sync::mpsc::channel();
@@ -513,7 +513,7 @@ async fn takes_over() {
         let meta = json!({
             "io.modelcontextprotocol/protocolVersion": "2026-07-28",
             "io.modelcontextprotocol/clientCapabilities": {},
-            "io.modelcontextprotocol/clientInfo": { "name": "x5desk window", "version": "1" },
+            "io.modelcontextprotocol/clientInfo": { "name": "XoDesk window", "version": "1" },
         });
         let p = json!({ "name": "job_list", "arguments": {}, "_meta": meta });
         let m = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": p });
@@ -531,7 +531,7 @@ async fn takes_over() {
         hs.state()
     );
     let log = d.log();
-    assert!(log.contains("yields to x5desk's window"), "{log}");
+    assert!(log.contains("yields to XoDesk's window"), "{log}");
     let (done, took) = end(hs, END).await;
     assert!(done, "{took:?}");
     // the front's host gone, it hosts headless again
@@ -547,7 +547,7 @@ async fn takes_over() {
     );
 }
 
-/// A front over `Elect` that may start its process again (`x5desk mcp`'s, `Elect::restarts`): the window takes over
+/// A front over `Elect` that may start its process again (`xodesk mcp`'s, `Elect::restarts`): the window takes over
 /// from its headless host. With a GPU device held in process (the backend's `held`) the front ends for its process to
 /// start again (`Front::again`, its client's handshake kept), electing nothing and trimming nothing (the device goes
 /// with the process); without one it proxies to the window and trims as before. A start again that fails (`cli`
@@ -654,8 +654,8 @@ async fn stdio_yield() {
     let (mut c, stop, ft) = front(&d, opts(&d, None)).await;
     let mut notes = vec![];
     let y = json!({ "force": true, "want_camera": true, "token": "agent" });
-    c.send(json!({ "jsonrpc": "2.0", "method": "x5desk/yield", "params": y }));
-    let r = c.ask("x5desk/yield", y, &mut notes).await;
+    c.send(json!({ "jsonrpc": "2.0", "method": "xodesk/yield", "params": y }));
+    let r = c.ask("xodesk/yield", y, &mut notes).await;
     assert_eq!(r["error"]["code"], -32601, "{r}");
     assert!(notes.is_empty(), "{notes:?}");
     tokio::time::sleep(Duration::from_millis(300)).await;
@@ -668,7 +668,7 @@ async fn stdio_yield() {
 }
 
 /// A host busy with a render: the window's wait (the camera kept: it does not want it) refuses new renders and
-/// recordings; another window's ask is refused; `force` cancels the render ("x5desk's window took over") and the host
+/// recordings; another window's ask is refused; `force` cancels the render ("XoDesk's window took over") and the host
 /// yields.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn busy() {
@@ -760,7 +760,7 @@ async fn lends() {
     assert!(h.sh.lease.lock().unwrap().is_none(), "ended");
     assert!(!clocked(h.sim().unwrap()), "no clock");
     let log = d.log();
-    assert!(log.contains("lent the camera to x5desk's window"), "{log}");
+    assert!(log.contains("lent the camera to XoDesk's window"), "{log}");
     assert!(
         log.contains("no longer waits to take over: the camera is this host's again"),
         "{log}"
@@ -849,7 +849,7 @@ async fn timed_unbegun() {
     h.shutdown().await;
 }
 
-/// A host attached to x5desk's window refuses a yield: "x5desk's window already hosts".
+/// A host attached to XoDesk's window refuses a yield: "XoDesk's window already hosts".
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn window_refuses() {
     let d = Dir::new("win");
@@ -861,7 +861,7 @@ async fn window_refuses() {
     tokio::spawn(front::accept(h.clone(), l, CancellationToken::new()));
     let t = take(&d.sock(), ask("b", true, true)).await;
     assert!(
-        matches!(&t, Take::Refused { why } if why == "x5desk's window already hosts"),
+        matches!(&t, Take::Refused { why } if why == "XoDesk's window already hosts"),
         "{t:?}"
     );
     assert!(!h.yielded() && !h.is_closed());
@@ -873,7 +873,7 @@ async fn window_refuses() {
     h.shutdown().await;
 }
 
-/// A host attached to x5desk's window whose camera is on knows it so from its attach's return, before its pump reads
+/// A host attached to XoDesk's window whose camera is on knows it so from its attach's return, before its pump reads
 /// the window's reports: its first call is no "not connected" (an agent's capture right after a host attached was
 /// refused so under load).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -894,7 +894,7 @@ async fn attach_sees_camera() {
     }
 }
 
-/// An rmcp server without the yield (an older x5desk mcp) answers METHOD_NOT_FOUND: [`Take::Old`].
+/// An rmcp server without the yield (an older xodesk mcp) answers METHOD_NOT_FOUND: [`Take::Old`].
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn older() {
     struct Old;
@@ -1038,7 +1038,7 @@ async fn slow_answer() {
     let v: Value = serde_json::from_str(&host.await.unwrap()).unwrap();
     assert_eq!(
         (&v["method"], &v["id"], &v["params"]["force"]),
-        (&json!("x5desk/yield"), &json!(1), &json!(false))
+        (&json!("xodesk/yield"), &json!(1), &json!(false))
     );
     assert_eq!(
         (&v["params"]["want_camera"], &v["params"]["token"]),
@@ -1048,7 +1048,7 @@ async fn slow_answer() {
     assert_eq!(m["io.modelcontextprotocol/protocolVersion"], "2026-07-28");
     assert_eq!(
         m["io.modelcontextprotocol/clientInfo"]["name"],
-        "x5desk window"
+        "XoDesk window"
     );
 }
 
@@ -1116,7 +1116,7 @@ async fn silent() {
 }
 
 /// A busy host lends the window the camera at its first ask: its session closed, the window's own connect then (with
-/// the clock); asked again with the same token, its wait lasts; "Take over now" cancels the render ("x5desk's window
+/// the clock); asked again with the same token, its wait lasts; "Take over now" cancels the render ("XoDesk's window
 /// took over") and the window hosts (its Disconnect meanwhile standing), its agents' tools on its camera.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn lent_then_now() {
@@ -1433,7 +1433,7 @@ async fn attach_fails() {
     tokio::time::sleep(AGAIN * 3).await;
     assert!(failed(), "{:?}", hs.state());
     let log = d.log();
-    assert_eq!(log.matches("yields to x5desk's window").count(), 1, "{log}");
+    assert_eq!(log.matches("yields to XoDesk's window").count(), 1, "{log}");
     let (done, _) = end(hs, END).await;
     assert!(done);
     stop.cancel();
@@ -1509,7 +1509,7 @@ async fn bind_error_deferred() {
     // the state is published before its log line is written
     let said = || {
         let log = d.log();
-        log.contains("x5desk's window does not host: ") && log.contains("os error 13")
+        log.contains("XoDesk's window does not host: ") && log.contains("os error 13")
     };
     assert!(until(5.0, said).await, "{}", d.log());
     assert!(!w.deferred(), "the deferral let go of");
@@ -1656,7 +1656,7 @@ async fn dropping(d: &Dir) -> Arc<AtomicUsize> {
             tokio::spawn(async move {
                 let mut s = String::new();
                 let _ = BufReader::new(r).read_line(&mut s).await;
-                if s.contains("x5desk/yield") {
+                if s.contains("xodesk/yield") {
                     n.fetch_add(1, SeqCst);
                 }
                 drop(w)
@@ -1735,7 +1735,7 @@ async fn asked_in_turn() {
             tokio::spawn(async move {
                 let mut s = String::new();
                 let _ = BufReader::new(r).read_line(&mut s).await;
-                if !s.contains("x5desk/yield") {
+                if !s.contains("xodesk/yield") {
                     return;
                 }
                 let a = match n.fetch_add(1, SeqCst) {
@@ -2003,7 +2003,7 @@ async fn stale_late() {
             tokio::spawn(async move {
                 let mut s = String::new();
                 let _ = BufReader::new(r).read_line(&mut s).await;
-                if s.contains("x5desk/yield") {
+                if s.contains("xodesk/yield") {
                     n.fetch_add(1, SeqCst);
                 }
                 drop(w)
@@ -2515,7 +2515,7 @@ async fn handle() {
         let meta = json!({
             "io.modelcontextprotocol/protocolVersion": "2026-07-28",
             "io.modelcontextprotocol/clientCapabilities": {},
-            "io.modelcontextprotocol/clientInfo": { "name": "x5desk window", "version": "1" },
+            "io.modelcontextprotocol/clientInfo": { "name": "XoDesk window", "version": "1" },
         });
         let mut v = vec![];
         for (i, (name, args)) in [
@@ -2579,7 +2579,7 @@ fn listed(x: &Local) -> Value {
     let meta = json!({
         "io.modelcontextprotocol/protocolVersion": "2026-07-28",
         "io.modelcontextprotocol/clientCapabilities": {},
-        "io.modelcontextprotocol/clientInfo": { "name": "x5desk window", "version": "1" },
+        "io.modelcontextprotocol/clientInfo": { "name": "XoDesk window", "version": "1" },
     });
     let p = json!({ "name": "job_list", "arguments": {}, "_meta": meta });
     let m = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": p });
@@ -2692,7 +2692,7 @@ async fn yield_stuck() {
                 let mut r = BufReader::new(r);
                 let mut s = String::new();
                 let _ = r.read_line(&mut s).await;
-                if s.contains("x5desk/yield") {
+                if s.contains("xodesk/yield") {
                     let a = json!({ "state": "yielding", "stops": { "downloads": 0, "camera": false } });
                     let m = json!({ "jsonrpc": "2.0", "id": 1, "result": a });
                     let _ = w.write_all(format!("{m}\n").as_bytes()).await;
@@ -2735,14 +2735,14 @@ async fn split() {
     // the state is published before its log line is written
     let said = || {
         d.log()
-            .contains("x5desk's window does not host: the camera is in use by another process")
+            .contains("XoDesk's window does not host: the camera is in use by another process")
     };
     assert!(until(5.0, said).await, "{}", d.log());
     tokio::time::sleep(AGAIN * 3).await;
     assert!(split() && !d.sock().exists(), "{:?}", hs.state());
     let log = d.log();
     assert_eq!(
-        log.matches("started in x5desk's window").count(),
+        log.matches("started in XoDesk's window").count(),
         1,
         "attached once: {log}"
     );
@@ -2850,7 +2850,7 @@ async fn claim_again() {
     let w = Win::deferring(&d).await;
     w.sim.held.store(true, SeqCst);
     let hs = start(&d, &w);
-    let started = || d.log().contains("started in x5desk's window");
+    let started = || d.log().contains("started in XoDesk's window");
     assert!(until(15.0, started).await, "{}", d.log());
     tokio::time::sleep(Duration::from_millis(1000)).await;
     assert!(h.is_closed(), "it yielded");
@@ -3041,7 +3041,7 @@ async fn split_window() {
     assert_eq!(w.sim.fake.lock().unwrap().log.len(), n);
     let log = d.log();
     assert!(
-        log.contains("x5desk's window does not host: x5desk's window already hosts"),
+        log.contains("XoDesk's window does not host: XoDesk's window already hosts"),
         "{log}"
     );
     let (done, _) = end(hs, END).await;

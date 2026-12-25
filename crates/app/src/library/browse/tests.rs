@@ -123,7 +123,7 @@ fn names() {
 /// sound.
 #[test]
 fn quad_known() {
-    let p = std::env::temp_dir().join(format!("x5desk-known-{}.insv", std::process::id()));
+    let p = std::env::temp_dir().join(format!("xodesk-known-{}.insv", std::process::id()));
     let hz = [500.0, 700.0, 900.0, 1100.0];
     for (hz, want) in [
         (Some(&hz[..]), true),
@@ -266,8 +266,8 @@ fn item(n: &str, kind: Kind, date: u64, size: u64, fav: bool) -> Item {
 #[test]
 fn merge() {
     let loc = |n: &str, kind, date, size| Item {
-        key: format!("/home/x5desk/{}", key(n)),
-        uris: vec![format!("/home/x5desk/{n}")],
+        key: format!("/home/xodesk/{}", key(n)),
+        uris: vec![format!("/home/xodesk/{n}")],
         ..item(n, kind, date, size, false)
     };
     let local = [
@@ -382,8 +382,8 @@ fn merge() {
 #[test]
 fn search_entries() {
     let loc = |n: &str, kind, date| Item {
-        key: format!("/home/x5desk/{}", key(n)),
-        uris: vec![format!("/home/x5desk/{n}")],
+        key: format!("/home/xodesk/{}", key(n)),
+        uris: vec![format!("/home/xodesk/{n}")],
         ..item(n, kind, date, 1, false)
     };
     let vid = loc(
@@ -400,7 +400,7 @@ fn search_entries() {
         uris: [
             "640.insp", "642.insp", "641.insp", "640.dng", "642.dng", "641.dng",
         ]
-        .map(|x| format!("/home/x5desk/IMG_20260117_163412_00_{x}"))
+        .map(|x| format!("/home/xodesk/IMG_20260117_163412_00_{x}"))
         .into(),
         brackets: 3,
         ..loc(
@@ -458,7 +458,7 @@ fn search_entries() {
     assert_eq!(
         file(&cur[1]),
         Some(PathBuf::from(
-            "/home/x5desk/IMG_20260117_163412_00_640.insp"
+            "/home/xodesk/IMG_20260117_163412_00_640.insp"
         ))
     );
     assert_eq!(counts(v.iter().map(|x| x.1)), [2, 0, 2, 3, 2, 0, 4, 3, 3]);
@@ -489,7 +489,7 @@ fn judged() {
         9,
         false,
     );
-    let p = PathBuf::from("/home/x5desk/VID_20260117_141148_00_635.insv");
+    let p = PathBuf::from("/home/xodesk/VID_20260117_141148_00_635.insv");
     let (fi, ti) = (Id::File(p.clone()), Id::Thumb(it.key.clone()));
     let cam = || Some((&it, "SIM0001", None));
     let asked = |f: &find::Find| {

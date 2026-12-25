@@ -1648,7 +1648,7 @@ impl Player {
                     let t0 = *t;
                     let name = self.work.main.first().or(self.work.lrv.as_ref());
                     println!(
-                        "x5desk stats: {} ({}, {}) {:.1} s from the first frame on time after 3 s: {}",
+                        "xodesk stats: {} ({}, {}) {:.1} s from the first frame on time after 3 s: {}",
                         name.map_or("?".into(), |p| p.display().to_string()),
                         ["full resolution", "proxy"][self.cur],
                         if self.sound {
@@ -1769,7 +1769,7 @@ impl Player {
             let s = ai::subject(&self.view, 16.0 / 9.0, self.tbox.take().unwrap());
             let [y, x] = track::yaw_pitch(s.dir);
             eprintln!(
-                "x5desk: box: subject at yaw {y:.2}°, pitch {x:.2}°, {:.2}° × {:.2}°",
+                "xodesk: box: subject at yaw {y:.2}°, pitch {x:.2}°, {:.2}° × {:.2}°",
                 s.size.x, s.size.y
             );
             let r = match self.eye.straight() {
@@ -1777,7 +1777,7 @@ impl Player {
                 false => Err(t("Tracking: draw the box in Narrow, or Linear with Dewarp").into()),
             };
             if let Err(e) = r {
-                eprintln!("x5desk: box: {e}");
+                eprintln!("xodesk: box: {e}");
                 self.note = Some(e);
             }
         }
@@ -2991,7 +2991,7 @@ mod tests {
     fn fallback_kind() {
         let f = std::env::var_os("X5_FIXTURES")
             .map_or_else(std::env::temp_dir, PathBuf::from)
-            .join(format!("x5desk-pce-{}.mp4", std::process::id()));
+            .join(format!("xodesk-pce-{}.mp4", std::process::id()));
         let o = std::process::Command::new("ffmpeg")
             .stdio_only()
             .args(["-v", "error", "-y", "-f", "lavfi", "-i", "sine=f=440:d=1"])
@@ -3025,7 +3025,7 @@ mod tests {
         };
         let f = std::env::var_os("X5_FIXTURES")
             .map_or_else(std::env::temp_dir, PathBuf::from)
-            .join(format!("x5desk-noaudio-{}.mp4", std::process::id()));
+            .join(format!("xodesk-noaudio-{}.mp4", std::process::id()));
         let o = std::process::Command::new("ffmpeg")
             .stdio_only()
             .args(["-v", "error", "-y", "-i"])
@@ -3402,7 +3402,7 @@ mod tests {
                 steps: 0,
             }));
             let sock = run.join(format!(
-                "x5desk-raft-{}-{back}/obs.sock",
+                "xodesk-raft-{}-{back}/obs.sock",
                 std::process::id()
             ));
             let hook = Hook {

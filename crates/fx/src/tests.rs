@@ -1519,7 +1519,7 @@ fn real_frames() {
     let (w, h) = (eq.w, eq.h);
     // our sticker: a dark disc with a ring and text, through PNG encode / decode
     let s = 1024u32;
-    let t = Image::text("x5desk", 150.0, [255, 255, 255, 255]);
+    let t = Image::text("xodesk", 150.0, [255, 255, 255, 255]);
     let mut px = vec![0u8; (4 * s * s) as usize];
     for y in 0..s {
         for x in 0..s {
@@ -1574,7 +1574,7 @@ fn real_frames() {
     );
     let mark = Overlay::new(
         &g.cx,
-        &Image::text("x5desk · 2026", 64.0, [255, 255, 255, 200]),
+        &Image::text("XoDesk · 2026", 64.0, [255, 255, 255, 200]),
         Place::Sphere {
             yaw: 20.0,
             pitch: -20.0,
@@ -1651,7 +1651,7 @@ fn real_frames() {
     let io = fx.io(&src, &dst);
     let wm = Overlay::new(
         &g.cx,
-        &Image::text("x5desk", 48.0, [255, 255, 255, 255]),
+        &Image::text("xodesk", 48.0, [255, 255, 255, 255]),
         Place::Flat {
             at: [0.9, 0.93],
             w: 0.1,
@@ -1751,7 +1751,7 @@ fn timing() {
     let slog = Log::SLOG3.rec709(0.0);
     let ov = Overlay::new(
         &g.cx,
-        &Image::text("x5desk", 300.0, [255, 255, 255, 255]),
+        &Image::text("xodesk", 300.0, [255, 255, 255, 255]),
         Place::Sphere {
             yaw: 0.0,
             pitch: -90.0,
@@ -2235,7 +2235,7 @@ fn in_place() {
     };
     let ov = Overlay::new(
         &g.cx,
-        &Image::text("x5desk", 40.0, [255, 200, 100, 220]),
+        &Image::text("xodesk", 40.0, [255, 200, 100, 220]),
         Place::Sphere {
             yaw: 10.0,
             pitch: -10.0,

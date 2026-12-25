@@ -380,7 +380,7 @@ mod tests {
 
     fn base(n: &str) -> Rm {
         let run = std::env::var_os("XDG_RUNTIME_DIR").map_or_else(std::env::temp_dir, Into::into);
-        Rm(run.join(format!("x5desk-{n}-{}", std::process::id())))
+        Rm(run.join(format!("xodesk-{n}-{}", std::process::id())))
     }
 
     /// A dir another lock holds is skipped (in one process too: `flock` locks belong to the open file), a released one

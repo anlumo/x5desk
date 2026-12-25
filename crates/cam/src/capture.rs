@@ -240,7 +240,7 @@ impl W {
     fn note(&mut self, s: impl Into<String>, err: bool) {
         let s = s.into();
         if err {
-            eprintln!("x5desk: capture: {s}");
+            eprintln!("xodesk: capture: {s}");
         }
         self.st.note = Some((s, err));
     }

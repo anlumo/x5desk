@@ -54,7 +54,7 @@ mod os {
     pub fn start() -> (Os, PathBuf) {
         let base = open_fds();
         let dir = std::env::var_os("XDG_RUNTIME_DIR").unwrap_or("/tmp".into());
-        let d = Rm(Path::new(&dir).join(format!("x5desk-test-{}", std::process::id())));
+        let d = Rm(Path::new(&dir).join(format!("xodesk-test-{}", std::process::id())));
         let p = d.0.join("obs.sock");
         (Os(base, d), p)
     }

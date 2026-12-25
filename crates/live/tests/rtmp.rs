@@ -41,7 +41,7 @@ fn have_ffmpeg() -> bool {
 
 fn dir() -> PathBuf {
     let d =
-        env::var_os("X5_OUT").map_or_else(|| env::temp_dir().join("x5desk-live"), PathBuf::from);
+        env::var_os("X5_OUT").map_or_else(|| env::temp_dir().join("xodesk-live"), PathBuf::from);
     fs::create_dir_all(&d).unwrap();
     d
 }

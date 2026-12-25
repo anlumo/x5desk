@@ -20,7 +20,7 @@ fn loudness_on_two() {
         &[500.0, 700.0, 900.0, 1100.0],
     ] {
         let p = fixtures().join(format!(
-            "x5desk-loud-{}-{}.m4a",
+            "xodesk-loud-{}-{}.m4a",
             f.len(),
             std::process::id()
         ));
@@ -75,7 +75,7 @@ fn pce_left_out() {
         Scorer::new(2.0).audio(Path::new(&p)).unwrap();
         return;
     }
-    let p = fixtures().join(format!("x5desk-pce-{}.m4a", std::process::id()));
+    let p = fixtures().join(format!("xodesk-pce-{}.m4a", std::process::id()));
     let asc = m4a(&p, &[]);
     let moving = || {
         let mut s = Scorer::new(20.0);

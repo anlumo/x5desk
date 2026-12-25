@@ -1,4 +1,4 @@
-//! The call log, `<cache>/x5desk/mcp.log` (0600 on unix): one scrubbed line per tool call (UTC time, client, tool,
+//! The call log, `<cache>/xodesk/mcp.log` (0600 on unix): one scrubbed line per tool call (UTC time, client, tool,
 //! an argument summary, ok or the error, ms), and the host's own events. At 1 MB it moves to `mcp.log.1` and starts
 //! over. A failing write is said once on stderr and otherwise ignored. The newest calls' lines, scrubbed as written,
 //! are kept in memory too ([`Log::calls`]: the window's recent calls).
@@ -19,9 +19,9 @@ pub const MAX: u64 = 1 << 20;
 /// Calls kept in memory ([`Log::calls`]).
 pub const RING: usize = 20;
 
-/// `<cache>/x5desk/mcp.log`.
+/// `<cache>/xodesk/mcp.log`.
 pub fn file() -> Option<PathBuf> {
-    cam::dirs::xdg("XDG_CACHE_HOME", ".cache").map(|d| d.join("x5desk").join("mcp.log"))
+    cam::dirs::xdg("XDG_CACHE_HOME", ".cache").map(|d| d.join("xodesk").join("mcp.log"))
 }
 
 /// A host's log.
@@ -128,7 +128,7 @@ impl Log {
         if let Err(e) = r {
             g.0 = None;
             if !std::mem::replace(&mut g.1, true) {
-                eprintln!("x5desk mcp: {}: {e}", p.display());
+                eprintln!("xodesk mcp: {}: {e}", p.display());
             }
         }
     }
@@ -166,7 +166,7 @@ mod tests {
 
     #[test]
     fn rotates() {
-        let d = std::env::temp_dir().join(format!("x5desk-mcp-log-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("xodesk-mcp-log-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         let s = Secrets::default();
         s.add("hunter22");

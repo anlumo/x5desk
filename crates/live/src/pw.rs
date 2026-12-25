@@ -632,7 +632,7 @@ unsafe extern "C" fn on_add(d: *mut c_void, b: *mut Buffer) {
         }
         None => {
             let (stride, n) = shm(m.fmt, m.w, m.h);
-            let fd = unsafe { libc::memfd_create(c"x5desk-camera".as_ptr(), libc::MFD_CLOEXEC) };
+            let fd = unsafe { libc::memfd_create(c"xodesk-camera".as_ptr(), libc::MFD_CLOEXEC) };
             if fd < 0 {
                 return unsafe { fail(st.s, "memfd_create failed") };
             }
@@ -760,7 +760,7 @@ impl Cam {
             (c"media.category", cs("Capture")?),
             (c"media.role", cs("Camera")?),
             (c"media.class", cs("Video/Source")?),
-            (c"node.name", cs(&format!("x5desk.{node}"))?),
+            (c"node.name", cs(&format!("xodesk.{node}"))?),
             (c"node.description", cs(name)?),
         ];
         let (w, h) = sizes
@@ -776,7 +776,7 @@ impl Cam {
             .collect();
         offers.extend(fmts.iter().map(|&f| offer(f, sizes, fps, None)));
         unsafe {
-            let tl = pw_thread_loop_new(c"x5desk-camera".as_ptr(), ptr::null());
+            let tl = pw_thread_loop_new(c"xodesk-camera".as_ptr(), ptr::null());
             if tl.is_null() {
                 return Err(io::Error::last_os_error());
             }

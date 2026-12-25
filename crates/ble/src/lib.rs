@@ -882,7 +882,7 @@ impl Camera {
     }
 
     /// Station mode: `WRITE_WIFI_MODE{STA}`, `PHONE`, `JOIN_STATION{ssid, password}`, then the camera's join result
-    /// (8232) within `t`. `PHONE` says maker "x5desk", the OS as version (whether the camera cares is unknown).
+    /// (8232) within `t`. `PHONE` says maker "xodesk", the OS as version (whether the camera cares is unknown).
     pub fn station(&self, ssid: &str, password: &str, t: Duration) -> Pending<msg::StationNote> {
         let q = msg::JoinStation {
             station: Some(msg::Station {
@@ -895,7 +895,7 @@ impl Camera {
             let w = c.note(code::STATION_NOTE, 3 * T + t, true);
             c.set_wifi_mode(msg::STA, "").wait()?;
             let p = pb::Phone {
-                maker: "x5desk".into(),
+                maker: "xodesk".into(),
                 os: std::env::consts::OS.into(),
             };
             c.send(code::PHONE, p.encode_to_vec(), T, unit).wait()?;

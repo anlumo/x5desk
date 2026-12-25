@@ -261,7 +261,7 @@ fn preview_sky() {
     let f = d.join("v606.insv");
     let dir = std::env::var_os("X5_FIXTURES")
         .map_or_else(std::env::temp_dir, PathBuf::from)
-        .join(format!("x5desk-lab-{}", std::process::id()));
+        .join(format!("xodesk-lab-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let pic = |w: u32, h: u32, n: &str| {
         let p = dir.join(n);

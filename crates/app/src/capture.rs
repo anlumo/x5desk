@@ -72,7 +72,7 @@ const CARD: [f32; 2] = [32.0, 6.0];
 /// The MODE section around its cards: margins, its heading, More modes.
 const MODES: f32 = 106.0;
 
-/// What the test hook asks of this screen (`X5DESK_TEST`).
+/// What the test hook asks of this screen (`XODESK_TEST`).
 #[derive(Clone, Debug, Default)]
 pub struct Hook {
     /// start the preview at once, the Webcam Mode (capture file) instead
@@ -206,7 +206,7 @@ impl Capture {
         };
         let p = menu_press(want, now, can);
         if !p && self.log {
-            eprintln!("x5desk: menu: camera.shutter: changed")
+            eprintln!("xodesk: menu: camera.shutter: changed")
         }
         p
     }
@@ -279,7 +279,7 @@ impl Capture {
                     && let Some((c, n)) = &s.cal
                     && let Err(e) = f.cal(c, n)
                 {
-                    eprintln!("x5desk: live calibration from {n}: {e}");
+                    eprintln!("xodesk: live calibration from {n}: {e}");
                 }
                 if let Some(p) = &s.params {
                     f.params(p);
@@ -472,7 +472,7 @@ impl Capture {
             let c = self.st.off.map_or("no camera clock".into(), |o| {
                 format!("camera clock round trip {:.1} ms", o.1)
             });
-            println!("x5desk capture stats ({:?}, {c}): {r}", self.src);
+            println!("xodesk capture stats ({:?}, {c}): {r}", self.src);
             self.done = true;
         }
     }
@@ -1716,7 +1716,7 @@ impl Drop for Capture {
     }
 }
 
-/// `X5DESK_TEST`'s `webcam=<file>` / `webcam`.
+/// `XODESK_TEST`'s `webcam=<file>` / `webcam`.
 pub fn webcam_input(v: &str) -> webcam::Input {
     match v {
         "" | "2880" => webcam::Input::Uvc(2880, 1440),

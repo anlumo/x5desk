@@ -836,7 +836,7 @@ struct Cli {
 
 /// A test's dir under the temp dir: `rec` (an `--allow-dir`) with [`RECS`] in it.
 fn dirs(n: &str) -> (PathBuf, PathBuf) {
-    let d = std::env::temp_dir().join(format!("x5desk-mcp-render-{n}-{}", std::process::id()));
+    let d = std::env::temp_dir().join(format!("xodesk-mcp-render-{n}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&d);
     let rec = d.join("rec");
     fs::create_dir_all(&rec).unwrap();
@@ -1308,7 +1308,7 @@ async fn refusals() {
     let cm = connect(&hm, None).await;
     assert_eq!(
         err(&cm, "export", json!({ "path": p })).await,
-        "another x5desk host holds the jobs file: GPU tools need it to clean up after a crash"
+        "another XoDesk host holds the jobs file: GPU tools need it to clean up after a crash"
     );
     let e = err(&cm, "export", with(json!({ "look": "sepia" }))).await;
     assert!(e.starts_with("look \"sepia\""), "{e}");
@@ -2069,7 +2069,7 @@ async fn fat_refused() {
     let (d, rec) = dirs("fat");
     let (state, on) = (
         d.join("state"),
-        fat.join(format!("x5desk-mcp-fat-{}", std::process::id())),
+        fat.join(format!("xodesk-mcp-fat-{}", std::process::id())),
     );
     let _ = fs::remove_dir_all(&on);
     fs::create_dir_all(&on).unwrap();
@@ -2087,7 +2087,7 @@ async fn fat_refused() {
         let e = err(&c, tool, a).await;
         assert!(
             e.ends_with(
-                ": on FAT or exFAT, whose file numbers can change while a file is written: x5desk can't \
+                ": on FAT or exFAT, whose file numbers can change while a file is written: XoDesk can't \
                  keep track of renders there"
             ),
             "{tool}: {e}"
