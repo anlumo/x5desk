@@ -248,7 +248,7 @@ fn frame(
 fn syphon() {
     let lib = lib().unwrap_or_else(|e| panic!("{e}"));
     println!("Syphon.framework: {}", lib.path.display());
-    if std::env::var_os("X5DESK_SYPHON").is_none() {
+    if std::env::var_os("XODESK_SYPHON").is_none() {
         assert_eq!(lib.path, dev(), "not the one the script builds here");
     }
     let ml = lib.path.join("Resources/default.metallib");

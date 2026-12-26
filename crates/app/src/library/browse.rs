@@ -45,7 +45,7 @@ pub enum Src {
 }
 
 const SRCS: [(Src, &str, &str); 6] = [
-    (Src::Folder, "folder", "x5desk folder"),
+    (Src::Folder, "folder", "XoDesk folder"),
     (Src::Exports, "exports", "Exports"),
     (Src::Recent, "recent", "Recent"),
     (Src::Album, "album", "Album"),
@@ -96,6 +96,8 @@ pub struct Tr {
     marks: Option<Vec<f64>>,
     /// #132 1 H.264, 2 H.265, 3 MJPEG
     codec: u32,
+    /// a video recorded with the 360° audio setting (#61)
+    foa: bool,
 }
 
 /// A local file: its size and modification time (a change reads it again), its trailer if it has one.
@@ -120,6 +122,7 @@ fn trailer(p: &Path) -> Option<Tr> {
         group: (m.group.kind, m.group.index, m.group.identify.clone()),
         marks: video.then(|| t.marks().ok()).flatten(),
         codec: m.codec,
+        foa: video && m.audio_mode == media::foa::MODE,
     })
 }
 
@@ -203,19 +206,22 @@ pub struct Found {
     pub facts: HashMap<PathBuf, Fact>,
 }
 
-/// Looks at the download and export folders (`dirs`) and the lists' files (`recent`, `down`): which of these are not
-/// there, and each local source's items, `old`'s facts kept for files that did not change. The download folder holds
-/// its own items and those of downloads finished elsewhere; an entry of the recent list not there is an item of that
-/// file alone (greyed out).
+/// Looks at the download and export folders (`dirs`) and the lists' files (`recent`, `down`, the editor's `media`):
+/// which of these are not there, and each local source's items, `old`'s facts kept for files that did not change. The
+/// download folder holds its own items and those of downloads finished elsewhere; an entry of the recent list not there
+/// is an item of that file alone (greyed out).
 pub fn look(
     recent: &[PathBuf],
     down: &[PathBuf],
+    media: &[PathBuf],
     dirs: &[PathBuf; 2],
     old: &HashMap<PathBuf, Fact>,
     off: i64,
 ) -> Found {
     let mut f = Found {
+        // the media are mostly the recents: those not asked for again
         gone: (recent.iter().chain(down))
+            .chain(media.iter().filter(|p| !recent.contains(p)))
             .filter(|p| !p.exists())
             .cloned()
             .collect(),
@@ -764,6 +770,10 @@ type Sig = (
     (String, Option<usize>, u64, u8, bool),
 );
 
+/// The header controls' width ([`Browse::cw`]) in en-US, so that the first frame has them in place already (in another
+/// locale the second).
+const CW: f32 = 953.125;
+
 /// The browser's state.
 pub struct Browse {
     pub src: Src,
@@ -795,6 +805,9 @@ pub struct Browse {
     cw: f32,
     /// the note on a card an agent opened (`card_open`), as drawn in the last frame
     pub note: Option<String>,
+    /// the menus' Find…: the pass that gives the search field the focus as it draws (`Library::find`; that pass's
+    /// alone: one that leaves the browser undrawn, another place shown after it, drops it)
+    pub focus: Option<u64>,
     /// the search's scope (bits of [`Src::bit`]); best match first, else the view's order; its matches per source,
     /// then all, this computer's and the camera's (or card's)
     scope: u8,
@@ -822,8 +835,9 @@ impl Browse {
             reveal: false,
             hid: false,
             shown: false,
-            cw: 0.0,
+            cw: CW,
             note: None,
+            focus: None,
             scope: ALL,
             best: true,
             n: [0; 9],
@@ -1023,9 +1037,13 @@ impl Library {
             .show(ui, |ui| {
                 if ui.available_width() >= 1180.0 {
                     ui.horizontal(|ui| {
-                        self.title(ui, cam);
-                        // right-aligned by the controls' width in the last frame
-                        ui.add_space((ui.available_width() - self.br.cw).max(0.0));
+                        // right-aligned by the controls' width in the last frame, which no state of theirs changes;
+                        // the title has the rest, cut there
+                        let w = ui.available_width() - self.br.cw - ui.spacing().item_spacing.x;
+                        ui.vertical(|ui| {
+                            ui.set_width(w.max(0.0));
+                            self.title(ui, cam)
+                        });
                         let r = ui.horizontal(|ui| used = self.controls(ui)).response.rect;
                         self.br.cw = r.width() + 1.0;
                     });
@@ -1081,14 +1099,16 @@ impl Library {
                 (_, _, false) => t("Picture search · this computer and the camera").into(),
                 _ => t("Picture search · this computer").into(),
             };
-            ui.label(egui::RichText::new(l).size(12.0).color(QUIET));
+            ui.add(egui::Label::new(egui::RichText::new(l).size(12.0).color(QUIET)).truncate());
         });
     }
 
     /// The header's controls; true when the search or the tag filter was used (the search starts then). While the
-    /// search shows, its order in place of the kinds and the sorts.
-    fn controls(&mut self, ui: &mut Ui) -> bool {
-        let search = self.search();
+    /// search shows, its order is among the sorts and the kinds are gone, their place kept: each control keeps its
+    /// width in every state, so none moves, the search field above all while it is typed in.
+    pub(super) fn controls(&mut self, ui: &mut Ui) -> bool {
+        // as this frame finds them: a letter typed in it shows its clear button, and the search, in the next
+        let (search, clear) = (self.search(), !self.query.is_empty());
         let mut used = false;
         ui.spacing_mut().item_spacing.x = 12.0;
         egui::Frame::new()
@@ -1102,17 +1122,28 @@ impl Library {
                     ui.spacing_mut().item_spacing.x = 8.0;
                     let (r, _) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
                     icon(ui.painter(), r, SEARCH, 2.0, QUIET);
+                    // the clear button takes its 16 and the gap from the field
+                    let w = if clear { 210.0 } else { 234.0 };
                     let te = egui::TextEdit::singleline(&mut self.query)
                         .frame(egui::Frame::NONE)
+                        // without the frame's margin the line is shorter than the theme's 30 px floor: centre it
+                        .align(egui::Align2::LEFT_CENTER)
                         .hint_text(t("Search pictures"))
-                        .desired_width(210.0);
+                        .desired_width(w);
                     let tip = "Ranks the recordings and photos on this computer, the camera and a card by how well \
                                their pictures match the words (an AI image-text model; the camera's by their \
                                thumbnails; the first search looks at each once); file names holding the words come \
                                first";
                     let r = ui.add(te).on_hover_text(t(tip));
-                    used = r.changed() || r.gained_focus();
-                    if !self.query.is_empty() {
+                    // the menus' Find… focuses it in its pass, no use (the first word typed starts the search); the
+                    // test hook's `press=search` as a click does, a use
+                    let find = self.br.focus.take() == Some(ui.ctx().cumulative_pass_nr());
+                    let hit = crate::press::hit("search");
+                    if find || hit {
+                        r.request_focus()
+                    }
+                    used = r.changed() || r.gained_focus() && (hit || !find);
+                    if clear {
                         let (r, res) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::click());
                         let c = if res.hovered() { TEXT } else { SECOND };
                         icon(ui.painter(), r.shrink(1.0), CLEAR, 2.0, c);
@@ -1139,31 +1170,36 @@ impl Library {
             });
         let b = &mut self.br;
         let v = &mut b.view;
-        if !search {
-            egui::Frame::new()
-                .fill(SURFACE)
-                .stroke((1.0, LINE))
-                .corner_radius(9)
-                .inner_margin(3)
-                .show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 2.0;
-                        for (k, f, s) in [
-                            (None, false, "All"),
-                            (Some(Kind::Video), false, "Videos"),
-                            (Some(Kind::Photo), false, "Photos"),
-                            (None, true, "Favorites"),
-                        ] {
-                            if ui
-                                .selectable_label((v.kind, v.fav) == (k, f), t(s))
-                                .clicked()
-                            {
-                                (v.kind, v.fav) = (k, f)
-                            }
+        let (fill, line) = match search {
+            false => (SURFACE, LINE),
+            true => (egui::Color32::TRANSPARENT, egui::Color32::TRANSPARENT),
+        };
+        egui::Frame::new()
+            .fill(fill)
+            .stroke((1.0, line))
+            .corner_radius(9)
+            .inner_margin(3)
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    if search {
+                        ui.set_invisible()
+                    }
+                    ui.spacing_mut().item_spacing.x = 2.0;
+                    for (k, f, s) in [
+                        (None, false, "All"),
+                        (Some(Kind::Video), false, "Videos"),
+                        (Some(Kind::Photo), false, "Photos"),
+                        (None, true, "Favorites"),
+                    ] {
+                        if ui
+                            .selectable_label((v.kind, v.fav) == (k, f), t(s))
+                            .clicked()
+                        {
+                            (v.kind, v.fav) = (k, f)
                         }
-                    })
-                });
-        }
+                    }
+                })
+            });
         let best = search && b.best;
         let o = SORTS.iter().find(|x| (x.0, x.1) == (v.sort, v.desc));
         let n = if best {
@@ -1171,7 +1207,9 @@ impl Library {
         } else {
             o.map_or("", |x| x.2)
         };
+        // as wide as its longest, Best match first
         egui::ComboBox::from_id_salt("sort")
+            .width(140.0)
             .selected_text(t(n))
             .show_ui(ui, |ui| {
                 if search && ui.selectable_label(best, t("Best match first")).clicked() {
@@ -1874,7 +1912,7 @@ impl Library {
             },
             _ if filtered && any => "Nothing here matches the filter.",
             Src::Folder => {
-                "Nothing in the x5desk folder yet: download from the camera, import a card, or open a file with \
+                "Nothing in the XoDesk folder yet: download from the camera, import a card, or open a file with \
                  Open file…"
             }
             Src::Exports => "No exports in the export folder yet.",
@@ -2294,6 +2332,9 @@ impl Library {
                         };
                         rows.push(("Lenses", t(lens).into()));
                     }
+                    if tr.as_ref().is_some_and(|t| t.foa) {
+                        rows.push(("Audio", t("360° audio").into()));
+                    }
                     if let Some(m) = tr.as_ref().and_then(|t| t.marks.as_ref()).map(Vec::len) {
                         rows.push((
                             "Highlights",
@@ -2394,7 +2435,7 @@ impl Library {
     }
 
     /// A match's facts in the details: how it matches (its score, its rank among the matches, what it was judged by),
-    /// its tags, what it looks like, the AEB shot, its highlights, length, frames, size, video or picture.
+    /// its tags, what it looks like, the AEB shot, its highlights, length, frames, 360° audio, size, video or picture.
     fn facts(
         &self,
         e: Ent,
@@ -2479,6 +2520,9 @@ impl Library {
                 let s = tr!("{n} at {fps} fps", n = x.frames, fps = rate(x.fps));
                 v.push(("Frames", s));
             }
+            if tr.is_some_and(|t| t.foa) {
+                v.push(("Audio", t("360° audio").into()));
+            }
         }
         if bytes > 0 {
             v.push(("Size", camera::mb(bytes)));
@@ -2547,7 +2591,7 @@ impl Library {
             };
             let q = away.iter().any(|it| cam.queued(it));
             if btn(ui, Some(DOWN), &s, true, false, Some(w), !q)
-                .on_hover_text(t("Copy into the x5desk folder"))
+                .on_hover_text(t("Copy into the XoDesk folder"))
                 .clicked()
             {
                 cam.download(away)
@@ -2659,7 +2703,7 @@ impl Library {
     }
 
     /// Asks for a file to open (the portal dialog blocks: off the UI thread).
-    pub(super) fn dialog(&mut self) {
+    pub(crate) fn dialog(&mut self) {
         if self.dlg.is_some() {
             return;
         }
@@ -2753,6 +2797,12 @@ const SORTS: [(Sort, bool, &str); 5] = [
     (Sort::Size, true, "Largest first"),
     (Sort::Length, true, "Longest first"),
 ];
+
+/// The sort `i` of [`SORTS`] picked, or the search's best match first.
+#[cfg(test)]
+pub fn sort(b: &mut Browse, i: usize, best: bool) {
+    (b.view.sort, b.view.desc, b.best) = (SORTS[i].0, SORTS[i].1, best)
+}
 
 #[cfg(test)]
 mod tests;

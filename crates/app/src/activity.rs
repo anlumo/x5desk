@@ -1,5 +1,5 @@
 //! Activity, the rail's place for jobs: one list of the camera's downloads and card imports (the camera worker's
-//! queue, `Cam::rows`), the exports (`Exp::rows`) and the agents' jobs (`x5desk mcp`'s, [`host`]), shown by kind (All,
+//! queue, `Cam::rows`), the exports (`Exp::rows`) and the agents' jobs (`xodesk mcp`'s, [`host`]), shown by kind (All,
 //! Downloads, Exports, Agents) and grouped running, waiting, finished today and earlier, with their counts; Clear
 //! finished. A row per job: its kind's icon and tag, its name, what it is and where it goes, two status lines, the bar
 //! while there is progress, its actions. At the side where files go, the download folder's disk, the camera's
@@ -319,7 +319,7 @@ impl Activity {
                      while you keep working."
                 }
                 Some(Kind::Agent) => {
-                    "No agents' jobs today. An agent starts them through x5desk mcp: downloads, stills and exports \
+                    "No agents' jobs today. An agent starts them through xodesk mcp: downloads, stills and exports \
                      into the agent folder."
                 }
             };
@@ -442,8 +442,8 @@ impl Activity {
         caps(ui, "Agents");
         viewer::text(
             ui,
-            "Jobs an agent started through x5desk mcp: through this window while it is open, else in an agent's own \
-             x5desk mcp. They write only into the agent folder. Cancel on one here stops it there.",
+            "Jobs an agent started through xodesk mcp: through this window while it is open, else in an agent's own \
+             xodesk mcp. They write only into the agent folder. Cancel on one here stops it there.",
             12.0,
             SECOND,
         );

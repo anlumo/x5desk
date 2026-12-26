@@ -1,5 +1,5 @@
 //! Activity's Agents header, while this window has a hosting (unix, `mcp::window::Hosting`): who hosts agents (the
-//! host line, with Take over now while an agent's x5desk mcp finishes its jobs first, Retry after a failure), Pause
+//! host line, with Take over now while an agent's xodesk mcp finishes its jobs first, Retry after a failure), Pause
 //! agents while this window is open and Resume (in memory only: the tier switches in Settings › AI agents are the
 //! lasting stop), Stop agents' jobs (asked first, by the window), the recent calls (the newest 20 requests to the
 //! window's host, agents' and the window's own Cancel, scrubbed as its log has them) with Show log, and a note when
@@ -67,7 +67,7 @@ pub fn line(st: &mcp::window::HostSt, retry: bool) -> Line {
     let h = crate::settings::hosts(st);
     let text = match st {
         HostSt::Waiting { busy } => tr!(
-            "An agent's x5desk mcp is finishing {what}; this window takes over then",
+            "An agent's xodesk mcp is finishing {what}; this window takes over then",
             what = wait(busy)
         ),
         HostSt::Hosting { clients } => tr!(
@@ -151,7 +151,7 @@ pub fn wait(b: &mcp::endpoint::Busy) -> String {
 #[cfg(unix)]
 pub fn camera(b: &mcp::endpoint::Busy) -> String {
     tr!(
-        "An agent's x5desk mcp has the camera while it finishes {what}; this window takes it over then",
+        "An agent's xodesk mcp has the camera while it finishes {what}; this window takes it over then",
         what = wait(b)
     )
 }

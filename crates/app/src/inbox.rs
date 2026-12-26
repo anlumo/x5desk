@@ -12,13 +12,27 @@ use std::{
 /// What is asked.
 #[derive(Debug, PartialEq)]
 pub enum Ask {
-    /// a close as by the window's close button, which the quit question may hold up: macOS's plain Quit (the app
-    /// menu's, Cmd-Q, the Dock's: `finder.rs`) and the test hook's `askclose=`
+    /// a close as by the window's close button, which the unsaved project's question or the quit question may hold
+    /// up: macOS's plain Quit (the app menu's, Cmd-Q, the Dock's: `finder.rs`) and the test hook's `askclose=`
     Close,
     /// an agent's open in the Viewer (`open_file`, `library::agent`), answered through it
     Open(Arc<crate::library::agent::Opening>),
     /// a file opened as the user opens one, a drop's way (the Library shown with it): the test hook's `uopen=`
     Show(PathBuf),
+    /// the project changed as an edit changes it (its denoise, an undo step): the test hook's `pedit=`; `logic` only
+    /// counts it and the next `ui` pass changes the project (none while the window is hidden), as the user's edits
+    /// are made, so no ask touches the project between a `ui` pass and the next `logic` (`finder::ASKS` takes the
+    /// project as the end of the last `ui` pass saw it)
+    Edit,
+    /// a menu command (`menu.rs`) of macOS's bar: an item's `run:`, the Edit responder's actions (`menu/mac.rs`);
+    /// `fronted`, the bar's `run:` showed the window for it already (`finder::front`). `logic` runs Mark Highlight at
+    /// once, drops a command on the window's content while it is hidden, brings a minimised window back for one that
+    /// shows something, and queues the rest for the next `ui` pass (`menu::taken`)
+    #[cfg(target_os = "macos")]
+    Menu {
+        cmd: crate::menu::Cmd,
+        fronted: bool,
+    },
 }
 
 /// The asks not taken yet, and the window's context once it is up.
@@ -69,7 +83,8 @@ mod tests {
         ctx
     }
 
-    /// Asks wait for the window's context and wake it once it is there, then each push wakes it; each is taken once.
+    /// Asks wait for the window's context and wake it once it is there, then each push wakes it; each is taken once,
+    /// several together, in order.
     #[test]
     fn asks() {
         let ctx = calm();
@@ -89,5 +104,20 @@ mod tests {
         assert!(ctx.has_requested_repaint(), "woken by a push");
         push(Ask::Close);
         assert_eq!(take().len(), 2);
+        // a menu command of macOS's bar likewise
+        #[cfg(target_os = "macos")]
+        {
+            let menu = |p| Ask::Menu {
+                cmd: crate::menu::Cmd::Place(p),
+                fronted: false,
+            };
+            let ctx = calm();
+            wake(&ctx);
+            push(menu(2));
+            assert!(ctx.has_requested_repaint(), "woken by a menu's ask");
+            push(menu(0));
+            assert_eq!(take(), [menu(2), menu(0)]);
+            assert!(take().is_empty());
+        }
     }
 }

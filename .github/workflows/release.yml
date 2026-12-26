@@ -1,4 +1,4 @@
-# The Linux binary for a release: x5desk-<version>-x86_64.AppImage, and x5desk-<version>-x86_64-linux.tar.gz with the
+# The Linux binary for a release: xodesk-<version>-x86_64.AppImage, and xodesk-<version>-x86_64-linux.tar.gz with the
 # app, its desktop entry, icon and udev rule, README, LICENSE and the licence texts of what it bundles. A tag
 # v<version> builds them and attaches them to a draft release of that tag (publish it on the Releases page); a manual
 # run only builds them and keeps them as the run's artifact.
@@ -35,8 +35,8 @@ jobs:
           else
             v=$v-$(git rev-parse --short HEAD)
           fi
-          echo "DIR=x5desk-$v-x86_64-linux" >> "$GITHUB_ENV"
-          echo "IMG=x5desk-$v-x86_64.AppImage" >> "$GITHUB_ENV"
+          echo "DIR=xodesk-$v-x86_64-linux" >> "$GITHUB_ENV"
+          echo "IMG=xodesk-$v-x86_64.AppImage" >> "$GITHUB_ENV"
 
       # crate track's two TinyCLIP towers are in Git LFS; kept in a cache so that a run costs no LFS bandwidth
       - name: LFS objects
@@ -86,6 +86,6 @@ jobs:
           else
             gh release create "$GITHUB_REF_NAME" "$IMG" "$IMG.sha256" "$DIR.tar.gz" "$DIR.tar.gz.sha256" --draft \
               --verify-tag \
-              --title "x5desk $GITHUB_REF_NAME" \
-              --notes "Linux x86-64, built in Debian 12. The AppImage brings its own PipeWire client library: \`chmod +x\` it and run it; it needs glibc 2.36 or newer (Ubuntu 24.04, Debian 12 and later). The archive takes the system's PipeWire: unpack it and run \`x5desk\`; it needs glibc 2.36 and PipeWire 1.2 or newer. Requirements, the udev rule, the licence and the bundled models are in the README."
+              --title "XoDesk $GITHUB_REF_NAME" \
+              --notes "Linux x86-64, built in Debian 12. The AppImage brings its own PipeWire client library: \`chmod +x\` it and run it; it needs glibc 2.36 or newer (Ubuntu 24.04, Debian 12 and later). The archive takes the system's PipeWire: unpack it and run \`xodesk\`; it needs glibc 2.36 and PipeWire 1.2 or newer. Requirements, the udev rule, the licence and the bundled models are in the README."
           fi

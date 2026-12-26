@@ -5,7 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-# `sim`: the simulated X5 and its fake card behind `x5desk mcp --sim` and the tests
+# `sim`: the simulated X5 and its fake card behind `xodesk mcp --sim` and the tests
 cam = { workspace = true, features = ["sim"] }
 link = { workspace = true, features = ["sim"] }
 # thumbnails as JPEG, the trailer and MP4 metadata of `file_info`
@@ -13,7 +13,7 @@ media.workspace = true
 # stdio and socket transports are built from a reader and a writer (`transport-async-rw`, part of `server`); no
 # macros (the tools are a table of our own, filtered by tier), no base64 (prompts only)
 rmcp = { version = "3.8", default-features = false, features = ["server", "transport-io"] }
-# `rt-multi-thread`: `x5desk mcp`'s runtime; `signal`: SIGTERM, SIGINT, SIGHUP and the console events end a host cleanly
+# `rt-multi-thread`: `xodesk mcp`'s runtime; `signal`: SIGTERM, SIGINT, SIGHUP and the console events end a host cleanly
 tokio = { version = "1", features = [
     "rt", "rt-multi-thread", "net", "io-util", "io-std", "time", "sync", "macros", "signal",
 ] }
@@ -26,6 +26,8 @@ prost.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
+# its children start with their stdio only (`child::stdio_only`), as the window's do
+child.workspace = true
 
 # the stdout guard (SetStdHandle) and the endpoint's named pipe: its DACL, the user's SID, the server's owner (the
 # version tokio and nusb use)

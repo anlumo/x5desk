@@ -33,3 +33,7 @@ objc2-metal = { version = "0.3", default-features = false, features = ["std", "b
 # tests/rtmp.rs: the listener guard's signals
 [target.'cfg(unix)'.dev-dependencies]
 libc.workspace = true
+
+# the tests' tools (ffmpeg, lsof, gst-launch) start with their stdio only, as the app's children do
+[dev-dependencies]
+child.workspace = true

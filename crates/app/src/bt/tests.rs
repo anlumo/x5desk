@@ -247,7 +247,7 @@ fn adapter_off() {
 #[test]
 fn no_real_adapter() {
     let why =
-        "Bluetooth: X5DESK_TEST without realcam reaches no real camera (ble=sim simulates one)";
+        "Bluetooth: XODESK_TEST without realcam reaches no real camera (ble=sim simulates one)";
     for c in [
         Cmd::Scan(true),
         Cmd::Connect(Dev("sim/X5 SIM001".into())),

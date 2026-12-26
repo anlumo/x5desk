@@ -1,5 +1,5 @@
 //! The OBS frame protocol's transport on macOS (`wire` in `obs.rs`): Mach messages in the user's bootstrap namespace,
-//! by default under the service name `io.github.anlumo.x5desk.obs`.
+//! by default under the service name `io.github.anlumo.xodesk.obs`.
 //! - The app checks the name in and holds the service port S. A client makes its receive port R and the server's
 //!   per-client port P (receive and send), and sends CONNECT to S: a send right to R and P's receive right. Then the
 //!   server sends to R and receives on P, the client the other way round; R and P are each one connection's own.
@@ -11,7 +11,7 @@
 //!   `MACH_SEND_INVALID_DEST` on a send to it. No dead-name requests: the clients in one process share S's name.
 //!
 //! Copyright 2026 Andreas Monitzer. This file alone is available under the PolyForm Noncommercial License 1.0.0
-//! (as all of x5desk) or, at your option, the GNU General Public License, version 2 or any later version: the GPL'd
+//! (as all of XoDesk) or, at your option, the GNU General Public License, version 2 or any later version: the GPL'd
 //! OBS plugin (`crates/obs`) compiles it in. SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 OR GPL-2.0-or-later
 //!
 //! [`Hdr`]: super::Hdr
@@ -325,7 +325,7 @@ fn alive(n: &CStr) -> bool {
 
 /// The default service name: the app's bundle identifier plus `.obs`.
 pub fn path() -> io::Result<PathBuf> {
-    Ok("io.github.anlumo.x5desk.obs".into())
+    Ok("io.github.anlumo.xodesk.obs".into())
 }
 
 /// The service port S; dropped, launchd frees the name.
@@ -346,7 +346,7 @@ impl Listener {
                 // a holder that died is still listed for a moment: its look-up gives no live port
                 BOOTSTRAP_NOT_PRIVILEGED | BOOTSTRAP_SERVICE_ACTIVE => {
                     if alive(&n) || t.elapsed() >= Duration::from_millis(50) {
-                        let m = "another x5desk serves OBS";
+                        let m = "another XoDesk serves OBS";
                         return Err(io::Error::new(io::ErrorKind::AddrInUse, m));
                     }
                     std::thread::sleep(Duration::from_millis(1));
@@ -426,7 +426,7 @@ impl Conn {
             0 | BOOTSTRAP_UNKNOWN_SERVICE => {
                 return Err(io::Error::new(
                     io::ErrorKind::NotFound,
-                    "x5desk isn't serving OBS",
+                    "XoDesk isn't serving OBS",
                 ));
             }
             _ => return Err(bs_fail("bootstrap_look_up", kr)),
@@ -561,7 +561,7 @@ impl Conn {
                         && m.msgh_remote_port == MACH_PORT_NULL;
                     if !ok {
                         destroy(b);
-                        return Err(bad("not an x5desk OBS message"));
+                        return Err(bad("not an XoDesk OBS message"));
                     }
                     h.iter_mut()
                         .zip(0..n)
@@ -570,7 +570,7 @@ impl Conn {
                 }
                 _ => {
                     destroy(b);
-                    return Err(bad("not an x5desk OBS message"));
+                    return Err(bad("not an XoDesk OBS message"));
                 }
             }
         }
@@ -618,7 +618,7 @@ mod obs_mach {
 
     /// A test service name, never the user's.
     fn svc(what: &str) -> PathBuf {
-        format!("io.github.anlumo.x5desk.test.{what}.{}", std::process::id()).into()
+        format!("io.github.anlumo.xodesk.test.{what}.{}", std::process::id()).into()
     }
 
     /// A frame handle: a port with a send right; dropped, both rights go.
@@ -976,7 +976,7 @@ mod obs_mach {
     #[test]
     fn long_name() {
         let long = "a".repeat(BOOTSTRAP_MAX_NAME_LEN as usize);
-        let nul = OsStr::from_bytes(b"io.github.anlumo.x5desk.test\0x");
+        let nul = OsStr::from_bytes(b"io.github.anlumo.xodesk.test\0x");
         for p in [Path::new(&long), Path::new(nul)] {
             assert_eq!(
                 Server::bind(p).err().map(|e| e.kind()),

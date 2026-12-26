@@ -35,7 +35,7 @@ pub enum Failed {
 }
 
 /// What `open(.., attach: false)` says instead of attaching.
-pub const NOATTACH: &str = "attach turned off (X5DESK_TEST=mcp-noattach)";
+pub const NOATTACH: &str = "attach turned off (XODESK_TEST=mcp-noattach)";
 /// Log lines a minute at most (warn and up).
 const LINES: u32 = 20;
 
@@ -383,6 +383,7 @@ impl Drop for Engine {
 #[cfg(test)]
 mod tests {
     use super::{Ask, Lost, ask};
+    use child::Only;
 
     fn info(name: &str, vendor: u32, device: u32, t: wgpu::DeviceType) -> wgpu::AdapterInfo {
         wgpu::AdapterInfo {
@@ -401,7 +402,7 @@ mod tests {
     fn marker() {
         let d = std::env::var_os("X5_FIXTURES")
             .map_or_else(std::env::temp_dir, std::path::PathBuf::from)
-            .join(format!("x5desk-marker-{}", std::process::id()));
+            .join(format!("xodesk-marker-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
         let f = Lost::file(&d.join("settings"));
         assert_eq!(f, d.join("gpu-lost"));
@@ -515,6 +516,7 @@ mod tests {
         use std::sync::Arc;
         if std::env::var_os("X5_EXIT_ORDER").is_none() {
             let o = std::process::Command::new(std::env::current_exe().unwrap())
+                .stdio_only()
                 .args(["gpu::tests::exit_order", "--exact", "--nocapture"])
                 .env("X5_EXIT_ORDER", "1")
                 .output()

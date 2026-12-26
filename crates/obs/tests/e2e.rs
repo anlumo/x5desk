@@ -12,7 +12,7 @@
 //!
 //! macOS: OBS.app runs on a throwaway home in the tree (`HOME`, `CFFIXED_USER_HOME` and `TMPDIR` of OBS), once per
 //! renderer (`X5_OBS_RENDERER=OpenGL|Metal|both`, default both), and only while no other OBS runs. The sender is crate
-//! live's Mach server on `io.github.anlumo.x5desk.test.e2e-<renderer>.<pid>` with an IOSurface ring per BGRA source,
+//! live's Mach server on `io.github.anlumo.xodesk.test.e2e-<renderer>.<pid>` with an IOSurface ring per BGRA source,
 //! each frame sent once its GPU work is done. Before each launch the test notes every file of the user's own OBS
 //! settings (and copies them once beside `X5_OBS`); once OBS quit it panics if any changed. One OBS at a time
 //! ([`mac::ONE`]); each renderer runs even after the other failed, with its own sender (a failed one's is stopped). A
@@ -783,7 +783,7 @@ impl Drop for Obs {
 }
 
 /// In each tree the test makes: only such a tree is deleted ([`ours`]).
-const MARK: &str = ".x5desk-obs-e2e";
+const MARK: &str = ".xodesk-obs-e2e";
 /// What the e2e writes into a tree (Linux), for trees from before [`MARK`]; and `app-*.log`.
 const E2E: [&str; 6] = [
     "obs-studio",
@@ -875,7 +875,7 @@ fn root() -> Option<PathBuf> {
 /// are deleted. macOS: no tree in the real home's Library or Movies, nor the home or above it.
 #[test]
 fn guard() {
-    let t = std::env::temp_dir().join(format!("x5desk-obs-guard-{}", std::process::id()));
+    let t = std::env::temp_dir().join(format!("xodesk-obs-guard-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&t);
     let make = |name: &str, files: &[&str]| {
         let d = t.join(name);
@@ -956,7 +956,7 @@ fn guard() {
         // nothing made there: refused only compares
         let real = mac::home();
         if alias(&real).exists() {
-            let p = alias(&real.join("Library/x5desk-obs-e2e"));
+            let p = alias(&real.join("Library/xodesk-obs-e2e"));
             assert!(mac::refused(&p, &real).is_some(), "{} allowed", p.display());
         }
         mac::allowed(&t.join("obs"));
@@ -1000,7 +1000,7 @@ fn guard() {
 fn launch(cfg: &Path, port: u16) -> (Obs, Ws, PathBuf) {
     fresh(cfg);
     let o = cfg.join("obs-studio");
-    let bin = o.join("plugins/x5desk-obs/bin/64bit");
+    let bin = o.join("plugins/xodesk-obs/bin/64bit");
     std::fs::create_dir_all(&bin).unwrap();
     std::fs::create_dir_all(o.join("plugin_config/obs-websocket")).unwrap();
     std::fs::write(o.join("global.ini"), "[General]\nLastVersion=536936450\n").unwrap();
@@ -1016,7 +1016,7 @@ fn launch(cfg: &Path, port: u16) -> (Obs, Ws, PathBuf) {
         .to_string(),
     )
     .unwrap();
-    std::fs::copy(built::dylib(), bin.join("x5desk-obs.so")).expect("the built plugin");
+    std::fs::copy(built::dylib(), bin.join("xodesk-obs.so")).expect("the built plugin");
 
     let log = cfg.join("obs-stdout.log");
     let lf = std::fs::File::create(&log).unwrap();
@@ -1074,7 +1074,7 @@ fn launch(cfg: &Path, port: u16) -> (Obs, Ws, PathBuf) {
             .as_array()
             .unwrap()
             .iter()
-            .any(|k| k == "x5desk_source"),
+            .any(|k| k == "xodesk_source"),
         "plugin not loaded: {kinds}\n{}",
         obs_log(&log)
     );
@@ -1153,7 +1153,7 @@ fn launch(cfg: &Path, port: u16, renderer: &str) -> (Obs, Ws, PathBuf) {
     let lf = std::fs::File::create(&log).unwrap();
     let mut cmd = Command::new(&bin);
     for (k, _) in std::env::vars_os() {
-        if ["XDG_", "X5DESK_", "DYLD_"]
+        if ["XDG_", "XODESK_", "DYLD_"]
             .iter()
             .any(|p| k.to_string_lossy().starts_with(p))
         {
@@ -1220,7 +1220,7 @@ fn launch(cfg: &Path, port: u16, renderer: &str) -> (Obs, Ws, PathBuf) {
         .filter_map(Value::as_str)
         .collect();
     assert!(
-        kinds.contains(&"x5desk_source"),
+        kinds.contains(&"xodesk_source"),
         "plugin not loaded: {kinds:?}\n{}",
         mac::why(cfg, &log)
     );
@@ -1327,7 +1327,7 @@ fn released(log: &Path, r: &str) {
         "OpenGL" => "once OBS's GL fence behind its draws signalled",
         _ => "2 OBS ticks later (no fence reaches OBS's work)",
     };
-    let start = format!("[x5desk] imports AR24 IOSurfaces on {r} (device type ");
+    let start = format!("[XoDesk] imports AR24 IOSurfaces on {r} (device type ");
     let lines: Vec<&str> = l.lines().filter(|x| x.contains(&start)).collect();
     assert!(
         !lines.is_empty() && lines.iter().all(|x| x.ends_with(how)),
@@ -1743,10 +1743,10 @@ mod mac {
         Ok(())
     }
 
-    /// x5desk-obs.plugin into `plugins`: `X5_OBS_BUNDLE` as it is (ditto, no re-sign), or a bundle of this test build's
+    /// xodesk-obs.plugin into `plugins`: `X5_OBS_BUNDLE` as it is (ditto, no re-sign), or a bundle of this test build's
     /// dylib with packaging/macos/obs-plugin.plist, signed ad hoc. Says which.
     pub fn install(plugins: &Path) -> String {
-        let b = plugins.join("x5desk-obs.plugin");
+        let b = plugins.join("xodesk-obs.plugin");
         if let Some(src) = std::env::var_os("X5_OBS_BUNDLE").map(PathBuf::from) {
             let st = Command::new("ditto")
                 .arg(&src)
@@ -1761,7 +1761,7 @@ mod mac {
         let c = b.join("Contents");
         std::fs::create_dir_all(c.join("MacOS")).unwrap();
         std::fs::create_dir_all(c.join("Resources")).unwrap();
-        std::fs::copy(&lib, c.join("MacOS/x5desk-obs")).expect("the built plugin");
+        std::fs::copy(&lib, c.join("MacOS/xodesk-obs")).expect("the built plugin");
         // CFBundleVersion: the UTC build time, as the script's
         let date = Command::new("date")
             .args(["-u", "+%Y%m%d.%H%M%S"])
@@ -1805,10 +1805,10 @@ mod mac {
     pub fn why(cfg: &Path, out: &Path) -> String {
         let f = log_file(cfg).unwrap_or(out.into());
         let l = obs_log(&f);
-        let ours: Vec<&str> = l.lines().filter(|x| x.contains("x5desk")).collect();
+        let ours: Vec<&str> = l.lines().filter(|x| x.contains("xodesk")).collect();
         format!(
-            "OBS's log ({}):\n{l}\nits lines naming x5desk: {ours:#?}\nlikely, OBS waits behind a dialog the test \
-             can't click: its plugin-failure dialog (x5desk-obs did not load: see those lines), or a permissions or \
+            "OBS's log ({}):\n{l}\nits lines naming xodesk: {ours:#?}\nlikely, OBS waits behind a dialog the test \
+             can't click: its plugin-failure dialog (xodesk-obs did not load: see those lines), or a permissions or \
              first-run dialog",
             f.display()
         )
@@ -1842,12 +1842,12 @@ fn obs_in(cfg: &Path, port: u16, r: &str) {
     #[cfg(target_os = "linux")]
     let sock = {
         let run = std::env::var_os("XDG_RUNTIME_DIR").expect("XDG_RUNTIME_DIR");
-        Path::new(&run).join(format!("x5desk-obs-e2e-{}/obs.sock", std::process::id()))
+        Path::new(&run).join(format!("xodesk-obs-e2e-{}/obs.sock", std::process::id()))
     };
     // macOS: per renderer, so another's sender left serving could not answer
     #[cfg(target_os = "macos")]
     let sock = PathBuf::from(format!(
-        "io.github.anlumo.x5desk.test.e2e-{}.{}",
+        "io.github.anlumo.xodesk.test.e2e-{}.{}",
         r.to_lowercase(),
         std::process::id()
     ));
@@ -1886,7 +1886,7 @@ fn obs_in(cfg: &Path, port: u16, r: &str) {
     let s = sock.to_str().unwrap();
     ws.req(
         "CreateInput",
-        json!({"sceneName": "x5", "inputName": "x5cam", "inputKind": "x5desk_source",
+        json!({"sceneName": "x5", "inputName": "x5cam", "inputKind": "xodesk_source",
                "inputSettings": {"socket": s, "source": "360"}}),
     );
 
@@ -2169,7 +2169,7 @@ fn obs_in(cfg: &Path, port: u16, r: &str) {
 
     let lines: Vec<String> = obs_log(&log)
         .lines()
-        .filter(|l| l.contains("[x5desk]") || l.contains("x5cam") || l.contains("timestamp"))
+        .filter(|l| l.contains("[XoDesk]") || l.contains("x5cam") || l.contains("timestamp"))
         .map(Into::into)
         .collect();
     println!("plugin log:\n{}", lines.join("\n"));
@@ -2181,7 +2181,7 @@ fn obs_in(cfg: &Path, port: u16, r: &str) {
         drop(obs);
         let _ = std::fs::remove_dir(sock.parent().unwrap());
     }
-    // macOS: OBS quits while the sender still streams frames and audio, as when a user quits OBS while x5desk is live
+    // macOS: OBS quits while the sender still streams frames and audio, as when a user quits OBS while XoDesk is live
     // (it once crashed there, in libobs's audio after its shutdown began): Obs's drop fails unless it exits cleanly
     #[cfg(target_os = "macos")]
     {
@@ -2382,11 +2382,11 @@ fn alpha_in(cfg: &Path, port: u16, r: &str) {
     #[cfg(target_os = "linux")]
     let sock = {
         let run = std::env::var_os("XDG_RUNTIME_DIR").expect("XDG_RUNTIME_DIR");
-        Path::new(&run).join(format!("x5desk-obs-alpha-{}/obs.sock", std::process::id()))
+        Path::new(&run).join(format!("xodesk-obs-alpha-{}/obs.sock", std::process::id()))
     };
     #[cfg(target_os = "macos")]
     let sock = PathBuf::from(format!(
-        "io.github.anlumo.x5desk.test.e2e-alpha-{}.{}",
+        "io.github.anlumo.xodesk.test.e2e-alpha-{}.{}",
         r.to_lowercase(),
         std::process::id()
     ));
@@ -2502,7 +2502,7 @@ fn alpha_in(cfg: &Path, port: u16, r: &str) {
     );
     ws.req(
         "CreateInput",
-        json!({"sceneName": "alpha", "inputName": "x5alpha", "inputKind": "x5desk_source",
+        json!({"sceneName": "alpha", "inputName": "x5alpha", "inputKind": "xodesk_source",
                "inputSettings": {"socket": sock.to_str().unwrap(), "source": "alpha"}}),
     );
     let t = Instant::now();
@@ -2629,7 +2629,7 @@ fn diff(a: &(usize, usize, Vec<[u8; 3]>), b: &(usize, usize, Vec<[u8; 3]>)) -> (
     })
 }
 
-/// The app itself with an isolated OBS: `X5_OBS_APP` (a scratch dir), `X5_APP` (the x5desk binary), `X5_SAMPLES`.
+/// The app itself with an isolated OBS: `X5_OBS_APP` (a scratch dir), `X5_APP` (the XoDesk binary), `X5_SAMPLES`.
 /// First the app opens v635.insv paused on frame 60 (a still picture, RAFT-stitched) on its Live screen and serves
 /// OBS on its default socket: OBS shows the `view` and then the `360` source, each screenshot must equal the app's
 /// own picture of that source (`grab=`), and once the source is hidden the app renders it no more (its reports count
@@ -2637,7 +2637,7 @@ fn diff(a: &(usize, usize, Vec<[u8; 3]>), b: &(usize, usize, Vec<[u8; 3]>)) -> (
 /// the plugin's statistics give the pacing over 10 s, at least 27 fps shown, in both runs. The app runs on Wayland:
 /// it needs the display on.
 ///
-/// macOS: the app serves `io.github.anlumo.x5desk.test.e2e-app.<pid>` (`obsaddr=`), the plugin's `socket` names it.
+/// macOS: the app serves `io.github.anlumo.xodesk.test.e2e-app.<pid>` (`obsaddr=`), the plugin's `socket` names it.
 /// With `X5_OBS` set the test fails while any of the three is missing: only `X5_OBS_NO_APP=1` skips it.
 #[test]
 fn app() {
@@ -2680,7 +2680,7 @@ fn app() {
         // before any OBS starts: cargo runs this test in crates/obs, so a relative X5_APP is not found
         assert!(
             bin.is_absolute() && bin.is_file(),
-            "X5_APP={}: not an absolute path to the x5desk binary",
+            "X5_APP={}: not an absolute path to the XoDesk binary",
             bin.display()
         );
         let v = dl.join("v635.insv");
@@ -2732,13 +2732,13 @@ fn app_in(cfg: &Path, bin: &Path, dl: &Path, port: u16, r: &str) {
     };
     #[cfg(target_os = "macos")]
     let (obs, mut ws, log) = launch(cfg, port, r);
-    // macOS: a test's own service, never the user's x5desk's
+    // macOS: a test's own service, never the user's XoDesk's
     #[cfg(target_os = "linux")]
     let (addr, input) = ("", json!({"source": "view"}));
     #[cfg(target_os = "macos")]
     let (addr, input) = {
         let name = format!(
-            "io.github.anlumo.x5desk.test.e2e-app-{}.{}",
+            "io.github.anlumo.xodesk.test.e2e-app-{}.{}",
             r.to_lowercase(),
             std::process::id()
         );
@@ -2754,14 +2754,14 @@ fn app_in(cfg: &Path, bin: &Path, dl: &Path, port: u16, r: &str) {
         Command::new(bin)
             .arg(dl.join("v635.insv"))
             .env("XDG_CONFIG_HOME", cfg.join("app-config"))
-            .env("X5DESK_TEST", test)
-            .env("X5DESK_SHOT", out.join(format!("app-{name}.png")))
-            .env("X5DESK_SHOT_AFTER", after.to_string())
+            .env("XODESK_TEST", test)
+            .env("XODESK_SHOT", out.join(format!("app-{name}.png")))
+            .env("XODESK_SHOT_AFTER", after.to_string())
             .stdin(Stdio::null())
             .stdout(lf.try_clone().unwrap())
             .stderr(lf)
             .spawn()
-            .expect("x5desk")
+            .expect("xodesk")
     };
     #[cfg(target_os = "macos")]
     let start = |name: &str, test: &str, after: u32| Reap(start(name, test, after));
@@ -2862,7 +2862,7 @@ fn app_in(cfg: &Path, bin: &Path, dl: &Path, port: u16, r: &str) {
     ws.req("SetCurrentProgramScene", json!({"sceneName": "x5"}));
     ws.req(
         "CreateInput",
-        json!({"sceneName": "x5", "inputName": "x5cam", "inputKind": "x5desk_source",
+        json!({"sceneName": "x5", "inputName": "x5cam", "inputKind": "xodesk_source",
                "inputSettings": input}),
     );
     shown(&mut ws, (1920, 1080));
@@ -2907,7 +2907,7 @@ fn app_in(cfg: &Path, bin: &Path, dl: &Path, port: u16, r: &str) {
     let rep: Vec<String> = std::fs::read_to_string(cfg.join("app-paused.log"))
         .unwrap()
         .lines()
-        .filter(|l| l.starts_with("x5desk live:"))
+        .filter(|l| l.starts_with("xodesk live:"))
         .map(|l| l.split("; OBS ").skip(1).collect::<Vec<_>>().join("; "))
         .collect();
     assert!(
@@ -2973,7 +2973,7 @@ fn app_in(cfg: &Path, bin: &Path, dl: &Path, port: u16, r: &str) {
     end(&mut app, "playing");
     let lines: Vec<String> = obs_log(&log)
         .lines()
-        .filter(|l| l.contains("[x5desk]"))
+        .filter(|l| l.contains("[XoDesk]"))
         .map(Into::into)
         .collect();
     println!("plugin log:\n{}", lines.join("\n"));

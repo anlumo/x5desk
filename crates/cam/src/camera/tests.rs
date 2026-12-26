@@ -94,7 +94,7 @@ fn no_real_camera() {
     });
     assert_eq!(
         s,
-        "connect: X5DESK_TEST without realcam reaches no real camera (replay= simulates one)"
+        "connect: XODESK_TEST without realcam reaches no real camera (replay= simulates one)"
     );
 }
 
@@ -270,7 +270,6 @@ fn low_battery() {
 /// WRITE_SETTINGS, then the listing; the note says so once both answered. A camera that refuses it still connects and
 /// lists its album, the refusal in an error note after the connect note.
 #[test]
-#[cfg(unix)] // the clock is set on unix only
 fn connect_time() {
     let f = card(&NAMES[..2]);
     let q = Arc::new(Mutex::new(dl::Queue::load(None)));
@@ -355,7 +354,6 @@ fn connect_time() {
 /// 10 s, with Disconnect and Quit unhandled): the album is listed and listed again meanwhile, Disconnect and the
 /// worker's end are handled at once, and the connect's notes come with the answers' timeout.
 #[test]
-#[cfg(unix)] // the clock is set on unix only
 fn silent_time() {
     let f = card(&NAMES[..2]);
     f.lock().unwrap().mute = vec![link::code::WRITE_SETTINGS];
@@ -741,8 +739,7 @@ fn commands() {
     let l = f.lock().unwrap().log.clone();
     assert!(l.iter().any(|l| l.1 == link::code::ERASE && l.2.is_empty()));
 
-    // the clock: unix only (`no_zone` elsewhere)
-    #[cfg(unix)]
+    // the clock
     {
         let n0 = f.lock().unwrap().log.len();
         w.tx.send(Cmd::Time).unwrap();
@@ -779,7 +776,7 @@ fn commands() {
 /// The local clock helper agrees with the date tool: the offset now, and the standard one (no DST, the smaller of
 /// mid-January's and mid-July's) in the favourite timestamp.
 #[test]
-#[cfg(unix)] // no IANA zone or local time elsewhere
+#[cfg(unix)] // the date tool is unix's; `clock_text` checks the rest everywhere
 fn local_clock() {
     let (t, l, off, tz, s) = clock();
     assert!(!tz.is_empty() && s.len() == 19, "{tz} {s}");
@@ -804,6 +801,61 @@ fn local_clock() {
     println!("{tz}: now {n:+} s, January {a:+} s, July {b:+} s");
     assert_eq!(n, off as i64);
     assert_eq!(l - t as i64, a.min(b));
+}
+
+/// The clock gives an IANA zone and the local time that the offset makes of unix time (Windows: the zone from its
+/// calendar, the time from [`stamp`]; unix: libc's, which [`stamp`] has to agree with).
+#[test]
+fn clock_text() {
+    let (t, _, off, tz, s) = clock();
+    println!("{tz}: {s}, UTC{off:+} s");
+    assert!(tz.contains('/') || tz == "UTC", "{tz}");
+    assert_eq!(s, stamp(t as i64 + off as i64));
+}
+
+/// Unix time as a date and time across leap days, centuries and before 1970.
+#[test]
+fn stamp_dates() {
+    for (t, s) in [
+        (0, "1970-01-01 00:00:00"),
+        (-1, "1969-12-31 23:59:59"),
+        (951_782_400, "2000-02-29 00:00:00"),
+        (951_868_800, "2000-03-01 00:00:00"),
+        (1_709_251_199, "2024-02-29 23:59:59"),
+        (1_798_761_599, "2026-12-31 23:59:59"),
+        (4_107_542_400, "2100-03-01 00:00:00"),
+        (-2_203_891_200, "1900-03-01 00:00:00"),
+        (-62_135_596_800, "0001-01-01 00:00:00"),
+    ] {
+        assert_eq!(stamp(t), s, "{t}");
+    }
+}
+
+/// [`stamp`] agrees with libc's UTC calendar every 1 000 003 s from 1600 to 2400.
+#[test]
+#[cfg(unix)] // the reference is libc's gmtime_r
+fn stamp_libc() {
+    let mut n = 0;
+    for t in (-11_676_096_000i64..13_569_465_600).step_by(1_000_003) {
+        // SAFETY: gmtime_r only writes the tm it is given.
+        let tm = unsafe {
+            let mut tm: libc::tm = std::mem::zeroed();
+            libc::gmtime_r(&(t as libc::time_t), &mut tm);
+            tm
+        };
+        let s = format!(
+            "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
+            tm.tm_year + 1900,
+            tm.tm_mon + 1,
+            tm.tm_mday,
+            tm.tm_hour,
+            tm.tm_min,
+            tm.tm_sec
+        );
+        assert_eq!(stamp(t), s, "{t}");
+        n += 1;
+    }
+    assert!(n > 25_000, "{n}");
 }
 
 /// No delete while the camera records (its files are off limits): the album keeps what it showed, its Delete is refused
@@ -857,7 +909,7 @@ fn delete_recording() {
 
 /// A connect asked to leave the camera clock (an agent's) sends no WRITE_SETTINGS, and its notes come all the same; so
 /// do the worker's reconnects after a lost link (automatic, the X5 still in app mode): after 2 s, and at once when the
-/// camera comes back on the bus (a glitch re-enumerates it). The app's own connect still sets it (unix), so does its
+/// camera comes back on the bus (a glitch re-enumerates it). The app's own connect still sets it, so does its
 /// auto-connect of a camera plugged in after a disconnect.
 #[test]
 fn connect_no_clock() {
@@ -900,7 +952,6 @@ fn connect_no_clock() {
     assert_eq!(set(), 0, "no WRITE_SETTINGS");
     w.tx.send(Cmd::Disconnect).unwrap();
     conn(&w, Conn::Off);
-    #[cfg(unix)]
     {
         w.tx.send(Cmd::Connect { clock: true }).unwrap();
         let n = connected(&w);
@@ -922,19 +973,21 @@ fn connect_no_clock() {
     drop(w);
 }
 
-/// The first clock-enabled connection sets the clock on Unix. Elsewhere
+/// The first clock-enabled connection sets the clock where [`clock`] finds an IANA zone. Without one
 /// the worker sends a separate notice after "connected" and leaves it alone.
 fn connected_with_clock(w: &Worker, f: &Fake) {
     connected(w);
-    #[cfg(not(unix))]
-    wait(w, 5.0, |u| match u {
-        Up::Note(s, e) => {
-            assert!(!e && s.starts_with("camera clock not set"), "{s}");
-            Some(())
-        }
-        _ => None,
-    });
-    assert_eq!(f.lock().unwrap().clk.is_some(), cfg!(unix));
+    let zone = !clock().3.is_empty();
+    if !zone {
+        wait(w, 5.0, |u| match u {
+            Up::Note(s, e) => {
+                assert!(!e && s.starts_with("camera clock not set"), "{s}");
+                Some(())
+            }
+            _ => None,
+        });
+    }
+    assert_eq!(f.lock().unwrap().clk.is_some(), zone);
 }
 
 /// The Delete guard asks the camera too, its notification aside: a capture it reports without one (one just started,
@@ -993,11 +1046,15 @@ fn delete_unnoted() {
     drop(w);
 }
 
-/// No IANA zone known (not unix): a connect asked to set the camera clock leaves it, said once for the worker's
-/// connects, and Sync time is refused; nothing of the clock goes out.
+/// No IANA zone known ([`clock`] found none; Windows when its calendar fails): a connect asked to set the camera clock
+/// leaves it, said once for the worker's connects, and Sync time is refused; nothing of the clock goes out.
 #[test]
-#[cfg(not(unix))]
 fn no_zone() {
+    // a zone is known everywhere but on a Windows whose calendar fails, which a test cannot bring about
+    let tz = clock().3;
+    if !tz.is_empty() {
+        return eprintln!("IANA zone {tz} known: skipping");
+    }
     let f = card(&NAMES[..2]);
     let q = Arc::new(Mutex::new(dl::Queue::load(None)));
     let (w, _) = spawn(&f, 50_000_000, q, Cache::at(None));
@@ -2108,7 +2165,6 @@ fn asked_alone() {
 /// from its opening until the camera answered the clock sync (its listing, behind the slow answers on the link, comes
 /// first; the connect's note after), its delete until its note; never an agent's connect (no clock) or asked delete.
 #[test]
-#[cfg(unix)] // the clock is set on unix only
 fn acting() {
     let names: Vec<String> = (0..4)
         .map(|i| format!("IMG_20260118_1200{i:02}_00_{i:03}.jpg"))
@@ -2233,7 +2289,7 @@ fn asked_window_downloads() {
     w.tx.send(ask(2, &u[1..3])).unwrap();
     let e = acted(2).unwrap_err();
     assert!(
-        e.contains("x5desk's window is downloading") && e.contains(&names[1]),
+        e.contains("XoDesk's window is downloading") && e.contains(&names[1]),
         "{e}"
     );
     assert_eq!(count(&f, DELETE_FILES), d0, "nothing sent");
@@ -2464,7 +2520,7 @@ fn deferring(f: &Fake, tap: Taps) -> Worker {
     Worker::spawn(connect, q, Cache::at(None), auto, false, tap, || {})
 }
 
-/// A camera plugged in for the app while `Tap::defer` is set (x5desk's window takes its agents' endpoint over) is not
+/// A camera plugged in for the app while `Tap::defer` is set (XoDesk's window takes its agents' endpoint over) is not
 /// connected, also over the worker's idle ticks; once it is cleared the worker connects it as the plug would have,
 /// with the clock. Plugged out meanwhile, nothing is connected when it clears.
 #[test]
@@ -2589,7 +2645,7 @@ fn claimed(
     (w, n)
 }
 
-/// x5desk's window's look at the claim (`Cmd::Claim`): refused as another process's, it says nothing but the outcome
+/// XoDesk's window's look at the claim (`Cmd::Claim`): refused as another process's, it says nothing but the outcome
 /// (no Connecting, no note: `Info::held`, one try more); one that goes through connects as a connect with the clock.
 #[test]
 fn claim_quiet() {

@@ -77,8 +77,8 @@ pub struct Lib {
 unsafe impl Send for Lib {}
 unsafe impl Sync for Lib {}
 
-/// Syphon.framework, opened once and never closed. Looked for in x5desk.app's Contents/Frameworks, then at
-/// `$X5DESK_SYPHON` (a .framework), then where the script builds it ([`dev`]). A hardened release build loads only a
+/// Syphon.framework, opened once and never closed. Looked for in XoDesk.app's Contents/Frameworks, then at
+/// `$XODESK_SYPHON` (a .framework), then where the script builds it ([`dev`]). A hardened release build loads only a
 /// framework signed by its own team, whichever is found. Not found, the error starts with [`MISSING`].
 pub fn lib() -> Result<&'static Lib, &'static str> {
     static L: OnceLock<Result<Lib, String>> = OnceLock::new();
@@ -91,7 +91,7 @@ fn open() -> Result<Lib, String> {
     let app = NSBundle::mainBundle()
         .privateFrameworksPath()
         .map(|p| Path::new(&p.to_string()).join("Syphon.framework"));
-    let env = std::env::var_os("X5DESK_SYPHON").map(PathBuf::from);
+    let env = std::env::var_os("XODESK_SYPHON").map(PathBuf::from);
     let path = (app.clone().into_iter())
         .chain(env.clone())
         .chain([dev()])
@@ -99,7 +99,7 @@ fn open() -> Result<Lib, String> {
     let Some(path) = path else {
         let shown = |p: Option<PathBuf>| p.map_or("none".into(), |p| p.display().to_string());
         return Err(format!(
-            "{MISSING} (app frameworks: {}, $X5DESK_SYPHON: {}, {}): {SCRIPT} builds it",
+            "{MISSING} (app frameworks: {}, $XODESK_SYPHON: {}, {}): {SCRIPT} builds it",
             shown(app),
             shown(env),
             dev().display()

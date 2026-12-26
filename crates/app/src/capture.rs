@@ -72,7 +72,7 @@ const CARD: [f32; 2] = [32.0, 6.0];
 /// The MODE section around its cards: margins, its heading, More modes.
 const MODES: f32 = 106.0;
 
-/// What the test hook asks of this screen (`X5DESK_TEST`).
+/// What the test hook asks of this screen (`XODESK_TEST`).
 #[derive(Clone, Debug, Default)]
 pub struct Hook {
     /// start the preview at once, the Webcam Mode (capture file) instead
@@ -131,6 +131,12 @@ pub struct Capture {
     /// shutter drew it in the last pass (the test hook says it)
     pub agent: Option<String>,
     pub drew: Option<String>,
+    /// the shutter as drawn in the last pass, usable (`menu::Shutter::code`; the window clears it before each pass's
+    /// screens); the menus' press asked for this pass, with the state its item showed ([`Capture::menu_shutter`]);
+    /// under the test hook a press dropped is said
+    pub drew_shutter: Option<u8>,
+    menu: Option<u8>,
+    pub log: bool,
 }
 
 impl Capture {
@@ -175,7 +181,45 @@ impl Capture {
             done: false,
             agent: None,
             drew: None,
+            drew_shutter: None,
+            menu: None,
+            log: false,
         }
+    }
+
+    /// The menus' shutter (`menu::Cmd::Shutter`), for this pass's shutter: it presses only if it is drawn and usable
+    /// and still does what the item said (`want`), else the press is dropped ([`menu_press`]).
+    pub fn menu_shutter(&mut self, want: u8) {
+        self.menu = Some(want)
+    }
+
+    /// The menus' press no shutter took this pass (it was not drawn): gone now, the state it asked for.
+    pub fn drop_press(&mut self) -> Option<u8> {
+        self.menu.take()
+    }
+
+    /// The menus' press, taken by this pass's shutter, which does `now` (usable: `can`): whether it presses, as
+    /// [`menu_press`] decides; one that no longer does what its item said is gone (said under the test hook).
+    fn menu_hit(&mut self, now: u8, can: bool) -> bool {
+        let Some(want) = self.menu.take() else {
+            return false;
+        };
+        let p = menu_press(want, now, can);
+        if !p && self.log {
+            eprintln!("xodesk: menu: camera.shutter: changed")
+        }
+        p
+    }
+
+    /// Recording in a mode that marks highlights (the Highlight button's).
+    pub fn marking(&self) -> bool {
+        let s = &self.st;
+        s.on && running(s.cap) && s.mode.as_deref().is_some_and(conf::marks)
+    }
+
+    /// Mark Highlight: as the Highlight button.
+    pub fn mark(&self) {
+        let _ = self.w.tx.send(Cmd::Mark);
     }
 
     /// The live source of the Live screen.
@@ -235,7 +279,7 @@ impl Capture {
                     && let Some((c, n)) = &s.cal
                     && let Err(e) = f.cal(c, n)
                 {
-                    eprintln!("x5desk: live calibration from {n}: {e}");
+                    eprintln!("xodesk: live calibration from {n}: {e}");
                 }
                 if let Some(p) = &s.params {
                     f.params(p);
@@ -428,7 +472,7 @@ impl Capture {
             let c = self.st.off.map_or("no camera clock".into(), |o| {
                 format!("camera clock round trip {:.1} ms", o.1)
             });
-            println!("x5desk capture stats ({:?}, {c}): {r}", self.src);
+            println!("xodesk capture stats ({:?}, {c}): {r}", self.src);
             self.done = true;
         }
     }
@@ -1170,6 +1214,9 @@ impl Capture {
         });
         let since = s.since.filter(|_| run).map(|x| x.elapsed().as_secs());
         let (txt, sub) = words(m, since.or(run.then_some(0)), t, left);
+        // what it does, for the menus: their item's title, and the press they ask for in this pass
+        let now = face(shot, run, t.is_some()).map_or(0, crate::menu::Shutter::code);
+        self.drew_shutter = (can && now != 0).then_some(now);
         let (mut hit, mut mark) = (false, false);
         let d = if small { 52.0 } else { 64.0 };
         // Highlight at the right of the words when they fit beside it on their lines, else under them
@@ -1227,9 +1274,14 @@ impl Capture {
         if mark {
             let _ = self.w.tx.send(Cmd::Mark);
         }
-        // the Space bar, unless a field or a button has the keys
-        if can && ui.memory(|x| x.focused().is_none()) {
-            hit |= ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Space));
+        // the menus' press, if it still does what their item said
+        hit |= self.menu_hit(now, can);
+        // the Space bar, unless a field, a button, a popup or a question has the keys (`menu::busy`)
+        if can && !crate::menu::busy(ui.ctx()) {
+            let space = egui::Key::Space;
+            hit |= ui.input_mut(|i| {
+                crate::menu::bare(i, space).is_some() && i.consume_key(egui::Modifiers::NONE, space)
+            });
         }
         if hit {
             // the mode's own self-timer: its values read (another mode's stay after a failed read)
@@ -1618,6 +1670,33 @@ fn rows(s: &St, md: &conf::Mode, m: &str) -> Rows {
     (sets, timer, other)
 }
 
+/// What the shutter does as its words say ([`words`]): cancel the self-timer (`timer` runs), take a photo, stop or
+/// start what the mode records (`run`: it records); none in a live mode.
+fn face(shot: Shot, run: bool, timer: bool) -> Option<crate::menu::Shutter> {
+    use crate::menu::{Run, Shutter};
+    use pb::LapseMode as L;
+    let what = match shot {
+        Shot::Lapse(L::Interval) => Run::Interval,
+        Shot::Lapse(L::Starlapse) => Run::Star,
+        Shot::Lapse(_) => Run::Lapse,
+        _ => Run::Rec,
+    };
+    Some(match shot {
+        _ if timer => Shutter::Cancel,
+        Shot::None => return None,
+        Shot::Photo(_) => Shutter::Photo,
+        _ if run => Shutter::Stop(what),
+        _ => Shutter::Start(what),
+    })
+}
+
+/// Whether the menus' shutter press for `want` (the state their item showed) presses the shutter that does `now`
+/// (`menu::Shutter::code`): only if it is usable (`can`) and still does that (a recording that stopped by itself
+/// starts no new one from a Stop Recording seen before).
+pub fn menu_press(want: u8, now: u8, can: bool) -> bool {
+    can && now != 0 && now == want
+}
+
 /// What the shutter sends in a mode whose shutter does `shot`, the camera capturing (`run`) or not as the screen shows
 /// it: a photo, or the start or stop its button says (the worker sends nothing when the camera is not as shown).
 fn press(shot: Shot, run: bool) -> Option<Cmd> {
@@ -1637,7 +1716,7 @@ impl Drop for Capture {
     }
 }
 
-/// `X5DESK_TEST`'s `webcam=<file>` / `webcam`.
+/// `XODESK_TEST`'s `webcam=<file>` / `webcam`.
 pub fn webcam_input(v: &str) -> webcam::Input {
     match v {
         "" | "2880" => webcam::Input::Uvc(2880, 1440),

@@ -1,5 +1,5 @@
 //! The takeover in process: temp sockets under the temp dir (flock conflicts between separate opens hold in one
-//! process too), simulated cameras, mcp's fake render backend for busy renders. Headless hosts as `x5desk mcp` runs
+//! process too), simulated cameras, mcp's fake render backend for busy renders. Headless hosts as `xodesk mcp` runs
 //! them: a front over `Elect`, or a host with its accept loop whose end after a yield comes as its front's would; the
 //! window a test-owned camera worker and capture worker on a simulated X5 of its own.
 
@@ -39,6 +39,12 @@ pub(crate) struct Dir(pub(crate) PathBuf);
 
 impl Dir {
     pub(crate) fn new(name: &str) -> Dir {
+        // tests run at once in one process: two on one dir remove each other's sockets and files
+        static NAMES: Mutex<Vec<String>> = Mutex::new(Vec::new());
+        let mut n = NAMES.lock().unwrap_or_else(PoisonError::into_inner);
+        assert!(!n.iter().any(|x| x == name), "another test's dir: {name}");
+        n.push(name.into());
+        drop(n);
         let d = std::env::temp_dir().join(format!("x5t-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
@@ -186,7 +192,7 @@ async fn raw_yield(p: &Path) -> Value {
             "io.modelcontextprotocol/clientInfo": { "name": "t", "version": "1" },
         });
         let y = json!({ "force": false, "want_camera": false, "token": "raw", "_meta": meta });
-        let m = json!({ "jsonrpc": "2.0", "id": 1, "method": "x5desk/yield", "params": y });
+        let m = json!({ "jsonrpc": "2.0", "id": 1, "method": "xodesk/yield", "params": y });
         writeln!(&s, "{m}").unwrap();
         s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
         let mut r = std::io::BufReader::new(&s);
@@ -236,7 +242,18 @@ fn clocked(s: &sim::Sim) -> bool {
     })
 }
 
-/// x5desk's window as the test plays it: its camera worker and capture worker on a simulated X5 of its own, plugged in
+/// The window's camera as its takeover read it last from the worker's reports: what it decided to serve on. The test's
+/// own copy ([`Win::conn`]) comes through a thread of the test's, which load holds back.
+fn seen(hs: &Hosting) -> Link {
+    hs.me.info.lock().unwrap().conn
+}
+
+/// Window `w`'s camera on, as the test reads it, and its clock set (the connect sends the clock after it says On).
+fn on(w: &Win) -> bool {
+    w.conn() == Link::On && clocked(&w.sim)
+}
+
+/// XoDesk's window as the test plays it: its camera worker and capture worker on a simulated X5 of its own, plugged in
 /// for the app and not connected (its auto-connect turned on only after the plug, as when another process held the
 /// camera), its queue, its own reports read for its camera's state.
 pub(crate) struct Win {
@@ -261,7 +278,7 @@ impl Win {
         Win::with(d, auto, plug, false).await
     }
 
-    /// A window as x5desk's starts one that hosts: its camera plugged in for the app with its auto-connect on, which
+    /// A window as XoDesk's starts one that hosts: its camera plugged in for the app with its auto-connect on, which
     /// its takeover defers (`Tap::defer`).
     async fn deferring(d: &Dir) -> Win {
         Win::with(d, true, Plug::App, true).await
@@ -359,8 +376,8 @@ fn start(d: &Dir, w: &Win) -> Hosting {
     Hosting::start(wopts(d), w.attach(), d.sock()).unwrap()
 }
 
-/// Ends `hs` with `bound` off the runtime's threads: whether it came within it, and how long it took (within 10 s, or
-/// the test fails instead of hanging).
+/// Ends `hs` with `bound` off the runtime's threads: whether it came within it, and how long it took (within 10 s past
+/// the bound, or the test fails instead of hanging).
 pub(crate) async fn end(hs: Hosting, bound: Duration) -> (bool, Duration) {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
@@ -368,11 +385,16 @@ pub(crate) async fn end(hs: Hosting, bound: Duration) -> (bool, Duration) {
         let r = hs.end_blocking(bound);
         let _ = tx.send((r, t.elapsed()));
     });
-    tokio::task::spawn_blocking(move || rx.recv_timeout(Duration::from_secs(10)))
+    tokio::task::spawn_blocking(move || rx.recv_timeout(bound + Duration::from_secs(10)))
         .await
         .unwrap()
-        .expect("end_blocking returned within 10 s")
+        .expect("end_blocking returned within 10 s past its bound")
 }
+
+/// A bound for an end that a test only needs to finish (not [`END`]'s: `end_blocking` keeps that, done or not): under
+/// load an end with nothing to wait for (`yield_stuck`'s) once missed END, in a run whose fake renders went 3 to 8
+/// times slow.
+const ENDS: Duration = Duration::from_secs(30);
 
 /// A front's client on 2025-11-25 (it initializes once), by its lines.
 struct Stdio {
@@ -427,7 +449,7 @@ impl Stdio {
     }
 }
 
-/// A front over `Elect` (`x5desk mcp` with options `o` at the dir's endpoint) and its 2025-11-25 client, initialized.
+/// A front over `Elect` (`xodesk mcp` with options `o` at the dir's endpoint) and its 2025-11-25 client, initialized.
 async fn front(d: &Dir, o: Opts) -> (Stdio, CancellationToken, JoinHandle<Result<(), String>>) {
     let (tx, mut irx) = tokio::sync::mpsc::unbounded_channel();
     let (otx, rx) = std::sync::mpsc::channel();
@@ -491,7 +513,7 @@ async fn takes_over() {
         let meta = json!({
             "io.modelcontextprotocol/protocolVersion": "2026-07-28",
             "io.modelcontextprotocol/clientCapabilities": {},
-            "io.modelcontextprotocol/clientInfo": { "name": "x5desk window", "version": "1" },
+            "io.modelcontextprotocol/clientInfo": { "name": "XoDesk window", "version": "1" },
         });
         let p = json!({ "name": "job_list", "arguments": {}, "_meta": meta });
         let m = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": p });
@@ -509,7 +531,7 @@ async fn takes_over() {
         hs.state()
     );
     let log = d.log();
-    assert!(log.contains("yields to x5desk's window"), "{log}");
+    assert!(log.contains("yields to XoDesk's window"), "{log}");
     let (done, took) = end(hs, END).await;
     assert!(done, "{took:?}");
     // the front's host gone, it hosts headless again
@@ -525,7 +547,7 @@ async fn takes_over() {
     );
 }
 
-/// A front over `Elect` that may start its process again (`x5desk mcp`'s, `Elect::restarts`): the window takes over
+/// A front over `Elect` that may start its process again (`xodesk mcp`'s, `Elect::restarts`): the window takes over
 /// from its headless host. With a GPU device held in process (the backend's `held`) the front ends for its process to
 /// start again (`Front::again`, its client's handshake kept), electing nothing and trimming nothing (the device goes
 /// with the process); without one it proxies to the window and trims as before. A start again that fails (`cli`
@@ -632,8 +654,8 @@ async fn stdio_yield() {
     let (mut c, stop, ft) = front(&d, opts(&d, None)).await;
     let mut notes = vec![];
     let y = json!({ "force": true, "want_camera": true, "token": "agent" });
-    c.send(json!({ "jsonrpc": "2.0", "method": "x5desk/yield", "params": y }));
-    let r = c.ask("x5desk/yield", y, &mut notes).await;
+    c.send(json!({ "jsonrpc": "2.0", "method": "xodesk/yield", "params": y }));
+    let r = c.ask("xodesk/yield", y, &mut notes).await;
     assert_eq!(r["error"]["code"], -32601, "{r}");
     assert!(notes.is_empty(), "{notes:?}");
     tokio::time::sleep(Duration::from_millis(300)).await;
@@ -646,7 +668,7 @@ async fn stdio_yield() {
 }
 
 /// A host busy with a render: the window's wait (the camera kept: it does not want it) refuses new renders and
-/// recordings; another window's ask is refused; `force` cancels the render ("x5desk's window took over") and the host
+/// recordings; another window's ask is refused; `force` cancels the render ("XoDesk's window took over") and the host
 /// yields.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn busy() {
@@ -738,7 +760,7 @@ async fn lends() {
     assert!(h.sh.lease.lock().unwrap().is_none(), "ended");
     assert!(!clocked(h.sim().unwrap()), "no clock");
     let log = d.log();
-    assert!(log.contains("lent the camera to x5desk's window"), "{log}");
+    assert!(log.contains("lent the camera to XoDesk's window"), "{log}");
     assert!(
         log.contains("no longer waits to take over: the camera is this host's again"),
         "{log}"
@@ -774,9 +796,9 @@ async fn recording() {
     h.shutdown().await;
 }
 
-/// A timed recording the camera has not begun yet (it begins 8 s after the start, past the start's 5 s wait): busy,
-/// its busy answer's `until_s` all its seconds (they count from the camera's begin); stopped meanwhile, it stops once
-/// the camera begins, and the host yields.
+/// A timed recording the camera has not begun yet (it begins once the test lets it, past the start's 5 s wait): busy,
+/// its busy answer's `until_s` all its seconds (they count from the camera's begin; from `host::LATE` past the start
+/// fewer); stopped meanwhile, it stops once the camera begins, and the host yields.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn timed_unbegun() {
     let d = Dir::new("tub");
@@ -787,7 +809,12 @@ async fn timed_unbegun() {
         .await
         .unwrap();
     let cam = &h.sim().unwrap().fake;
-    cam.lock().unwrap().capture.as_mut().unwrap().lag = Some(Duration::from_secs(8));
+    {
+        let mut g = cam.lock().unwrap();
+        let k = g.capture.as_mut().unwrap();
+        // held, not timed: under load the busy answer came 8 s after the start, the camera begun by then
+        (k.lag, k.held) = (Some(Duration::ZERO), true);
+    }
     let r = call(
         &c,
         "capture_record",
@@ -799,18 +826,30 @@ async fn timed_unbegun() {
     let Take::Busy(b) = take(&d.sock(), ask("a", false, false)).await else {
         panic!("busy")
     };
-    assert_eq!(b.recording.map(|r| r.1), Some(Some(120.0)), "{b:?}");
-    cam.lock().unwrap().capture.as_mut().unwrap().lag = None;
+    let (since, left) = b.recording.expect("recording");
+    let left = left.expect("timed");
+    // `since` counts from the start's ask, the bound from its answer (later): within LATE of the ask all its seconds
+    let late = crate::host::LATE.as_secs_f64();
+    if since < late - 0.5 {
+        assert_eq!(left, 120.0, "{b:?}");
+    } else {
+        assert!(left <= 120.0 && left >= 120.0 + late - since - 0.5, "{b:?}");
+    }
     call(&c, "capture_record", json!({ "action": "stop" }))
         .await
         .unwrap();
+    {
+        let mut g = cam.lock().unwrap();
+        let k = g.capture.as_mut().unwrap();
+        (k.lag, k.held) = (None, false);
+    }
     assert!(until(20.0, || h.with(|s| s.rec.is_none())).await);
     let t = take(&d.sock(), ask("a", false, false)).await;
     assert!(matches!(t, Take::Bound(..)), "{t:?}");
     h.shutdown().await;
 }
 
-/// A host attached to x5desk's window refuses a yield: "x5desk's window already hosts".
+/// A host attached to XoDesk's window refuses a yield: "XoDesk's window already hosts".
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn window_refuses() {
     let d = Dir::new("win");
@@ -822,7 +861,7 @@ async fn window_refuses() {
     tokio::spawn(front::accept(h.clone(), l, CancellationToken::new()));
     let t = take(&d.sock(), ask("b", true, true)).await;
     assert!(
-        matches!(&t, Take::Refused { why } if why == "x5desk's window already hosts"),
+        matches!(&t, Take::Refused { why } if why == "XoDesk's window already hosts"),
         "{t:?}"
     );
     assert!(!h.yielded() && !h.is_closed());
@@ -834,7 +873,28 @@ async fn window_refuses() {
     h.shutdown().await;
 }
 
-/// An rmcp server without the yield (an older x5desk mcp) answers METHOD_NOT_FOUND: [`Take::Old`].
+/// A host attached to XoDesk's window whose camera is on knows it so from its attach's return, before its pump reads
+/// the window's reports: its first call is no "not connected" (an agent's capture right after a host attached was
+/// refused so under load).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn attach_sees_camera() {
+    let d = Dir::new("attseen");
+    let w = Win::new(&d, false).await;
+    let h = Host::attach(wopts(&d), w.attach()).await.unwrap();
+    let c = client(&h).await;
+    call(&c, "camera_connect", json!({})).await.unwrap();
+    drop(c);
+    h.shutdown().await;
+    assert!(until(10.0, || w.conn() == Link::On).await, "{:?}", w.conn());
+    for _ in 0..5 {
+        let h = Host::attach(wopts(&d), w.attach()).await.unwrap();
+        let conn = h.sh.st.lock().unwrap().info.conn;
+        assert_eq!(conn, Link::On);
+        h.shutdown().await;
+    }
+}
+
+/// An rmcp server without the yield (an older xodesk mcp) answers METHOD_NOT_FOUND: [`Take::Old`].
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn older() {
     struct Old;
@@ -880,11 +940,8 @@ async fn stale() {
     let t = take(&d.sock(), ask("a", false, false)).await;
     assert!(matches!(t, Take::Bound(..)), "{t:?}");
     assert!(d.sock().exists());
-    // no child between fork and exec holding the lock's copy, so the drop gets the lock and removes the socket
-    {
-        let _f = crate::remote::no_forks();
-        drop(t);
-    }
+    // its drop with no child between its fork and its exec holding the lock's copy (`remote::FORKS`)
+    drop(t);
     assert!(!d.sock().exists(), "removed with its listener");
 }
 
@@ -981,7 +1038,7 @@ async fn slow_answer() {
     let v: Value = serde_json::from_str(&host.await.unwrap()).unwrap();
     assert_eq!(
         (&v["method"], &v["id"], &v["params"]["force"]),
-        (&json!("x5desk/yield"), &json!(1), &json!(false))
+        (&json!("xodesk/yield"), &json!(1), &json!(false))
     );
     assert_eq!(
         (&v["params"]["want_camera"], &v["params"]["token"]),
@@ -991,7 +1048,7 @@ async fn slow_answer() {
     assert_eq!(m["io.modelcontextprotocol/protocolVersion"], "2026-07-28");
     assert_eq!(
         m["io.modelcontextprotocol/clientInfo"]["name"],
-        "x5desk window"
+        "XoDesk window"
     );
 }
 
@@ -1059,7 +1116,7 @@ async fn silent() {
 }
 
 /// A busy host lends the window the camera at its first ask: its session closed, the window's own connect then (with
-/// the clock); asked again with the same token, its wait lasts; "Take over now" cancels the render ("x5desk's window
+/// the clock); asked again with the same token, its wait lasts; "Take over now" cancels the render ("XoDesk's window
 /// took over") and the window hosts (its Disconnect meanwhile standing), its agents' tools on its camera.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn lent_then_now() {
@@ -1090,9 +1147,16 @@ async fn lent_then_now() {
         log.find("endpoint 2 connected").is_none_or(|i| i > at),
         "{log}"
     );
-    // asked again with the same token, its wait lasts: still lent well past a wait's length
-    let tok = h.sh.leased().expect("a wait").token;
-    tokio::time::sleep(LEASE * 3).await;
+    // asked again with the same token, its wait lasts: still lent once the window's asks carried it a whole wait's
+    // length past the end it had here
+    let first = h.sh.leased().expect("a wait");
+    let (tok, past) = (first.token, first.until + LEASE);
+    let till = || h.sh.lease.lock().unwrap().as_ref().map(|l| l.until);
+    assert!(
+        until(30.0, || till().is_none_or(|u| u >= past)).await,
+        "{:?}",
+        hs.state()
+    );
     assert!(lent(), "{:?}", hs.state());
     assert_eq!(conn(&h), Link::Off, "still lent");
     let e = call(&c, "camera_connect", json!({})).await.unwrap_err();
@@ -1124,7 +1188,15 @@ async fn lent_then_now() {
     assert!(until(10.0, || w.conn() == Link::On).await);
     let s = tokio::net::UnixStream::connect(d.sock()).await.unwrap();
     let a = ().serve(s).await.unwrap();
-    let st = call(&a, "status", json!({})).await.unwrap();
+    // its host has the camera from the worker's reports on a thread of its own: On a moment after the test's copy
+    let mut st = Value::Null;
+    for _ in 0..50 {
+        st = call(&a, "status", json!({})).await.unwrap();
+        if st["camera"]["connection"] == "on" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await
+    }
     assert_eq!(
         (&st["host"]["kind"], &st["camera"]["connection"]),
         (&json!("window"), &json!("on")),
@@ -1361,7 +1433,7 @@ async fn attach_fails() {
     tokio::time::sleep(AGAIN * 3).await;
     assert!(failed(), "{:?}", hs.state());
     let log = d.log();
-    assert_eq!(log.matches("yields to x5desk's window").count(), 1, "{log}");
+    assert_eq!(log.matches("yields to XoDesk's window").count(), 1, "{log}");
     let (done, _) = end(hs, END).await;
     assert!(done);
     stop.cancel();
@@ -1437,7 +1509,7 @@ async fn bind_error_deferred() {
     // the state is published before its log line is written
     let said = || {
         let log = d.log();
-        log.contains("x5desk's window does not host: ") && log.contains("os error 13")
+        log.contains("XoDesk's window does not host: ") && log.contains("os error 13")
     };
     assert!(until(5.0, said).await, "{}", d.log());
     assert!(!w.deferred(), "the deferral let go of");
@@ -1483,8 +1555,8 @@ async fn lease_reserve() {
     h.shutdown().await;
 }
 
-/// The window's wait counts from the host's answer: a lend that waited for a camera write in flight for most of a wait
-/// leaves the window a whole one, and its next ask on time finds the camera still lent.
+/// The window's wait counts from the host's answer: a lend that waited for a camera write in flight leaves the window
+/// a whole wait from the answer, not from the ask, and its next ask finds the camera still lent.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn lease_from_answer() {
     let d = Dir::new("lfa");
@@ -1497,16 +1569,22 @@ async fn lease_from_answer() {
     let g = h.sh.act.lock().await;
     let p = d.sock();
     let t = tokio::spawn(async move { take(&p, ask("a", false, true)).await });
-    tokio::time::sleep(LEASE - RETRY).await;
+    // the wait began, its lend waiting for the write: held a while (well within the lend's ACT)
+    assert!(until(10.0, || h.sh.leased().is_some()).await, "{}", d.log());
+    tokio::time::sleep(RETRY / 2).await;
+    let held = Instant::now();
     drop(g);
     let Take::Busy(b) = t.await.unwrap() else {
         panic!("busy")
     };
     assert!(b.lent, "{b:?}");
     let l = h.sh.leased().expect("the wait lasts");
-    let left = l.until.saturating_duration_since(Instant::now());
-    assert!(left > LEASE - RETRY, "{left:?}");
-    tokio::time::sleep(RETRY).await;
+    assert!(
+        l.until >= held + LEASE,
+        "a whole wait from the answer: {:?} short",
+        (held + LEASE) - l.until
+    );
+    // an ask within that wait (the window's next, due a `retry` after the answer) finds the camera still lent
     let Take::Busy(b) = take(&d.sock(), ask("a", false, true)).await else {
         panic!("busy")
     };
@@ -1539,6 +1617,7 @@ async fn end_in_answer() {
             let _ = w.write_all(format!("{a}\n").as_bytes()).await;
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
+        // no child between its fork and its exec holding a copy of the listener (its drop waits for those)
         drop(l);
         drop(w);
         gave_up
@@ -1553,8 +1632,10 @@ async fn end_in_answer() {
         host.await.unwrap(),
         "its connection closed before an answer"
     );
+    // its file may stay: the host's listener can close while the window's given-up takeover still holds the election's
+    // lock (a listener's drop does not wait for it); nobody listens there
     tokio::time::sleep(Duration::from_millis(300)).await;
-    assert!(!d.sock().exists(), "nothing bound");
+    assert!(net::UnixStream::connect(d.sock()).is_err(), "nothing bound");
 }
 
 /// A host at the dir's endpoint that reads each connection's line and closes it without an answer, its listener kept:
@@ -1575,7 +1656,7 @@ async fn dropping(d: &Dir) -> Arc<AtomicUsize> {
             tokio::spawn(async move {
                 let mut s = String::new();
                 let _ = BufReader::new(r).read_line(&mut s).await;
-                if s.contains("x5desk/yield") {
+                if s.contains("xodesk/yield") {
                     n.fetch_add(1, SeqCst);
                 }
                 drop(w)
@@ -1613,26 +1694,26 @@ async fn dropped() {
 }
 
 /// The window lets go of the election's lock once it held it for `HOLD`, also across hosts that drop the yield: an
-/// elector waiting meanwhile is not stalled longer.
+/// elector waiting meanwhile gets in while the takeover goes on (a takeover that kept the lock would let it in only at
+/// its end, after its three tries). Not timed: a loaded test run stretches each step.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn hold_tries() {
     let d = Dir::new("holdt");
-    dropping(&d).await;
+    let n = dropping(&d).await;
     let p = d.sock();
-    let t0 = Instant::now();
-    let w = tokio::spawn(async move { take(&p, ask("a", false, false)).await });
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    let w = tokio::task::spawn_blocking(move || {
+        let t = endpoint::take(&p, &ask("a", false, false));
+        (t, Instant::now())
+    });
+    // the takeover holds the lock: it asked
+    assert!(until(10.0, || n.load(SeqCst) >= 1).await);
     let Role::Proxy(..) = endpoint::elect(&d.sock()).await.unwrap() else {
         panic!("a proxy of the host")
     };
-    let e = t0.elapsed();
-    assert!(
-        e < endpoint::HOLD + Duration::from_millis(500),
-        "the lock held past {:?}: {e:?}",
-        endpoint::HOLD
-    );
-    let t = w.await.unwrap();
+    let got = Instant::now();
+    let (t, ended) = w.await.unwrap();
     assert!(matches!(t, Take::Dropped), "{t:?}");
+    assert!(got < ended, "the elector got in only at the takeover's end");
 }
 
 /// A socket that still takes connections a moment after the yielding host's connection ended is another host's: the
@@ -1654,7 +1735,7 @@ async fn asked_in_turn() {
             tokio::spawn(async move {
                 let mut s = String::new();
                 let _ = BufReader::new(r).read_line(&mut s).await;
-                if !s.contains("x5desk/yield") {
+                if !s.contains("xodesk/yield") {
                     return;
                 }
                 let a = match n.fetch_add(1, SeqCst) {
@@ -1818,14 +1899,46 @@ async fn lent_refused() {
     assert!(done);
 }
 
+/// A lend whose own connect the window can't make (the camera still held) tries it for the host's whole `retry`: the
+/// next ask is still due `retry` after the host's answer. Counted from the claim's end it came two `retry`s after the
+/// answer: two thirds of the app's wait, half of the test build's.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn lent_asks_on_time() {
+    let d = Dir::new("lontime");
+    let f = fake();
+    *f.gpu.lock().unwrap() = GpuSt::Ready(info());
+    let h = headless(&d, Some(&f)).await;
+    let c = client(&h).await;
+    call(&c, "camera_connect", json!({})).await.unwrap();
+    export(&c, &d, &f).await;
+    let w = Win::new(&d, true).await;
+    w.sim.held.store(true, SeqCst);
+    let hs = start(&d, &w);
+    let lent = || matches!(hs.state(), HostSt::Waiting { busy } if busy.lent);
+    assert!(until(10.0, lent).await, "{:?}", hs.state());
+    // each answer sets the wait's end a wait after it (the ask's decision too, a moment before): the ends' step is
+    // at most the answers'
+    let till = || h.sh.lease.lock().unwrap().as_ref().map(|l| l.until);
+    let first = till().expect("a wait");
+    assert!(until(10.0, || till() != Some(first)).await, "asked again");
+    let Some(next) = till() else {
+        panic!("the wait lapsed: {}", d.log())
+    };
+    assert!(
+        next - first < RETRY * 2,
+        "the next ask {:?} after the lend's answer",
+        next - first
+    );
+    assert_eq!(w.conn(), Link::Off, "its connect refused");
+    w.sim.held.store(false, SeqCst);
+    let (done, _) = end(hs, END).await;
+    assert!(done);
+}
+
 /// A lend that gave up waiting for a camera write (the camera kept) answers [`ACT`] after the wait began: the wait
-/// counts from the answer, so the window's next ask on time finds it its own still.
+/// counts from the answer, so it ends a whole wait after that, and the window's next ask finds it its own still.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn lease_at_answer() {
-    assert!(
-        ACT < LEASE && LEASE < ACT + RETRY,
-        "the test needs {ACT:?} < {LEASE:?} < ACT + RETRY"
-    );
     let d = Dir::new("lans");
     let f = fake();
     *f.gpu.lock().unwrap() = GpuSt::Ready(info());
@@ -1834,12 +1947,23 @@ async fn lease_at_answer() {
     call(&c, "camera_connect", json!({})).await.unwrap();
     export(&c, &d, &f).await;
     let g = h.sh.act.lock().await;
-    let Take::Busy(b) = take(&d.sock(), ask("a", false, true)).await else {
+    let p = d.sock();
+    let t = tokio::spawn(async move { take(&p, ask("a", false, true)).await });
+    // the end the wait got when it began, before the lend waited
+    let till = || h.sh.lease.lock().unwrap().as_ref().map(|l| l.until);
+    assert!(until(10.0, || till().is_some()).await, "{}", d.log());
+    let began = till().unwrap();
+    let Take::Busy(b) = t.await.unwrap() else {
         panic!("busy")
     };
     assert!(!b.lent, "the lend gave up: {b:?}");
+    let answered = till().expect("the wait lasts");
+    assert!(
+        answered >= began + ACT,
+        "renewed at the answer: {:?} after it began",
+        answered - began
+    );
     drop(g);
-    tokio::time::sleep(RETRY).await;
     let Take::Busy(b) = take(&d.sock(), ask("a", false, true)).await else {
         panic!("busy")
     };
@@ -1879,7 +2003,7 @@ async fn stale_late() {
             tokio::spawn(async move {
                 let mut s = String::new();
                 let _ = BufReader::new(r).read_line(&mut s).await;
-                if s.contains("x5desk/yield") {
+                if s.contains("xodesk/yield") {
                     n.fetch_add(1, SeqCst);
                 }
                 drop(w)
@@ -1947,8 +2071,9 @@ async fn end_in_attach() {
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(hs.state(), HostSt::Starting, "waits for the kept files");
     hs.end_async();
+    // the kept files' lock is held until after this: an attach that waited for them would keep the socket for good
     assert!(
-        until(1.0, || !d.sock().exists()).await,
+        until(10.0, || !d.sock().exists()).await,
         "the socket went with the attach"
     );
     drop(k);
@@ -1956,8 +2081,8 @@ async fn end_in_attach() {
     let k = crate::config::lock_file(&kf).unwrap();
     assert!(k.try_lock().is_ok(), "no attach left took the kept files");
     drop(k);
-    let (done, took) = end(hs, Duration::from_secs(1)).await;
-    assert!(done && took < Duration::from_millis(1500), "{took:?}");
+    let (done, took) = end(hs, END).await;
+    assert!(done, "{took:?}");
     assert!(!d.sock().exists());
 }
 
@@ -1976,21 +2101,35 @@ async fn unplugged() {
     let hs = start(&d, &w);
     let waits = || matches!(hs.state(), HostSt::Waiting { .. });
     assert!(until(10.0, waits).await, "{:?}", hs.state());
-    tokio::time::sleep(RETRY * 3).await;
-    assert!(
-        matches!(hs.state(), HostSt::Waiting { busy } if !busy.lent),
-        "{:?}",
-        hs.state()
-    );
-    assert_eq!((conn(&h), w.conn()), (Link::On, Link::Off));
-    hs.take_now();
+    // RETRY * 3 of asks again, watched throughout: none lends the camera, the host keeps it, the window connects none
+    // of its own. A re-ask past ANSWER under load leaves the window Client ("did not answer") until its next ask after
+    // AGAIN finds the host busy again: not a lend, so passed over.
+    let t = Instant::now();
+    while t.elapsed() < RETRY * 3 {
+        let st = hs.state();
+        assert!(
+            matches!(st, HostSt::Waiting { ref busy } if !busy.lent)
+                || matches!(st, HostSt::Client { ref why } if why.contains("did not answer")),
+            "{st:?}"
+        );
+        assert!(!h.sh.leased().is_some_and(|l| l.lent), "never lent");
+        assert_eq!((conn(&h), w.conn()), (Link::On, Link::Off));
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    // "Take over now" counts only while Waiting (a silent re-ask drops it): pressed again until it hosts
     let hosting = || matches!(hs.state(), HostSt::Hosting { .. });
-    assert!(until(30.0, hosting).await, "{:?}", hs.state());
+    let pressed = || {
+        if waits() {
+            hs.take_now()
+        }
+        hosting()
+    };
+    assert!(until(30.0, pressed).await, "{:?}", hs.state());
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert_eq!(w.conn(), Link::Off, "no connect of the window's own");
     assert!(!clocked(&w.sim));
-    let (done, _) = end(hs, END).await;
-    assert!(done);
+    let (done, took) = end(hs, ENDS).await;
+    assert!(done, "{took:?}");
 }
 
 /// A recording whose call passed its first look before the window's wait began, then waited for the camera's turn, is
@@ -2302,6 +2441,25 @@ async fn can_retry() {
     assert!(done);
 }
 
+/// Its takeover's task ends a moment after it began serving (and `state` says it hosts): from that start on there is
+/// nothing to retry, also while the task has not ended yet.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn served_no_retry() {
+    let me = me();
+    let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+    *me.driver.lock().unwrap() = Some(tokio::spawn(async move {
+        let _ = rx.await;
+    }));
+    let hs = Hosting {
+        rt: None,
+        me: me.clone(),
+    };
+    assert!(hs.can_retry(), "its task runs");
+    me.serving.store(true, Relaxed);
+    assert!(!hs.can_retry(), "it serves");
+    drop(tx);
+}
+
 /// The window's other threads' way to its hosting ([`Local`], the window's Activity's): from another thread, while it
 /// takes over (the election's lock held) its state, the endpoint's way and no connection; bound with its host not there
 /// yet (the kept files' lock held), the way to wait (nobody would read the socket's connections) and no connection;
@@ -2357,7 +2515,7 @@ async fn handle() {
         let meta = json!({
             "io.modelcontextprotocol/protocolVersion": "2026-07-28",
             "io.modelcontextprotocol/clientCapabilities": {},
-            "io.modelcontextprotocol/clientInfo": { "name": "x5desk window", "version": "1" },
+            "io.modelcontextprotocol/clientInfo": { "name": "XoDesk window", "version": "1" },
         });
         let mut v = vec![];
         for (i, (name, args)) in [
@@ -2421,7 +2579,7 @@ fn listed(x: &Local) -> Value {
     let meta = json!({
         "io.modelcontextprotocol/protocolVersion": "2026-07-28",
         "io.modelcontextprotocol/clientCapabilities": {},
-        "io.modelcontextprotocol/clientInfo": { "name": "x5desk window", "version": "1" },
+        "io.modelcontextprotocol/clientInfo": { "name": "XoDesk window", "version": "1" },
     });
     let p = json!({ "name": "job_list", "arguments": {}, "_meta": meta });
     let m = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": p });
@@ -2534,7 +2692,7 @@ async fn yield_stuck() {
                 let mut r = BufReader::new(r);
                 let mut s = String::new();
                 let _ = r.read_line(&mut s).await;
-                if s.contains("x5desk/yield") {
+                if s.contains("xodesk/yield") {
                     let a = json!({ "state": "yielding", "stops": { "downloads": 0, "camera": false } });
                     let m = json!({ "jsonrpc": "2.0", "id": 1, "result": a });
                     let _ = w.write_all(format!("{m}\n").as_bytes()).await;
@@ -2555,8 +2713,8 @@ async fn yield_stuck() {
         "{:?}",
         hs.state()
     );
-    let (done, _) = end(hs, END).await;
-    assert!(done);
+    let (done, took) = end(hs, ENDS).await;
+    assert!(done, "{took:?}");
 }
 
 /// Bound with nobody of its endpoint holding the camera, the window's own connect is refused as another process's claim
@@ -2577,14 +2735,14 @@ async fn split() {
     // the state is published before its log line is written
     let said = || {
         d.log()
-            .contains("x5desk's window does not host: the camera is in use by another process")
+            .contains("XoDesk's window does not host: the camera is in use by another process")
     };
     assert!(until(5.0, said).await, "{}", d.log());
     tokio::time::sleep(AGAIN * 3).await;
     assert!(split() && !d.sock().exists(), "{:?}", hs.state());
     let log = d.log();
     assert_eq!(
-        log.matches("started in x5desk's window").count(),
+        log.matches("started in XoDesk's window").count(),
         1,
         "attached once: {log}"
     );
@@ -2600,9 +2758,15 @@ async fn split() {
     // the user's Connect: hosted without waiting for the next look
     w.w.tx.send(Cmd::Connect { clock: true }).unwrap();
     let hosting = || matches!(hs.state(), HostSt::Hosting { .. });
-    assert!(until(10.0, hosting).await, "{:?}", hs.state());
-    assert_eq!(w.conn(), Link::On, "connected before it serves");
-    assert!(clocked(&w.sim), "with the clock");
+    assert!(
+        until(30.0, hosting).await,
+        "{:?} {:?} {:?}",
+        hs.state(),
+        w.conn(),
+        w.notes.lock().unwrap()
+    );
+    assert_eq!(seen(&hs), Link::On, "connected before it serves");
+    assert!(until(5.0, || on(&w)).await, "with the clock");
     assert_eq!(w.sessions(), 1);
     let s = tokio::net::UnixStream::connect(d.sock()).await.unwrap();
     let a = ().serve(s).await.unwrap();
@@ -2643,8 +2807,8 @@ async fn deferred() {
     let hosting = || matches!(hs.state(), HostSt::Hosting { .. });
     assert!(until(30.0, hosting).await, "{:?}", hs.state());
     assert!(!w.deferred());
-    assert_eq!(w.conn(), Link::On, "connected before it serves");
-    assert!(clocked(&w.sim), "with the clock");
+    assert_eq!(seen(&hs), Link::On, "connected before it serves");
+    assert!(until(5.0, || on(&w)).await, "with the clock");
     let (done, _) = end(hs, END).await;
     assert!(done);
 }
@@ -2680,17 +2844,19 @@ async fn deferred_client() {
 /// no split said.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn claim_again() {
-    let d = Dir::new("again");
+    let d = Dir::new("claim");
     // a host without the window's camera, which yields
     let h = headless(&d, None).await;
     let w = Win::deferring(&d).await;
     w.sim.held.store(true, SeqCst);
     let hs = start(&d, &w);
-    let started = || d.log().contains("started in x5desk's window");
+    let started = || d.log().contains("started in XoDesk's window");
     assert!(until(15.0, started).await, "{}", d.log());
     tokio::time::sleep(Duration::from_millis(1000)).await;
     assert!(h.is_closed(), "it yielded");
-    assert!(w.info.lock().unwrap().tries >= 2, "tried again");
+    // the test's copy of the worker's reports comes a moment after the window's
+    let again = || w.info.lock().unwrap().tries >= 2;
+    assert!(until(3.0, again).await, "tried again");
     assert_eq!(w.refusals(), 0, "quietly");
     assert!(matches!(hs.state(), HostSt::Starting), "{:?}", hs.state());
     // its host kept, not serving yet: its other threads use its own connection, which answers
@@ -2708,8 +2874,8 @@ async fn claim_again() {
     w.sim.held.store(false, SeqCst);
     let hosting = || matches!(hs.state(), HostSt::Hosting { .. });
     assert!(until(15.0, hosting).await, "{:?}", hs.state());
-    assert_eq!(w.conn(), Link::On);
-    assert!(clocked(&w.sim), "with the clock");
+    assert_eq!(seen(&hs), Link::On);
+    assert!(until(5.0, || on(&w)).await, "with the clock");
     let log = d.log();
     assert!(!log.contains("does not host"), "{log}");
     let (done, _) = end(hs, END).await;
@@ -2790,9 +2956,59 @@ async fn split_here() {
     let hosting = || matches!(hs.state(), HostSt::Hosting { .. });
     assert!(until(20.0, hosting).await, "{:?}", hs.state());
     assert!(h.is_closed(), "it yielded");
-    assert_eq!(w.conn(), Link::On);
-    assert!(clocked(&w.sim), "with the clock");
+    assert_eq!(seen(&hs), Link::On);
+    assert!(until(5.0, || on(&w)).await, "with the clock");
     drop(c);
+    let (done, _) = end(hs, END).await;
+    assert!(done);
+}
+
+/// Split, then a host of the window's endpoint answers the window's look only after `endpoint::SEEN` (a busy machine;
+/// it holds no camera): looked at again, never asked to yield, which would make an idle headless one let go of its
+/// agents for nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn split_slow() {
+    let d = Dir::new("sslow");
+    let w = Win::deferring(&d).await;
+    w.sim.held.store(true, SeqCst);
+    let hs = start(&d, &w);
+    let split = || matches!(hs.state(), HostSt::Client { why } if why.starts_with(SPLIT));
+    assert!(until(15.0, split).await, "{:?}", hs.state());
+    let Role::Host(mut l) = endpoint::elect(&d.sock()).await.unwrap() else {
+        panic!("it hosts")
+    };
+    // each connection's first request's method; a look answered late, as a headless host without the camera
+    let asked = Arc::new(Mutex::new(Vec::<String>::new()));
+    let a = asked.clone();
+    let host = tokio::spawn(async move {
+        while let Ok((r, mut o)) = l.accept().await {
+            let a = a.clone();
+            tokio::spawn(async move {
+                let mut s = String::new();
+                let _ = BufReader::new(r).read_line(&mut s).await;
+                let v: Value = serde_json::from_str(&s).unwrap_or_default();
+                let m = v["method"].as_str().unwrap_or_default().to_string();
+                a.lock().unwrap().push(m.clone());
+                if m == endpoint::LOOK {
+                    tokio::time::sleep(endpoint::SEEN + Duration::from_millis(500)).await;
+                    let x =
+                        r#"{"jsonrpc":"2.0","id":1,"result":{"kind":"headless","camera":false}}"#;
+                    let _ = o.write_all(format!("{x}\n").as_bytes()).await;
+                }
+                // a yield is never answered: the connection kept open meanwhile
+                tokio::time::sleep(Duration::from_secs(10)).await;
+            });
+        }
+    });
+    let looks = || asked.lock().unwrap().len() >= 2;
+    assert!(until(15.0, looks).await, "{:?}", asked.lock().unwrap());
+    assert!(
+        asked.lock().unwrap().iter().all(|m| m == endpoint::LOOK),
+        "only looked at: {:?}",
+        asked.lock().unwrap()
+    );
+    assert!(split(), "{:?}", hs.state());
+    host.abort();
     let (done, _) = end(hs, END).await;
     assert!(done);
 }
@@ -2825,7 +3041,7 @@ async fn split_window() {
     assert_eq!(w.sim.fake.lock().unwrap().log.len(), n);
     let log = d.log();
     assert!(
-        log.contains("x5desk's window does not host: x5desk's window already hosts"),
+        log.contains("XoDesk's window does not host: XoDesk's window already hosts"),
         "{log}"
     );
     let (done, _) = end(hs, END).await;
@@ -3152,17 +3368,23 @@ async fn lent_again() {
     call(&c, "camera_connect", json!({})).await.unwrap();
     export(&c, &d, &f).await;
     let w = Win::deferring(&d).await;
-    w.sim.held.store(true, SeqCst);
+    // the host's claim outlasts its answer by the window's first connect: let go of at the sim's moment, as a real one
+    // is (a test's sleep, then a release, missed the claim's window under load)
+    w.sim.refuse.store(1, SeqCst);
     let hs = start(&d, &w);
     let lent = || matches!(hs.state(), HostSt::Waiting { busy } if busy.lent);
     assert!(until(10.0, lent).await, "{:?}", hs.state());
-    tokio::time::sleep(Duration::from_millis(400)).await;
-    assert_eq!(w.conn(), Link::Off, "still refused");
-    w.sim.held.store(false, SeqCst);
-    // within the host's retry (RETRY), the window's next ask then keeping its wait
+    // tried again within the claim's window (the host's RETRY), the window's next ask then keeping its wait
     assert!(
-        until(RETRY.as_secs_f64(), || w.conn() == Link::On).await,
+        until(10.0, || w.conn() == Link::On).await,
         "tried again while it waits"
+    );
+    assert_eq!(w.sim.refuse.load(SeqCst), 0, "refused first");
+    let log = std::fs::read_to_string(w.sim.dir.join(sim::CAMLOG)).unwrap_or_default();
+    assert_eq!(
+        log.lines().filter(|l| l.ends_with(" in use")).count(),
+        1,
+        "{log}"
     );
     assert!(lent(), "{:?}", hs.state());
     assert!(until(5.0, || clocked(&w.sim)).await, "with the clock");

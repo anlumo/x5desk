@@ -1,6 +1,7 @@
 use super::*;
 pub(super) use crate::ai::tests::no_cf_home;
 use crate::gpu::Engine;
+use child::Only;
 
 /// A host program the app starts under the AppImage's AppRun gets the host's environment back: the values AppRun saved,
 /// none of AppRun's where the host had none, no markers; without AppRun its environment is the app's, untouched.
@@ -9,13 +10,13 @@ use crate::gpu::Engine;
 fn host_env() {
     use std::{collections::HashMap, ffi::OsStr, process::Command};
     let run = [
-        ("X5DESK_APPRUN", "1"),
+        ("XODESK_APPRUN", "1"),
         ("LD_LIBRARY_PATH", "/m/usr/lib:/opt/a b"),
-        ("X5DESK_HOST_LD_LIBRARY_PATH", "/opt/a b"),
+        ("XODESK_HOST_LD_LIBRARY_PATH", "/opt/a b"),
         ("SPA_PLUGIN_DIR", "/m/usr/lib/spa-0.2"),
         ("PIPEWIRE_MODULE_DIR", "/m/usr/lib/pipewire-0.3"),
         ("PIPEWIRE_CONFIG_DIR", "/m/usr/share/pipewire"),
-        ("X5DESK_HOST_PIPEWIRE_CONFIG_DIR", "/etc/pw"),
+        ("XODESK_HOST_PIPEWIRE_CONFIG_DIR", "/etc/pw"),
         ("PATH", "/usr/bin"),
     ];
     let envs = |vars: &[(&str, &str)]| {
@@ -33,11 +34,11 @@ fn host_env() {
     for k in [
         "SPA_PLUGIN_DIR",
         "PIPEWIRE_MODULE_DIR",
-        "X5DESK_APPRUN",
-        "X5DESK_HOST_LD_LIBRARY_PATH",
-        "X5DESK_HOST_PIPEWIRE_CONFIG_DIR",
-        "X5DESK_HOST_SPA_PLUGIN_DIR",
-        "X5DESK_HOST_PIPEWIRE_MODULE_DIR",
+        "XODESK_APPRUN",
+        "XODESK_HOST_LD_LIBRARY_PATH",
+        "XODESK_HOST_PIPEWIRE_CONFIG_DIR",
+        "XODESK_HOST_SPA_PLUGIN_DIR",
+        "XODESK_HOST_PIPEWIRE_MODULE_DIR",
     ] {
         is(k, None)
     }
@@ -967,8 +968,8 @@ fn estimate_audio() {
         return;
     };
     let v = d.join("v606.insv");
-    let a = sheet::aac(std::slice::from_ref(&v)).unwrap();
-    assert!((a - 189_375.0).abs() < 1000.0, "{a}");
+    let (a, copied) = sheet::aac(std::slice::from_ref(&v)).unwrap();
+    assert!(copied && (a - 189_375.0).abs() < 1000.0, "{a}");
     assert_eq!(sheet::aac(&["v.insv".into()]), None);
     let mut e = trip();
     e.tl.files[0].path = v.to_string_lossy().into();
@@ -1050,6 +1051,55 @@ fn estimate_audio() {
     };
     e.open(p);
     assert_eq!(e.sheet.as_ref().unwrap().abr(&e.set), None);
+}
+
+/// The estimate's audio for 360° audio (four channels, the synthetic recording): `ABR`, as the export mixes it to
+/// stereo, in a file's sheet and in a timeline's of plain cuts, also beside a stereo recording, whose own rate stands
+/// without it.
+#[test]
+fn estimate_quad() {
+    // before the files: `photo` and `faces` remove the tests' folder while they hold the GPU
+    let (_l, g, cx) = gpu();
+    let (quad, two) = (fixture("quad.insv"), fixture("two.insv"));
+    let hz = [500.0, 700.0, 900.0, 1100.0];
+    for (p, hz) in [(&quad, &hz[..]), (&two, &hz[..2])] {
+        let _ = std::fs::remove_file(p);
+        ::export::synth::insv_aac(p, 60, 64, &media::synth::aac(hz, 2)).unwrap();
+    }
+    let abr = Some(ABR as f64);
+    let (q, copied) = sheet::aac(std::slice::from_ref(&quad)).unwrap();
+    let (t, whole) = sheet::aac(std::slice::from_ref(&two)).unwrap();
+    println!("360° audio {q:.0} bit/s, stereo {t:.0} bit/s");
+    assert!(!copied && whole);
+    let on = |fs: &[&PathBuf]| {
+        let mut e = trip();
+        let c = edit::Clip::new(0, 0.0, 1.0);
+        (e.tl.files, e.tl.clips) = (vec![], vec![]);
+        for (i, f) in fs.iter().enumerate() {
+            e.tl.files.push(edit::File {
+                path: f.to_string_lossy().into(),
+                dur: 2.0,
+            });
+            e.tl.clips.push(edit::Clip {
+                file: i as u32,
+                ..c.clone()
+            });
+        }
+        e.tl.fix();
+        sheet::soundtrack(&e)
+    };
+    assert_eq!(on(&[&quad]), abr);
+    assert_eq!(on(&[&two, &quad]), abr);
+    let own = on(&[&two]).unwrap();
+    assert!((own - t).abs() < 1.0 && Some(own) != abr, "{own} {t}");
+    let mut e = Exp::new(&g, &cx, &egui::Context::default(), None, false);
+    for (p, want) in [(&quad, abr), (&two, Some(t))] {
+        e.open(Spec::of(p).unwrap());
+        assert_eq!(e.sheet.as_ref().unwrap().abr(&Set::default()), want);
+    }
+    for p in [&quad, &two] {
+        std::fs::remove_file(p).unwrap();
+    }
 }
 
 /// The player's blur previews go into its export spec, faces and plates each on its own (the player on v606,
@@ -1578,7 +1628,7 @@ pub(super) fn gpu() -> ((std::sync::MutexGuard<'static, ()>, Engine), Arc<Gpu>, 
 fn fixture(name: &str) -> PathBuf {
     let d = std::env::var_os("X5_FIXTURES")
         .map_or_else(std::env::temp_dir, PathBuf::from)
-        .join(format!("x5desk-export-{}", std::process::id()));
+        .join(format!("xodesk-export-{}", std::process::id()));
     std::fs::create_dir_all(&d).unwrap();
     d.join(name)
 }
@@ -1929,6 +1979,7 @@ fn photo() {
 /// Frame `k` of a video as RGB24, decoded by FFmpeg (a test tool).
 pub(super) fn ff_frame(p: &Path, k: usize) -> Vec<u8> {
     let o = std::process::Command::new("ffmpeg")
+        .stdio_only()
         .args(["-v", "error", "-i"])
         .arg(p)
         .args([
@@ -2393,7 +2444,11 @@ fn denoise() {
     let (off, on) = (run(None, None), run(Some(1.0), None));
     let (wo, bo) = (run(None, Some(1.0)), run(Some(1.0), Some(1.0)));
     let tool = |cmd: &str, a: &[&str]| {
-        let o = std::process::Command::new(cmd).args(a).output().expect(cmd);
+        let o = std::process::Command::new(cmd)
+            .stdio_only()
+            .args(a)
+            .output()
+            .expect(cmd);
         assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
         o.stdout
     };

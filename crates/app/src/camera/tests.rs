@@ -13,8 +13,6 @@ use std::{
 /// until the clock is set, then the clock as set, by the time "camera clock set to …" is noted; the same after Sync
 /// time; after a refused sync it shows the clock still behind, after one that took the clock and refused the zone the
 /// clock as set, next to the refusal.
-// the connect's clock needs an IANA zone, which Windows has none of (`cam::camera::clock`)
-#[cfg(unix)]
 #[test]
 fn clock_row() {
     let f = card(&NAMES[..2]);
@@ -123,6 +121,22 @@ fn host_seams() {
     let i = &c.info;
     assert_eq!((i.plug, i.conn, i.tries), (Some(Plug::App), Conn::Off, 0));
     c.auto().store(true, Relaxed);
+    // an X6 on USB is named, and Auto-connect leaves it alone: the worker speaks only the X5's framing
+    let _ = c.cmds().send(Cmd::Plug(Plug::X6));
+    let t = Instant::now();
+    while c.info.plug != Some(Plug::X6) {
+        c.tick();
+        assert!(t.elapsed() < Duration::from_secs(5), "no X6 plug");
+        thread::sleep(Duration::from_millis(5));
+    }
+    let t = Instant::now();
+    while t.elapsed() < Duration::from_millis(300) {
+        c.tick();
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!((c.info.conn, c.info.tries), (Conn::Off, 0));
+    assert!(status(&c.info).contains("--x6-status"));
+    assert_eq!(header_model(&c.info), "Insta360 X6");
     let _ = c.cmds().send(Cmd::Plug(Plug::App));
     let t = Instant::now();
     while c.items().is_empty() {
@@ -207,7 +221,7 @@ fn wifi_real() {
             (false, Err(_)) => assert_eq!(
                 c.note,
                 Some((
-                    "Wi-Fi: X5DESK_TEST without realcam reaches no real camera".into(),
+                    "Wi-Fi: XODESK_TEST without realcam reaches no real camera".into(),
                     true
                 ))
             ),
@@ -250,6 +264,39 @@ fn connect_press() {
     assert!(cmd.try_recv().is_err(), "no Connect shown");
 }
 
+/// The menus' modal state takes a question as drawn ([`Cam::asking`], over `drew_ask`, which the window clears before
+/// each pass's screens): a camera change's is one while it shows, and none while still asked on another place;
+/// Bluetooth's station-mode question likewise on the Link face, and none behind another face (the camera connected).
+#[test]
+fn asking_drawn() {
+    let q = Arc::new(Mutex::new(dl::Queue::load(None)));
+    let (mut c, _up, _cmd) = headless(std::env::temp_dir().join("xodesk-none"), q);
+    let ctx = egui::Context::default();
+    let pass = |c: &mut Cam, f: &dyn Fn(&mut Cam, &mut egui::Ui)| {
+        c.drew_ask = false;
+        let mut o = ctx.run_ui(Default::default(), |ui| f(c, ui));
+        o.textures_delta.clear();
+    };
+    c.ask = Some(Ask::Time);
+    assert!(!c.asking(), "asked, not drawn yet");
+    pass(&mut c, &|c, ui| c.dialog(ui.ctx()));
+    assert!(c.asking(), "shown");
+    pass(&mut c, &|_, _| {});
+    assert!(
+        !c.asking() && c.ask.is_some(),
+        "another place: asked, not shown"
+    );
+    c.ask = None;
+    let mut b = bt::Bt::new(&ctx, bt::off(), "client-id".into(), vec![]);
+    b.ask_join();
+    c.bt = Some(b);
+    pass(&mut c, &|c, ui| c.link(ui));
+    assert!(c.asking(), "the Link face: shown");
+    pass(&mut c, &|_, _| {});
+    let asked = c.bt.as_ref().is_some_and(bt::Bt::asking);
+    assert!(!c.asking() && asked, "another face: asked, not shown");
+}
+
 /// The header's Webcam Mode pill where its UVC capture doesn't run ([`crate::webcam::UVC`]: V4L2) is shown disabled,
 /// and a click on it leaves the live preview picked (it stopped a running one); on Linux the click picks it. A capture
 /// replayed (the hook's `webcam=<file>`) is picked anywhere.
@@ -258,7 +305,7 @@ fn webcam_pill() {
     let g = Arc::new(video::Gpu::new().unwrap());
     let cx = stitch::Ctx::new(&g.device, &g.queue);
     let q = Arc::new(Mutex::new(dl::Queue::load(None)));
-    let (mut c, _up, _cmd) = headless(std::env::temp_dir().join("x5desk-none"), q);
+    let (mut c, _up, _cmd) = headless(std::env::temp_dir().join("xodesk-none"), q);
     let ctx = egui::Context::default();
     ctx.enable_accesskit();
     let mut t = 0.0;
@@ -550,7 +597,7 @@ fn x6_on_usb() {
     };
     assert_eq!(
         status(&i),
-        "Insta360 X6 on USB in app mode: this window doesn't connect to an X6 yet (x5desk --x6-status in a terminal \
+        "Insta360 X6 on USB in app mode: this window doesn't connect to an X6 yet (xodesk --x6-status in a terminal \
          reads its status)"
     );
     let d = dir("x6");
@@ -932,7 +979,7 @@ fn real_camera() {
     drop(w);
 }
 
-/// The Camera screen in a window against the fake card, through the screenshots of `X5DESK_UI_SIM=<dir>` (thumbnails
+/// The Camera screen in a window against the fake card, through the screenshots of `XODESK_UI_SIM=<dir>` (thumbnails
 /// from wave 1's real captures in `X5_LINK` if set): downloads of the album's newest three in flight (Activity's rows),
 /// the camera's details, the delete and format confirmations. Under XWayland when the display is off (no frame callbacks on Wayland then).
 /// Linux only: elsewhere winit runs its event loop on the main thread alone.
@@ -940,8 +987,8 @@ fn real_camera() {
 #[test]
 fn ui_sim() {
     use winit::platform::{wayland::EventLoopBuilderExtWayland, x11::EventLoopBuilderExtX11};
-    let Some(out) = std::env::var_os("X5DESK_UI_SIM").map(PathBuf::from) else {
-        eprintln!("X5DESK_UI_SIM not set: skipping");
+    let Some(out) = std::env::var_os("XODESK_UI_SIM").map(PathBuf::from) else {
+        eprintln!("XODESK_UI_SIM not set: skipping");
         return;
     };
     let d = dir("ui");
@@ -1095,7 +1142,7 @@ fn ui_sim() {
     let opts = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1280.0, 800.0])
-            .with_title("x5desk camera test"),
+            .with_title("XoDesk camera test"),
         // no vsync: with the display off, presenting waits on a vblank that comes about once a second
         wgpu_options: eframe::egui_wgpu::WgpuConfiguration {
             surface: eframe::egui_wgpu::SurfaceConfig {
@@ -1121,7 +1168,7 @@ fn ui_sim() {
         busy: false,
     };
     eframe::run_native(
-        "x5desk camera test",
+        "XoDesk camera test",
         opts,
         Box::new(move |_| Ok(Box::new(ui))),
     )

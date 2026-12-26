@@ -1,12 +1,12 @@
-//! Settings screen and the app's preferences, `key=value` lines in `<config>/x5desk/settings`: the default export
+//! Settings screen and the app's preferences, `key=value` lines in `<config>/xodesk/settings`: the default export
 //! preset, the audio output, the thumbnail cache's limit, this installation's client id (the camera remembers it once
 //! its user allows the connection, over Bluetooth and Wi-Fi), and the Export sheet's settings and the editor's wind
 //! filter and denoise as the user last left them (`export.<key>`, `editor.<key>`: [`vals`]; the export folder picked
 //! last, `export_dest`), the text's locale (`lang`, a tag of `l10n::LOCALES`; none: the system's), the GPU to use
 //! (`gpu`, an adapter's name; none: Automatic), read before the window's device opens ([`pick`]: at the next start;
-//! Automatic when its device doesn't open; `--gpu` overrides it; `x5desk mcp` takes `--gpu` alone). The download folder
+//! Automatic when its device doesn't open; `--gpu` overrides it; `xodesk mcp` takes `--gpu` alone). The download folder
 //! and auto-connect stay in the camera screen's own file (`camera`); this page edits them through it, and what agents
-//! may do through crate mcp's tiers file (`mcp::config`, as `x5desk mcp enable` writes it). Dates as the locale writes
+//! may do through crate mcp's tiers file (`mcp::config`, as `xodesk mcp enable` writes it). Dates as the locale writes
 //! them, sizes in decimal units.
 
 use crate::{
@@ -328,9 +328,9 @@ pub fn output() -> Option<cpal::Device> {
     AUDIO.get()
 }
 
-/// The user's settings file, `<config>/x5desk/settings`.
+/// The user's settings file, `<config>/xodesk/settings`.
 pub fn file() -> Option<PathBuf> {
-    crate::xdg("XDG_CONFIG_HOME", ".config").map(|d| d.join("x5desk").join("settings"))
+    crate::xdg("XDG_CONFIG_HOME", ".config").map(|d| d.join("xodesk").join("settings"))
 }
 
 /// `--gpu`'s value at this start (`main`): it overrides [`Prefs::gpu`] until the next.
@@ -338,7 +338,7 @@ pub static FLAG: OnceLock<String> = OnceLock::new();
 
 /// The window's adapter for `video::PICK`, read before its device opens, and whether it is `video::PREFER`red:
 /// `--gpu`'s value (`flag`), that one alone, else the GPU picked in Settings (the `gpu` line of the settings file `f`)
-/// as its index among the adapters `names` lists (`x5desk --gpu list`'s order), Automatic after it when its device
+/// as its index among the adapters `names` lists (`xodesk --gpu list`'s order), Automatic after it when its device
 /// doesn't open; None: Automatic, also when the adapter picked is not here. Either said on stderr.
 pub fn pick(
     flag: Option<String>,
@@ -352,10 +352,10 @@ pub fn pick(
     let i = names().iter().position(|x| *x == n);
     match i {
         Some(i) => eprintln!(
-            "x5desk: the GPU picked in Settings, {n}, is adapter {i}: Automatic if its device doesn't open"
+            "xodesk: the GPU picked in Settings, {n}, is adapter {i}: Automatic if its device doesn't open"
         ),
         None => eprintln!(
-            "x5desk: the GPU picked in Settings, {n}, is not here: the fastest that comes up instead"
+            "xodesk: the GPU picked in Settings, {n}, is not here: the fastest that comes up instead"
         ),
     }
     i.map(|i| (i.to_string(), true))
@@ -412,6 +412,12 @@ impl Gone {
             auto: None,
         }
     }
+
+    /// Its alert shows: the start avoided the lost GPU and nothing was chosen yet (`lost` stays for Graphics after the
+    /// choice, which only sets `chose`).
+    pub fn alerting(&self) -> bool {
+        self.chose.is_none() && matches!(self.ask, gpu::Ask::Other { .. })
+    }
 }
 
 /// What the window's start check failed on ([`gpu::CHECK`]) as this start found it: Graphics says it, the alert
@@ -423,7 +429,7 @@ pub struct Check {
     pub auto: Option<Choice>,
 }
 
-/// The alert's choice `c` with x5desk on the adapter named `run`: Always makes it the GPU to use (`p` saved); Always
+/// The alert's choice `c` with XoDesk on the adapter named `run`: Always makes it the GPU to use (`p` saved); Always
 /// and Again clear the marker `f` (decided; Keep leaves it, to ask at the next start again). Err: the marker stays.
 pub fn chosen(c: Choice, p: &mut Prefs, f: &Path, run: &str) -> Result<(), String> {
     match c {
@@ -453,7 +459,7 @@ fn uuid() -> String {
     if let Err(e) = std::fs::File::open("/dev/urandom")
         .and_then(|mut f| std::io::Read::read_exact(&mut f, &mut b))
     {
-        eprintln!("x5desk: /dev/urandom: {e}");
+        eprintln!("xodesk: /dev/urandom: {e}");
     }
     // no /dev/urandom: std's hasher keys are random per process and differ per `RandomState`
     #[cfg(not(unix))]
@@ -664,7 +670,7 @@ const TIERS: [(Tier, &str, &str); 6] = [
     (
         Tier::Untested,
         "Untested",
-        "Modes, settings and shutters x5desk has not run on an X5, and favorites",
+        "Modes, settings and shutters XoDesk has not run on an X5, and favorites",
     ),
     (
         Tier::Player,
@@ -673,8 +679,8 @@ const TIERS: [(Tier, &str, &str); 6] = [
     ),
 ];
 
-/// What AI agents says while the player tier is on: an older x5desk mcp (an agent's own install) does not know it.
-const OLDER: &str = "An x5desk mcp older than this x5desk does not know Player: it leaves it off, and one from \
+/// What AI agents says while the player tier is on: an older xodesk mcp (an agent's own install) does not know it.
+const OLDER: &str = "An xodesk mcp older than this XoDesk does not know Player: it leaves it off, and one from \
                      before agents could work through this window enables no tier at all while Player is on.";
 
 /// AI agents' line on this window's hosting: what it says, its tooltip (the reason in full), whether it says that the
@@ -710,7 +716,7 @@ pub fn hosts(st: &mcp::window::HostSt) -> Hosts {
     match st {
         window::HostSt::Starting => line(t("This window is taking the agents over").into()),
         window::HostSt::Waiting { .. } => line(
-            t("An agent's x5desk mcp finishes its jobs first; this window hosts agents then").into(),
+            t("An agent's xodesk mcp finishes its jobs first; this window hosts agents then").into(),
         ),
         window::HostSt::Hosting { clients } => line(trn!(
             *clients,
@@ -719,15 +725,15 @@ pub fn hosts(st: &mcp::window::HostSt) -> Hosts {
             n = *clients
         )),
         window::HostSt::Client { why } if why == endpoint::WINDOW || why == endpoint::ANOTHER => line(
-            t("Another x5desk window hosts agents; this one takes over once it closes").into(),
+            t("Another XoDesk window hosts agents; this one takes over once it closes").into(),
         ),
         window::HostSt::Client { why } if why == window::OLD => line(
-            t("An older x5desk mcp hosts agents and cannot hand them to this window; restart the agent's session")
+            t("An older xodesk mcp hosts agents and cannot hand them to this window; restart the agent's session")
                 .into(),
         ),
         window::HostSt::Client { why } if why.starts_with(window::SPLIT) => Hosts {
             text: t(
-                "Another process holds the camera (an x5desk mcp on another endpoint, or another app): this window \
+                "Another process holds the camera (an xodesk mcp on another endpoint, or another app): this window \
                  hosts agents once its own camera is connected",
             )
             .into(),
@@ -735,7 +741,7 @@ pub fn hosts(st: &mcp::window::HostSt) -> Hosts {
             bad: true,
         },
         window::HostSt::Client { why } => line(tr!(
-            "An agent's x5desk mcp hosts: {why}; this window asks again every {s} s",
+            "An agent's xodesk mcp hosts: {why}; this window asks again every {s} s",
             why,
             s = window::AGAIN.as_secs()
         )),
@@ -749,16 +755,16 @@ const CHEVRON: &str = "M6 9l6 6 6-6";
 /// The design's warning sign.
 const WARN: &str = "M12 3.5l9.5 16.5h-19z M12 10v4.5 M12 17.2v.3";
 
-/// What agents may do: the tiers file of `mcp::config` (`<config>/x5desk/mcp`), read as a host reads it
-/// ([`config::Watch::host`]: a tier name this x5desk does not know, a later x5desk's, is skipped and said, the others
-/// count; again when the file changes: `x5desk mcp enable` in a terminal) and written as `x5desk mcp enable` writes it
+/// What agents may do: the tiers file of `mcp::config` (`<config>/xodesk/mcp`), read as a host reads it
+/// ([`config::Watch::host`]: a tier name this XoDesk does not know, a later XoDesk's, is skipped and said, the others
+/// count; again when the file changes: `xodesk mcp enable` in a terminal) and written as `xodesk mcp enable` writes it
 /// (the `tiers` line whole, the file's other lines kept), the names it does not know kept in the line; without a file
 /// (a test hook's run without `agents=`) only on the page.
 struct Mcp {
     file: Option<PathBuf>,
     watch: Option<config::Watch>,
     on: Tiers,
-    /// the tier names the file holds that this x5desk does not know
+    /// the tier names the file holds that this XoDesk does not know
     unknown: Vec<String>,
     /// why the last write failed
     err: Option<String>,
@@ -790,7 +796,7 @@ impl Mcp {
     }
 
     /// `t` switched: the `tiers` line written whole (the file's other lines kept), as `enable` writes it, with the
-    /// names this x5desk does not know kept at its end; then read back as a host reads it.
+    /// names this XoDesk does not know kept at its end; then read back as a host reads it.
     fn flip(&mut self, t: Tier) {
         let n = (Tier::ALL.into_iter())
             .filter(|x| self.on.has(*x) != (*x == t))
@@ -818,12 +824,12 @@ pub struct Settings {
     /// the adapter running, and why the ones tried before it failed (`video::Gpu::first`, the test hook's `passed=`)
     run: wgpu::AdapterInfo,
     passed: Option<String>,
-    /// the GPU picked did not come up at this start: x5desk runs on Automatic's
+    /// the GPU picked did not come up at this start: XoDesk runs on Automatic's
     fell: bool,
     /// every adapter (`video::list`), listed on the device's instance when the page first shows
     cards: Option<Vec<(wgpu::AdapterInfo, [String; 2], bool)>>,
     inst: wgpu::Instance,
-    /// the GPU picked when x5desk started
+    /// the GPU picked when XoDesk started
     gpu0: Option<String>,
     /// its decode checks' counts, which change ([`checks`])
     #[cfg(target_os = "linux")]
@@ -840,7 +846,7 @@ pub struct Settings {
     /// the frame it was last drawn in
     shown: Option<u64>,
     mcp: Mcp,
-    /// the agent folder; the Claude Code command for this x5desk, or why there is none; when Copy copied it
+    /// the agent folder; the Claude Code command for this XoDesk, or why there is none; when Copy copied it
     agent: Option<PathBuf>,
     add: Result<String, String>,
     copied: Option<Instant>,
@@ -1200,27 +1206,34 @@ fn warn(ui: &mut Ui, title: &str, body: &str, more: &str) {
         });
 }
 
-/// What x5desk does when no GPU passed the start check (`run`: the one it runs on; `flag`: `--gpu`'s value when it
+/// What XoDesk does when no GPU passed the start check (`run`: the one it runs on; `flag`: `--gpu`'s value when it
 /// chose that one), as Graphics and the alert say it.
 fn anyway(run: &str, flag: &Option<String>) -> String {
     match flag {
         Some(f) => tr!(
-            "This start took --gpu {f}: x5desk runs on the {run} although it failed the check, and video may not \
+            "This start took --gpu {f}: XoDesk runs on the {run} although it failed the check, and video may not \
              decode or show right.",
             f,
             run
         ),
         None => tr!(
-            "No GPU passed it at this start: x5desk runs on the {run} anyway, and video may not decode or show right. \
+            "No GPU passed it at this start: XoDesk runs on the {run} anyway, and video may not decode or show right. \
              It checks again at the next start.",
             run
         ),
     }
 }
 
-/// The alerts at a start ([`Settings::alert`]) with x5desk on the GPU named `run`, one at a time, each until answered:
+/// Whether [`alerts`] has one to show: the lost GPU's, else the start check's, not once XoDesk starts again for the
+/// lost one.
+fn alerting(lost: Option<&Gone>, check: Option<&Check>) -> bool {
+    let again = lost.is_some_and(|g| g.chose == Some(Choice::Again));
+    lost.is_some_and(Gone::alerting) || (!again && check.is_some_and(|k| k.chose.is_none()))
+}
+
+/// The alerts at a start ([`Settings::alert`]) with XoDesk on the GPU named `run`, one at a time, each until answered:
 /// the lost GPU's first ([`gpu::Ask::Other`]: what happened, the GPU and when; [`chosen`]), as its Try the lost one
-/// again starts x5desk again, whose start checks the GPUs again; then the start check's ([`Check`]: the GPU it passed
+/// again starts XoDesk again, whose start checks the GPUs again; then the start check's ([`Check`]: the GPU it passed
 /// over and why, the one picked in Settings when `fell`, keep using this one or always use it (`p` saved); none
 /// passing, why and OK). True: start again (Try the lost one again).
 fn alerts(
@@ -1237,18 +1250,18 @@ fn alerts(
         let l = &g.l;
         let s = match here {
             true => tr!(
-                "It stopped answering while x5desk ran on it (a driver reset, a timeout, or the GPU went away), \
-                 and x5desk had to close. x5desk runs on the {run} now.",
+                "It stopped answering while XoDesk ran on it (a driver reset, a timeout, or the GPU went away), \
+                 and XoDesk had to close. XoDesk runs on the {run} now.",
                 run
             ),
             false => tr!(
-                "It stopped answering while x5desk ran on it, and it is not here now (unplugged, or its driver \
-                 did not load). x5desk runs on the {run} now.",
+                "It stopped answering while XoDesk ran on it, and it is not here now (unplugged, or its driver \
+                 did not load). XoDesk runs on the {run} now.",
                 run
             ),
         };
         let again = match here {
-            true => tr!("Restarts x5desk on the {name}.", name = l.name),
+            true => tr!("Restarts XoDesk on the {name}.", name = l.name),
             false => t("It is not here now.").into(),
         };
         let h = tr!("The {name} was lost", name = l.name);
@@ -1282,13 +1295,13 @@ fn alerts(
                 c == Choice::Again
             }
             Err(e) => {
-                eprintln!("x5desk: the lost GPU's marker: {e}");
+                eprintln!("xodesk: the lost GPU's marker: {e}");
                 g.err = Some(e);
                 false
             }
         };
     }
-    // x5desk starts again, and checks again then
+    // XoDesk starts again, and checks again then
     if (lost.as_ref()).is_some_and(|g| g.chose == Some(Choice::Again)) {
         return false;
     }
@@ -1299,12 +1312,12 @@ fn alerts(
         gpu::Failed::Over(n, w) => {
             let s = match fell {
                 true => tr!(
-                    "x5desk checks its GPU at every start, and the one picked under GPU to use in Settings did \
-                     not pass. x5desk runs on the {run} now.",
+                    "XoDesk checks its GPU at every start, and the one picked under GPU to use in Settings did \
+                     not pass. XoDesk runs on the {run} now.",
                     run
                 ),
                 false => tr!(
-                    "x5desk checks its GPU at every start, and the one it would have started on did not pass. x5desk \
+                    "XoDesk checks its GPU at every start, and the one it would have started on did not pass. XoDesk \
                      runs on the {run} now.",
                     run
                 ),
@@ -1347,7 +1360,7 @@ fn alerts(
         p.gpu = Some(run.into());
         p.save()
     }
-    eprintln!("x5desk: the GPU check's alert: {c:?}, on the {run}");
+    eprintln!("xodesk: the GPU check's alert: {c:?}, on the {run}");
     k.chose = Some(c);
     false
 }
@@ -1455,7 +1468,7 @@ impl Settings {
             ],
         ]
         .concat();
-        let passed = (passed.map(|n| format!("{n}: its device did not open (X5DESK_TEST=passed)")))
+        let passed = (passed.map(|n| format!("{n}: its device did not open (XODESK_TEST=passed)")))
             .or(g.passed_over.clone());
         let cache = p.thumbs();
         AUDIO.pick(p.audio.clone());
@@ -1613,7 +1626,7 @@ impl Settings {
                 lab(ui, "Language");
                 let mut v = vec!["System"];
                 v.extend(l10n::LOCALES.map(|l| l.1));
-                let tip = "The system's language where x5desk has it, else English (US)";
+                let tip = "The system's language where XoDesk has it, else English (US)";
                 let cur = Some(self.p.lang.map_or(0, |i| i + 1));
                 let pick = viewer::seg(ui, "set lang", &v, cur, v.len(), 12.0, &[tip]);
                 if let Some(i) = pick.filter(|&i| Some(i) != cur) {
@@ -1762,11 +1775,11 @@ impl Settings {
             if let Some(w) = &self.passed {
                 let s = match self.fell {
                     true => {
-                        "This is the GPU picked under GPU to use. x5desk runs on Automatic's choice instead, the \
+                        "This is the GPU picked under GPU to use. XoDesk runs on Automatic's choice instead, the \
                          fastest GPU that came up, and tries the one picked first again at the next start."
                     }
                     false => {
-                        "x5desk runs on the next GPU instead, and tries the faster one first again at the next \
+                        "XoDesk runs on the next GPU instead, and tries the faster one first again at the next \
                          start."
                     }
                 };
@@ -1784,24 +1797,24 @@ impl Settings {
                 let s = match (g.ask, g.chose) {
                     (_, Some(Choice::Always)) => {
                         tr!(
-                            "x5desk runs on the {run} from now on: it is the GPU to use below.",
+                            "XoDesk runs on the {run} from now on: it is the GPU to use below.",
                             run
                         )
                     }
                     (gpu::Ask::Only, _) => {
-                        t("It is the only GPU here: x5desk runs on it again.").into()
+                        t("It is the only GPU here: XoDesk runs on it again.").into()
                     }
                     (gpu::Ask::Other { here: false }, _) => tr!(
-                        "It is not here now: x5desk runs on the {run} and asks again at the next start.",
+                        "It is not here now: XoDesk runs on the {run} and asks again at the next start.",
                         run
                     ),
                     (gpu::Ask::Other { .. }, _) => {
                         tr!(
-                            "x5desk runs on the {run} for now and asks again at the next start.",
+                            "XoDesk runs on the {run} for now and asks again at the next start.",
                             run
                         )
                     }
-                    (gpu::Ask::No, _) => t("x5desk asks before it runs on it again.").into(),
+                    (gpu::Ask::No, _) => t("XoDesk asks before it runs on it again.").into(),
                 };
                 warn(
                     ui,
@@ -1828,7 +1841,7 @@ impl Settings {
                 ui,
                 "Where the driver reports how each decode ended (NVIDIA), a picture it left unfinished is decoded \
                  again before it is shown or exported; one still unfinished after three tries is used as it came \
-                 out. Decode checks counts them since x5desk started.",
+                 out. Decode checks counts them since XoDesk started.",
             );
             rule(ui);
             pick = ui
@@ -1880,7 +1893,7 @@ impl Settings {
         }
         if let Some(n) = (self.p.gpu.clone()).filter(|n| !v.iter().any(|x| x.0.as_ref() == Some(n)))
         {
-            let s = t("x5desk starts on Automatic while it is missing").to_string();
+            let s = t("XoDesk starts on Automatic while it is missing").to_string();
             v.push((Some(n.clone()), n, t("not here").into(), s));
         }
         for (k, name, tag, sub) in v {
@@ -1891,17 +1904,17 @@ impl Settings {
         }
         let s = match FLAG.get() {
             Some(w) => tr!(
-                "This start took --gpu {w}: x5desk runs on the {name}. The choice here applies at the next start \
+                "This start took --gpu {w}: XoDesk runs on the {name}. The choice here applies at the next start \
                  without --gpu.",
                 w,
                 name = run.name
             ),
             None if self.p.gpu == self.gpu0 => {
-                t("A change applies at the next start: the GPU's device opens when x5desk starts.")
+                t("A change applies at the next start: the GPU's device opens when XoDesk starts.")
                     .into()
             }
             None => tr!(
-                "Applies at the next start, when the GPU's device opens. Until then x5desk stays on the {name}.",
+                "Applies at the next start, when the GPU's device opens. Until then XoDesk stays on the {name}.",
                 name = run.name
             ),
         };
@@ -1911,15 +1924,20 @@ impl Settings {
             ui,
             match cfg!(target_os = "macos") {
                 true => {
-                    "--gpu on the command line overrides this: x5desk --gpu apple, or a GPU's number from x5desk \
-                     --gpu list. x5desk mcp takes --gpu too."
+                    "--gpu on the command line overrides this: xodesk --gpu apple, or a GPU's number from XoDesk \
+                     --gpu list. xodesk mcp takes --gpu too."
                 }
                 false => {
-                    "--gpu on the command line overrides this: x5desk --gpu radeon, or a GPU's number from x5desk \
-                     --gpu list. x5desk mcp takes --gpu too."
+                    "--gpu on the command line overrides this: xodesk --gpu radeon, or a GPU's number from XoDesk \
+                     --gpu list. xodesk mcp takes --gpu too."
                 }
             },
         );
+    }
+
+    /// An alert of a start asks ([`alerting`]): a modal state for the menus.
+    pub fn alerting(&self) -> bool {
+        alerting(self.lost.as_ref(), self.check.as_ref())
     }
 
     /// The alerts at a start ([`alerts`]). True: start again (Try the lost one again).
@@ -1928,16 +1946,16 @@ impl Settings {
         alerts(ctx, &mut self.p, run, fell, &mut self.lost, &mut self.check)
     }
 
-    /// AI agents: what x5desk mcp is, who hosts agents, the tiers, the folders, the command that adds it. Its rect and
+    /// AI agents: what xodesk mcp is, who hosts agents, the tiers, the folders, the command that adds it. Its rect and
     /// that of the part from the agent folder on.
     fn agents(&mut self, ui: &mut Ui) -> [Rect; 2] {
         let mut add = Rect::NOTHING;
         let r = card(ui, "AI agents", |ui| {
             viewer::text(
                 ui,
-                "x5desk mcp is an MCP server. Through it an agent such as Claude Code lists and downloads the album, \
+                "xodesk mcp is an MCP server. Through it an agent such as Claude Code lists and downloads the album, \
                  renders stills and runs exports, as far as the tiers here allow. While this window is open, agents \
-                 work through it and share its camera; when it closes, an agent's x5desk mcp takes over. Their jobs \
+                 work through it and share its camera; when it closes, an agent's xodesk mcp takes over. Their jobs \
                  show in Activity.",
                 13.0,
                 SECOND,
@@ -1948,7 +1966,7 @@ impl Settings {
                 if let Some(tip) = &h.tip {
                     r.on_hover_text(tip);
                 }
-                // Take over now while an agent's x5desk mcp finishes its jobs first, Retry after a failure
+                // Take over now while an agent's xodesk mcp finishes its jobs first, Retry after a failure
                 if let Some(a) = self.hosts_act
                     && (btn(ui, None, a.label(), false, false, None, true).clicked()
                         || crate::press::hit(a.name()))
@@ -1977,7 +1995,7 @@ impl Settings {
                             );
                         });
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            let tip = t("x5desk mcp enable and disable set the same");
+                            let tip = t("xodesk mcp enable and disable set the same");
                             let r = viewer::switch(ui, self.mcp.on.has(k), true, name);
                             r.on_hover_text(tip).clicked()
                         })
@@ -1987,7 +2005,7 @@ impl Settings {
                         self.mcp.flip(k)
                     }
                 }
-                // an older x5desk mcp reading the line: player off, or (from before M4) every tier
+                // an older xodesk mcp reading the line: player off, or (from before M4) every tier
                 if self.mcp.on.has(Tier::Player) {
                     ui.add(Label::new(RichText::new(t(OLDER)).size(12.0).color(AMBER)).wrap());
                 }
@@ -1996,7 +2014,7 @@ impl Settings {
                 }
                 if !self.mcp.unknown.is_empty() {
                     let s = tr!(
-                        "The tiers file also names {names}, which this x5desk does not know (a later x5desk's): \
+                        "The tiers file also names {names}, which this XoDesk does not know (a later XoDesk's): \
                          left off here, kept in the file",
                         names = self.mcp.unknown.join(", ")
                     );
@@ -2024,7 +2042,7 @@ impl Settings {
             );
             rule(ui);
             field(ui, |ui| {
-                ui.label(RichText::new(t("Add x5desk to an agent")).font(semibold(13.0)));
+                ui.label(RichText::new(t("Add XoDesk to an agent")).font(semibold(13.0)));
                 match &self.add {
                     Ok(c) => {
                         let done = self
@@ -2037,7 +2055,7 @@ impl Settings {
                         }
                         note(
                             ui,
-                            "The Claude Code command for this x5desk; x5desk mcp --print-config prints it and Claude \
+                            "The Claude Code command for this XoDesk; xodesk mcp --print-config prints it and Claude \
                              Desktop's entry.",
                         );
                     }
@@ -2056,6 +2074,79 @@ impl Settings {
 mod tests {
     use super::*;
 
+    /// A start's alerts ask (the menus' modal state, `Settings::alerting`) exactly while [`alerts`] shows one: the lost
+    /// GPU's only while the start avoided that GPU and nothing was chosen yet (not after a choice, `lost` staying for
+    /// Graphics; not when the start took another GPU or the lost one as the only one); the start check's until
+    /// answered, after the lost GPU's, not once XoDesk starts again.
+    #[test]
+    fn alerting() {
+        let l = || gpu::Lost {
+            name: "GPU".into(),
+            vendor: 0,
+            device: 0,
+            driver: String::new(),
+            at: 0,
+            why: String::new(),
+        };
+        let g = |ask| Gone::new(l(), ask, PathBuf::new());
+        assert!(g(gpu::Ask::Other { here: true }).alerting());
+        assert!(g(gpu::Ask::Other { here: false }).alerting());
+        for c in [Choice::Keep, Choice::Always, Choice::Again] {
+            let mut x = g(gpu::Ask::Other { here: true });
+            x.chose = Some(c);
+            assert!(!x.alerting(), "{c:?}");
+        }
+        assert!(!g(gpu::Ask::No).alerting());
+        assert!(!g(gpu::Ask::Only).alerting());
+        // both alerts, against what `alerts` draws (its modal's buttons), faded in or out; no choice is made, so no
+        // settings file is written
+        let mut p = Prefs::load(None);
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx);
+        ctx.enable_accesskit();
+        let mut t = 0.0;
+        let mut shows = |lost: &mut Option<Gone>, check: &mut Option<Check>| {
+            let mut on = false;
+            for _ in 0..5 {
+                t += 0.1;
+                let raw = egui::RawInput {
+                    time: Some(t),
+                    ..Default::default()
+                };
+                let mut o = ctx.run_ui(raw, |ui| {
+                    alerts(ui.ctx(), &mut p, "GPU", false, lost, check);
+                });
+                o.textures_delta.clear();
+                let u = o.platform_output.accesskit_update.expect("AccessKit is on");
+                on = (u.nodes.iter()).any(|(_, x)| x.role() == egui::Role::Button)
+            }
+            on
+        };
+        let over = gpu::Failed::Over("B".into(), "why".into());
+        let mut seen = [0; 2];
+        for ask in [
+            None,
+            Some(gpu::Ask::No),
+            Some(gpu::Ask::Only),
+            Some(gpu::Ask::Other { here: true }),
+        ] {
+            for chose in [None, Some(Choice::Keep), Some(Choice::Again)] {
+                for k in [None, Some(None), Some(Some(Choice::Keep))] {
+                    let mut lost = ask.map(|a| Gone { chose, ..g(a) });
+                    let mut check = k.map(|chose| Check {
+                        f: over.clone(),
+                        chose,
+                        auto: None,
+                    });
+                    let a = super::alerting(lost.as_ref(), check.as_ref());
+                    assert_eq!(a, shows(&mut lost, &mut check), "{ask:?} {chose:?} {k:?}");
+                    seen[a as usize] += 1;
+                }
+            }
+        }
+        assert!(seen[0] > 5 && seen[1] > 5, "{seen:?}");
+    }
+
     /// Saved and read back; a new file gets an id of its own, kept across loads; unknown lines are skipped. The
     /// language: none (System) until picked, a tag of `l10n::LOCALES` after, an unknown one System again; under a
     /// test hook the source unless one is picked.
@@ -2063,7 +2154,7 @@ mod tests {
     fn persist() {
         let d = std::env::var_os("X5_FIXTURES")
             .map_or_else(std::env::temp_dir, PathBuf::from)
-            .join(format!("x5desk-settings-{}", std::process::id()));
+            .join(format!("xodesk-settings-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         let f = d.join("settings");
         let mut p = Prefs::load(Some(f.clone()));
@@ -2098,11 +2189,11 @@ mod tests {
         std::fs::remove_dir_all(&d).unwrap();
     }
 
-    /// A fresh directory for a prefs file: `<X5_FIXTURES or the temp dir>/x5desk-<n>-<pid>`.
+    /// A fresh directory for a prefs file: `<X5_FIXTURES or the temp dir>/xodesk-<n>-<pid>`.
     fn tmp(n: &str) -> PathBuf {
         let d = std::env::var_os("X5_FIXTURES")
             .map_or_else(std::env::temp_dir, PathBuf::from)
-            .join(format!("x5desk-{n}-{}", std::process::id()));
+            .join(format!("xodesk-{n}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
@@ -2277,10 +2368,10 @@ mod tests {
     /// The header's line: where the settings and the thumbnails go; neither under the test hook, which said "in none".
     #[test]
     fn saved_in() {
-        let (c, k) = (Path::new("/n/x5desk"), Path::new("/n/cache/x5desk"));
+        let (c, k) = (Path::new("/n/xodesk"), Path::new("/n/cache/xodesk"));
         assert_eq!(
             saved(Some(c), Some(k)),
-            "Saved as you change them, in /n/x5desk · thumbnails and what the library search saw: /n/cache/x5desk"
+            "Saved as you change them, in /n/xodesk · thumbnails and what the library search saw: /n/cache/xodesk"
         );
         assert_eq!(
             saved(None, None),
@@ -2313,7 +2404,7 @@ mod tests {
     }
 
     /// The lost GPU alert's choices: Keep changes nothing, the marker stays; Always makes the GPU running now the GPU
-    /// to use (saved, read back as the next start's pick) and clears the marker; Again clears it alone (x5desk then
+    /// to use (saved, read back as the next start's pick) and clears the marker; Again clears it alone (XoDesk then
     /// starts again: `main::again`). A marker gone already is no error; one that can't go is, and stays.
     #[test]
     fn lost_choices() {
@@ -2377,7 +2468,7 @@ mod tests {
         crate::theme::apply(&ctx);
         ctx.enable_accesskit();
         let now = std::cell::Cell::new(0.0);
-        // a pass at 10 a second: whether x5desk starts again; the texts; the buttons (label, centre, can be pressed)
+        // a pass at 10 a second: whether XoDesk starts again; the texts; the buttons (label, centre, can be pressed)
         type Btns = Vec<(String, Pos2, bool)>;
         let pass = |s: &mut St, ev: Vec<Event>| -> (bool, Vec<String>, Btns) {
             now.set(now.get() + 0.1);
@@ -2461,7 +2552,7 @@ mod tests {
         set(&mut s, over(), None);
         let (r, x, b) = show(&mut s);
         let auto = format!(
-            "x5desk checks its GPU at every start, and the one it would have started on did not pass. x5desk runs on \
+            "XoDesk checks its GPU at every start, and the one it would have started on did not pass. XoDesk runs on \
              the {run} now."
         );
         has(
@@ -2489,8 +2580,8 @@ mod tests {
         set(&mut s, over(), None);
         let (_, x, _) = show(&mut s);
         let pick = format!(
-            "x5desk checks its GPU at every start, and the one picked under GPU to use in Settings did not pass. \
-             x5desk runs on the {run} now."
+            "XoDesk checks its GPU at every start, and the one picked under GPU to use in Settings did not pass. \
+             XoDesk runs on the {run} now."
         );
         has(&x, &[&head, why, &pick]);
         let esc = Event::Key {
@@ -2528,7 +2619,7 @@ mod tests {
         // none passed: why up to its first `; `, OK alone
         let w = "this GPU cannot decode; passed over RTX A: the GPU check crashed (signal: 11 (SIGSEGV))";
         let none = format!(
-            "No GPU passed it at this start: x5desk runs on the {run} anyway, and video may not decode or show right. \
+            "No GPU passed it at this start: XoDesk runs on the {run} anyway, and video may not decode or show right. \
              It checks again at the next start."
         );
         assert_eq!(anyway(run, &None), none, "Graphics' note's");
@@ -2545,7 +2636,7 @@ mod tests {
         gone(&mut s);
         // --gpu's failed; the hook's always is its OK: nothing picked
         let flag = format!(
-            "This start took --gpu 1: x5desk runs on the {run} although it failed the check, and video may not \
+            "This start took --gpu 1: XoDesk runs on the {run} although it failed the check, and video may not \
              decode or show right."
         );
         assert_eq!(anyway(run, &Some("1".into())), flag, "Graphics' note's");
@@ -2601,7 +2692,7 @@ mod tests {
         assert!(!press(&mut s, &b, keep));
         assert_eq!(chose(&s), Some(Choice::Keep));
         gone(&mut s);
-        // Try the lost one again: x5desk starts again, the check's not shown
+        // Try the lost one again: XoDesk starts again, the check's not shown
         s.lost = gone_l();
         set(&mut s, over(), None);
         let (_, _, b) = show(&mut s);
@@ -2611,14 +2702,14 @@ mod tests {
         std::fs::remove_dir_all(&d).unwrap();
     }
 
-    /// AI agents' tiers: read from the tiers file as a host reads it (none when it is missing; a name this x5desk does
+    /// AI agents' tiers: read from the tiers file as a host reads it (none when it is missing; a name this XoDesk does
     /// not know, a later one's, left off and said), a switch writing the line whole as `enable` does (the file's other
-    /// lines kept, the names it does not know kept in the line), a change from elsewhere (`x5desk mcp enable`) picked
+    /// lines kept, the names it does not know kept in the line), a change from elsewhere (`xodesk mcp enable`) picked
     /// up; without a file only on the page.
     #[test]
     fn tiers() {
         let d = tmp("tiers");
-        let f = d.join("x5desk").join("mcp");
+        let f = d.join("xodesk").join("mcp");
         let mut m = Mcp::new(Some(f.clone()));
         assert_eq!(m.on, Tiers::NONE);
         m.flip(Tier::Read);
@@ -2628,7 +2719,7 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&f).unwrap(), "tiers = read,local\n");
         m.flip(Tier::Read);
         assert_eq!(std::fs::read_to_string(&f).unwrap(), "tiers = local\n");
-        // a tier this x5desk does not know (a later one's): the others on, that one said; a switch keeps the other
+        // a tier this XoDesk does not know (a later one's): the others on, that one said; a switch keeps the other
         // tiers and that name, and the file's other lines
         std::fs::write(&f, "id = keep\ntiers = read,later,local\n").unwrap();
         let mut m = Mcp::new(Some(f.clone()));
@@ -2646,7 +2737,7 @@ mod tests {
         let s = std::fs::read_to_string(&f).unwrap();
         assert_eq!(config::get(&s, "tiers"), Some("camera,later"));
         assert_eq!(on(&m), ("camera".into(), "later".into()));
-        // `x5desk mcp enable`'s write
+        // `xodesk mcp enable`'s write
         config::enable_at(&f, Tiers::parse("read,delete").unwrap()).unwrap();
         m.poll();
         assert_eq!(on(&m), ("read,delete".into(), String::new()));
@@ -2796,7 +2887,7 @@ mod tests {
     fn cache_thread() {
         let d = std::env::var_os("X5_FIXTURES")
             .map_or_else(std::env::temp_dir, PathBuf::from)
-            .join(format!("x5desk-thumbs-{}", std::process::id()));
+            .join(format!("xodesk-thumbs-{}", std::process::id()));
         let t = d.join("thumbs");
         std::fs::create_dir_all(&t).unwrap();
         for i in 0..3 {
@@ -2909,7 +3000,7 @@ mod tests {
     }
 
     /// AI agents' line on this window's hosting: hosting with its agents counted, another window hosting (or taking
-    /// over), an older x5desk mcp, the split endpoint (the danger colour, mcp's reason as the tooltip), another host
+    /// over), an older xodesk mcp, the split endpoint (the danger colour, mcp's reason as the tooltip), another host
     /// that stays for another reason, a failure, and the passing states.
     #[cfg(unix)]
     #[test]
@@ -2928,7 +3019,7 @@ mod tests {
             l(Hosting { clients: 1 }),
             ok("Agents work through this window: 1 agent connected")
         );
-        let other = ok("Another x5desk window hosts agents; this one takes over once it closes");
+        let other = ok("Another XoDesk window hosts agents; this one takes over once it closes");
         for why in [endpoint::WINDOW, endpoint::ANOTHER] {
             assert_eq!(l(Client { why: why.into() }), other);
         }
@@ -2937,7 +3028,7 @@ mod tests {
                 why: mcp::window::OLD.into()
             }),
             ok(
-                "An older x5desk mcp hosts agents and cannot hand them to this window; restart the agent's \
+                "An older xodesk mcp hosts agents and cannot hand them to this window; restart the agent's \
                  session"
             )
         );
@@ -2949,7 +3040,7 @@ mod tests {
         assert_eq!(
             (h.text.as_str(), h.bad, h.tip),
             (
-                "Another process holds the camera (an x5desk mcp on another endpoint, or another app): this \
+                "Another process holds the camera (an xodesk mcp on another endpoint, or another app): this \
                  window hosts agents once its own camera is connected",
                 true,
                 Some(why)
@@ -2960,7 +3051,7 @@ mod tests {
                 why: mcp::window::DROPPED.into()
             }),
             ok(
-                "An agent's x5desk mcp hosts: the x5desk mcp that hosts closed the connection without answering; \
+                "An agent's xodesk mcp hosts: the xodesk mcp that hosts closed the connection without answering; \
                  this window asks again every 30 s"
             )
         );
@@ -2980,7 +3071,7 @@ mod tests {
         };
         assert_eq!(
             l(Waiting { busy }),
-            ok("An agent's x5desk mcp finishes its jobs first; this window hosts agents then")
+            ok("An agent's xodesk mcp finishes its jobs first; this window hosts agents then")
         );
         assert_eq!(l(Starting), ok("This window is taking the agents over"));
         assert_eq!(l(Ending), ok("This window hands the agents back"));
@@ -2989,7 +3080,7 @@ mod tests {
     /// AI agents says that agents work through this window while it is open, then draws the line on its hosting (the
     /// text colour while it hosts; the danger colour for the split endpoint, mcp's reason as its tooltip on hover) and
     /// the note that Auto-connect also reconnects an agent's session; no line while it has none (a window that hosts
-    /// nothing of its own); the note on a tier name the tiers file holds that this x5desk does not know.
+    /// nothing of its own); the note on a tier name the tiers file holds that this XoDesk does not know.
     #[cfg(unix)]
     #[test]
     fn agents_card() {
@@ -3038,7 +3129,7 @@ mod tests {
                     after a lost link.";
         let v = texts(frame(&mut s, None));
         let body = "While this window is open, agents work through it and share its camera; when it closes, an \
-                    agent's x5desk mcp takes over.";
+                    agent's xodesk mcp takes over.";
         assert!(v.iter().any(|x| x.0.contains(body)), "{v:?}");
         assert!(
             !v.iter().any(|x| x.0.contains("apart from this window")),
@@ -3058,7 +3149,7 @@ mod tests {
         let v = texts(frame(&mut s, None));
         let l = find(
             &v,
-            "Another process holds the camera (an x5desk mcp on another endpoint, or another app): this window hosts \
+            "Another process holds the camera (an xodesk mcp on another endpoint, or another app): this window hosts \
              agents once its own camera is connected",
         );
         let Some((_, c, r)) = l else { panic!("{v:?}") };
@@ -3067,7 +3158,7 @@ mod tests {
         // hovered: its tooltip (an area sized in a pass of its own first)
         let tip = (0..4).any(|_| find(&texts(frame(&mut s, Some(r.center()))), &why).is_some());
         assert!(tip, "no tooltip with mcp's reason");
-        // the Player row; the warning on older x5desk mcps while it is on, in amber
+        // the Player row; the warning on older XoDesk mcps while it is on, in amber
         let v = texts(frame(&mut s, None));
         let row =
             "Agents may open files in the Viewer, play, seek, turn the view and see its picture";
@@ -3085,8 +3176,8 @@ mod tests {
         s.mcp.flip(Tier::Player);
         assert!(find(&texts(frame(&mut s, None)), OLDER).is_none());
         std::fs::remove_dir_all(&d).unwrap();
-        // a tiers file naming a tier this x5desk does not know (a later one's): said under the switches
-        let later = "The tiers file also names later, which this x5desk does not know (a later x5desk's): left off \
+        // a tiers file naming a tier this XoDesk does not know (a later one's): said under the switches
+        let later = "The tiers file also names later, which this XoDesk does not know (a later XoDesk's): left off \
                      here, kept in the file";
         assert!(!texts(frame(&mut s, None)).iter().any(|x| x.0 == later));
         let d = tmp("agentscard");

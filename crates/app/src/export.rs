@@ -43,7 +43,7 @@ use std::{
 use stitch::{Ctx, Mode, Preview, View};
 use video::{Codec, Gpu, Rate};
 
-// the agents' render engine (`x5desk mcp`): the sheet's tables and jobs on lanes of its own
+// the agents' render engine (`xodesk mcp`): the sheet's tables and jobs on lanes of its own
 mod activity;
 pub mod agent;
 pub(crate) use activity::reveal;
@@ -270,8 +270,8 @@ pub struct Set {
     pub adj: fx::Params,
     pub faces: bool,
     pub plates: bool,
-    /// RNNoise strength on a video's audio (`export::Edit::denoise`, the editor's); None: the source's AAC copied.
-    /// An editor timeline brings its own.
+    /// RNNoise strength on a video's audio (`export::Edit::denoise`, the editor's); None: off (with `wind` off too, the
+    /// source's AAC copied, 360° audio mixed to stereo: `export::copied`). An editor timeline brings its own.
     pub denoise: Option<f32>,
     /// Wind filter strength on a video's audio, before RNNoise (`export::Edit::wind`, the editor's); None: off. An
     /// editor timeline brings its own.
@@ -551,7 +551,8 @@ impl Item {
     }
 
     pub fn over(&self) -> bool {
-        matches!(self.st(), St::Done(..) | St::Failed(_) | St::Cancelled)
+        let s = self.st.lock().unwrap_or_else(|e| e.into_inner());
+        matches!(*s, St::Done(..) | St::Failed(_) | St::Cancelled)
     }
 
     /// Test: a job in state `st` that makes nothing.
@@ -1006,7 +1007,7 @@ impl Exp {
         while let Some(i) = self.items.get(*n).filter(|i| i.over()) {
             match i.st() {
                 St::Done(p, s) => println!(
-                    "x5desk export: {}: done, {} frames in {s:.1} s ({:.2} frames/s steady) → {}{}",
+                    "xodesk export: {}: done, {} frames in {s:.1} s ({:.2} frames/s steady) → {}{}",
                     i.name,
                     p.done,
                     p.fps,
@@ -1016,7 +1017,7 @@ impl Exp {
                         n => format!(" ({n})"),
                     }
                 ),
-                s => println!("x5desk export: {}: {s:?}", i.name),
+                s => println!("xodesk export: {}: {s:?}", i.name),
             }
             *n += 1;
         }

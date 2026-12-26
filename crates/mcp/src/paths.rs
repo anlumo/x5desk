@@ -1,4 +1,4 @@
-//! Where agents read and write. Everything an agent writes goes into the agent folder, `<videos>/x5desk/agent`, or a
+//! Where agents read and write. Everything an agent writes goes into the agent folder, `<videos>/xodesk/agent`, or a
 //! subfolder of it ([`sub`], [`make`]); names already taken there, or being written (`<name>.part`), are numbered as
 //! the app's exports are ([`numbered`]). Reads ([`readable`]) are of X5 files ([`EXT`]) under a read root: the agent
 //! folder, the app's download folders ([`downloads`]), mounted cards, and the `--allow-dir`s, all compared
@@ -11,15 +11,15 @@ use std::path::{Component, Path, PathBuf};
 /// The extensions an agent may read, compared without case.
 pub const EXT: [&str; 6] = ["insv", "insp", "lrv", "mp4", "jpg", "dng"];
 
-/// `<videos>/x5desk/agent`.
+/// `<videos>/xodesk/agent`.
 pub fn agent() -> Option<PathBuf> {
-    cam::dirs::videos().map(|v| v.join("x5desk").join("agent"))
+    cam::dirs::videos().map(|v| v.join("xodesk").join("agent"))
 }
 
-/// The app's download folders: `dest=` of `<config>/x5desk/camera` when set, and `<videos>/x5desk` (its default,
+/// The app's download folders: `dest=` of `<config>/xodesk/camera` when set, and `<videos>/xodesk` (its default,
 /// where earlier downloads may be). Read at every call: the app may have moved it.
 pub fn downloads() -> Vec<PathBuf> {
-    let f = cam::dirs::xdg("XDG_CONFIG_HOME", ".config").map(|d| d.join("x5desk").join("camera"));
+    let f = cam::dirs::xdg("XDG_CONFIG_HOME", ".config").map(|d| d.join("xodesk").join("camera"));
     downloads_in(f.as_deref(), cam::dirs::videos())
 }
 
@@ -33,7 +33,7 @@ fn downloads_in(f: Option<&Path>, videos: Option<PathBuf>) -> Vec<PathBuf> {
             .map(PathBuf::from)
     });
     dest.into_iter()
-        .chain(videos.map(|v| v.join("x5desk")))
+        .chain(videos.map(|v| v.join("xodesk")))
         .collect()
 }
 
@@ -116,7 +116,7 @@ pub fn readable(s: &str, roots: &[PathBuf]) -> Result<PathBuf, String> {
     let out = || {
         format!(
             "{s}: not under a read root (the agent folder, the download folders, a mounted card, an --allow-dir of \
-             the x5desk that hosts: a client's own --allow-dir counts only while its process hosts; see status)"
+             the XoDesk that hosts: a client's own --allow-dir counts only while its process hosts; see status)"
         )
     };
     let c = match std::fs::canonicalize(p) {
@@ -227,7 +227,7 @@ mod tests {
 
     #[test]
     fn reads() {
-        let t = Rm(std::env::temp_dir().join(format!("x5desk-mcp-paths-{}", std::process::id())));
+        let t = Rm(std::env::temp_dir().join(format!("xodesk-mcp-paths-{}", std::process::id())));
         let (root, out) = (t.0.join("root"), t.0.join("out"));
         for d in [&root, &out, &root.join("sub")] {
             std::fs::create_dir_all(d).unwrap();
@@ -309,7 +309,7 @@ mod tests {
 
     #[test]
     fn writes() {
-        let t = Rm(std::env::temp_dir().join(format!("x5desk-mcp-sub-{}", std::process::id())));
+        let t = Rm(std::env::temp_dir().join(format!("xodesk-mcp-sub-{}", std::process::id())));
         let a = t.0.join("agent");
         assert_eq!(sub(&a, "").unwrap(), a);
         assert_eq!(sub(&a, "trip/day1").unwrap(), a.join("trip").join("day1"));
@@ -368,17 +368,17 @@ mod tests {
     /// The app's download folders: its `dest=` and the default beside it, read again each time.
     #[test]
     fn download_roots() {
-        let t = Rm(std::env::temp_dir().join(format!("x5desk-mcp-dl-{}", std::process::id())));
+        let t = Rm(std::env::temp_dir().join(format!("xodesk-mcp-dl-{}", std::process::id())));
         std::fs::create_dir_all(&t.0).unwrap();
         let (f, v) = (t.0.join("camera"), PathBuf::from("/home/me/Videos"));
         let d = || downloads_in(Some(&f), Some(v.clone()));
-        assert_eq!(d(), [v.join("x5desk")], "no settings yet");
+        assert_eq!(d(), [v.join("xodesk")], "no settings yet");
         std::fs::write(&f, "dest=/Volumes/SSD/x5\nauto=1\n").unwrap();
-        assert_eq!(d(), [PathBuf::from("/Volumes/SSD/x5"), v.join("x5desk")]);
+        assert_eq!(d(), [PathBuf::from("/Volumes/SSD/x5"), v.join("xodesk")]);
         std::fs::write(&f, "auto=0\ndest=/mnt/clips\n").unwrap();
         assert_eq!(d()[0], PathBuf::from("/mnt/clips"), "moved: read again");
         std::fs::write(&f, "dest=\n").unwrap();
-        assert_eq!(d(), [v.join("x5desk")]);
+        assert_eq!(d(), [v.join("xodesk")]);
         assert!(downloads_in(None, None).is_empty());
     }
 
@@ -386,8 +386,8 @@ mod tests {
     fn plain_paths() {
         for (i, o) in [
             (
-                r"\\?\C:\Users\me\Videos\x5desk\agent",
-                r"C:\Users\me\Videos\x5desk\agent",
+                r"\\?\C:\Users\me\Videos\xodesk\agent",
+                r"C:\Users\me\Videos\xodesk\agent",
             ),
             (r"\\?\d:\x.insv", r"d:\x.insv"),
             (r"\\?\UNC\server\share\x.insv", r"\\server\share\x.insv"),
@@ -400,7 +400,7 @@ mod tests {
         ] {
             assert_eq!(plain(i), o, "{i}");
         }
-        let p = Path::new("/home/me/Videos/x5desk/agent/VID.insv");
+        let p = Path::new("/home/me/Videos/xodesk/agent/VID.insv");
         if !cfg!(windows) {
             assert_eq!(shown(p), p.display().to_string());
         }

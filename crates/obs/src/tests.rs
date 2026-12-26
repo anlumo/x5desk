@@ -180,7 +180,7 @@ fn layout() {
     ] {
         t.push((e.into(), v));
     }
-    let dir = std::env::temp_dir().join(format!("x5desk-obs-layout-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("xodesk-obs-layout-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     #[cfg(target_os = "linux")]
     let (inc, h) = (
@@ -367,7 +367,7 @@ fn mac_rx() {
     const W: u32 = 1280;
     const H: u32 = 640;
     let g = video::Gpu::new().expect("GPU");
-    let name = format!("io.github.anlumo.x5desk.test.mac-rx.{}", std::process::id());
+    let name = format!("io.github.anlumo.xodesk.test.mac-rx.{}", std::process::id());
     let ring = Ring::new(&g, W, H, 4).unwrap();
     let serve = || {
         let mut s = lo::Server::bind(std::path::Path::new(&name)).unwrap();
@@ -596,7 +596,7 @@ fn mac_rx() {
     // the server quits: BYE(0), the connection ends
     drop(s);
     let t = Instant::now();
-    while logged(LOG_INFO, "x5desk closed the connection") == 0 || sh.st.lock().unwrap().up {
+    while logged(LOG_INFO, "XoDesk closed the connection") == 0 || sh.st.lock().unwrap().up {
         assert!(t.elapsed() < Duration::from_secs(5), "BYE(0) not handled");
         thread::sleep(Duration::from_millis(1));
     }

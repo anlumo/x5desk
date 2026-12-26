@@ -21,7 +21,7 @@ mod deck;
 pub mod doc;
 mod sound;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 mod thumbs;
 
 use crate::{
@@ -34,6 +34,7 @@ use crate::{
     l10n::t,
     lab::Lab,
     player::{self, Eye, Lens, Look},
+    press,
     theme::*,
     viewer,
 };
@@ -100,7 +101,7 @@ const TABS: [(Tab, &str); 5] = [
     (Tab::Fx, "Effects"),
 ];
 
-/// Test hook (`X5DESK_TEST`): what the editor does at start.
+/// Test hook (`XODESK_TEST`): what the editor does at start.
 #[derive(Clone, Debug, Default)]
 pub struct Hook {
     /// start on the editor
@@ -311,12 +312,27 @@ pub struct Editor {
     raft: bool,
     pub err: Option<String>,
     dlg: Option<(Dlg, mpsc::Receiver<Option<PathBuf>>)>,
+    /// the unsaved project's question (`unsaved.rs`): New or Open… asked for with changes not saved (the window asks
+    /// first, then goes on to it); the question up (`App::ui` sets it each pass: the Project popup's New and Open…
+    /// wait for its answer); the changes dropped by a close's Don't Save (the close then goes on without asking
+    /// again; cleared by a new project, [`Editor::take`], and by a cancelled close); its Save As up (None), then
+    /// whether it saved ([`Editor::save_as`], [`Editor::saved_as`]); the project as Open…'s dialog found it, and its
+    /// pick held for the question while the project got changes since (Linux and Windows leave the window usable
+    /// under the dialog: [`Editor::pick`]), loaded once it goes on (dropped by a new project and a cancelled question)
+    pub replace: Option<crate::unsaved::Route>,
+    pub asking: bool,
+    pub dropped: bool,
+    then: Option<Option<bool>>,
+    open_at: Option<String>,
+    pub opening: Option<PathBuf>,
     /// a timeline export with its `export::parse` tokens: for the Export sheet, or queued at once
     pub ask: Option<(Tl, String, bool)>,
     hook: Option<Hook>,
-    /// test hook: playback statistics (frames shown, start: wall time and playhead); play once idle
+    /// test hook: playback statistics (frames shown, start: wall time and playhead); play once idle; say once the
+    /// set-up settled
     log: Option<(u64, Option<(std::time::Instant, f64)>)>,
     autoplay: bool,
+    settle: bool,
     /// test hook: the highlight marks every file shows instead of its own (`marks=`)
     marks: Option<Vec<f64>>,
     /// tracking: the run, armed (a box drawn in the viewer starts one), the box being drawn
@@ -563,6 +579,38 @@ fn tc(ui: &mut Ui, w: f32, v: &mut f64, lo: f64, hi: f64) -> Response {
     field(ui, w, dv)
 }
 
+/// The Edit place's plain keys pressed in a pass ([`keys`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Pressed {
+    pub play: bool,
+    pub split: bool,
+    pub delete: bool,
+    pub key: bool,
+    /// the playhead a frame back or on (-1, 1), with Shift a second
+    pub step: Option<(f64, bool)>,
+}
+
+/// The Edit place's plain keys in input `i`, none while `busy` (`menu::busy`) and none with Cmd held (the menus'
+/// keys; off macOS Ctrl, nor Alt there): Space plays or pauses, S splits, Delete deletes the selected clip (also
+/// Backspace on macOS, the key its keyboards label delete; fn+delete is Delete), K adds a reframing key, ← and → move
+/// the playhead a frame, with Shift a second (as Resolve).
+pub fn keys(i: &egui::InputState, busy: bool) -> Pressed {
+    use crate::menu::bare;
+    use egui::Key as K;
+    if busy {
+        return Pressed::default();
+    }
+    let on = |k| bare(i, k).is_some();
+    let arrow = |k, d| bare(i, k).map(|shift| (d, shift));
+    Pressed {
+        play: on(K::Space),
+        split: on(K::S),
+        delete: on(K::Delete) || cfg!(target_os = "macos") && on(K::Backspace),
+        key: on(K::K),
+        step: arrow(K::ArrowLeft, -1.0).or(arrow(K::ArrowRight, 1.0)),
+    }
+}
+
 /// The source time clip `k` starts on (a freeze frame's picture).
 fn src0(tl: &edit::Timeline, k: usize) -> f64 {
     let c = &tl.clips[k];
@@ -648,10 +696,17 @@ impl Editor {
             raft: true,
             err: None,
             dlg: None,
+            replace: None,
+            asking: false,
+            dropped: false,
+            then: None,
+            open_at: None,
+            opening: None,
             ask: None,
             hook,
             log: None,
             autoplay: false,
+            settle: false,
             marks: None,
             trk: None,
             arm: false,
@@ -826,6 +881,21 @@ impl Editor {
         }
     }
 
+    /// A copy of clip `k` right after it.
+    pub fn duplicate(&mut self, k: usize) {
+        self.ed(|p| p.dup(k));
+    }
+
+    /// The playhead a frame back or on (`d`: -1, 1), with `second` a second (as Resolve's Shift+arrows).
+    pub fn nudge(&mut self, d: f64, second: bool) {
+        let dt = if second {
+            1.0
+        } else {
+            self.pj.tl().out.fps.t(1)
+        };
+        self.seek(self.t + d * dt);
+    }
+
     /// Brings the history up to date: edit's new steps, then the extras once they settle (no button held, no text
     /// being typed: a slider's drag or a text's edit is one step). A change drops the steps undone, as edit does.
     fn sync(&mut self) {
@@ -896,6 +966,16 @@ impl Editor {
     /// Undo and redo depths.
     pub fn history(&self) -> (usize, usize) {
         (self.hist.len(), self.fut.len())
+    }
+
+    /// The depths with the steps not in the history yet: an edit since the last [`Editor::sync`], or extras not
+    /// settled (the menus' Undo and Redo, which take them in).
+    pub fn depths(&self) -> (usize, usize) {
+        let new = self.pj.history().0.saturating_sub(self.eh.0) + (self.x != self.xs) as usize;
+        match new {
+            0 => self.history(),
+            n => (self.hist.len() + n, 0),
+        }
     }
 
     /// The track keys go on: the output timeline's or the clip's under the playhead.
@@ -1143,7 +1223,7 @@ impl Editor {
         match self.put(tl.clone(), a.stab) {
             Ok(_) => {
                 eprintln!(
-                    "x5desk editor: auto edit of {}: {} highlights, {:.2} s",
+                    "xodesk editor: auto edit of {}: {} highlights, {:.2} s",
                     name(&tl.files[0].path),
                     tl.clips.len(),
                     tl.dur()
@@ -1269,7 +1349,7 @@ impl Editor {
         if let (true, Some((n, Some((w, t0))))) = (self.playing, &mut self.log) {
             let (s, d) = (w.elapsed().as_secs_f64(), self.t - *t0);
             eprintln!(
-                "x5desk editor: played {:.2} s of timeline in {s:.2} s, {n} frames shown ({:.1} per s), sound {}",
+                "xodesk editor: played {:.2} s of timeline in {s:.2} s, {n} frames shown ({:.1} per s), sound {}",
                 d,
                 *n as f64 / s.max(1e-9),
                 if self.snd.as_ref().is_some_and(|s| s.live()) {
@@ -1353,9 +1433,11 @@ impl Editor {
         Ok(())
     }
 
-    /// Takes over a project: no history, the playhead at the start.
+    /// Takes over a project: no history, the playhead at the start, no changes dropped and no Open… pick held (those
+    /// were the project's it replaces).
     fn take(&mut self, pj: Project, x: Extra, path: Option<PathBuf>) {
         self.pause();
+        (self.dropped, self.opening) = (false, None);
         self.saved = doc::save(&pj, &x);
         (self.pj, self.xs, self.x, self.path) = (pj, x.clone(), x, path);
         (self.hist, self.fut, self.eh, self.mq.0) = (vec![], vec![], (0, 0), None);
@@ -1375,8 +1457,81 @@ impl Editor {
         self.take(pj, x, None);
     }
 
+    /// The project has changes not saved: it serialises the whole project (the window reads it once a pass, at the
+    /// end of `App::ui`, and fresh where a project could be dropped).
     pub fn modified(&self) -> bool {
         doc::save(&self.pj, &self.x) != self.saved
+    }
+
+    /// The project's name: its file's, else Untitled.
+    pub fn name(&self) -> String {
+        (self.path.as_ref().and_then(|p| p.file_stem()))
+            .map_or(t("Untitled").into(), |s| s.to_string_lossy().into_owned())
+    }
+
+    /// The Project popup's New or Open… (`r`): with changes not saved only asked for (`replace`: the window asks the
+    /// unsaved project's question first, then goes on to it, `unsaved.rs`), else a new project or Open…'s dialog at
+    /// once (refused while another is up, [`Editor::open_dialog`]). A close is the window's own (`App::logic`): nothing
+    /// here.
+    pub fn want(&mut self, r: crate::unsaved::Route) {
+        use crate::unsaved::Route;
+        match r {
+            Route::Close => {}
+            _ if self.modified() => self.replace = Some(r),
+            Route::New => self.blank(),
+            Route::Open => _ = self.open_dialog(),
+        }
+    }
+
+    /// Open Project…'s dialog after the unsaved project's question; one the user opened counts (its pick asks again
+    /// only about changes made after this). False, with `err` saying so, while another of the editor's dialogs is up
+    /// (Linux, Windows: their dialogs leave the window usable).
+    pub fn open_dialog(&mut self) -> bool {
+        self.other(Dlg::Open) && {
+            self.dialog(Dlg::Open);
+            true
+        }
+    }
+
+    /// Save As for the unsaved project's question: its dialog, its pick taken on any place ([`Editor::saved_as`] then
+    /// says whether it saved); one the user opened counts. False, as [`Editor::open_dialog`], while another is up.
+    pub fn save_as(&mut self) -> bool {
+        self.other(Dlg::Save) && {
+            self.dialog(Dlg::Save);
+            self.then = Some(None);
+            true
+        }
+    }
+
+    /// The menus' Add Recording…: the media list's "+" dialog; refused, `err` saying so, while another of the editor's
+    /// dialogs is up (as [`Editor::open_dialog`]).
+    pub fn add_dialog(&mut self) {
+        if self.other(Dlg::Add) {
+            self.dialog(Dlg::Add)
+        }
+    }
+
+    /// The menus' Save Project As… (and Save on an untitled project): the Project popup's Save as… dialog; refused
+    /// as [`Editor::add_dialog`].
+    pub fn save_dialog(&mut self) {
+        if self.other(Dlg::Save) {
+            self.dialog(Dlg::Save)
+        }
+    }
+
+    /// No dialog of the editor's but `d` is up; else false, `err` saying so.
+    fn other(&mut self, d: Dlg) -> bool {
+        let free = self.dlg.as_ref().is_none_or(|x| x.0 == d);
+        if !free {
+            self.err = Some(t("Close the other file dialog first.").into());
+        }
+        free
+    }
+
+    /// Once [`Editor::save_as`]'s dialog picked: whether it saved (its dialog cancelled, or the save failed with
+    /// `err` set: not); then none.
+    pub fn saved_as(&mut self) -> Option<bool> {
+        self.then.take_if(|t| t.is_some()).flatten()
     }
 
     /// The export job of the timeline.
@@ -1562,15 +1717,20 @@ impl Editor {
     }
 
     /// Every frame on the editor (`shown`), else it pauses: replies, the clock, the frame due. The test hook sets up
-    /// either way: the Effects tab's hooks (`lab=`) wait on the player's tracking with the editor hidden.
+    /// either way: the Effects tab's hooks (`lab=`) wait on the player's tracking with the editor hidden; so does the
+    /// unsaved project's Save As take its pick (`unsaved.rs`).
     pub fn tick(&mut self, shown: bool) {
         if let Some(h) = self.hook.take() {
-            self.log = Some((0, None));
+            (self.log, self.settle) = (Some((0, None)), true);
             self.apply(h);
         }
         if !shown {
             if self.playing {
                 self.pause();
+            }
+            // the unsaved project's question waits for its Save As whatever place shows: the save needs none
+            if self.then == Some(None) {
+                self.pick()
             }
             return;
         }
@@ -1628,15 +1788,7 @@ impl Editor {
                 }
             }
         }
-        if let Some((d, r)) = &self.dlg
-            && let Ok(p) = r.try_recv()
-        {
-            let d = *d;
-            self.dlg = None;
-            if let Some(p) = p {
-                self.picked(d, &p);
-            }
-        }
+        self.pick();
         if self.playing {
             let d = self.pj.tl().dur();
             if let Some(s) = &self.snd {
@@ -1678,6 +1830,12 @@ impl Editor {
             self.autoplay = false;
             self.play();
         }
+        // test hook: the set-up's frame shown with its RAFT stitch (the first one, burn tuning its kernels, would hold
+        // a close's teardown up past its bound)
+        if self.settle && self.settled() {
+            self.settle = false;
+            eprintln!("xodesk editor: settled")
+        }
         self.rekey();
         self.place();
         // the hook's box is in the preset's frame, not in the viewer's picture: under a 360 preset that is the viewer's
@@ -1686,11 +1844,11 @@ impl Editor {
             let s = ai::subject(&self.shown(), self.aspect(), self.tbox.take().unwrap());
             let [y, x] = track::yaw_pitch(s.dir);
             eprintln!(
-                "x5desk editor: box: subject at yaw {y:.2}°, pitch {x:.2}°, {:.2}° × {:.2}°",
+                "xodesk editor: box: subject at yaw {y:.2}°, pitch {x:.2}°, {:.2}° × {:.2}°",
                 s.size.x, s.size.y
             );
             if let Err(e) = self.track(s) {
-                eprintln!("x5desk editor: box: {e}");
+                eprintln!("xodesk editor: box: {e}");
                 self.err = Some(e);
             }
         }
@@ -1902,7 +2060,7 @@ impl Editor {
         }
         match r {
             Err(e) => {
-                eprintln!("x5desk editor: {e}");
+                eprintln!("xodesk editor: {e}");
                 self.err = Some(e);
             }
             Ok(()) => {
@@ -1911,7 +2069,7 @@ impl Editor {
                 let tl = self.pj.tl();
                 let spans: Vec<_> = (0..tl.clips.len()).map(|k| tl.frames(k)).collect();
                 eprintln!(
-                    "x5desk editor: {} clips, {} frames ({:.3} s) at {}/{}, undo {u} redo {d}; clip frames {spans:?}",
+                    "xodesk editor: {} clips, {} frames ({:.3} s) at {}/{}, undo {u} redo {d}; clip frames {spans:?}",
                     tl.clips.len(),
                     tl.len(),
                     tl.dur(),
@@ -1923,13 +2081,17 @@ impl Editor {
         if let Some(tok) = h.export {
             self.export(tok, true);
             if let Some(e) = &self.err {
-                eprintln!("x5desk editor: export: {e}");
+                eprintln!("xodesk editor: export: {e}");
             }
         }
         self.autoplay = h.play;
     }
 
     fn dialog(&mut self, d: Dlg) {
+        // Open…'s pick asks first about changes made from here on ([`Editor::pick`])
+        if d == Dlg::Open && self.dlg.as_ref().is_none_or(|x| x.0 == d) {
+            self.open_at = Some(doc::save(&self.pj, &self.x))
+        }
         if self.dlg.is_some() {
             return;
         }
@@ -1947,10 +2109,12 @@ impl Editor {
             }
             let p = match d {
                 Dlg::Add => f.add_filter(t("X5 video"), &["insv", "mp4"]).pick_file(),
-                Dlg::Open => f.add_filter(t("x5desk project"), &["x5edit"]).pick_file(),
+                Dlg::Open => f
+                    .add_filter(t("XoDesk project"), &["xoedit", "x5edit"])
+                    .pick_file(),
                 Dlg::Save => f
-                    .add_filter(t("x5desk project"), &["x5edit"])
-                    .set_file_name("project.x5edit")
+                    .add_filter(t("XoDesk project"), &["xoedit"])
+                    .set_file_name("project.xoedit")
                     .save_file(),
                 Dlg::Music | Dlg::Beat => f.add_filter(t("Music"), &MUSIC).pick_file(),
                 Dlg::Png | Dlg::Nadir => f.add_filter(t("PNG"), &["png"]).pick_file(),
@@ -1962,7 +2126,40 @@ impl Editor {
         self.dlg = Some((d, rx));
     }
 
-    fn picked(&mut self, d: Dlg, p: &Path) {
+    /// The editor's dialog's pick once it came: what it does done; for the unsaved project's Save As whether it saved
+    /// ([`Editor::saved_as`]). Open…'s, while the project has changes not saved made since its dialog opened (Linux
+    /// and Windows leave the window usable under it), is held (`opening`) for the unsaved project's question
+    /// (`replace`), loaded once that goes on (`unsaved.rs`).
+    fn pick(&mut self) {
+        if let Some((d, r)) = &self.dlg
+            && let Ok(p) = r.try_recv()
+        {
+            let d = *d;
+            self.dlg = None;
+            let at = self.open_at.take();
+            let ok = match p {
+                Some(p) if d == Dlg::Open && self.since(at) => {
+                    (self.opening, self.replace) = (Some(p), Some(crate::unsaved::Route::Open));
+                    false
+                }
+                Some(p) => self.picked(d, &p),
+                None => false,
+            };
+            if d == Dlg::Save && self.then == Some(None) {
+                self.then = Some(Some(ok))
+            }
+        }
+    }
+
+    /// The project has changes not saved other than those it had as `at` (as Open…'s dialog found it: none, or those
+    /// the unsaved project's Don't Save let go).
+    fn since(&self, at: Option<String>) -> bool {
+        let now = doc::save(&self.pj, &self.x);
+        now != self.saved && Some(now) != at
+    }
+
+    /// Dialog `d` picked `p`: whether what it does went through (else `err` says why).
+    fn picked(&mut self, d: Dlg, p: &Path) -> bool {
         let r = match d {
             Dlg::Add => self.add(p, None).map(|_| ()),
             Dlg::Open => self.load(p),
@@ -1995,9 +2192,11 @@ impl Editor {
                 Ok(())
             }
         };
+        let ok = r.is_ok();
         if let Err(e) = r {
             self.err = Some(e);
         }
+        ok
     }
 
     /// The Edit place; `media`: the library's videos (drag them onto the timeline); `lab`: the Effects tab's effects,
@@ -2010,49 +2209,27 @@ impl Editor {
         lab: &mut Lab,
         set: crate::export::Set,
     ) {
-        if ui.ctx().memory(|m| m.focused().is_none()) {
-            let (sp, s, del, k, z, y, l, r, sh) = ui.input(|i| {
-                let c = i.modifiers.command;
-                (
-                    i.key_pressed(egui::Key::Space),
-                    i.key_pressed(egui::Key::S) && !c,
-                    // the key Mac keyboards label delete is Backspace (fn+delete is Delete)
-                    i.key_pressed(egui::Key::Delete)
-                        || cfg!(target_os = "macos") && i.key_pressed(egui::Key::Backspace),
-                    i.key_pressed(egui::Key::K),
-                    c && i.key_pressed(egui::Key::Z),
-                    c && i.key_pressed(egui::Key::Y),
-                    i.key_pressed(egui::Key::ArrowLeft),
-                    i.key_pressed(egui::Key::ArrowRight),
-                    i.modifiers.shift,
-                )
-            });
-            if sp {
-                if self.playing {
-                    self.pause()
-                } else {
-                    self.play()
-                }
+        // the plain keys (Undo and Redo are the menus', `menu.rs`)
+        let busy = crate::menu::busy(ui.ctx());
+        let p = ui.input(|i| keys(i, busy));
+        if p.play {
+            if self.playing {
+                self.pause()
+            } else {
+                self.play()
             }
-            if s {
-                self.split();
-            }
-            if let (true, Some(k)) = (del, self.sel) {
-                self.delete(k);
-            }
-            if k {
-                self.key_here();
-            }
-            match (z, sh, y) {
-                (true, false, _) => self.undo(),
-                (true, true, _) | (_, _, true) => self.redo(),
-                _ => {}
-            }
-            // a frame, with Shift a second (as Resolve)
-            if l || r {
-                let dt = if sh { 1.0 } else { self.pj.tl().out.fps.t(1) };
-                self.seek(self.t + if l { -dt } else { dt });
-            }
+        }
+        if p.split {
+            self.split();
+        }
+        if let (true, Some(k)) = (p.delete, self.sel) {
+            self.delete(k);
+        }
+        if p.key {
+            self.key_here();
+        }
+        if let Some((d, second)) = p.step {
+            self.nudge(d, second);
         }
         // a low window (a laptop's at zoom 1, the 1440 × 900 design's at 0.6 would not be): less room around
         self.low = ui.available_height() < 600.0;
@@ -2103,8 +2280,7 @@ impl Editor {
             tl.clips.len(),
             tl.out.fps.num as f64 / tl.out.fps.den as f64,
         );
-        let title = (self.path.as_ref().and_then(|p| p.file_stem()))
-            .map_or(t("Untitled").into(), |s| s.to_string_lossy().into_owned());
+        let title = self.name();
         let sub = trn!(
             n,
             "{n} clip · {len} · {state}",
@@ -2142,12 +2318,26 @@ impl Editor {
             let fps = format_args!("{fps:.2}");
             let res = (res.on_hover_text(tr!("{at} · {fps} fps\nNew, Open…, Save, Save as…", at, fps)))
                 .on_hover_cursor(egui::CursorIcon::PointingHand);
+            // the test hook's presses by name (`press=`): `project` opens the popup, `project-new` its New,
+            // `project-open` its Open…
+            if press::hit("project") {
+                egui::Popup::open_id(ui.ctx(), egui::Popup::default_response_id(&res))
+            }
             egui::Popup::menu(&res).show(|ui| {
-                if ui.button(t("New")).clicked() {
-                    self.blank();
+                // with changes not saved the window asks first ([`Editor::want`]); neither while it asks
+                use crate::unsaved::Route;
+                let free = !self.asking;
+                if ui.add_enabled(free, egui::Button::new(t("New"))).clicked()
+                    || (free && press::hit("project-new"))
+                {
+                    ui.close();
+                    self.want(Route::New)
                 }
-                if ui.button(t("Open…")).clicked() {
-                    self.dialog(Dlg::Open);
+                if ui.add_enabled(free, egui::Button::new(t("Open…"))).clicked()
+                    || (free && press::hit("project-open"))
+                {
+                    ui.close();
+                    self.want(Route::Open)
                 }
                 if ui.add_enabled(self.path.is_some(), egui::Button::new(t("Save"))).clicked()
                     && let Some(p) = self.path.clone()
@@ -4640,7 +4830,7 @@ impl Editor {
             if tool(ui, None, "Text", true).clicked() {
                 self.x.over.push(Over {
                     pic: Pic::Text {
-                        s: "x5desk".into(),
+                        s: "XoDesk".into(),
                         px: 64.0,
                         rgba: [255; 4],
                     },

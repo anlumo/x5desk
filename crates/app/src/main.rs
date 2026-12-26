@@ -1,8 +1,8 @@
-//! x5desk: desktop app for the Insta360 X5. One eframe window on the shared Vulkan device (`video::Gpu`), in the
+//! xodesk: desktop app for the Insta360 X5. One eframe window on the shared Vulkan device (`video::Gpu`), in the
 //! Darkroom look (`theme.rs`); a rail of places switches screens.
-//! `x5desk [file]` opens a file; on macOS so do Finder, the Dock and `open` (`finder.rs`), in the Library whatever
-//! place shows ([`route`]). `x5desk mcp …` is the MCP server instead (crate `mcp`), with no window; its GPU tools run
-//! on this app's engine (`export::agent`; `X5DESK_TEST=mcp-noattach` keeps burn off its device). One GPU setup for
+//! `xodesk [file]` opens a file; on macOS so do Finder, the Dock and `open` (`finder.rs`), in the Library whatever
+//! place shows ([`route`]). `xodesk mcp …` is the MCP server instead (crate `mcp`), with no window; its GPU tools run
+//! on this app's engine (`export::agent`; `XODESK_TEST=mcp-noattach` keeps burn off its device). One GPU setup for
 //! both (`gpu.rs`), on the adapter `--gpu <index or part of the name>` names anywhere in either's arguments
 //! (`video::PICK`), the window else on the one picked in Settings (`settings::pick`: its index, when it is here;
 //! `video::PREFER`: Automatic when it doesn't come up); `--gpu list` prints the adapters and exits. Without either, an
@@ -10,11 +10,11 @@
 //! `export::agent::Check`) is passed over for the next (`video::Gpu::first`). The window remembers an adapter whose
 //! device it lost beside the settings file (`gpu::Lost`): a start without `--gpu` that would take it comes up on
 //! another adapter and asks (`settings::Settings::alert`); a GPU check that failed is said there too.
-//! `x5desk --x6-status [--watch]` reads an Insta360 X6's status over USB and prints it as JSON lines, before any
+//! `xodesk --x6-status [--watch]` reads an Insta360 X6's status over USB and prints it as JSON lines, before any
 //! window, GPU or test hook (`x6_status.rs`).
 //!
-//! Test hooks: `X5DESK_SHOT=<file.png>` (with `X5DESK_SHOT_AFTER=<s>`, default 1) saves a screenshot once that time has
-//! passed and the player has nothing pending, then exits. `X5DESK_TEST=<tokens>` (comma separated) sets up the first
+//! Test hooks: `XODESK_SHOT=<file.png>` (with `XODESK_SHOT_AFTER=<s>`, default 1) saves a screenshot once that time has
+//! passed and the player has nothing pending, then exits. `XODESK_TEST=<tokens>` (comma separated) sets up the first
 //! file opened: `play`, `loop`, `vol=<0..1>` (default 0.1 under the hook), `view=perspective|panini|equirect|planet`
 //! (in the Viewer Linear with Dewarp, Wide with Dewarp, the whole sphere, Tiny Planet), `lens=planet|wide|linear|narrow`
 //! (the Viewer's lens preset), `dewarp=on|off` (default on), `marks=<s>[/<s>…]` (highlight marks shown instead of the
@@ -25,14 +25,14 @@
 //! `smooth=<s>` (the stabilisation's σ, default 0.5), `camera[=album|downloads|settings|wireless]` (connect:
 //! `replay=`'s camera, else with `realcam` the X5 the USB bus shows; `camera` and `camera=album` start on the Library's
 //! Album source, `downloads` on Activity showing Downloads, `settings` on the Camera place with the camera's details in
-//! its panel, `wireless` with Bluetooth and Wi-Fi there; with `X5DESK_SHOT` the shot waits for the album's thumbnails),
+//! its panel, `wireless` with Bluetooth and Wi-Fi there; with `XODESK_SHOT` the shot waits for the album's thumbnails),
 //! `realcam` (a real camera may be reached: without it a hook run follows no USB bus, reads no mount table, connects
 //! nothing over USB or Wi-Fi, opens no Bluetooth adapter and no UVC device, and says on stderr what the tokens asked
 //! for that it left out; `replay=`, `ble=`, `webcam=<file>` and `mount=` stand in as before), `dl=<camera URI>`
 //! (queue a download, repeatable),
 //! `live` (start on the Stream place), `end` (show the Stream place's columns scrolled to their ends), `rtmp=<url>`
 //! (stream there once the file shows a picture; the key is the URL's last segment), `res=1080|1440|360`, `fps=<n>`,
-//! `kbps=<n>`, `obs` (serve the OBS source; on macOS under `io.github.anlumo.x5desk.test.hook.<pid>` unless
+//! `kbps=<n>`, `obs` (serve the OBS source; on macOS under `io.github.anlumo.xodesk.test.hook.<pid>` unless
 //! `obsaddr=`), `syphon` (macOS: the Syphon servers), `obsaddr=<socket path|service name>` (where the OBS source is
 //! served: a plugin under test connects there), `syname=<suffix>` (macOS: the Syphon servers' names and their lock end
 //! in it, so runs side by side don't meet), `lcycle=<s>/<s>[/<s>]` (Stop, Go live again, then the OBS and Syphon cards
@@ -80,7 +80,7 @@
 //! its still, a path without a colon; `name=`, last, its Save as name),
 //! `frame=360|flat` (a frame grab of the frame shown, repeatable), `exportfile=<file>` (those queued only once that
 //! file exists, looked for every 100 ms; said on stderr once they wait for it alone, and once they are queued:
-//! `x5desk: exportfile: queued, <n> running or waiting`), `dest=<dir>` (where they go),
+//! `xodesk: exportfile: queued, <n> running or waiting`), `dest=<dir>` (where they go),
 //! `aim=<yaw>/<pitch>[/<fov>]` (the first file's view, degrees); Activity shows, each job's end is printed, and the run
 //! ends (or takes its screenshot) once the queue is done, or with `xover=<n>` once n jobs are over (done, failed or
 //! cancelled). `xsheet[=custom|end|bg]`: the Export sheet over the first file once it shows, or with the editor's
@@ -95,7 +95,8 @@
 //! `overlays`: the Effects tab showing the overlays), `e360` (preview the 360 frame), `epreset=<preset>` (the
 //! export preset the viewer frames for), `esave=<file>` (save the project), `tlexport=<preset>[:noraft][:qp=<n>]` (queue
 //! the timeline's export at once; the run ends with the queue), `eplay` (play once the editor is idle, at `vol=`;
-//! prints the frames shown when it stops). Settings and help: `settings[=<section>]` (start on the Settings screen,
+//! prints the frames shown when it stops); once set up the editor says `xodesk editor: settled` when its frame first
+//! shows with its RAFT stitch. Settings and help: `settings[=<section>]` (start on the Settings screen,
 //! scrolled to that section: `general`, `audio`, `cache`, `camera`, `graphics`, `gpu` (Graphics' GPU to use),
 //! `agents`, `add` (AI agents from the agent folder on)), `passed=<adapter name>` (Settings' Graphics shows it passed
 //! over, its device not opened, as a fallback at the start would),
@@ -113,8 +114,8 @@
 //! that scans, connects, pairs, reads its access point and joins `HomeNet` in station mode at once; starts on the
 //! Wireless pane), `ble=sta` (the same X5 on `HomeNet` from an earlier session: scans, connects, pairs and reads its
 //! station connection, no join). Under the hook nothing of the user's config or cache is read, written or trimmed
-//! (the app's and the camera's settings, the recent list, the download queue: the run's own, the app's in `prefs=`'s
-//! file; no thumbnail cache), and `dest=` is the download folder too. AI and Effects:
+//! (the app's and the camera's settings, the recent list, the editor's media, the download queue: the run's own, the
+//! app's in `prefs=`'s file; no thumbnail cache), and `dest=` is the download folder too. AI and Effects:
 //! `box=<x0>/<y0>/<x1>/<y1>` (subject tracking in the player: that box, 0..1 of the view at 16:9 as a flat 1080p export
 //! frames it, whatever the window, drawn once the frame shows, its subject printed; the view follows the subject when
 //! the run is over, and an `export=` waits for it and takes the follow view),
@@ -130,7 +131,7 @@
 //! clip's span), `lpre` (make its preview), `lexp=<preset>[:faces][:plates]` (export it with that preset, and the face
 //! or plate blur, once the clip, and for the subject effects the `box=` run, is there; the run ends with the queue),
 //! `lsheet` (then open the Export sheet for it, as its Export… does). GPU: `gpu-open-fail` (the
-//! first adapter tried doesn't open, `video::FAIL`: in the window's process and `x5desk mcp`'s and its child's),
+//! first adapter tried doesn't open, `video::FAIL`: in the window's process and `xodesk mcp`'s and its child's),
 //! `gpu-check-fail`, `gpu-check-crash`, `gpu-check-exit`, `gpu-check-hang` (the GPU check child fails, aborts, exits
 //! with 3 or hangs on the first adapter it tries: the window's start check's and an MCP host's, `export::agent`),
 //! `gpu-lose[=<s>]` (the window's device destroyed after s seconds, default 3: `Device::destroy`, lost as a real loss
@@ -139,75 +140,158 @@
 //! file exists, the alert shown until then), `check=keep|always` (the GPU check alert's choice, made once it shows;
 //! with no GPU passed either answers its OK).
 //! Window: `zoom=<factor>` (the interface's size, as Ctrl+Minus and Ctrl+Plus set it: a window lower than the rail's
-//! full height, e.g. on a host without a monitor, shows the rail's names at 0.75). Library: `lib=folder|exports|recent|
+//! full height, e.g. on a host without a monitor, shows the rail's names at 0.75). Menus (`menu.rs`, the logo's popup
+//! `menu/popup.rs`, macOS's bar `menu/mac.rs`): `menu=<file>` (each time that file appears, the menu items whose ids it
+//! names, one per word, in order, clicked in the logo's popup by their press names (`logo`, `menu-<menu id>`,
+//! `menu-<item id>`, as `press=` below), one a UI pass, so none while the window is hidden; of Edit's Cut, Copy and
+//! Paste at most one, last: eframe's event for it closes the popup opened for a next item, as the key typed does;
+//! `xodesk: menu: ran <id>`, `… <id>: disabled` (the popup stays open), `… <id>: not in the popup` for macOS's own, `…
+//! <id>: no such item`; File › Open Recent's items `file.recent.<n>` (the n-th file of the list, newest first) and
+//! `file.recent.clear` (Clear Menu) one level deeper, after its submenu's `menu-file.recent` (`file.recent` opens it),
+//! an item saying the file it opens, `xodesk: menu: file.recent.<n>: opens <path>`, or `… changed` when the list no
+//! longer has the file it showed, `… gone` while the Library's last look finds it not there; with macOS's bar up
+//! through the bar instead, from the main thread's run loop: the app activated as a click would, up to 2 s for the
+//! window to be key (none while it is minimised), `xodesk: menu: key yes|no (app active)|no (app inactive)` as the
+//! items are validated, each item's menu validated, `… <id>: enabled|disabled`, and the item performed as a click
+//! performs it, none when disabled, `… <id>: window shown first` when its `run:` restored or unhid the window first, `…
+//! <id>: refocus [fronted] [min]` as the inbox takes one that shows something, the window to be focused once shown
+//! (shown first by `run:`, minimised now), `… <id>: window hidden` for one on the window's content taken while it is
+//! hidden, Open Recent's items found once its submenu was built as AppKit builds it as it opens, through its delegate's
+//! `menuNeedsUpdate:`, `file.recent` itself refused, `… <id>: a submenu`; the file then removed: write it whole, by a
+//! rename), `menudump=<file>` (each time that file appears, the table as it wants the menus in the state the last UI
+//! pass published: a line per menu, `xodesk: menu: <menu id> | want "<title>" menu`, and one per item and second key,
+//! `xodesk: menu: <id> | want "<title>" <action> "<key>" <mask> <on|off|appkit> <✓|-> <shown|hidden>`, titles and key
+//! characters quoted, `"-"` for a plain key the menus only show, `-` for none; Open Recent's line, `xodesk: menu:
+//! file.recent | want "Open Recent" recent …`, followed by a line per file of the list as published, titled as the
+//! menus title it, then Clear Menu's; off macOS without macOS's own items; with macOS's bar up, activated as `menu=`
+//! is, Open Recent built first as opening it would, the file's steps first, one a line (`open <menu id>`, `close <menu
+//! id>`: its delegate told the menu opens or closed; `title <identifier> <title>`: the item retitled as a native
+//! panel's window does Undo's; `validate <identifier>`: the item validated by ours, `on`, `off` or `not ours`;
+//! `unchain`: winit's view's next responder the window again, then a UI pass asked for, whose `logic` puts the Edit
+//! responder back; each said, `xodesk: menu: dump: <step>: <what it did>`), then each line also ` | got <the same of
+//! the item as AppKit holds it>` (AppKit's own items `appkit-on` or `appkit-off`, not counted; a hidden item whose key
+//! AppKit still matches `hidden when-hidden`), ` MISMATCH` where they differ (AppKit's own rewrite said, not counted; a
+//! plain key wanted shown while its menu is open), then Open Recent's items in order as AppKit holds them, `xodesk:
+//! menu: dump: file.recent items: <ids, separator>` (` | want <…> MISMATCH`, counted, where it holds anything else),
+//! `xodesk: menu: dump: <n> mismatches`, `… dump: fn-f on|off` (Fn-F on AppKit's hidden full-screen item), `… dump:
+//! edit extras: <AppKit's additions to Edit>|none`, `… view extras: …`, `… window extras: …` (Window's list of windows
+//! left out), `… dump: window tabbing on|off`, `… dump: responder ours|not ours` (the Edit responder between winit's
+//! view and the window), `… dump: services ours|not ours, windows …, help …`, all in one write; the file then removed),
+//! `keys=<file>` (each time that file appears, its lines, not trimmed, empty ones skipped (`menu::spec`: `cmd+shift+z`,
+//! `space`, `left`, `f10`, `cmd+1 cmd+e` typed in one pass, `text:a b` typing the rest of its line; `cmd` is Cmd on
+//! macOS and Ctrl elsewhere, `ctrl` Control on macOS and Ctrl elsewhere, `fn` with macOS's bar up, where
+//! `repeat:<spec>` is a held key's repeat), pressed and released as egui events, one line a UI pass, `xodesk: keys:
+//! <line>` once delivered, the input saying from the first on that the window has the focus, as it has when a real key
+//! comes; the popup's own ↓ after F10 in a pass of its own, `xodesk: keys: down (f10)`; with macOS's bar up a key spec
+//! is a real press instead, one after another (`menu::mac::keys`: the app activated as `menu=` does, `xodesk: keys: key
+//! yes|no (…)`, a CGEvent made in the process for the key's US ANSI position, never posted, through `NSApp.sendEvent:`,
+//! said once sent, two UI passes waited for), `text:` still egui's events; the file then removed), `menubar=off` (no
+//! menu bar of the table's, on macOS winit's kept: the keymap takes its keys, the logo opens the menus' popup, `menu=`
+//! and `keys=` as off macOS), `setlang=<file>` (each time that file appears, the text's locale switched to the tag it
+//! holds, as Settings' Language does: on macOS the end of the next UI pass retitles the bar; the file then removed);
+//! under the hook also macOS's keyboard layout once the bar is up (`xodesk: menu: layout <input source id>`) and its
+//! close button's dot as it changes (`xodesk: window: the unsaved dot on|off`), the keymap's F10 (`xodesk: menu: f10`,
+//! with no modal state), the menus' shutter press dropped (`xodesk: menu: camera.shutter: changed` when the shutter
+//! does something else now, `… not drawn` when no shutter showed), and as they change the editor's undo and redo depths
+//! (`xodesk: editor: history <undo>/<redo>`), the Library's search words (`xodesk: library: search: <words>`), the
+//! interface's size (`xodesk: window: zoom <factor>`), full screen (`xodesk: window: full screen on|off`), Help's page
+//! (`xodesk: help: page <name>`, `help=`'s names) and, while the Viewer shows a player or a movie, whether it plays
+//! (`xodesk: viewer: playing|paused`) and, paused, its frame (`xodesk: viewer: frame <n>`); while the Library shows,
+//! the file its Viewer shows (`xodesk: library: shows: <path>`, `… none` once the browser shows again) and, once its
+//! search field or tag filter made the picture search, whether that has done its work (`xodesk: library: picture
+//! search: running|done`: a window closed while it works waits for it). Library: `lib=folder|exports|recent|
 //! album|new|card` (the browser's source at start; `album` and `new` follow no USB bus: with `replay=` the simulated
 //! camera's), `pick=<text>` (select the first tile with a file whose name holds this, once it shows; among the picture
 //! search's matches once the search has settled), `find=<words>` (the picture search's words, over this computer's
 //! files and the album shown), `tag=<name>` (its tag filter, e.g. `city`), `uopen=<file>` (each time that file appears,
-//! the file whose path it holds opened as the user opens one, a drop's way: the Library shown with it; `x5desk:
-//! uopen=<file>: <path>`; the file then removed: write it whole, by a rename); at the end the recent list (`x5desk:
-//! library: recent [...]`: the user's opens, never an agent's). Locale: `lang=en-US|en-GB` (the text's
-//! locale, picked as in Settings' Language; without it the `prefs=` file's choice, else en-US: under the hook never
-//! the system's). Activity: `activity[=downloads|exports|agents]` (start on Activity showing that kind, else all),
-//! `agents=<dir>` (the agents' jobs from the MCP host's files in `dir`, as `x5desk mcp --sim` with
-//! `X5DESK_TEST=mcp-sim-dir` keeps them, its agent folder `<dir>/agent`, its endpoint `X5DESK_MCP_ENDPOINT`; Settings'
-//! AI agents read and write the tiers in `<dir>/mcp`, as `x5desk mcp enable` writes `<config>/x5desk/mcp`; without it
-//! a hook run reads no agents' jobs and no tiers file), `acancel[=<file>]` (Cancel on each agent's job running once
-//! the host's reading shows it, with a file only while that file exists; the screenshot waits until they ended),
-//! `arows` (the agents' jobs as Activity's worker read them last, on stderr each time they change),
-//! `reveal=<file>` (Show in folder on it at the start, as Activity's button does: the program the app starts, e.g.
-//! `xdg-open`, as it gets it). Agents: a hook run hosts agents only with `X5DESK_MCP_ENDPOINT` (unix), its host's agent
-//! folder, log, kept files and tiers file in `agents=`'s dir (else its files in `$TMPDIR/x5desk-window-<pid>`, its
-//! tiers from `X5DESK_MCP_TIERS`); while Settings shows, AI agents' line on the window's hosting goes to stderr each
-//! time it changes (`x5desk: settings: agents: <line>`); `msim=<dir>` (the window's camera is mcp's simulated X5 in
-//! `<dir>`, plugged in for the app: one camera and one fake card with the `x5desk mcp --sim` processes given
-//! `X5DESK_TEST=mcp-sim-dir=<dir>`, a session holding `<dir>/usb.lock`; `drate=` its rate per connection, default 8),
+//! the file whose path it holds opened as the user opens one, a drop's way: the Library shown with it; `xodesk:
+//! uopen=<file>: <path>`; the file then removed: write it whole, by a rename); at the end the recent list (`xodesk:
+//! library: recent [...]`: the user's opens, never an agent's) and the editor's media (`xodesk: library: media [...]`:
+//! those downloaded or opened that are there, Clear Menu or not). Locale: `lang=en-US|en-GB` (the text's locale, picked
+//! as in Settings' Language; without it the `prefs=` file's choice, else en-US: under the hook never the system's).
+//! Activity: `activity[=downloads|exports|agents]` (start on Activity showing that kind, else all), `agents=<dir>` (the
+//! agents' jobs from the MCP host's files in `dir`, as `xodesk mcp
+//! --sim` with `XODESK_TEST=mcp-sim-dir` keeps them, its agent folder `<dir>/agent`, its endpoint
+//! `XODESK_MCP_ENDPOINT`; Settings' AI agents read and write the tiers in `<dir>/mcp`, as `xodesk mcp enable` writes
+//! `<config>/xodesk/mcp`; without it a hook run reads no agents' jobs and no tiers file), `acancel[=<file>]` (Cancel on
+//! each agent's job running once the host's reading shows it, with a file only while that file exists; the screenshot
+//! waits until they ended), `arows` (the agents' jobs as Activity's worker read them last, on stderr each time they
+//! change), `reveal=<file>` (Show in folder on it at the start, as Activity's button does: the program the app starts,
+//! e.g. `xdg-open`, as it gets it). Agents: a hook run hosts agents only with `XODESK_MCP_ENDPOINT` (unix), its host's
+//! agent folder, log, kept files and tiers file in `agents=`'s dir (else its files in `$TMPDIR/xodesk-window-<pid>`,
+//! its tiers from `XODESK_MCP_TIERS`); while Settings shows, AI agents' line on the window's hosting goes to stderr
+//! each time it changes (`xodesk: settings: agents: <line>`); `msim=<dir>` (the window's camera is mcp's simulated X5
+//! in `<dir>`, plugged in for the app: one camera and one fake card with the `xodesk mcp --sim` processes given
+//! `XODESK_TEST=mcp-sim-dir=<dir>`, a session holding `<dir>/usb.lock`; `drate=` its rate per connection, default 8),
 //! `close=<file>` (the window closes once that file exists, looked for every 100 ms, also while it is hidden: with no
 //! quit question, as every close of the hook's), `takenow=<file>` (the window's hosting takes over now, as "Take over
 //! now" would, once that file exists, looked for every 100 ms, and the window waits for a busy host, looked at every
-//! 50 ms up to 30 s: `x5desk: takenow=<file>: taking over now`, else `… the window does not wait: <state>` and
-//! nothing). Quit: `askclose=<file>` (once that file exists, a close
-//! as by the window's close button, through the window's inbox: the quit question may come first; with `X5DESK_SHOT`
-//! the screenshot waits until the question has shown for half a second), `askquit=<file>` (macOS: the app menu's Quit
+//! 50 ms up to 30 s: `xodesk: takenow=<file>: taking over now`, else `… the window does not wait: <state>` and
+//! nothing). Quit: `askclose=<file>` (each time that file appears, a
+//! close as by the window's close button, through the window's inbox: the unsaved project's question or the quit
+//! question may come first; with `XODESK_SHOT` the screenshot waits until the quit question has shown for half a
+//! second; the file then removed), `pedit=<file>` (each time that file appears, the project changed as an edit
+//! changes it, its denoise, by the next UI pass, as every edit is (none while the window is hidden); `xodesk: pedit:
+//! the project changed`; the file then removed), `askquit=<file>` (macOS: the app menu's Quit
 //! pressed as Cmd-Q presses it, from the main thread's run loop, once that file exists), `hide=<file>` (macOS: the app
-//! hidden as by Cmd-H once that file exists; `x5desk: window: the app hidden`), `aequit=<file>` (macOS: each time
+//! hidden as by Cmd-H once that file exists; `xodesk: window: the app hidden`), `aequit=<file>` (macOS: each time
 //! that file appears, a kAEQuitApplication Apple event sent to this process by its pid, as the Dock's Quit or the
 //! session's end sends one, its kAEQuitReason the file's four characters, e.g. `rlgo`, none when it is empty; the file
 //! then removed: write it whole, by a rename), `aeopen=<file>` (macOS: likewise a kAEOpenDocuments with the file whose
-//! path that file holds, as Finder's Open sends one; `x5desk: finder: asked to open <path>` once the window takes it,
-//! `x5desk: finder: <path> shown, the Library idle` once the Library is idle with it), `quitq=<answer>[+<answer>…]`
-//! (`when-done`, `now`, `cancel`: the quit question answered so each time it shows, the next answer at each showing,
-//! Quit when done's wait a showing of its own that `when-done` leaves unanswered, the last answer again once they are
-//! spent); the question's lines on stderr when it shows (`x5desk: quit: <lines, joined by "; ">`; while Quit when done
-//! waits `x5desk: quit: waiting: <lines>`), its answers once given (`x5desk: quit: answered <answer>`), and the window
-//! hidden or shown again with the UI passes it drew so far (`x5desk: window: hidden after <n> UI passes`, `… shown
+//! path that file holds, as Finder's Open sends one; `xodesk: finder: asked to open <path>` once the window takes it,
+//! `xodesk: finder: <path> shown, the Library idle` once the Library is idle with it), `minfile=<file>` (macOS: each
+//! time that file appears, the window minimised as by its yellow button, AppKit's own minimise, which egui does not
+//! hear of; with `away` in the file another app then in front, the app hidden and unhidden without being activated;
+//! with `restore` instead the minimised windows restored and the app activated as a click on the Dock tile does; a
+//! second later `xodesk: minfile: windows miniaturized: <n>; the app active|inactive`, said from the main thread's run
+//! loop; elsewhere egui's own `Minimized`, as `min=` minimises, whatever the file holds, `xodesk: minfile=<file>: the
+//! window iconified through egui`; the file then removed: write it whole, by a rename), `norestore` (macOS: the pass
+//! that holds up a close for the question restores, unhides, activates and focuses nothing, so only a plain Quit's
+//! handler shows the window),
+//! `quitq=<answer>[+<answer>…]` (`when-done`, `now`, `cancel`: the quit question answered so each time it shows, the
+//! next answer at each showing, Quit when done's wait a showing of its own that `when-done` leaves unanswered, as it
+//! does a question with only live outputs, the last answer again once they are spent); macOS's plain Quit (the
+//! menu's, a quit event's but the session's end) says what its handler did to show the window before it asks for the
+//! close (`xodesk: finder: quit: unhidden <bool>, restored <n>, the app activated`, with nothing to ask about `…
+//! nothing unfinished, the window left as it is`); the unsaved project's question when it first shows and once
+//! answered (`xodesk: unsaved: asked close|new|open`, `xodesk: unsaved: answered save|dont|cancel`); the quit
+//! question's lines on stderr when it shows (`xodesk: quit: <lines, joined by "; ">`; while Quit when done waits
+//! `xodesk: quit: waiting: <lines>`), its answers once given (`xodesk: quit: answered <answer>`), and the window
+//! hidden or shown again with the UI passes it drew so far (`xodesk: window: hidden after <n> UI passes`, `… shown
 //! again after <n> UI passes`; macOS with what AppKit said last of its occlusion, `(AppKit: all covered|visible)`, as
 //! it shows again also how often its pass read that while the window was hidden, `(AppKit: visible; read <k> times
-//! while hidden)`, and `x5desk: window: AppKit says all covered|visible` when that changes, `x5desk: window: the app
-//! hidden|shown` when the app's Cmd-H state does), and a window restored to ask focused once it shows (`x5desk: window:
-//! focused again once restored`). Agents' parts: `press=<file>` (each time that file appears, the buttons it names, one
-//! per word, pressed in that order as clicks on them, one a UI pass: Activity's Agents header `take`, `retry`, `pause`,
-//! `resume`, `stop`, `log`, its Stop confirmation's `stop-yes`, `stop-no`, Settings' AI agents line's `take`, `retry`,
-//! the Camera place's `connect` (not connected, the camera on USB in app mode), `disconnect` and its question's
-//! `disc-yes`, `disc-no`, the Library's `back`, the rail's places `rail-library`, `rail-edit`, `rail-camera`,
-//! `rail-stream`, `rail-activity`, `rail-settings`, `rail-help`; `x5desk: press: <name>` once taken, `… <name>: not
-//! shown` when no button of that pass took it; the file then removed: write it whole, by a rename), `mslow=<code>/<ms>`
-//! (the window's simulated camera, `msim=`, answers that request code of `link::code`, e.g. 3 for a photo, so many ms
-//! later), `shotgate=<file>` (with `X5DESK_SHOT` the screenshot waits until that file exists); what they say on stderr
-//! when it changes: Activity's header as drawn while it shows (`x5desk: activity: head: <its texts and buttons in
-//! drawing order, joined by " | ">`, `Head::drew`), the Camera place's wait text and the Capture screen's agent's photo
-//! as drawn while the Camera place shows (`x5desk: camera: wait: <text>`, `x5desk: capture: agent: <text>`, `… none`
-//! once gone) and its live preview's pictures shown, in steps of 150 (`x5desk: capture: preview: <n> pictures shown`,
-//! `… none` once it stopped), the Library's note on an agent's card as drawn (`x5desk: library: note: <text>`) and the
-//! Viewer's label on a file an agent opened (`x5desk: library: agent: Opened by an agent`, `… none`), the place shown
-//! (`x5desk: tab: library|editor|camera|live|activity|settings|help`), the questions (`x5desk: activity: stop asked:
-//! <text> <lines joined by "; ">`, `… stop answered yes|no`, `… stop: agents paused` once its yes paused them, `…
-//! stopped agents' jobs: <n>; their recording: <what came of it>`; `x5desk: disconnect: asked: <text>`, `… answered
-//! yes|no`, `… agents paused` once its yes paused them, `… the agent's recording: <what came of it>; disconnecting`, `…
-//! withdrawn: <why>` when its camera is no longer connected or the recording ended, `… pressed again: the agent's
-//! recording is being stopped` for a Disconnect while its yes still stops it), the Camera place's chip on an agent's
-//! delete as drawn (`x5desk: camera: deleting: <text>`, `… none` once gone), and Show log's file, said instead of shown
-//! in a file manager (`x5desk: activity: show log: <path>`).
+//! while hidden)`, and `xodesk: window: AppKit says all covered|visible` when that changes, `xodesk: window: the app
+//! hidden|shown` when the app's Cmd-H state does, `xodesk: window: the app inactive|active` when another app comes in
+//! front or it does), and a window restored to ask focused once it shows (`xodesk: window: focused again once
+//! restored`); the question's buttons pressed by `press=` too (below). Agents' parts: `press=<file>` (each time that
+//! file appears, the buttons it names, one per word, pressed in that order as clicks on them, one a UI pass:
+//! Activity's Agents header `take`, `retry`, `pause`, `resume`, `stop`, `log`, its Stop confirmation's `stop-yes`,
+//! `stop-no`, Settings' AI agents line's `take`, `retry`, the Camera place's `connect` (not connected, the camera on
+//! USB in app mode), `disconnect` and its question's `disc-yes`, `disc-no`, the Library's `back`, the rail's places
+//! `rail-library`, `rail-edit`, `rail-camera`, `rail-stream`, `rail-activity`, `rail-settings`, `rail-help`, the quit
+//! question's `quit-when-done`, `quit-now`, `quit-cancel`, the Edit place's Project popup `project` (it opens), its
+//! New `project-new` and its Open… `project-open`, the unsaved project's question's `unsaved-save`, `unsaved-dont`,
+//! `unsaved-cancel`, the Library's search field `search` (it gets the focus), the Camera place's Sync time…
+//! `sync-time`, the logo `logo` (it opens the menus' popup, off macOS and under `menubar=off`, and leaves an open one
+//! open; none in a modal state), its submenus `menu-<menu id>`, its items `menu-<item id>` (File › Open Recent's
+//! submenu `menu-file.recent`, its items `menu-file.recent.<n>` and `menu-file.recent.clear`); `xodesk: press: <name>`
+//! once taken, `… <name>: not shown` when no button of that pass took it; the file then removed: write it whole, by a
+//! rename), `mslow=<code>/<ms>` (the window's simulated camera, `msim=`, answers that request code of `link::code`,
+//! e.g. 3 for a photo, so many ms later), `shotgate=<file>` (with `XODESK_SHOT` the screenshot waits until that file
+//! exists); what they say on stderr when it changes: Activity's header as drawn while it shows (`xodesk: activity:
+//! head: <its texts and buttons in drawing order, joined by " | ">`, `Head::drew`), the Camera place's wait text and
+//! the Capture screen's agent's photo as drawn while the Camera place shows (`xodesk: camera: wait: <text>`, `xodesk:
+//! capture: agent: <text>`, `… none` once gone) and its live preview's pictures shown, in steps of 150 (`xodesk:
+//! capture: preview: <n> pictures shown`, `… none` once it stopped), the Library's note on an agent's card as drawn
+//! (`xodesk: library: note: <text>`) and the Viewer's label on a file an agent opened (`xodesk: library: agent: Opened
+//! by an agent`, `… none`), the place shown (`xodesk: tab: library|editor|camera|live|activity|settings|help`), the
+//! questions (`xodesk: activity: stop asked: <text> <lines joined by "; ">`, `… stop answered yes|no`, `… stop: agents
+//! paused` once its yes paused them, `… stopped agents' jobs: <n>; their recording: <what came of it>`; `xodesk:
+//! disconnect: asked: <text>`, `… answered yes|no`, `… agents paused` once its yes paused them, `… the agent's
+//! recording: <what came of it>; disconnecting`, `… withdrawn: <why>` when its camera is no longer connected or the
+//! recording ended, `… pressed again: the agent's recording is being stopped` for a Disconnect while its yes still
+//! stops it), the Camera place's chip on an agent's delete as drawn (`xodesk: camera: deleting: <text>`, `… none` once
+//! gone), and Show log's file, said instead of shown in a file manager (`xodesk: activity: show log: <path>`).
 // wgpu's types nest deeper than 128 when checked for Send / Sync (rust-lang/rust#159228)
 #![recursion_limit = "256"]
 
@@ -233,6 +317,7 @@ mod inbox;
 mod lab;
 mod library;
 mod live;
+mod menu;
 mod movie;
 mod photo;
 mod player;
@@ -242,6 +327,7 @@ mod quit;
 mod replay;
 mod settings;
 mod theme;
+mod unsaved;
 mod viewer;
 mod webcam;
 mod x6_status;
@@ -371,8 +457,9 @@ pub struct Test {
     pub close: Option<PathBuf>,
     /// the window's hosting takes over now once this file exists (`takenow=`)
     pub takenow: Option<PathBuf>,
-    /// a close as by the close button once this file exists (`askclose=`); macOS: the app menu's Quit (`askquit=`),
-    /// the app hidden as by Cmd-H (`hide=`); the quit question's answers, one each time it shows (`quitq=`)
+    /// a close as by the close button each time this file appears (`askclose=`); macOS: the app menu's Quit
+    /// (`askquit=`), the app hidden as by Cmd-H (`hide=`), once this file exists; the quit question's answers, one each
+    /// time it shows (`quitq=`)
     pub askclose: Option<PathBuf>,
     #[cfg(target_os = "macos")]
     pub askquit: Option<PathBuf>,
@@ -384,6 +471,14 @@ pub struct Test {
     pub aequit: Option<PathBuf>,
     #[cfg(target_os = "macos")]
     pub aeopen: Option<PathBuf>,
+    /// macOS: the window minimised each time this file appears, with `away` in it another app then in front, with
+    /// `restore` restored as from the Dock instead (`minfile=`); elsewhere minimised through egui, as `min=` does
+    pub minfile: Option<PathBuf>,
+    /// macOS: the pass that holds up a close shows nothing (`norestore`): only a plain Quit's handler does
+    #[cfg(target_os = "macos")]
+    pub norestore: bool,
+    /// the project changed as an edit changes it, by the next UI pass, each time this file appears (`pedit=`)
+    pub pedit: Option<PathBuf>,
     pub quitq: Vec<quit::Answer>,
     /// Activity's agents' rows on stderr when they change (`arows`)
     pub arows: bool,
@@ -397,6 +492,14 @@ pub struct Test {
     pub lostfile: Option<PathBuf>,
     /// each time this file appears, the file it names opened as the user opens one (`uopen=`)
     pub uopen: Option<PathBuf>,
+    /// the menus' items it names run (`menu=`), the table dumped (`menudump=`), its key specs pressed (`keys=`), each
+    /// time the file appears; no menu bar of the table's (`menubar=off`: macOS keeps winit's)
+    pub menu: Option<PathBuf>,
+    pub menudump: Option<PathBuf>,
+    pub keys: Option<PathBuf>,
+    pub nobar: bool,
+    /// the text's locale switched to the one this file names each time it appears (`setlang=`)
+    pub setlang: Option<PathBuf>,
 }
 
 /// `x0/y0/x1/y1`.
@@ -606,6 +709,10 @@ impl Test {
                 "aequit" => t.aequit = Some(v.into()),
                 #[cfg(target_os = "macos")]
                 "aeopen" => t.aeopen = Some(v.into()),
+                "minfile" => t.minfile = Some(v.into()),
+                #[cfg(target_os = "macos")]
+                "norestore" => t.norestore = true,
+                "pedit" => t.pedit = Some(v.into()),
                 "quitq" => t.quitq = v.split('+').filter_map(quit::Answer::parse).collect(),
                 "arows" => t.arows = true,
                 "press" => t.press = Some(v.into()),
@@ -616,12 +723,17 @@ impl Test {
                 "shotgate" => t.shotgate = Some(v.into()),
                 "lostfile" => t.lostfile = Some(v.into()),
                 "uopen" => t.uopen = Some(v.into()),
+                "menu" => t.menu = Some(v.into()),
+                "menudump" => t.menudump = Some(v.into()),
+                "keys" => t.keys = Some(v.into()),
+                "menubar" => t.nobar = v == "off",
+                "setlang" => t.setlang = Some(v.into()),
                 // main's, before the MCP dispatch
                 "zoom" => t.zoom = v.parse().ok(),
                 "gpu-open-fail" => {}
                 // the GPU check child's
                 "gpu-check-fail" | "gpu-check-crash" | "gpu-check-exit" | "gpu-check-hang" => {}
-                _ => eprintln!("X5DESK_TEST: unknown token {w}"),
+                _ => eprintln!("XODESK_TEST: unknown token {w}"),
             }
         }
         // the preview's lens preset, as the Viewer's
@@ -688,7 +800,7 @@ fn disks(real: bool, mount: Vec<PathBuf>) -> Option<disk::Watch> {
 /// The live preview's pictures a step of the hook's `capture: preview` line takes: about 5 s at the camera's 30 fps.
 const PREVIEW_STEP: u64 = 150;
 
-/// What the test hook says of the Capture screen's live preview while the Camera place shows (`x5desk: capture:
+/// What the test hook says of the Capture screen's live preview while the Camera place shows (`xodesk: capture:
 /// preview: <n> pictures shown`, `… none` once it stopped): the pictures it showed (`n`,
 /// [`capture::Capture::pictures`]), in steps of [`PREVIEW_STEP`], so a line comes every few seconds while it runs; none
 /// without a preview.
@@ -712,11 +824,11 @@ struct Window<'a> {
     viewer: Arc<library::agent::Viewer>,
 }
 
-/// x5desk's window hosts agents at endpoint `ep` (`mcp::window::Hosting`: the takeover on its runtime, then a host
+/// XoDesk's window hosts agents at endpoint `ep` (`mcp::window::Hosting`: the takeover on its runtime, then a host
 /// over the window's own camera and capture workers): with `dir` (under the hook) the agent folder, log and kept files
-/// there, the tiers from `tiers` (else the environment's, as a hook's `x5desk mcp`); without it the user's, as `x5desk
+/// there, the tiers from `tiers` (else the environment's, as a hook's `xodesk mcp`); without it the user's, as `XoDesk
 /// mcp` keeps them. Tiers come from the agents' own config only, never from the window's settings. Renders run in its
-/// worker process (`x5desk mcp render-worker`, on `gpu` when the window has its own pick: `mcp::remote::Remote`, the
+/// worker process (`xodesk mcp render-worker`, on `gpu` when the window has its own pick: `mcp::remote::Remote`, the
 /// catalog from the tables, no engine here), never on the window's GPU. The host reads, off the UI thread, whether the
 /// window uses the camera's session (its live preview runs, an output shows the preview, the Camera place shows) and
 /// what it encodes (the RTMP stream, the user's video export). Agents' player tools drive its Viewer's player
@@ -749,7 +861,7 @@ fn hosting(
         player: Some(w.viewer.clone()),
     };
     let exe = mcp::cli::exe();
-    let x = exe.clone().unwrap_or_else(|| "x5desk".into());
+    let x = exe.clone().unwrap_or_else(|| "xodesk".into());
     let r = mcp::remote::Remote::new(export::agent::catalog(), move || {
         worker_cmd(&x, gpu.as_deref())
     });
@@ -762,7 +874,7 @@ fn hosting(
         gpu_child: exe,
         ..Default::default()
     };
-    let h = mcp::window::Hosting::start(o, a, ep).inspect_err(|e| eprintln!("x5desk: {e}"))?;
+    let h = mcp::window::Hosting::start(o, a, ep).inspect_err(|e| eprintln!("xodesk: {e}"))?;
     let l = h.handle();
     w.viewer.roots(move || l.read_roots());
     Ok(h)
@@ -891,7 +1003,7 @@ pub fn errors(dev: &wgpu::Device, mark: Option<(PathBuf, wgpu::AdapterInfo)>) {
             panic!("wgpu error: {e}");
         }
         RACE.store(true, Relaxed);
-        eprintln!("x5desk: surface reconfigure overlapped another thread's submit; retrying it");
+        eprintln!("xodesk: surface reconfigure overlapped another thread's submit; retrying it");
     }));
 }
 
@@ -905,7 +1017,7 @@ fn fault(e: &wgpu::Error, d: &wgpu::Device, m: &Mark) {
     if m.1.load(Relaxed) {
         return;
     }
-    eprintln!("x5desk: wgpu error with no loss reported; polling the device");
+    eprintln!("xodesk: wgpu error with no loss reported; polling the device");
     if catch_unwind(AssertUnwindSafe(|| d.poll(wgpu::PollType::Poll))).is_err() {
         gone(m, &format!("wgpu error, then a failed poll: {e}"))
     }
@@ -918,15 +1030,15 @@ fn gone(m: &Mark, why: &str) {
         return;
     }
     let Some((f, i)) = &m.0 else {
-        return eprintln!("x5desk: the GPU's device was lost ({why})");
+        return eprintln!("xodesk: the GPU's device was lost ({why})");
     };
     match gpu::Lost::of(i, why).write(f) {
         Ok(()) => eprintln!(
-            "x5desk: the GPU's device was lost ({why}); remembered in {}",
+            "xodesk: the GPU's device was lost ({why}); remembered in {}",
             f.display()
         ),
         Err(e) => eprintln!(
-            "x5desk: the GPU's device was lost ({why}); {}: {e}",
+            "xodesk: the GPU's device was lost ({why}); {}: {e}",
             f.display()
         ),
     }
@@ -1100,6 +1212,30 @@ fn spot(ui: &mut egui::Ui, (name, d, _): Place, on: bool, full: bool, n: usize) 
     }
 }
 
+/// XoDesk's logo at the rail's top, 32 tall in a window too low for the places' names (`full` false); `menu`: the
+/// menus' button (Linux, Windows; `menu::popup`), its popup open or not, else a picture with the app's name as tooltip.
+fn logo(ui: &mut egui::Ui, full: bool, menu: Option<bool>) -> egui::Response {
+    use theme::*;
+    let sense = match menu {
+        Some(_) => egui::Sense::click(),
+        None => egui::Sense::hover(),
+    };
+    let h = if full { 40.0 } else { 32.0 };
+    let (r, res) = ui.allocate_exact_size(egui::vec2(40.0, h), sense);
+    let lit = menu.is_some_and(|open| open || res.hovered() || res.has_focus());
+    let (fill, line) = if lit { (LINE, QUIET) } else { (RAISED, LINE) };
+    let p = ui.painter();
+    p.rect(r, 11.0, fill, (1.0, line), egui::StrokeKind::Inside);
+    p.circle_stroke(r.center(), 22.0 / 24.0 * 8.0, (22.0 / 24.0 * 2.0, AMBER));
+    p.circle_filled(r.center(), 22.0 / 24.0 * 3.0, AMBER);
+    if menu.is_none() {
+        return res.on_hover_text("XoDesk");
+    }
+    res.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, t("Menu")));
+    res.on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(t("Menu (F10)"))
+}
+
 /// The camera on every screen: link and battery, the battery in the danger colour when low (the X5 shut down at 9 %
 /// with no word from the app, 2026-10-23). `b`: the capture worker's level first (it polls every 10 s).
 fn chip(ui: &mut egui::Ui, i: &camera::Info, b: Option<&link::pb::Battery>) {
@@ -1147,6 +1283,93 @@ fn chip(ui: &mut egui::Ui, i: &camera::Info, b: Option<&link::pb::Battery>) {
     });
 }
 
+/// The test hook's menus (`menu=`, `menudump=`, `keys=`, `setlang=` in `t`): a thread each, looking for its file every
+/// 100 ms; each time it appears, read and removed: the items it names clicked in the logo's popup by their press names
+/// (`menu::popup::names`, one a UI pass), the table dumped (in one write), the key specs queued, a line a UI pass, the
+/// locale switched. With macOS's menu bar up (`menu::native`) the items are performed through the bar, the dump
+/// compares it, and the keys are sent as real presses, one after another (`menu::mac`).
+fn menu_hooks(ctx: &egui::Context, t: &Test) {
+    let on_file = |k: &'static str, p: Option<PathBuf>, f: Box<dyn Fn(String) + Send>| {
+        if let Some(p) = p {
+            std::thread::spawn(move || {
+                loop {
+                    if let Ok(s) = std::fs::read_to_string(&p) {
+                        _ = std::fs::remove_file(&p);
+                        let l: Vec<&str> = s.lines().filter(|l| !l.is_empty()).collect();
+                        eprintln!("xodesk: {k}={}: {}", p.display(), l.join(" | "));
+                        f(s)
+                    }
+                    std::thread::sleep(Duration::from_millis(100))
+                }
+            });
+        }
+    };
+    let c = ctx.clone();
+    on_file(
+        "menu",
+        t.menu.clone(),
+        Box::new(move |s| {
+            #[cfg(target_os = "macos")]
+            if menu::native() {
+                return menu::mac::menu(s.split_whitespace().map(String::from).collect());
+            }
+            for id in s.split_whitespace() {
+                match menu::popup::names(id) {
+                    Some(n) => press::push(&c, n),
+                    None if menu::find(id).is_some() => {
+                        eprintln!("xodesk: menu: {id}: not in the popup")
+                    }
+                    None => eprintln!("xodesk: menu: {id}: no such item"),
+                }
+            }
+        }),
+    );
+    #[cfg(target_os = "macos")]
+    let c = ctx.clone();
+    on_file(
+        "menudump",
+        t.menudump.clone(),
+        Box::new(move |s| {
+            #[cfg(target_os = "macos")]
+            if menu::native() {
+                return menu::mac::dump(&c, s);
+            }
+            // its steps are the bar's alone
+            let _ = s;
+            let d = menu::dump(&menu::state(), menu::OS, &menu::recents());
+            eprintln!("xodesk: {}", d.join("\nxodesk: "))
+        }),
+    );
+    let c = ctx.clone();
+    on_file(
+        "keys",
+        t.keys.clone(),
+        Box::new(move |s| {
+            let v = s.split('\n').filter(|l| !l.is_empty()).map(String::from);
+            #[cfg(target_os = "macos")]
+            if menu::native() {
+                return menu::mac::keys(&c, v.collect());
+            }
+            menu::keys(&c, v)
+        }),
+    );
+    let c = ctx.clone();
+    on_file(
+        "setlang",
+        t.setlang.clone(),
+        Box::new(move |s| match l10n::find(s.trim()) {
+            Some(i) => {
+                l10n::set(i);
+                c.request_repaint()
+            }
+            None => eprintln!("xodesk: setlang: no locale {}", s.trim()),
+        }),
+    );
+    if t.nobar {
+        eprintln!("xodesk: menubar=off: no menu bar of the table's; the keymap takes its keys")
+    }
+}
+
 struct Shot {
     path: PathBuf,
     after: Duration,
@@ -1155,7 +1378,7 @@ struct Shot {
 }
 
 struct App {
-    /// x5desk's window hosting agents (unix): dropped first, as it ends over the camera and capture workers
+    /// XoDesk's window hosting agents (unix): dropped first, as it ends over the camera and capture workers
     #[cfg(unix)]
     hosting: Option<mcp::window::Hosting>,
     /// why it hosts none (its endpoint, its runtime), as Settings' AI agents says
@@ -1207,6 +1430,23 @@ struct App {
     hook: bool,
     /// the quit question while it shows; the test hook's answers to it, the next first (`quitq=`)
     quit: Option<quit::Ask>,
+    /// the unsaved project's question while it is up (`unsaved.rs`); whether the project has changes not saved, as the
+    /// end of the last `ui` pass saw them (`Editor::modified`, once a pass: `logic`'s word for macOS's Quit handlers)
+    unsaved: Option<unsaved::Ask>,
+    modified: bool,
+    /// the test hook's changes of the project asked for (`pedit=`), made by the next `ui` pass, as every edit is
+    pedits: u32,
+    /// the menus' state as the last `ui` pass published it (`menu::State`), which the keymap and the logo's popup read,
+    /// and File › Open Recent's entries with it (`menu::publish_recents` once they changed); the commands queued for
+    /// the next `ui` pass (the keymap's, the popup's picks, the inbox's asks); the popup
+    menu: menu::State,
+    recent: Vec<menu::Recent>,
+    due: Vec<menu::Due>,
+    popup: menu::popup::Popup,
+    /// macOS: the text's locale the menu bar's titles are in (`l10n::on`), retitled at the end of a `ui` pass once it
+    /// changed
+    #[cfg(target_os = "macos")]
+    lang: usize,
     quitq: Vec<quit::Answer>,
     /// under the hook's `askclose=` the screenshot shows the quit question: when that first showed
     qshot: bool,
@@ -1226,9 +1466,9 @@ struct App {
     zone: Option<(Instant, i64)>,
     /// under the hook: what the window's agents' parts said last on stderr, by key ([`App::say`])
     said: std::collections::HashMap<&'static str, String>,
-    /// UI passes drawn so far; whether the window is hidden (minimised or covered, as eframe knows it), as said last
-    /// under the hook, and as agents' `status` reads it (`visible`: shown); a window restored to ask is focused once
-    /// it shows (`App::logic`)
+    /// UI passes drawn so far; whether the window is hidden (minimised, hidden or covered, as eframe knows it; on
+    /// macOS minimised as AppKit says), as said last under the hook, and as agents' `status` reads it (`visible`:
+    /// shown); a window restored to ask is focused once it shows (`App::logic`)
     passes: u64,
     hid: bool,
     visible: Arc<AtomicBool>,
@@ -1236,9 +1476,19 @@ struct App {
     /// macOS: AppKit's occlusion read while the window was hidden last, said under the hook as it shows again
     #[cfg(target_os = "macos")]
     hidreads: u64,
-    /// macOS: whether the app is hidden (Cmd-H), as said last under the hook
+    /// macOS: whether the app is hidden (Cmd-H), and inactive (another app in front), as said last under the hook
     #[cfg(target_os = "macos")]
     apphid: bool,
+    #[cfg(target_os = "macos")]
+    appaway: bool,
+    /// macOS: a pass saw AppKit say minimised while egui's own flag did (`App::logic` puts egui's right after a restore
+    /// it was not told of)
+    #[cfg(target_os = "macos")]
+    akmin: bool,
+    /// macOS: the test hook's `norestore`: a close held up is not shown by the pass (only a plain Quit's handler shows
+    /// the window, `finder::close`)
+    #[cfg(target_os = "macos")]
+    norestore: bool,
     /// macOS, under the hook: the file Finder last opened in the Library, until the Library is idle with it
     #[cfg(target_os = "macos")]
     fopen: Option<PathBuf>,
@@ -1269,7 +1519,7 @@ impl Snaps {
                     let (w, h) = (img.size[0] as u32, img.size[1] as u32);
                     std::thread::spawn(move || {
                         if let Err(e) = png::write(&p, w, h, &px) {
-                            eprintln!("x5desk: {}: {e}", p.display())
+                            eprintln!("xodesk: {}: {e}", p.display())
                         }
                     });
                 }),
@@ -1280,7 +1530,7 @@ impl Snaps {
             self.told = half + 1;
             for r in cam.rows() {
                 eprintln!(
-                    "x5desk: dlrows: {:.1} s: {} · {} · {}",
+                    "xodesk: dlrows: {:.1} s: {} · {} · {}",
                     t.as_secs_f64(),
                     r.name,
                     r.s1,
@@ -1302,6 +1552,11 @@ impl App {
         lost: Option<settings::Gone>,
     ) -> App {
         theme::apply(&cc.egui_ctx);
+        // the menus' table owns the zoom and quit keys (`menu.rs`)
+        cc.egui_ctx.options_mut(|o| {
+            o.zoom_with_keyboard = false;
+            o.quit_shortcuts.clear()
+        });
         if let Some(z) = test.as_ref().and_then(|t| t.zoom) {
             cc.egui_ctx.set_zoom_factor(z)
         }
@@ -1366,7 +1621,7 @@ impl App {
                     x.settle();
                     (exp.set, exp.kept) = (x, Some(x))
                 }
-                Err(e) => eprintln!("x5desk: xset={k}: {e}"),
+                Err(e) => eprintln!("xodesk: xset={k}: {e}"),
             }
         }
         let (mut pane, dls) = test
@@ -1389,12 +1644,12 @@ impl App {
                     Some(Arc::new(x))
                 }
                 Err(e) => {
-                    eprintln!("x5desk: replay: {e}");
+                    eprintln!("xodesk: replay: {e}");
                     None
                 }
             }
         });
-        // `msim=`: mcp's simulated camera in that dir, which `x5desk mcp --sim` processes on it share (one camera)
+        // `msim=`: mcp's simulated camera in that dir, which `xodesk mcp --sim` processes on it share (one camera)
         let msim = (test.as_ref().and_then(|t| t.msim.clone())).and_then(|d| {
             let x = mcp::sim::Opts::default();
             let o = mcp::sim::Opts {
@@ -1405,7 +1660,7 @@ impl App {
                 ..x
             };
             (mcp::sim::Sim::new(&o))
-                .map_err(|e| eprintln!("x5desk: msim={}: {e}", d.display()))
+                .map_err(|e| eprintln!("xodesk: msim={}: {e}", d.display()))
                 .ok()
         });
         // `mslow=`: its answer to one request code comes so much later (an agent's photo that takes a while)
@@ -1417,7 +1672,7 @@ impl App {
             None => rep.clone().map(replay::connect),
         };
         for m in test.iter().flat_map(|t| t.unreal(sim.is_some())) {
-            eprintln!("x5desk: {}: {m}", camera::NOREAL)
+            eprintln!("xodesk: {}: {m}", camera::NOREAL)
         }
         let (mount, ble) = test
             .as_ref()
@@ -1450,13 +1705,13 @@ impl App {
             t.lib = t.lib.or(Some(library::Src::Card))
         }
         let replayed = sim.is_some();
-        // x5desk's window hosts agents at the endpoint (unix; under the hook `X5DESK_MCP_ENDPOINT` alone): its camera
+        // XoDesk's window hosts agents at the endpoint (unix; under the hook `XODESK_MCP_ENDPOINT` alone): its camera
         // worker connects nothing on its own until the takeover's outcome (`mcp::window`)
         #[cfg(unix)]
         let (hep, unhosted) = match mcp::endpoint::path(test.is_some()) {
             Ok(p) => (p, None),
             Err(e) => {
-                eprintln!("x5desk: the agents' endpoint: {e}; this window hosts no agents");
+                eprintln!("xodesk: the agents' endpoint: {e}; this window hosts no agents");
                 (None, Some(format!("the agents' endpoint: {e}")))
             }
         };
@@ -1489,7 +1744,7 @@ impl App {
             }
         }
         let mut cap = capture::Capture::new(&g, &cx, &cc.egui_ctx, cam.tap.clone(), ch.clone());
-        cap.real = real;
+        (cap.real, cap.log) = (real, test.is_some());
         let mut live = live::Live::new(&g, &cx, &cc.egui_ctx, test.as_ref().map(|t| t.out.clone()));
         // what the Library shows, as agents' player tools read it
         let slot = library::agent::Slot::default();
@@ -1580,7 +1835,7 @@ impl App {
                 .map(|d| mcp::config::Source::File(d.join("mcp")));
             let dir = adir.map(|d| {
                 d.unwrap_or_else(|| {
-                    std::env::temp_dir().join(format!("x5desk-window-{}", std::process::id()))
+                    std::env::temp_dir().join(format!("xodesk-window-{}", std::process::id()))
                 })
             });
             let gpu = worker_gpu(video::PICK.get(), g.passed_over.is_some());
@@ -1602,13 +1857,16 @@ impl App {
         #[cfg(unix)]
         match &hosting {
             None => cam.tap.lock().unwrap().defer = false,
-            // what shows its state (the Camera place's wait text) repaints as it changes
+            // what shows its state (the Camera place's wait text) repaints as it changes; macOS's Quit handlers read
+            // agents' work
             Some(h) => {
                 let c = cc.egui_ctx.clone();
-                h.on_change(move || c.request_repaint())
+                h.on_change(move || c.request_repaint());
+                #[cfg(target_os = "macos")]
+                finder::agents(h.handle());
             }
         }
-        // the hook's endpoint is `X5DESK_MCP_ENDPOINT` alone; while this window hosts, Activity reaches its host over
+        // the hook's endpoint is `XODESK_MCP_ENDPOINT` alone; while this window hosts, Activity reaches its host over
         // the window's own connection
         let ep = match at {
             Some(_) => mcp::endpoint::path(test.is_some()).map_err(|e| e.to_string()),
@@ -1636,71 +1894,130 @@ impl App {
                 while !p.exists() {
                     std::thread::sleep(Duration::from_millis(100))
                 }
-                eprintln!("x5desk: close={}: closing", p.display());
+                eprintln!("xodesk: close={}: closing", p.display());
                 MAY_CLOSE.store(true, Relaxed);
                 c.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Close);
                 c.request_repaint();
             });
         }
-        // `askclose=` (and on macOS `askquit=`, `hide=`): a close as the user's, which may ask, the app menu's Quit
-        // pressed, the app hidden, once the file is there
+        // `askclose=`, `pedit=` (and on macOS `askquit=`, `hide=`): a close as the user's, which may ask, and the
+        // project changed, each time the file appears (the file then removed), the app menu's Quit pressed, the app
+        // hidden, once the file is there
         let asks = test.as_ref().map_or(vec![], |t| {
             let close = || inbox::push(inbox::Ask::Close);
-            let v: [(_, fn(), _); 1] = [(t.askclose.clone(), close, "askclose: asking to quit")];
+            let edit = || inbox::push(inbox::Ask::Edit);
+            let v: [(_, fn(), _, _); 2] = [
+                (t.askclose.clone(), close, "askclose: asking to quit", true),
+                (t.pedit.clone(), edit, "pedit: changing the project", true),
+            ];
             #[cfg(target_os = "macos")]
             let v = v.into_iter().chain([
                 (
                     t.askquit.clone(),
                     finder::press_quit as fn(),
                     "askquit: asking to quit",
+                    false,
                 ),
-                (t.hide.clone(), finder::hide, "hide: hiding the app"),
+                (t.hide.clone(), finder::hide, "hide: hiding the app", false),
             ]);
             v.into_iter()
-                .filter_map(|(p, f, n)| Some((p?, f, n)))
+                .filter_map(|(p, f, n, again)| Some((p?, f, n, again)))
                 .collect::<Vec<_>>()
         });
-        for (p, f, n) in asks {
+        for (p, f, n, again) in asks {
             let c = cc.egui_ctx.clone();
             std::thread::spawn(move || {
-                while !p.exists() {
-                    std::thread::sleep(Duration::from_millis(100))
-                }
-                let (k, w) = n.split_once(": ").unwrap();
-                eprintln!("x5desk: {k}={}: {w}", p.display());
-                f();
-                // passes for 2 s, which say what came of it (AppKit hides an app, or performs, a little later)
-                for _ in 0..20 {
-                    std::thread::sleep(Duration::from_millis(100));
-                    c.request_repaint()
+                loop {
+                    while !p.exists() {
+                        std::thread::sleep(Duration::from_millis(100))
+                    }
+                    if again {
+                        _ = std::fs::remove_file(&p);
+                    }
+                    let (k, w) = n.split_once(": ").unwrap();
+                    eprintln!("xodesk: {k}={}: {w}", p.display());
+                    f();
+                    // passes for 2 s, which say what came of it (AppKit hides an app, or performs, a little later)
+                    for _ in 0..20 {
+                        std::thread::sleep(Duration::from_millis(100));
+                        c.request_repaint()
+                    }
+                    if !again {
+                        break;
+                    }
                 }
             });
         }
-        // macOS `aequit=`, `aeopen=`: each time the file appears, a quit Apple event to this process by its pid, its
-        // reason the file's four characters (none when empty), or an open-documents one with the file it names; the
-        // file then removed
+        // macOS `aequit=`, `aeopen=`, `minfile=`: each time the file appears, a quit Apple event to this process by its
+        // pid, its reason the file's four characters (none when empty), an open-documents one with the file it names,
+        // or the window minimised (the file's `away`: then another app in front; `restore`: restored as from the Dock
+        // instead); the file then removed
         #[cfg(target_os = "macos")]
         if let Some(t) = &test {
-            let evs = [(t.aequit.clone(), true), (t.aeopen.clone(), false)];
-            for (p, quit) in evs.into_iter().filter_map(|(p, q)| Some((p?, q))) {
+            enum Ev {
+                Quit,
+                Open,
+                Min,
+            }
+            let evs = [
+                (t.aequit.clone(), Ev::Quit),
+                (t.aeopen.clone(), Ev::Open),
+                (t.minfile.clone(), Ev::Min),
+            ];
+            for (p, ev) in evs.into_iter().filter_map(|(p, e)| Some((p?, e))) {
                 std::thread::spawn(move || {
                     loop {
                         if let Ok(s) = std::fs::read_to_string(&p) {
                             _ = std::fs::remove_file(&p);
                             let (s, d) = (s.trim(), p.display());
-                            if quit {
-                                let w = <[u8; 4]>::try_from(s.as_bytes()).ok();
-                                eprintln!("x5desk: aequit={d}: a quit event, reason {w:?}");
-                                finder::send_quit(w.map(u32::from_be_bytes))
-                            } else {
-                                eprintln!("x5desk: aeopen={d}: an open event, {s}");
-                                finder::send_open(std::path::Path::new(s))
+                            match ev {
+                                Ev::Quit => {
+                                    let w = <[u8; 4]>::try_from(s.as_bytes()).ok();
+                                    eprintln!("xodesk: aequit={d}: a quit event, reason {w:?}");
+                                    finder::send_quit(w.map(u32::from_be_bytes))
+                                }
+                                Ev::Open => {
+                                    eprintln!("xodesk: aeopen={d}: an open event, {s}");
+                                    finder::send_open(std::path::Path::new(s))
+                                }
+                                Ev::Min if s == "restore" => {
+                                    eprintln!(
+                                        "xodesk: minfile={d}: restoring the window as from the Dock"
+                                    );
+                                    finder::restore()
+                                }
+                                Ev::Min => {
+                                    let away = s == "away";
+                                    let w = away.then_some(", then another app in front");
+                                    let w = w.unwrap_or_default();
+                                    eprintln!("xodesk: minfile={d}: miniaturizing the window{w}");
+                                    finder::minimise(away)
+                                }
                             }
                         }
                         std::thread::sleep(Duration::from_millis(100))
                     }
                 });
             }
+        }
+        // elsewhere `minfile=`: each time the file appears, the window minimised through egui (as `min=`); the file
+        // then removed
+        #[cfg(not(target_os = "macos"))]
+        if let Some(p) = test.as_ref().and_then(|t| t.minfile.clone()) {
+            let c = cc.egui_ctx.clone();
+            std::thread::spawn(move || {
+                loop {
+                    if std::fs::read_to_string(&p).is_ok() {
+                        _ = std::fs::remove_file(&p);
+                        eprintln!(
+                            "xodesk: minfile={}: the window iconified through egui",
+                            p.display()
+                        );
+                        c.send_viewport_cmd(egui::ViewportCommand::Minimized(true))
+                    }
+                    std::thread::sleep(Duration::from_millis(100))
+                }
+            });
         }
         // `takenow=`: the hosting's "Take over now" once the file is there and the window waits (up to 30 s more), as
         // the Agents header's button does only then
@@ -1717,9 +2034,9 @@ impl App {
                     std::thread::sleep(Duration::from_millis(50))
                 }
                 match waits() {
-                    true => eprintln!("x5desk: takenow={}: taking over now", p.display()),
+                    true => eprintln!("xodesk: takenow={}: taking over now", p.display()),
                     false => eprintln!(
-                        "x5desk: takenow={}: the window does not wait: {:?}",
+                        "xodesk: takenow={}: the window does not wait: {:?}",
                         p.display(),
                         l.state()
                     ),
@@ -1735,7 +2052,7 @@ impl App {
                     if let Ok(s) = std::fs::read_to_string(&p) {
                         _ = std::fs::remove_file(&p);
                         let v: Vec<String> = s.split_whitespace().map(String::from).collect();
-                        eprintln!("x5desk: press={}: {}", p.display(), v.join(" "));
+                        eprintln!("xodesk: press={}: {}", p.display(), v.join(" "));
                         press::push(&c, v)
                     }
                     std::thread::sleep(Duration::from_millis(100))
@@ -1748,16 +2065,25 @@ impl App {
                 loop {
                     if let Ok(s) = std::fs::read_to_string(&p) {
                         _ = std::fs::remove_file(&p);
-                        eprintln!("x5desk: uopen={}: {}", p.display(), s.trim());
+                        eprintln!("xodesk: uopen={}: {}", p.display(), s.trim());
                         inbox::push(inbox::Ask::Show(s.trim().into()))
                     }
                     std::thread::sleep(Duration::from_millis(100))
                 }
             });
         }
+        // `menu=`, `menudump=`, `keys=`: each time the file appears, the items it names clicked (in the logo's popup,
+        // or through macOS's bar), the table dumped, its key specs queued (one a line); the file then removed
+        if let Some(t) = &test {
+            menu_hooks(&cc.egui_ctx, t);
+        }
+        #[cfg(target_os = "macos")]
+        let nobar = test.as_ref().is_some_and(|t| t.nobar);
         let quitq = test.as_ref().map_or(vec![], |t| t.quitq.clone());
         let qshot = test.as_ref().is_some_and(|t| t.askclose.is_some());
         let shotgate = test.as_ref().and_then(|t| t.shotgate.clone());
+        #[cfg(target_os = "macos")]
+        let norestore = test.as_ref().is_some_and(|t| t.norestore);
         let mut lib = library::Library::new(&g, &cx, &cc.egui_ctx, still, thumbs, test, slot);
         for p in cam.done() {
             lib.downloaded(&p);
@@ -1769,13 +2095,19 @@ impl App {
         #[cfg(target_os = "macos")]
         finder::wake(&cc.egui_ctx);
         inbox::wake(&cc.egui_ctx);
-        // macOS: the app menu's Quit (Cmd-Q) asks first, as the close button does (winit's menu is up by now)
+        // macOS: the menu bar of the table's in place of winit's one-menu bar, which is up by now (not under the hook's
+        // `menubar=off`, which keeps winit's); then its Quit (Cmd-Q) asks first, as the close button does
         #[cfg(target_os = "macos")]
-        finder::reroute();
-        let shot = std::env::var_os("X5DESK_SHOT").map(|p| Shot {
+        {
+            if !nobar {
+                menu::mac::install(cc)
+            }
+            finder::reroute();
+        }
+        let shot = std::env::var_os("XODESK_SHOT").map(|p| Shot {
             path: p.into(),
             after: Duration::from_secs_f64(
-                std::env::var("X5DESK_SHOT_AFTER")
+                std::env::var("XODESK_SHOT_AFTER")
                     .ok()
                     .and_then(|s| s.parse().ok())
                     .unwrap_or(1.0),
@@ -1817,6 +2149,15 @@ impl App {
             lostfile,
             hook,
             quit: None,
+            unsaved: None,
+            modified: false,
+            pedits: 0,
+            menu: menu::State::default(),
+            recent: vec![],
+            due: vec![],
+            popup: Default::default(),
+            #[cfg(target_os = "macos")]
+            lang: l10n::on(),
             quitq,
             qshot,
             qseen: None,
@@ -1837,6 +2178,12 @@ impl App {
             #[cfg(target_os = "macos")]
             apphid: false,
             #[cfg(target_os = "macos")]
+            appaway: false,
+            #[cfg(target_os = "macos")]
+            akmin: false,
+            #[cfg(target_os = "macos")]
+            norestore,
+            #[cfg(target_os = "macos")]
             fopen: None,
             snap,
             t0: Instant::now(),
@@ -1844,7 +2191,7 @@ impl App {
     }
 
     /// What a close would end now (`quit.rs`): agents' work through the window's host while it hosts (none on Windows,
-    /// where the window hosts nothing), the user's exports, whether the RTMP stream runs.
+    /// where the window hosts nothing), the user's exports, whether the RTMP stream runs, whether Go live is on.
     fn work(&self) -> quit::Work {
         #[cfg(unix)]
         let agents = (self.hosting.as_ref()).map_or_else(Default::default, |h| h.unfinished());
@@ -1854,6 +2201,7 @@ impl App {
             agents,
             exports: self.exp.busy(),
             stream: self.live.now()().0,
+            live: self.live.is_live(),
         }
     }
 
@@ -1867,8 +2215,10 @@ impl App {
     }
 
     /// The quit question's answer `a`: Quit when done refuses agents' new calls and waits (`App::logic` closes once
-    /// the work is done; its wait a showing of its own), Quit now closes, Cancel lets agents on again after Quit when
-    /// done. Said under the hook once it took effect.
+    /// the work is done; its wait a showing of its own), Quit now closes (both by [`App::quit_close`], which asks about
+    /// changes made meanwhile first), Cancel lets agents on again after Quit when done and keeps the project's changes
+    /// (no longer dropped by the unsaved project's Don't Save: the next close asks again). Said under the hook once it
+    /// took effect.
     fn answer(&mut self, ctx: &egui::Context, a: quit::Answer) {
         let Some(q) = &self.quit else { return };
         match a {
@@ -1883,23 +2233,70 @@ impl App {
                 ctx.request_repaint()
             }
             quit::Answer::Now => {
-                self.quit = None;
-                MAY_CLOSE.store(true, Relaxed);
-                ctx.send_viewport_cmd(egui::ViewportCommand::Close)
+                self.quit_close(ctx);
             }
             quit::Answer::Cancel => {
                 if self.quit.take().is_some_and(|q| q.when) {
                     self.quitting(false)
                 }
+                unsaved::cancel(&mut self.ed, unsaved::Route::Close)
             }
         }
         if self.hook {
-            eprintln!("x5desk: quit: answered {}", a.name())
+            eprintln!("xodesk: quit: answered {}", a.name())
+        }
+    }
+
+    /// The quit question's close (Quit now; Quit when done once the work is done): through `MAY_CLOSE`, asking
+    /// nothing again, unless the project got changes under the question that are neither saved nor dropped (a
+    /// tracking, auto framing or auto edit run that ended meanwhile, an editor dialog's pick): then a close as any
+    /// other (Quit when done's wait over, agents let on again), which `logic`'s trigger holds up, the window shown, for
+    /// the unsaved project's question; its Save or Don't Save asks for the close again, the quit question following
+    /// while work runs. Whether it closes.
+    fn quit_close(&mut self, ctx: &egui::Context) -> bool {
+        let waited = self.quit.take().is_some_and(|q| q.when);
+        let pending = unsaved::pending(&self.ed);
+        match pending {
+            true if waited => self.quitting(false),
+            true => {}
+            false => MAY_CLOSE.store(true, Relaxed),
+        }
+        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        !pending
+    }
+
+    /// The unsaved project's question for `route` (`unsaved.rs`), drawn by `ui`; a close while it is up takes it over.
+    fn ask_unsaved(&mut self, route: unsaved::Route) {
+        self.unsaved = Some(unsaved::ask(self.unsaved, route))
+    }
+
+    /// What the unsaved project's answer, or its Save As's pick, leads to (`unsaved::Then`): the Edit place shown, the
+    /// question kept for Save As's pick, Open Project…'s dialog (either refused while another of the editor's dialogs
+    /// is up: the question cancelled, the Edit place showing why), the close asked again (no `MAY_CLOSE`: the quit
+    /// question follows while work runs).
+    fn unsaved_then(&mut self, ctx: &egui::Context, t: unsaved::Then) {
+        if t.edit {
+            self.tab = Tab::Editor
+        }
+        self.unsaved = t.ask;
+        if t.save_as
+            && !self.ed.save_as()
+            && let Some(q) = self.unsaved.take()
+        {
+            let t = unsaved::saved(&mut self.ed, q, false);
+            return self.unsaved_then(ctx, t);
+        }
+        // refused while another of the editor's dialogs is up, its error then shown on the Edit place
+        if t.open && !self.ed.open_dialog() {
+            self.tab = Tab::Editor
+        }
+        if t.close {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close)
         }
     }
 
     /// Under the hook: what the window's agents' part `key` says now (`s`; none: nothing), on stderr when it changed
-    /// (`x5desk: <key>: <s>`, `… none` once it said something).
+    /// (`xodesk: <key>: <s>`, `… none` once it said something).
     fn say(&mut self, key: &'static str, s: Option<String>) {
         if !self.hook {
             return;
@@ -1911,9 +2308,39 @@ impl App {
             (None, None) => return,
         };
         if was != Some(&s) {
-            eprintln!("x5desk: {key}: {s}");
+            eprintln!("xodesk: {key}: {s}");
             self.said.insert(key, s);
         }
+    }
+
+    /// Under the hook: the editor's undo and redo depths and the Library's search words (none said before the search
+    /// was first used), the interface's size, full screen, Help's page, whether the Viewer's player or movie plays and,
+    /// paused, its frame, when they changed.
+    fn say_menus(&mut self, ctx: &egui::Context) {
+        let (u, r) = self.ed.depths();
+        let full = ctx.input(|i| i.viewport().fullscreen) == Some(true);
+        let mut lines = vec![
+            ("editor: history", format!("{u}/{r}")),
+            ("window: zoom", format!("{:.1}", ctx.zoom_factor())),
+            ("window: full screen", ["off", "on"][full as usize].into()),
+            ("help: page", self.help.page.name().into()),
+        ];
+        if let Some((playing, k)) = self.lib.at() {
+            lines.push(("viewer:", ["paused", "playing"][playing as usize].into()));
+            // while it plays it moves by itself
+            if !playing {
+                lines.push(("viewer: frame", k.to_string()))
+            }
+        }
+        for (k, s) in lines {
+            if self.said.get(k) != Some(&s) {
+                eprintln!("xodesk: {k} {s}");
+                self.said.insert(k, s);
+            }
+        }
+        let q = self.lib.query().to_string();
+        let q = Some(q).filter(|q| !q.is_empty() || self.said.contains_key("library: search"));
+        self.say("library: search", q)
     }
 
     /// What the shown place says of agents, set before it draws (unix: this window's hosting, or why it has none):
@@ -2048,7 +2475,7 @@ impl App {
             Some(Act::Resume) => h.pause(false),
             Some(Act::Stop) => self.stop = Some(false),
             Some(Act::Log) => match (h.log(), self.hook) {
-                (Some(p), true) => eprintln!("x5desk: activity: show log: {}", p.display()),
+                (Some(p), true) => eprintln!("xodesk: activity: show log: {}", p.display()),
                 (Some(p), false) => self.act.err = export::reveal(&p).err(),
                 (None, _) => {}
             },
@@ -2061,7 +2488,7 @@ impl App {
                 (true, _) => {
                     if self.hook {
                         eprintln!(
-                            "x5desk: disconnect: pressed again: the agent's recording is being stopped"
+                            "xodesk: disconnect: pressed again: the agent's recording is being stopped"
                         )
                     }
                 }
@@ -2073,7 +2500,7 @@ impl App {
             let a = confirm::stop(&h.unfinished());
             if !shown && self.hook {
                 eprintln!(
-                    "x5desk: activity: stop asked: {} {}",
+                    "xodesk: activity: stop asked: {} {}",
                     a.intro,
                     a.lines.join("; ")
                 )
@@ -2083,12 +2510,12 @@ impl App {
                 self.stop = None;
                 if self.hook {
                     let s = if yes { "yes" } else { "no" };
-                    eprintln!("x5desk: activity: stop answered {s}")
+                    eprintln!("xodesk: activity: stop answered {s}")
                 }
                 if yes {
                     h.pause(true);
                     if self.hook && h.paused() {
-                        eprintln!("x5desk: activity: stop: agents paused")
+                        eprintln!("xodesk: activity: stop: agents paused")
                     }
                     let n = h.stop_jobs();
                     let (l, hook) = (h.handle(), self.hook);
@@ -2097,7 +2524,7 @@ impl App {
                         if hook {
                             let r = r.as_deref().unwrap_or("none");
                             eprintln!(
-                                "x5desk: activity: stopped agents' jobs: {n}; their recording: {r}"
+                                "xodesk: activity: stopped agents' jobs: {n}; their recording: {r}"
                             )
                         }
                     });
@@ -2117,7 +2544,7 @@ impl App {
             if let Some(w) = gone {
                 self.disc = None;
                 if self.hook {
-                    eprintln!("x5desk: disconnect: withdrawn: {w}")
+                    eprintln!("xodesk: disconnect: withdrawn: {w}")
                 }
             }
         }
@@ -2125,19 +2552,19 @@ impl App {
             let since = h.recording().map_or(since, |r| r.since);
             let a = confirm::disconnect(since);
             if !shown && self.hook {
-                eprintln!("x5desk: disconnect: asked: {}", a.intro)
+                eprintln!("xodesk: disconnect: asked: {}", a.intro)
             }
             self.disc = Some((since, true));
             if let Some(yes) = confirm::show(ctx, &a) {
                 self.disc = None;
                 if self.hook {
                     let s = if yes { "yes" } else { "no" };
-                    eprintln!("x5desk: disconnect: answered {s}")
+                    eprintln!("xodesk: disconnect: answered {s}")
                 }
                 if yes {
                     h.pause(true);
                     if self.hook && h.paused() {
-                        eprintln!("x5desk: disconnect: agents paused")
+                        eprintln!("xodesk: disconnect: agents paused")
                     }
                     let (l, tx, hook) = (h.handle(), self.cam.cmds(), self.hook);
                     let busy = self.discing.clone();
@@ -2147,7 +2574,7 @@ impl App {
                         if hook {
                             let r = r.as_deref().unwrap_or("none");
                             eprintln!(
-                                "x5desk: disconnect: the agent's recording: {r}; disconnecting"
+                                "xodesk: disconnect: the agent's recording: {r}; disconnecting"
                             )
                         }
                         let _ = tx.send(camera::Cmd::Disconnect);
@@ -2167,6 +2594,12 @@ impl App {
 }
 
 impl eframe::App for App {
+    /// Before each pass, logic-only ones too: the keys injected for egui (`menu::INJECT`: the menus' Undo, Redo and
+    /// Select All for a text field, the popup's ↓ after F10, the test hook's `keys=`) join its events.
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
+        menu::drain(raw)
+    }
+
     /// The window closed (its close button, Alt-F4, a plain Quit on macOS, once the quit question let it; a logout,
     /// restart or shutdown, through AppKit's `terminate:`, `finder.rs`; the lost GPU alert's restart, the test hooks):
     /// the exit is bounded from here ([`watch`]: longer by the agents' host's bound while the window hosts), then the
@@ -2195,45 +2628,97 @@ impl eframe::App for App {
             let s = t.elapsed().as_secs_f64();
             match (hosted, done) {
                 (false, _) => {}
-                (true, true) => eprintln!("x5desk: agents: the endpoint handed back in {s:.1} s"),
+                (true, true) => eprintln!("xodesk: agents: the endpoint handed back in {s:.1} s"),
                 (true, false) => eprintln!(
-                    "x5desk: agents: the endpoint handed back, its host not ended in {s:.1} s: the next host settles \
+                    "xodesk: agents: the endpoint handed back, its host not ended in {s:.1} s: the next host settles \
                      what it left"
                 ),
             }
         }
         // the test hook: what the Library lists as downloaded, and the camera's download rows (an agent's download
-        // joins neither); its recent list (an agent's open does not join it)
+        // joins neither); its recent list (an agent's open does not join it), the editor's media
         if self.hook {
             let rows: Vec<_> = self.cam.rows().into_iter().map(|r| r.name).collect();
             eprintln!(
-                "x5desk: library: downloaded {:?}; download rows {rows:?}",
+                "xodesk: library: downloaded {:?}; download rows {rows:?}",
                 self.lib.downloads()
             );
-            eprintln!("x5desk: library: recent {:?}", self.lib.recents());
+            eprintln!("xodesk: library: recent {:?}", self.lib.recents());
+            eprintln!("xodesk: library: media {:?}", self.lib.videos());
         }
         self.ed.stop();
         self.lab.stop();
     }
 
-    /// Before each UI frame, and alone while eframe draws nothing for the hidden window (minimised, covered as winit
-    /// reports it) after a repaint request; twice in a discarded pass. No UI here: macOS's occlusion ([`HIDDEN`]),
-    /// whether the window is shown (agents' `status`), the asks of other threads and AppKit's callbacks (`inbox.rs`),
-    /// the quit trigger (a close while work would end with it is held up: `CancelClose`, a minimised window restored,
-    /// a hidden app unhidden and the app activated (macOS), the window focused, again once it shows after a restore,
-    /// the quit question then shown by `ui`), Quit when done's close once the work is done (looked at every 250 ms
-    /// while it waits). Nothing here repaints at frame rate.
+    /// Before each UI frame, and alone while eframe draws nothing for the hidden window (minimised or covered as egui
+    /// knows it) after a repaint request; twice in a discarded pass. No UI here: macOS's occlusion ([`HIDDEN`]),
+    /// whether the window is shown (agents' `status`), on macOS egui's minimised flag put right after a restore it was
+    /// not told of and whether a close would ask by the pass's side of the work (`finder::ASKS`: the user's exports, a
+    /// live output, an unsaved project not dropped; for the Quit handlers), the asks of other threads and AppKit's
+    /// callbacks (`inbox.rs`), the quit trigger (a close while work would end with it, or while the project has
+    /// changes neither saved nor dropped, `quit::would_ask`, is held up: `CancelClose`, a minimised window restored (on
+    /// macOS minimised as AppKit says: egui hears only of its own `Minimized`), a hidden app unhidden and the app
+    /// activated (macOS), the window focused, again once it shows after a restore, then `ui` shows the unsaved
+    /// project's question, else the quit question, unless that is up), Quit when done's close once the work is done
+    /// (looked at every 250 ms while it waits; [`App::quit_close`]). Nothing here repaints at frame rate.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        let (hid, close, min) = ctx.input(|i| {
+        let (emin, occluded, close) = ctx.input(|i| {
             let v = i.viewport();
-            let min = v.minimized == Some(true);
-            (min || v.occluded == Some(true), v.close_requested(), min)
+            (
+                v.minimized == Some(true),
+                v.occluded == Some(true),
+                v.close_requested(),
+            )
         });
         // off the main thread (the UI test) there is no NSApplication to ask; under the hook a change is said, and
         // the reads while the window is hidden counted
         #[cfg(target_os = "macos")]
         let app =
             objc2::MainThreadMarker::new().map(objc2_app_kit::NSApplication::sharedApplication);
+        // macOS: AppKit's answer alone. egui knows the window minimised only by its own `Minimized` (egui-winit reads
+        // AppKit's state at the start alone, emilk/egui#3494), so it never hears of a minimise the user made (the
+        // yellow button, Cmd-M), nor of a restore from the Dock after its own
+        #[cfg(target_os = "macos")]
+        let min = match &app {
+            Some(a) => a.windows().iter().any(|w| w.isMiniaturized()),
+            None => emin,
+        };
+        #[cfg(not(target_os = "macos"))]
+        let min = emin;
+        // macOS: eframe draws by egui's ViewportInfo (its own minimised flag, or occlusion), so egui's flag is put
+        // right once AppKit restored a window egui minimised (winit's restore of a window not miniaturised does
+        // nothing); only after a pass saw AppKit say minimised too, which it may not while its minimise animates
+        #[cfg(target_os = "macos")]
+        if app.is_some() {
+            match (emin, min) {
+                (false, _) => self.akmin = false,
+                (true, true) => self.akmin = true,
+                (true, false) if self.akmin => {
+                    self.akmin = false;
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false))
+                }
+                (true, false) => {}
+            }
+        }
+        // macOS: the menu bar's Edit responder between winit's view and the window, should winit have reset the slot
+        #[cfg(target_os = "macos")]
+        if app.is_some() {
+            menu::mac::rechain()
+        }
+        // macOS: whether a close would ask by the pass's side (`finder::ASKS`: the user's exports, a live output, an
+        // unsaved project not dropped, as the end of the last `ui` pass saw it) for a plain Quit's handler
+        // (`finder::close`), which reads agents' work itself; never `self.work()`, a pass old for agents (each pass:
+        // `idle` stops at the first job not over)
+        #[cfg(target_os = "macos")]
+        finder::ASKS.store(
+            quit::pass_would_ask(
+                !self.exp.idle(),
+                self.live.is_live(),
+                self.modified && !self.ed.dropped,
+            ),
+            Relaxed,
+        );
+        let hid = min || occluded;
         #[cfg(target_os = "macos")]
         if let Some(app) = &app {
             use objc2_app_kit::NSApplicationOcclusionState as O;
@@ -2243,14 +2728,20 @@ impl eframe::App for App {
             }
             if HIDDEN.swap(h, Relaxed) != h && self.hook {
                 let s = if h { "all covered" } else { "visible" };
-                eprintln!("x5desk: window: AppKit says {s}")
+                eprintln!("xodesk: window: AppKit says {s}")
             }
             let a = app.isHidden();
             if a != self.apphid && self.hook {
                 let s = if a { "hidden" } else { "shown" };
-                eprintln!("x5desk: window: the app {s}")
+                eprintln!("xodesk: window: the app {s}")
             }
             self.apphid = a;
+            let a = !app.isActive();
+            if a != self.appaway && self.hook {
+                let s = if a { "inactive" } else { "active" };
+                eprintln!("xodesk: window: the app {s}")
+            }
+            self.appaway = a;
         }
         if self.hook && hid != self.hid {
             #[cfg(target_os = "macos")]
@@ -2266,7 +2757,7 @@ impl eframe::App for App {
             #[cfg(not(target_os = "macos"))]
             let k = "";
             let s = if hid { "hidden" } else { "shown again" };
-            eprintln!("x5desk: window: {s} after {} UI passes{k}", self.passes)
+            eprintln!("xodesk: window: {s} after {} UI passes{k}", self.passes)
         }
         self.hid = hid;
         self.visible.store(!hid, Relaxed);
@@ -2276,7 +2767,7 @@ impl eframe::App for App {
             self.refocus = false;
             ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
             if self.hook {
-                eprintln!("x5desk: window: focused again once restored")
+                eprintln!("xodesk: window: focused again once restored")
             }
         }
         for a in inbox::take() {
@@ -2289,27 +2780,57 @@ impl eframe::App for App {
                     self.lib.open(&p);
                     ctx.request_repaint()
                 }
+                // the test hook's change of the project, made by the next `ui` pass (none while the window is hidden),
+                // as every edit is: no ask here touches the project, which `finder::ASKS` (above) takes as the end of
+                // the last `ui` pass saw it
+                inbox::Ask::Edit => {
+                    self.pedits += 1;
+                    ctx.request_repaint()
+                }
+                #[cfg(target_os = "macos")]
+                inbox::Ask::Menu { cmd, fronted } => self.menu_ask(ctx, cmd, fronted, min),
             }
         }
-        if close && !MAY_CLOSE.load(Relaxed) && !self.work().is_empty() {
+        // the work and the project's changes read fresh, at a close alone
+        let ask = (close && !MAY_CLOSE.load(Relaxed))
+            .then(|| unsaved::first(&self.work(), unsaved::pending(&self.ed)))
+            .flatten();
+        if let Some(ask) = ask {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            if min {
-                ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
-                self.refocus = true;
-            }
+            // the test hook's `norestore` (macOS) leaves showing the window to a plain Quit's handler
             #[cfg(target_os = "macos")]
-            if let Some(app) = &app {
-                // a hidden app's windows are ordered out, which `Focus` leaves so (the Dock's Quit does not unhide it)
-                if app.isHidden() {
-                    app.unhide(None)
+            let show = !self.norestore;
+            #[cfg(not(target_os = "macos"))]
+            let show = true;
+            if show {
+                if min {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+                    self.refocus = true;
                 }
-                // the Dock's Quit leaves another app in front, and a minimised window's `Focus` activates nothing
-                // (`activate` is macOS 14's; winit's `Focus` calls this one too)
-                #[allow(deprecated)]
-                app.activateIgnoringOtherApps(true);
+                #[cfg(target_os = "macos")]
+                if let Some(app) = &app {
+                    // a hidden app's windows are ordered out, which `Focus` leaves so (the Dock's Quit does not unhide
+                    // it)
+                    if app.isHidden() {
+                        app.unhide(None)
+                    }
+                    // the Dock's Quit leaves another app in front, and a minimised window's `Focus` activates nothing
+                    // (`activate` is macOS 14's; winit's `Focus` calls this one too)
+                    #[allow(deprecated)]
+                    app.activateIgnoringOtherApps(true);
+                }
+                ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
             }
-            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
-            self.quit.get_or_insert_default();
+            // the unsaved project's question first (a close takes New's or Open…'s over), else the quit question; one
+            // that is up already stays alone, its own close asking about the project first (`App::quit_close`)
+            match ask {
+                unsaved::First::Unsaved if self.quit.is_none() => {
+                    self.ask_unsaved(unsaved::Route::Close)
+                }
+                _ => {
+                    self.quit.get_or_insert_default();
+                }
+            }
             ctx.request_repaint();
         }
         let w = (self.quit.as_ref())
@@ -2323,11 +2844,8 @@ impl eframe::App for App {
             }
             match w.done(q.out) {
                 true => {
-                    self.quit = None;
-                    MAY_CLOSE.store(true, Relaxed);
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                    if self.hook {
-                        eprintln!("x5desk: quit: the work is done; closing")
+                    if self.quit_close(ctx) && self.hook {
+                        eprintln!("xodesk: quit: the work is done; closing")
                     }
                 }
                 false => ctx.request_repaint_after(Duration::from_millis(250)),
@@ -2338,8 +2856,26 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.passes += 1;
-        // the hook's next button to press by name (`press=`)
+        // the hook's next button to press by name (`press=`), its next key spec (`keys=`)
         press::begin(&ctx);
+        if menu::seen() {
+            ctx.request_repaint()
+        }
+        // the menus' keys, before anything reads the events (`menu::keymap`; those injected for egui left to it); their
+        // commands run after the ticks. Before them the logo's popup: such a key closes it, and once it closed the
+        // focus it found goes back, the keymap's text state with it
+        let inj = menu::fresh();
+        self.popup.typed(&ctx, menu::OS, &inj);
+        if let Some(f) = self.popup.give_back(&ctx) {
+            self.menu = f.over(self.menu)
+        }
+        let k = menu::keymap(&ctx, &self.menu, menu::native(), menu::OS, inj);
+        let due = |cmd| menu::Due { cmd, found: None };
+        self.due.extend(k.cmds.into_iter().map(due));
+        self.popup.f10 = k.f10;
+        if k.f10 && self.hook {
+            eprintln!("xodesk: menu: f10")
+        }
         if let Some(w) = &mut self.snap {
             w.tick(&ctx, &self.cam)
         }
@@ -2348,7 +2884,7 @@ impl eframe::App for App {
         let now = self.t0.elapsed();
         match self.lose.take_if(|l| now >= l.0) {
             Some((_, d)) => {
-                eprintln!("x5desk: gpu-lose: Device::destroy, then a poll");
+                eprintln!("xodesk: gpu-lose: Device::destroy, then a poll");
                 d.destroy();
                 _ = d.poll(wgpu::PollType::wait_indefinitely())
             }
@@ -2368,7 +2904,7 @@ impl eframe::App for App {
         #[cfg(target_os = "macos")]
         if self.hook {
             for p in &asked {
-                eprintln!("x5desk: finder: asked to open {}", p.display())
+                eprintln!("xodesk: finder: asked to open {}", p.display())
             }
         }
         #[cfg(not(target_os = "macos"))]
@@ -2390,7 +2926,7 @@ impl eframe::App for App {
             if self.lib.idle()
                 && let Some(p) = self.fopen.take()
             {
-                eprintln!("x5desk: finder: {} shown, the Library idle", p.display())
+                eprintln!("xodesk: finder: {} shown, the Library idle", p.display())
             }
         }
         self.lib.tick([self.cam.dest(), &self.exp.dest]);
@@ -2422,7 +2958,7 @@ impl eframe::App for App {
                 .as_ref()
                 .filter(|x| self.hook && Some(*x) != self.set.hosts.as_ref())
             {
-                eprintln!("x5desk: settings: agents: {}", x.text)
+                eprintln!("xodesk: settings: agents: {}", x.text)
             }
             self.set.hosts = h;
             if self.hosting.is_some() {
@@ -2431,7 +2967,24 @@ impl eframe::App for App {
         }
         // what the shown place says of agents (Activity's header, Settings' button, the Camera place's)
         self.agents_state(&ctx);
+        // the test hook's changes of the project (`pedit=`, taken by `logic`), as a slider's: an undo step once the
+        // editor syncs
+        for _ in 0..std::mem::take(&mut self.pedits) {
+            let x = &mut self.ed.x;
+            x.denoise = Some(x.denoise.map_or(0.5, |d| d / 2.0));
+            eprintln!("xodesk: pedit: the project changed");
+        }
         self.ed.tick(self.tab == Tab::Editor);
+        // the unsaved project's Save As picked (whatever place shows): on to what it asked for, or cancelled
+        if let Some(q) = self.unsaved.filter(|q| q.saving)
+            && let Some(ok) = self.ed.saved_as()
+        {
+            let t = unsaved::saved(&mut self.ed, q, ok);
+            self.unsaved_then(&ctx, t)
+        }
+        // the menus' commands: the camera's and the editor's state this pass's, before the screens take what they ask
+        // for (Auto Edit, Add to Timeline, Export) and draw (the shutter's press)
+        self.run_due(&ctx);
         // the Effects tab: the selected clip's recording, a finished tracking and auto framing run of it (the
         // editor's, else the Viewer's)
         let spec = self.ed.spec();
@@ -2456,7 +3009,7 @@ impl eframe::App for App {
                 Ok(false) if now => self.tab = Tab::Activity,
                 Ok(false) => {}
                 Err(e) => {
-                    eprintln!("x5desk lab: {e}");
+                    eprintln!("xodesk lab: {e}");
                     self.lab.err = Some(e);
                 }
             }
@@ -2493,7 +3046,7 @@ impl eframe::App for App {
                 Err(e) => Err(e),
             };
             if let Err(e) = r {
-                eprintln!("x5desk editor: export: {e}");
+                eprintln!("xodesk editor: export: {e}");
                 self.ed.err = Some(e);
             }
         }
@@ -2522,7 +3075,7 @@ impl eframe::App for App {
                 && self.lib.spec().is_some()
             {
                 *said = true;
-                eprintln!("x5desk: exportfile: the exports wait for {}", p.display())
+                eprintln!("xodesk: exportfile: the exports wait for {}", p.display())
             }
             ctx.request_repaint_after(Duration::from_millis(100))
         }
@@ -2535,17 +3088,17 @@ impl eframe::App for App {
             self.exp.source(s);
             for e in ex {
                 if let Err(x) = self.exp.auto(&e) {
-                    eprintln!("x5desk: export={e}: {x}");
+                    eprintln!("xodesk: export={e}: {x}");
                 }
             }
             for p in fr {
                 if let Err(e) = self.exp.grab(p) {
-                    eprintln!("x5desk: frame: {e}");
+                    eprintln!("xodesk: frame: {e}");
                 }
             }
             if self.exportfile.is_some() {
                 eprintln!(
-                    "x5desk: exportfile: queued, {} running or waiting",
+                    "xodesk: exportfile: queued, {} running or waiting",
                     self.exp.busy()
                 )
             }
@@ -2573,24 +3126,16 @@ impl eframe::App for App {
                 ui.spacing_mut().item_spacing.y = 4.0;
                 let mut go = None;
                 ui.vertical_centered(|ui| {
+                    // the menus' popup where no menu bar of the table's is up (macOS's)
+                    if !menu::native() {
+                        let draw = |ui: &mut egui::Ui, open| logo(ui, full, Some(open));
+                        let (s, r) = (&self.menu, &self.recent);
+                        let d = (self.popup).show(ui, s, menu::OS, hook, r, draw);
+                        self.due.extend(d)
+                    } else if full {
+                        logo(ui, full, None);
+                    }
                     if full {
-                        let (r, res) =
-                            ui.allocate_exact_size(egui::vec2(40.0, 40.0), egui::Sense::hover());
-                        let p = ui.painter();
-                        p.rect(
-                            r,
-                            11.0,
-                            theme::RAISED,
-                            (1.0, theme::LINE),
-                            egui::StrokeKind::Inside,
-                        );
-                        p.circle_stroke(
-                            r.center(),
-                            22.0 / 24.0 * 8.0,
-                            (22.0 / 24.0 * 2.0, theme::AMBER),
-                        );
-                        p.circle_filled(r.center(), 22.0 / 24.0 * 3.0, theme::AMBER);
-                        res.on_hover_text("x5desk");
                         ui.add_space(10.0);
                     }
                     for (i, p) in PLACES.into_iter().enumerate().take(TOP) {
@@ -2618,14 +3163,23 @@ impl eframe::App for App {
                     self.tab = self.last[i]
                 }
             });
-        // the screen under the sheet or a question (the quit question, Stop agents' jobs, the Disconnect question)
-        // takes no keys (the player's Space and arrows, the Capture place's shutter, typed into the sheet; Escape is
-        // the question's)
-        let asks = self.quit.is_some() || self.stop.is_some() || self.disc.is_some();
+        // the screen under the sheet or a question (the quit question, the unsaved project's while it shows, Stop
+        // agents' jobs, the Disconnect question, a start's alert on the GPU) takes no keys (the player's Space and
+        // arrows, the Capture place's shutter, the editor's S, K and Delete, typed into the sheet; Escape is the
+        // question's)
+        let asks = self.quit.is_some()
+            || self.unsaved.is_some_and(|q| !q.saving)
+            || self.stop.is_some()
+            || self.disc.is_some()
+            || self.set.alerting();
         let keys = (self.exp.sheet_open() || asks)
             .then(|| ctx.input_mut(|i| std::mem::take(&mut i.events)));
+        // the Project popup's New and Open… wait for the unsaved project's answer (its Save As too)
+        self.ed.asking = self.unsaved.is_some();
         // what the Camera place draws of agents this pass
         (self.cam.drew_wait, self.cam.drew_del, self.cap.drew) = (None, None, None);
+        // what the menus read of the screens as drawn this pass: the shutter, a camera's or Bluetooth's question
+        (self.cap.drew_shutter, self.cam.drew_ask) = (None, false);
         egui::CentralPanel::default_margins().show(ui, |ui| {
             match self.tab {
                 Tab::Library => match frame.wgpu_render_state() {
@@ -2687,6 +3241,14 @@ impl eframe::App for App {
         if let Some(e) = keys {
             ctx.input_mut(|i| i.events = e);
         }
+        // the menus' shutter press no shutter took (it was not drawn): it lives for its pass alone
+        if self.cap.drop_press().is_some() && self.hook {
+            eprintln!("xodesk: menu: camera.shutter: not drawn")
+        }
+        // the editor's New or Open… with changes not saved: the unsaved project's question first
+        if let Some(r) = self.ed.replace.take() {
+            self.ask_unsaved(r)
+        }
         // as drawn (said under the hook): the place shown, Activity's Agents header, the Library's note on a card an
         // agent opened and the Viewer's label on a file an agent opened, the Camera place's wait text and agent's
         // delete, the Capture screen's agent's photo and its preview's pictures (none of it read without the hook)
@@ -2702,7 +3264,11 @@ impl eframe::App for App {
                 let n = self.lib.note().map(String::from);
                 self.say("library: note", n);
                 let l = self.lib.label().map(String::from);
-                self.say("library: agent", l)
+                self.say("library: agent", l);
+                let f = self.lib.showing().map(|p| p.display().to_string());
+                self.say("library: shows", f);
+                let s = (self.lib.searched()).map(|d| ["running", "done"][d as usize].to_string());
+                self.say("library: picture search", s)
             }
             Tab::Camera if self.hook => {
                 self.say("camera: wait", self.cam.drew_wait.clone());
@@ -2732,33 +3298,74 @@ impl eframe::App for App {
         }
         // what was pressed of agents' parts, their questions (under the quit question)
         self.agents_acts(&ctx);
+        // the unsaved project's question (asked by `logic`'s trigger or the editor's New and Open…; hidden while its
+        // Save As picks): said under the hook when it first shows and once answered
+        if let Some(q) = self.unsaved.as_mut().filter(|q| !q.saving) {
+            if !q.shown && self.hook {
+                eprintln!("xodesk: unsaved: asked {}", q.route.name())
+            }
+            q.shown = true;
+            let q = *q;
+            if let Some(a) = unsaved::show(&ctx, &self.ed.name()) {
+                if self.hook {
+                    eprintln!("xodesk: unsaved: answered {}", a.name())
+                }
+                let t = unsaved::answer(&mut self.ed, q, a);
+                self.unsaved_then(&ctx, t)
+            }
+        }
         // the quit question (`App::logic` raised it): its lines said and the hook's next answer given when it first
         // shows, and when Quit when done's wait first shows
         if let Some(w) = self.quit.is_some().then(|| self.work())
             && let Some(q) = &mut self.quit
         {
-            let waiting = q.when;
-            let hooked = match q.shown {
-                true => None,
-                false => {
-                    q.shown = true;
+            let hooked = match q.first(&w) {
+                false => None,
+                true => {
                     self.qseen.get_or_insert_with(Instant::now);
                     if self.hook {
-                        let s = if waiting { "waiting: " } else { "" };
-                        eprintln!("x5desk: quit: {s}{}", w.lines().join("; "))
+                        let s = if q.when { "waiting: " } else { "" };
+                        eprintln!("xodesk: quit: {s}{}", w.lines().join("; "))
                     }
-                    // the wait offers no Quit when done
+                    // the wait offers no Quit when done, nor does a question with only live outputs to end
                     let a = self.quitq.first().copied();
-                    let a = a.filter(|a| !(waiting && *a == quit::Answer::WhenDone));
+                    let a = a.filter(|a| q.offer || *a != quit::Answer::WhenDone);
                     if a.is_some() && self.quitq.len() > 1 {
                         self.quitq.remove(0);
                     }
                     a
                 }
             };
-            if let Some(a) = quit::show(&ctx, &w, waiting).or(hooked) {
+            if let Some(a) = quit::show(&ctx, &w, q).or(hooked) {
                 self.answer(&ctx, a)
             }
+        }
+        // whether the project has changes not saved, once a pass after every edit of it (`logic` reads it), and the
+        // menus' state with it (the keymap reads it)
+        self.modified = self.ed.modified();
+        self.menu = self.menu_state(&ctx);
+        menu::publish(self.menu);
+        // Open Recent's entries, as they changed (an open, Clear Menu, a file gone or back)
+        let r = self.recent.iter().map(|r| (r.path.as_path(), r.there));
+        if !r.eq(self.lib.recent_files()) {
+            self.recent = (self.lib.recent_files())
+                .map(|(p, there)| menu::Recent {
+                    path: p.to_path_buf(),
+                    there,
+                })
+                .collect();
+            menu::publish_recents(&self.recent)
+        }
+        if self.hook {
+            self.say_menus(&ctx);
+        }
+        #[cfg(target_os = "macos")]
+        menu::mac::unsaved(self.modified);
+        // macOS: the menu bar's titles in the language Settings (or the hook's `setlang=`) switched to
+        #[cfg(target_os = "macos")]
+        if l10n::on() != self.lang {
+            self.lang = l10n::on();
+            menu::mac::retitle()
         }
         // what the user last set in the Export sheet (its folder too) once it closed, and in the editor's sound
         // settings, once a slider's drag is over
@@ -2806,7 +3413,7 @@ impl eframe::App for App {
                 0 => {
                     let s = ctx.input(|i| i.content_rect().size() * i.pixels_per_point);
                     eprintln!(
-                        "x5desk: not maximised in 3 s; going on at {:.0} × {:.0}",
+                        "xodesk: not maximised in 3 s; going on at {:.0} × {:.0}",
                         s.x, s.y
                     );
                     None
@@ -2853,8 +3460,8 @@ impl eframe::App for App {
                         let px: Vec<u8> = img.pixels.iter().flat_map(|c| c.to_array()).collect();
                         let (w, h) = (img.size[0] as u32, img.size[1] as u32);
                         match png::write(&p, w, h, &px) {
-                            Ok(()) => eprintln!("x5desk: screenshot {w} × {h} → {}", p.display()),
-                            Err(e) => eprintln!("x5desk: {}: {e}", p.display()),
+                            Ok(()) => eprintln!("xodesk: screenshot {w} × {h} → {}", p.display()),
+                            Err(e) => eprintln!("xodesk: {}: {e}", p.display()),
                         }
                         d.store(true, Relaxed);
                     }),
@@ -2905,13 +3512,13 @@ fn icon() -> egui::IconData {
     {
         return egui::IconData::default();
     }
-    eframe::icon_data::from_png_bytes(include_bytes!("../icon/x5desk.png")).expect("x5desk.png")
+    eframe::icon_data::from_png_bytes(include_bytes!("../icon/xodesk.png")).expect("xodesk.png")
 }
 
-/// The lost GPU alert's "Try the lost one again": x5desk starts again once the window closed ([`again`]).
+/// The lost GPU alert's "Try the lost one again": XoDesk starts again once the window closed ([`again`]).
 static AGAIN: AtomicBool = AtomicBool::new(false);
 
-/// The arguments x5desk starts again with: this start's (no `--gpu`: the alert shows only without it), so the file
+/// The arguments XoDesk starts again with: this start's (no `--gpu`: the alert shows only without it), so the file
 /// opened at the start opens again, less an old macOS's process serial number. Without the marker the start takes
 /// the GPU it would have taken, the lost one: Automatic's or the Settings pick, Automatic after it when its device
 /// doesn't open (`--gpu` would end the start instead).
@@ -2953,16 +3560,16 @@ fn main() -> eframe::Result {
         }
         Ok(w) => w,
         Err(e) => {
-            eprintln!("x5desk: {e}");
+            eprintln!("xodesk: {e}");
             std::process::exit(2)
         }
     };
     // the test hook's failed device of the first adapter: the window's, the MCP server's, its `gpu-check` child's
-    if std::env::var("X5DESK_TEST").is_ok_and(|t| t.split(',').any(|w| w.trim() == "gpu-open-fail"))
+    if std::env::var("XODESK_TEST").is_ok_and(|t| t.split(',').any(|w| w.trim() == "gpu-open-fail"))
     {
         video::FAIL.store(true, Relaxed)
     }
-    // `x5desk mcp …`: the MCP server, before anything here runs or prints (its stdout is the protocol's)
+    // `xodesk mcp …`: the MCP server, before anything here runs or prints (its stdout is the protocol's)
     if args.first().is_some_and(|a| a == "mcp") {
         if let Some(w) = flag {
             _ = video::PICK.set(w)
@@ -2972,28 +3579,33 @@ fn main() -> eframe::Result {
         let code = mcp::main(args.split_off(1), b);
         // a lane still in the driver: no atexit, no driver teardown (the stdout writer is done by now)
         if export::agent::busy() {
-            eprintln!("x5desk mcp: ending with a GPU thread in the driver: without its teardown");
+            eprintln!("xodesk mcp: ending with a GPU thread in the driver: without its teardown");
             // SAFETY: _exit(2) only ends the process; stderr is unbuffered, the log written line by line
             unsafe { libc::_exit(code) }
         }
         std::process::exit(code)
     }
-    // what the window inherited (an AppImage runtime's keepalive pipe), before it opens anything: its render worker
-    // keeps that, nothing else of the window's (`mcp::remote::stdio_only`)
-    #[cfg(unix)]
-    mcp::remote::inherit();
-    // before AppKit starts: the launch's files come as it does
+    // what the window inherited (an AppImage runtime's keepalive pipe), before it opens anything: its children keep
+    // that, nothing else of the window's (`child::stdio_only`)
+    child::inherit();
+    // before AppKit starts: the launch's files come as it does; the menu bar's Edit extras and window tabbing off
     #[cfg(target_os = "macos")]
-    finder::watch();
+    {
+        finder::watch();
+        menu::mac::prepare()
+    }
     let file = args.first().map(PathBuf::from);
     // an old macOS launching the bundle passes its process serial number
     #[cfg(target_os = "macos")]
     let file = file.filter(|f| !f.as_os_str().as_encoded_bytes().starts_with(b"-psn_"));
-    let test = std::env::var("X5DESK_TEST").ok().map(|s| Test::parse(&s));
+    let test = std::env::var("XODESK_TEST").ok().map(|s| Test::parse(&s));
+    // under the hook a plain Quit's handler says what it did to show the window
+    #[cfg(target_os = "macos")]
+    finder::HOOK.store(test.is_some(), Relaxed);
     if let Some(p) = test.as_ref().and_then(|t| t.reveal.as_deref())
         && let Err(e) = export::reveal(p)
     {
-        eprintln!("x5desk: {e}")
+        eprintln!("xodesk: {e}")
     }
     // the window's GPU: `--gpu`'s, else the one picked in Settings (the test hook's in `prefs=`'s file). An MCP host's
     // is `--gpu`'s alone: the pick lists the adapters, which loads the drivers, and a host loads none before its
@@ -3018,12 +3630,12 @@ fn main() -> eframe::Result {
             gpu::Ask::Only => "the only GPU, on it again; Settings says so this time",
             gpu::Ask::No => "not the GPU this start takes",
         };
-        eprintln!("x5desk: the {} was lost last time ({}): {s}", l.name, l.why);
+        eprintln!("xodesk: the {} was lost last time ({}): {s}", l.name, l.why);
         // nothing to decide: the next start says nothing of this loss
         if ask == gpu::Ask::Only
             && let Err(e) = std::fs::remove_file(m)
         {
-            eprintln!("x5desk: {}: {e}", m.display())
+            eprintln!("xodesk: {}: {e}", m.display())
         }
         Some(settings::Gone::new(l, ask, m.into()))
     });
@@ -3041,30 +3653,30 @@ fn main() -> eframe::Result {
         Some(_) => mine(
             std::env::var_os("XDG_RUNTIME_DIR")
                 .map_or_else(std::env::temp_dir, PathBuf::from)
-                .join("x5desk-cubecl"),
+                .join("xodesk-cubecl"),
         ),
-        None => xdg("XDG_CACHE_HOME", ".cache").map(|d| d.join("x5desk/cubecl")),
+        None => xdg("XDG_CACHE_HOME", ".cache").map(|d| d.join("xodesk/cubecl")),
     };
     // cubecl's handler panics on the surface race: burn attaches first, so ours replaces it for good (RAFT and the
     // trackers reuse the attachment)
     let p = gpu::Policy::Panic(mark);
     let take = |i: &wgpu::AdapterInfo| avoid.as_ref().is_none_or(|l| !l.is(i));
     let (g, a) = gpu::open(cc.as_deref(), p, true, take, Some(&ck)).unwrap_or_else(|e| {
-        eprintln!("x5desk: {e}");
+        eprintln!("xodesk: {e}");
         std::process::exit(1)
     });
     let name = g.adapter.get_info().name;
     match (&g.passed_over, video::PICK.get()) {
-        _ if avoid.is_some() => eprintln!("x5desk: on {name}, not on the GPU lost last time"),
+        _ if avoid.is_some() => eprintln!("xodesk: on {name}, not on the GPU lost last time"),
         (Some(w), Some(_)) => eprintln!(
-            "x5desk: the GPU picked in Settings did not come up: on {name} instead (Automatic); passed over {w}"
+            "xodesk: the GPU picked in Settings did not come up: on {name} instead (Automatic); passed over {w}"
         ),
-        (Some(w), _) => eprintln!("x5desk: on {name}; passed over {w}"),
-        (_, Some(w)) => eprintln!("x5desk: on {name}, the GPU picked ({w})"),
+        (Some(w), _) => eprintln!("xodesk: on {name}; passed over {w}"),
+        (_, Some(w)) => eprintln!("xodesk: on {name}, the GPU picked ({w})"),
         _ => {}
     }
     if let Err(e) = a {
-        eprintln!("x5desk: {e}");
+        eprintln!("xodesk: {e}");
     }
     let setup = egui_wgpu::WgpuSetupExisting {
         instance: g.instance.clone(),
@@ -3087,8 +3699,8 @@ fn main() -> eframe::Result {
         },
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1600.0, 900.0])
-            .with_title("x5desk")
-            .with_app_id("x5desk")
+            .with_title("XoDesk")
+            .with_app_id("xodesk")
             .with_icon(icon())
             .with_drag_and_drop(true),
         // video pixels as decoded
@@ -3100,7 +3712,7 @@ fn main() -> eframe::Result {
     // of run_native, the screens dropped on the way: the exit waits as after a close, then the panic goes on
     let r = catch_unwind(AssertUnwindSafe(|| {
         eframe::run_native(
-            "x5desk",
+            "xodesk",
             opts,
             Box::new(move |cc| Ok(Box::new(App::new(cc, g, file, test, lost)))),
         )
@@ -3145,7 +3757,7 @@ fn watch(more: Duration) {
                 }
                 let l = gpu::live();
                 eprintln!(
-                    "x5desk: {} s after the window closed its teardown still runs ({}): ending at once, without \
+                    "xodesk: {} s after the window closed its teardown still runs ({}): ending at once, without \
                      the exit handlers",
                     (ENDING + more).as_secs(),
                     match l.is_empty() {
@@ -3158,29 +3770,30 @@ fn watch(more: Duration) {
                 unsafe { libc::_exit(1) }
             });
         if let Err(e) = r {
-            eprintln!("x5desk: the exit's watch: {e}")
+            eprintln!("xodesk: the exit's watch: {e}")
         }
     });
 }
 
-/// Starts x5desk again if the lost GPU alert asked for it ([`AGAIN`]): `exec` replaces this process (the test hook's
+/// Starts XoDesk again if the lost GPU alert asked for it ([`AGAIN`]): `exec` replaces this process (the test hook's
 /// run says what it would start instead).
 fn restart() {
     let Some((args, hook)) = RUN.get().filter(|_| AGAIN.load(Relaxed)) else {
         return;
     };
     let mut c =
-        std::process::Command::new(std::env::current_exe().unwrap_or_else(|_| "x5desk".into()));
-    c.args(again(args));
+        std::process::Command::new(std::env::current_exe().unwrap_or_else(|_| "xodesk".into()));
+    // the new image gets no socket another thread was making just then (the endpoint's listener)
+    child::stdio_only(&mut c).args(again(args));
     match hook {
-        true => eprintln!("x5desk: lost=again: would start {c:?}"),
+        true => eprintln!("xodesk: lost=again: would start {c:?}"),
         #[cfg(unix)]
         false => eprintln!(
-            "x5desk: starting again: {}",
+            "xodesk: starting again: {}",
             std::os::unix::process::CommandExt::exec(&mut c)
         ),
         #[cfg(not(unix))]
-        false => eprintln!("x5desk: starting again: {:?}", c.spawn().map(drop)),
+        false => eprintln!("xodesk: starting again: {:?}", c.spawn().map(drop)),
     }
 }
 
@@ -3217,7 +3830,7 @@ mod tests {
             line(hosted(Some(Ok(st.clone())), None)),
             Some(settings::hosts(&st))
         );
-        let start = "x5desk's window's agents' host: Resource temporarily unavailable";
+        let start = "XoDesk's window's agents' host: Resource temporarily unavailable";
         assert_eq!(
             line(hosted(Some(Err(start.into())), None)).map(|h| (h.text, h.bad)),
             Some((format!("This window hosts no agents: {start}"), true))
@@ -3405,7 +4018,7 @@ mod tests {
         assert_eq!(w(Some("lib=card")), None);
     }
 
-    /// "Try the lost one again" starts x5desk with this start's arguments, the file opened at the start among them,
+    /// "Try the lost one again" starts XoDesk with this start's arguments, the file opened at the start among them,
     /// less an old macOS's process serial number: no `--gpu` (the alert shows only without it).
     #[test]
     fn restart_args() {
@@ -3434,6 +4047,21 @@ mod tests {
         let t = super::Test::parse("export=flat1080,exportfile=/t/x");
         assert_eq!(t.exportfile.as_deref(), Some(std::path::Path::new("/t/x")));
         assert_eq!(t.export, ["flat1080"]);
+        #[cfg(target_os = "macos")]
+        assert!(super::Test::parse("aequit=/t/q,norestore").norestore && !t.norestore);
+        let p = super::Test::parse("askclose=/t/a,pedit=/t/e").pedit;
+        assert_eq!(
+            (p.as_deref(), t.pedit),
+            (Some(std::path::Path::new("/t/e")), None)
+        );
+        // the menus' hooks
+        let m = super::Test::parse("menu=/t/m,menudump=/t/d,keys=/t/k,menubar=off");
+        let p = |s| Some(std::path::PathBuf::from(s));
+        assert_eq!(
+            (m.menu, m.menudump, m.keys, m.nobar),
+            (p("/t/m"), p("/t/d"), p("/t/k"), true)
+        );
+        assert!(!super::Test::parse("menubar=on").nobar && !t.nobar);
     }
 
     /// `acancel` cancels each agent's job that runs, `acancel=<file>` only while that file exists.
@@ -3500,14 +4128,14 @@ mod tests {
         assert_eq!(super::worker_gpu(None, true), None);
     }
 
-    /// The agents' render worker: `x5desk mcp render-worker`, on the window's pick when it has one.
+    /// The agents' render worker: `xodesk mcp render-worker`, on the window's pick when it has one.
     #[cfg(unix)]
     #[test]
     fn worker_cmd() {
         let args = |c: &std::process::Command| {
             (c.get_args().map(|a| a.to_string_lossy().into_owned())).collect::<Vec<_>>()
         };
-        let x = std::path::Path::new("/opt/x5desk");
+        let x = std::path::Path::new("/opt/xodesk");
         let c = super::worker_cmd(x, None);
         assert_eq!(c.get_program(), x.as_os_str());
         assert_eq!(args(&c), ["mcp", "render-worker"]);
@@ -3523,7 +4151,7 @@ mod tests {
         use std::sync::{Arc, atomic::AtomicBool};
         let d = std::env::var_os("X5_FIXTURES")
             .map_or_else(std::env::temp_dir, std::path::PathBuf::from)
-            .join(format!("x5desk-lostdev-{}", std::process::id()));
+            .join(format!("xodesk-lostdev-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
         let err = || wgpu::Error::Validation {
             source: Box::new(std::fmt::Error),
@@ -3635,6 +4263,152 @@ mod tests {
         assert_eq!(frame(Some(Enter)), [false, true, false]);
         frame(Some(Tab));
         assert_eq!(frame(Some(Space)), [false, false, true]);
+    }
+
+    /// The logo as the menus' button (Linux, Windows): the rail's first Tab stop, before the places; Enter opens its
+    /// popup, ↓ goes to the first entry, Escape closes it and the logo has the focus again in the next pass. For screen
+    /// readers: a button "Menu" with a popup menu, expanded while open; the entries are menu items, the places radio
+    /// items with the current one checked, each key in the shortcut property and not in the name. Where the bar is up
+    /// (macOS) the logo takes no Tab: the first is the first place.
+    #[test]
+    fn logo_keys() {
+        use super::{Tab, menu};
+        use eframe::egui::{self, Event, Key as K, Role, accesskit};
+        let _q = (super::press::TESTS.lock()).unwrap_or_else(std::sync::PoisonError::into_inner);
+        let s = menu::State {
+            tab: Tab::Editor,
+            ..Default::default()
+        };
+        // a pass of the rail as `App::ui` draws it, the popup's part with it unless the bar is up: the entries by name,
+        // the one with the focus
+        let rail = |ctx: &egui::Context, p: &mut menu::popup::Popup, bar: bool, k: Option<K>| {
+            let raw = egui::RawInput {
+                focused: true,
+                events: (k.into_iter())
+                    .map(|key| Event::Key {
+                        key,
+                        physical_key: None,
+                        pressed: true,
+                        repeat: false,
+                        modifiers: Default::default(),
+                    })
+                    .collect(),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(raw, |ui| {
+                p.give_back(ui.ctx());
+                if bar {
+                    super::logo(ui, true, None);
+                } else {
+                    p.show(ui, &s, menu::Os::Linux, false, &[], |ui, o| {
+                        super::logo(ui, true, Some(o))
+                    });
+                }
+                for (i, p) in super::PLACES.into_iter().enumerate() {
+                    super::spot(ui, p, i == 1, true, 0);
+                }
+            });
+            out.textures_delta.clear();
+            let u = out
+                .platform_output
+                .accesskit_update
+                .expect("AccessKit is on");
+            let name = |id| {
+                let n = u.nodes.iter().find(|n| n.0 == id)?;
+                n.1.label().map(String::from)
+            };
+            let f = name(u.focus);
+            let nodes: Vec<(String, accesskit::Node)> = (u.nodes.into_iter())
+                .filter(|(_, n)| ![Role::Tab, Role::Menu].contains(&n.role()))
+                .filter_map(|(_, n)| Some((n.label()?.to_string(), n)))
+                .collect();
+            (nodes, f)
+        };
+        // the one entry of that name (View's Edit and the menu Edit both show then)
+        let of = |n: &[(String, accesskit::Node)], s: &str| {
+            let mut v = n.iter().filter(|x| x.0 == s);
+            let x = v.next().unwrap_or_else(|| panic!("no {s}")).1.clone();
+            assert!(v.next().is_none(), "{s} twice");
+            x
+        };
+        let new = || {
+            let ctx = egui::Context::default();
+            ctx.enable_accesskit();
+            (ctx, menu::popup::Popup::default())
+        };
+        let (ctx, mut p) = new();
+        let mut pass = |k: Option<K>| rail(&ctx, &mut p, false, k);
+        pass(None);
+        let (n, f) = pass(Some(K::Tab));
+        assert_eq!(f.as_deref(), Some("Menu"));
+        let logo = of(&n, "Menu");
+        assert_eq!(logo.role(), Role::Button);
+        assert_eq!(logo.has_popup(), Some(accesskit::HasPopup::Menu));
+        assert_eq!(logo.is_expanded(), Some(false));
+        // opened by Enter (its first pass only measures it)
+        pass(Some(K::Enter));
+        let (n, f) = pass(None);
+        assert_eq!(
+            (f.as_deref(), of(&n, "Menu").is_expanded()),
+            (Some("Menu"), Some(true))
+        );
+        assert_eq!(of(&n, "View").role(), Role::MenuItem);
+        assert_eq!(of(&n, "View").has_popup(), Some(accesskit::HasPopup::Menu));
+        assert_eq!(of(&n, "View").is_expanded(), Some(false));
+        assert_eq!(of(&n, "Settings…").role(), Role::MenuItem);
+        assert_eq!(of(&n, "Settings…").keyboard_shortcut(), Some("Ctrl+,"));
+        pass(Some(K::ArrowDown));
+        assert_eq!(pass(None).1.as_deref(), Some("File"));
+        // View's places
+        pass(Some(K::ArrowDown));
+        pass(Some(K::ArrowDown));
+        pass(None);
+        let (n, f) = pass(None);
+        assert_eq!(
+            (f.as_deref(), of(&n, "View").is_expanded()),
+            (Some("View"), Some(true))
+        );
+        // (the Stream menu is named as the place: the place's entry, the radio item)
+        for (name, on, key) in [("Library", false, "Ctrl+1"), ("Stream", false, "Ctrl+4")] {
+            let x = (n.iter())
+                .find(|x| x.0 == name && x.1.role() == Role::MenuItemRadio)
+                .unwrap_or_else(|| panic!("no {name}"))
+                .1
+                .clone();
+            assert_eq!(x.role(), Role::MenuItemRadio, "{name}");
+            assert_eq!(x.toggled(), Some(accesskit::Toggled::from(on)), "{name}");
+            assert_eq!(x.keyboard_shortcut(), Some(key), "{name}");
+        }
+        let checked: Vec<&String> = (n.iter())
+            .filter(|x| x.1.toggled() == Some(accesskit::Toggled::True))
+            .map(|x| &x.0)
+            .collect();
+        assert_eq!(checked, ["Edit"]);
+        assert_eq!(of(&n, "Refresh").role(), Role::MenuItem);
+        assert!(of(&n, "Refresh").is_disabled() && of(&n, "Refresh").toggled().is_none());
+        assert!(
+            n.iter()
+                .all(|(k, _)| !k.contains("Ctrl") && !k.contains("F11")),
+            "{:?}",
+            n
+        );
+        pass(Some(K::Escape));
+        let (n, f) = pass(None);
+        assert_eq!(
+            (f.as_deref(), of(&n, "Menu").is_expanded()),
+            (Some("Menu"), Some(false))
+        );
+        assert_eq!(
+            pass(Some(K::Tab)).1.as_deref(),
+            Some("Library"),
+            "the places next"
+        );
+        // the bar up: no stop of the logo's
+        let (ctx, mut p) = new();
+        rail(&ctx, &mut p, true, None);
+        let (n, f) = rail(&ctx, &mut p, true, Some(K::Tab));
+        assert_eq!(f.as_deref(), Some("Library"));
+        assert!(n.iter().all(|x| x.0 != "Menu"));
     }
 
     /// The error wgpu 30 reports for `Surface::configure` when another thread submitted during its idle wait, and

@@ -301,7 +301,7 @@ fn round_trip(codec: Codec, deep: bool, rate: Rate, vbv: u32) -> (Vec<u8>, f64) 
 
 /// Checks the stream with ffprobe: no error, `n` frames.
 fn probe(es: &[u8], codec: Codec, name: &str, n: u64) {
-    let dir = std::env::temp_dir().join(format!("x5desk-mac-{}-{name}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("xodesk-mac-{}-{name}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let p = dir.join(format!(
         "{name}.{}",

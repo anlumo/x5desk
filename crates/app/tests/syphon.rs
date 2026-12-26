@@ -3,8 +3,8 @@
 //! and models of OBS 33's source (`Obs`) follow what the directory posts:
 //! - `pattern`: this binary again as a publisher (`X5_SYPHON_PUB`), each frame read back exact, in lockstep: straight
 //!   alpha, the right way up, BGRA, the frame just published (its number in its pixels).
-//! - `quit`: the app (cargo's x5desk, or `X5_SYPHON_APP`: a binary or an .app) under the test hook on a synthetic X5
-//!   recording, paused: `view <sfx>` and `360 <sfx>` of app "x5desk" heard through the app's main run loop, the same
+//! - `quit`: the app (cargo's XoDesk, or `X5_SYPHON_APP`: a binary or an .app) under the test hook on a synthetic X5
+//!   recording, paused: `view <sfx>` and `360 <sfx>` of app "xodesk" heard through the app's main run loop, the same
 //!   servers past the marks (7 s, 7 s after that) while watched; its quit (the screenshot hook's) clears the surfaces
 //!   the models keep, then retires the servers.
 //! - `kill`: SIGKILLed, nothing retired: the models keep drawing its last frame. Relaunched at once: they heed none of
@@ -67,6 +67,7 @@ fn wanted(a: Vec<String>) -> bool {
 
 #[cfg(target_os = "macos")]
 mod mac {
+    use child::Only;
     use live::syphon::{self, Client, Desc, Dir, Heard, Image, Server};
     use std::{
         io::{BufRead, BufReader, Lines, Write},
@@ -84,7 +85,7 @@ mod mac {
     /// The app's sources: name, size.
     const SRC: [(&str, u32, u32); 2] = [("view", 1920, 1080), ("360", 3840, 1920)];
     /// What Syphon lists the app as (the bundle's name and the binary's).
-    const APP: &str = "x5desk";
+    const APP: [&str; 2] = ["XoDesk", "xodesk"];
     /// 'BGRA'
     const BGRA: u32 = 0x42475241;
 
@@ -221,32 +222,33 @@ mod mac {
             let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
             let bin = match std::env::var_os("X5_SYPHON_APP").map(|p| root.join(p)) {
                 Some(p) if p.extension().is_some_and(|e| e == "app") => {
-                    p.join("Contents/MacOS/x5desk")
+                    p.join("Contents/MacOS/xodesk")
                 }
                 Some(p) => p,
-                None => env!("CARGO_BIN_EXE_x5desk").into(),
+                None => env!("CARGO_BIN_EXE_xodesk").into(),
             };
             let log = self.d.join(format!("{run}.log"));
             let f = std::fs::File::create(&log).unwrap();
             let mut c = Command::new(&bin);
-            c.arg(&self.rec)
-                .env("X5DESK_TEST", format!("{tokens},syname={}{run}", self.sfx))
+            c.stdio_only()
+                .arg(&self.rec)
+                .env("XODESK_TEST", format!("{tokens},syname={}{run}", self.sfx))
                 .env("HOME", self.d.join("home"))
                 .env("CFFIXED_USER_HOME", self.d.join("home"))
                 .env("XDG_CONFIG_HOME", self.d.join("config"))
                 .env("XDG_CACHE_HOME", self.d.join("cache"))
                 .env("XDG_DATA_HOME", self.d.join("data"))
                 .env("TMPDIR", self.d.join("tmp"))
-                .env_remove("X5DESK_SHOT")
-                .env_remove("X5DESK_SHOT_AFTER")
+                .env_remove("XODESK_SHOT")
+                .env_remove("XODESK_SHOT_AFTER")
                 // a hook window hosts agents only at an endpoint this names: none here
-                .env_remove("X5DESK_MCP_ENDPOINT")
+                .env_remove("XODESK_MCP_ENDPOINT")
                 .stdin(Stdio::null())
                 .stdout(f.try_clone().unwrap())
                 .stderr(f);
             if let Some(s) = quit {
-                c.env("X5DESK_SHOT", self.d.join(format!("{run}.png")))
-                    .env("X5DESK_SHOT_AFTER", s.to_string());
+                c.env("XODESK_SHOT", self.d.join(format!("{run}.png")))
+                    .env("XODESK_SHOT_AFTER", s.to_string());
             }
             let c = c
                 .spawn()
@@ -265,7 +267,7 @@ mod mac {
             format!("{src} {}{run}", self.sfx)
         }
 
-        /// The lock file of the names of run `run`: in `x5desk` of the user's own temp dir (live.rs `sydir`), which
+        /// The lock file of the names of run `run`: in `xodesk` of the user's own temp dir (live.rs `sydir`), which
         /// the app removes as it gives the lock back (a suffixed name's), not when killed.
         fn lock(&self, run: &str) -> PathBuf {
             let mut b = [0u8; 1024];
@@ -278,7 +280,7 @@ mod mac {
             };
             assert!(n > 0 && n <= b.len(), "no temp dir of this user's");
             let d = Path::new(std::ffi::OsStr::from_bytes(&b[..n - 1]));
-            d.join(format!("x5desk/syphon-{}{run}.lock", self.sfx))
+            d.join(format!("xodesk/syphon-{}{run}.lock", self.sfx))
         }
     }
 
@@ -477,7 +479,8 @@ mod mac {
         fn pattern(&mut self, t: &Tmp) {
             let name = t.name("pattern", "");
             let mut c = Command::new(std::env::current_exe().unwrap());
-            c.env("X5_SYPHON_PUB", &name)
+            c.stdio_only()
+                .env("X5_SYPHON_PUB", &name)
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped());
             let mut k = Kid {
@@ -534,7 +537,7 @@ mod mac {
             let ds = SRC.map(|(s, ..)| self.find(&t.name(s, run), 120.0, k));
             for d in &ds {
                 let (n, a) = syphon::names(d).unwrap();
-                assert_eq!(a, APP, "{n}: the app's name");
+                assert!(APP.contains(&a.as_str()), "{n}: the app's name: {a}");
             }
             self.obs = ds
                 .iter()

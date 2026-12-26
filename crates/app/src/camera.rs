@@ -126,7 +126,7 @@ impl Shelf {
     }
 }
 
-/// Destination folder and auto-connect, as `key=value` lines in `<config>/x5desk/camera`.
+/// Destination folder and auto-connect, as `key=value` lines in `<config>/xodesk/camera`.
 struct Set {
     dest: PathBuf,
     auto: bool,
@@ -138,7 +138,7 @@ impl Set {
         let mut s = Set {
             dest: crate::videos()
                 .unwrap_or_else(|| PathBuf::from("."))
-                .join("x5desk"),
+                .join("xodesk"),
             auto: true,
             file,
         };
@@ -307,9 +307,21 @@ pub struct Cam {
     pub agent_del: Option<String>,
     pub disc: bool,
     /// the wait text as the not-connected state drew it in the last pass, the delete's as the header did (the test
-    /// hook says them)
+    /// hook says them); a question of its or Bluetooth's drawn in the last pass (the menus' modal state,
+    /// [`Cam::asking`])
     pub drew_wait: Option<String>,
     pub drew_del: Option<String>,
+    pub drew_ask: bool,
+}
+
+/// The model the panel's header names: the connected camera's own, else the X6 on USB, which the window doesn't connect
+/// (it would otherwise read as an X5 beside the X6's status), else the X5 this window is for.
+fn header_model(i: &Info) -> &str {
+    match (i.conn, &i.id, i.plug) {
+        (Conn::On, Some(id), _) => &id.model,
+        (Conn::Off, _, Some(Plug::X6)) => "Insta360 X6",
+        _ => "Insta360 X5",
+    }
 }
 
 /// The bar's camera state, and the rail's camera chip's tooltip. A mounted disk of the camera's own is the X5 in U-disk
@@ -349,7 +361,7 @@ pub fn status(i: &Info) -> String {
                 t("Insta360 camera in another USB mode: choose Android App on its USB menu").into()
             }
             _ if p == Some(Plug::X6) => t(
-                "Insta360 X6 on USB in app mode: this window doesn't connect to an X6 yet (x5desk --x6-status in a \
+                "Insta360 X6 on USB in app mode: this window doesn't connect to an X6 yet (xodesk --x6-status in a \
                  terminal reads its status)",
             )
             .into(),
@@ -385,7 +397,7 @@ impl Cam {
         keep: bool,
         defer: bool,
     ) -> Cam {
-        let cfg = crate::xdg("XDG_CONFIG_HOME", ".config").map(|d| d.join("x5desk"));
+        let cfg = crate::xdg("XDG_CONFIG_HOME", ".config").map(|d| d.join("xodesk"));
         let cfg = cfg.filter(|_| keep);
         let set = Set::load(cfg.as_ref().map(|d| d.join("camera")));
         let mut q = dl::Queue::load(cfg.map(|d| d.join("downloads")));
@@ -532,6 +544,7 @@ impl Cam {
             disc: false,
             drew_wait: None,
             drew_del: None,
+            drew_ask: false,
         }
     }
 
@@ -627,6 +640,22 @@ impl Cam {
 
     pub fn refresh(&self) {
         let _ = self.w.tx.send(Cmd::Refresh);
+    }
+
+    /// Disconnect (the header's, the menus' while the window hosts no agents): while an agent's recording runs on the
+    /// camera (`agent_rec`, as the Camera place read it this pass) the window asks first (`disc`, `App::agents_acts`).
+    pub fn disconnect(&mut self) {
+        match self.agent_rec {
+            Some(_) => self.disc = true,
+            None => drop(self.w.tx.send(Cmd::Disconnect)),
+        }
+    }
+
+    /// One of its questions shows: a camera change's (on the Library and the Camera place), Bluetooth's station mode
+    /// (on the Link face), as the last pass drew them (`drew_ask`, which the window clears before each pass's screens):
+    /// one asked and not drawn (another place shows, the camera connected meanwhile) holds no key of the menus'.
+    pub fn asking(&self) -> bool {
+        self.drew_ask
     }
 
     /// Copies the items' files into the download folder: from the camera, or a card's imported.
@@ -729,7 +758,7 @@ impl Cam {
                         self.rev += 1;
                     }
                     if let Some(id) = i.id.as_ref().filter(|_| self.log && self.info.id.is_none()) {
-                        eprintln!("x5desk: camera {} serial {} connected", id.model, id.serial)
+                        eprintln!("xodesk: camera {} serial {} connected", id.model, id.serial)
                     }
                     self.info = i
                 }
@@ -762,13 +791,13 @@ impl Cam {
                 }
                 Up::Note(s, e) => {
                     if e {
-                        eprintln!("x5desk: camera: {s}")
+                        eprintln!("xodesk: camera: {s}")
                     }
                     self.note = Some((s, e))
                 }
                 Up::Stats(s) => {
                     eprintln!(
-                        "x5desk: album of {} items listed in {:.0} ms; thumbnails: {} from the camera ({}) and {} \
+                        "xodesk: album of {} items listed in {:.0} ms; thumbnails: {} from the camera ({}) and {} \
                          from the cache in {:.2} s",
                         self.items.len(),
                         s.list_ms,
@@ -869,7 +898,7 @@ impl Cam {
                     c
                 );
                 let tip = t(
-                    "x5desk sets the camera's clock and time zone to this computer's on every connect (Sync \
+                    "XoDesk sets the camera's clock and time zone to this computer's on every connect (Sync \
                              time, in the camera's details, sets it again); the X5 doesn't report its clock back (fw \
                              v1.13.21)",
                 );
@@ -910,7 +939,8 @@ impl Cam {
         if i.conn == Conn::Connecting || since.is_some() {
             ui.ctx().request_repaint_after(Duration::from_secs(1));
         }
-        let model = (i.id.as_ref().filter(|_| on)).map_or("Insta360 X5", |x| &x.model);
+        let model = header_model(i);
+        let mut disc = false;
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
             tile(ui, 36.0);
@@ -1065,12 +1095,15 @@ impl Cam {
                 && (btn(ui, None, s, false, false, None, true).clicked()
                     || (s == "Disconnect" && crate::press::hit("disconnect")))
             {
-                match (s, self.agent_rec) {
-                    ("Disconnect", Some(_)) => self.disc = true,
+                match s {
+                    "Disconnect" => disc = true,
                     _ => drop(self.w.tx.send(Cmd::Disconnect)),
                 }
             }
         });
+        if disc {
+            self.disconnect()
+        }
     }
 
     /// Auto-connect's switch.
@@ -1151,12 +1184,16 @@ impl Cam {
                             }
                         }
                         ui.add_space(14.0);
+                        // the ways below are the X5's: with an X6 on USB they'd point to connections it can't make
+                        if i.plug == Some(Plug::X6) && i.conn == Conn::Off {
+                            return;
+                        }
                         caps(ui, "Ways to connect");
                         for (k, v) in [
                             (
                                 "USB",
                                 "Plug the X5 in and choose Android App on its USB menu: settings, capture and the live \
-                                 preview. With Auto-connect on, x5desk connects by itself.",
+                                 preview. With Auto-connect on, XoDesk connects by itself.",
                             ),
                             (
                                 "Wi-Fi",
@@ -1183,6 +1220,11 @@ impl Cam {
         let usb = self.info.plug == Some(Plug::App);
         viewer::section(ui, false, |ui| {
             caps(ui, "USB");
+            // with an X6 on USB, the X5's instructions would have the user switch a camera already in app mode
+            if self.info.plug == Some(Plug::X6) && self.info.conn == Conn::Off {
+                viewer::text(ui, &status(&self.info), 12.0, SECOND);
+                return;
+            }
             let s = "Plug the X5 in and choose Android App on its USB menu.";
             viewer::text(ui, s, 12.0, SECOND);
             self.auto_row(ui);
@@ -1191,7 +1233,8 @@ impl Cam {
         viewer::section(ui, true, |ui| {
             caps(ui, "Bluetooth and Wi-Fi");
             if let Some(b) = &mut self.bt {
-                a = b.ui(ui, usb)
+                a = b.ui(ui, usb);
+                self.drew_ask |= b.asking()
             }
         });
         match a {
@@ -1210,7 +1253,7 @@ impl Cam {
     fn wifi(&mut self, ip: std::net::IpAddr) {
         if !self.real {
             let n = format!("Wi-Fi: {NOREAL}");
-            eprintln!("x5desk: camera: {n}");
+            eprintln!("xodesk: camera: {n}");
             self.note = Some((n, true));
             return;
         }
@@ -1252,6 +1295,7 @@ impl Cam {
             if btn(ui, None, "Sync time…", false, false, None, true)
                 .on_hover_text(t("Set the camera clock and time zone to this computer's"))
                 .clicked()
+                || crate::press::hit("sync-time")
             {
                 self.ask = Some(Ask::Time);
             }
@@ -1514,7 +1558,7 @@ impl Cam {
         q.save();
     }
 
-    /// The confirmation of a camera change (the Library's too).
+    /// The confirmation of a camera change (the Library's too); `drew_ask` set while it shows.
     pub fn dialog(&mut self, ctx: &egui::Context) {
         let Some(a) = &self.ask else { return };
         let mut go = None;
@@ -1591,6 +1635,8 @@ impl Cam {
                 let _ = self.w.tx.send(c);
             }
         }
+        // drawn, and not answered in this pass
+        self.drew_ask |= self.ask.is_some();
     }
 }
 

@@ -1,18 +1,18 @@
-//! The agents' render engine: crate mcp's [`Render`] for `x5desk mcp`'s `catalog`, `render_still` and `export`, over
+//! The agents' render engine: crate mcp's [`Render`] for `xodesk mcp`'s `catalog`, `render_still` and `export`, over
 //! this screen's own tables and jobs. One per process ([`ENG`], never dropped: dropping an `export::Queue` joins its
 //! thread, which may be in the driver), its GPU opened at the first job and kept until the process ends. A child
-//! (`x5desk mcp gpu-check`, [`Agent::selftest`]) checks the device first, so a driver that crashes or hangs at its
+//! (`xodesk mcp gpu-check`, [`Agent::selftest`]) checks the device first, so a driver that crashes or hangs at its
 //! first init, or decodes wrongly, takes the child down instead of the host and its camera session; without `--gpu` an
 //! adapter that fails the check is passed over for the next: with an error inside the child (`video::Gpu::first`), one
 //! the child crashed or hung on by the host, which skips it in the next child ([`Agent::kid`]); the host opens the one
-//! the child passed (`passed_over` in its info and log says why). x5desk's window runs the same check at every start,
+//! the child passed (`passed_over` in its info and log says why). XoDesk's window runs the same check at every start,
 //! before its device opens ([`Check`]). Two lanes, each an `export::Queue` on the one device: stills, and exports, so
 //! a still never waits behind an export. A job is the one the Export sheet would queue (`set_of` sets what its
 //! controls would, `span` and `clip_job` build it), written into the `.part` mcp reserved and strict: a picture that
 //! could not be decoded fails an export unless `allow_frozen`.
 //! A blurred job runs the screen's privacy pass first on its lane (`Job::pre`), the models held per searched frame;
 //! an auto framed one its auto framing before that, its flat view then along the path.
-//! `X5DESK_TEST=mcp-noattach` keeps burn off the device, as a failed attach would: RAFT and blur are off.
+//! `XODESK_TEST=mcp-noattach` keeps burn off the device, as a failed attach would: RAFT and blur are off.
 
 use super::{
     ABR, CANCELLED, FLAT, FPS, H264_MAX, H265_MAX, Hold, NR, PANO, PRESETS, STEP, Set, Spec,
@@ -162,7 +162,7 @@ pub struct Agent {
     /// driver work outside the lanes running now (probes, trims); [`ENDED`] once [`busy`] found none
     drv: AtomicU32,
     cat: OnceLock<Catalog>,
-    /// `X5DESK_TEST=mcp-noattach`: burn never attaches (RAFT off)
+    /// `XODESK_TEST=mcp-noattach`: burn never attaches (RAFT off)
     noattach: bool,
 }
 
@@ -248,7 +248,7 @@ impl Agent {
     /// The process's engine (made on first use: it only allocates; the GPU starts with the first job).
     pub fn headless() -> Arc<Agent> {
         ENG.get_or_init(|| {
-            let test = std::env::var("X5DESK_TEST").unwrap_or_default();
+            let test = std::env::var("XODESK_TEST").unwrap_or_default();
             Arc::new(Agent::new(
                 test.split(',').any(|w| w.trim() == "mcp-noattach"),
             ))
@@ -652,7 +652,7 @@ fn encode(g: &Gpu, say: &dyn Fn(String)) -> Vec<r::Cap> {
 /// The self-test in a child, `<exe> mcp gpu-check` (on `pick`, as `--gpu` takes it, `skip` passed over): its stdin a
 /// pipe (it ends at its EOF, so a host that is killed takes it along), its stdout's last line read back (the adapter
 /// it named before that in the failure), its stderr (16 KiB of it) and its pass into `log`; killed after [`CHILD`] or
-/// once `halt` is set. It gets its stdio only and what the host inherited (`mcp::remote::stdio_only`): no client's
+/// once `halt` is set. It gets its stdio only and what the host inherited (`child::stdio_only`): no client's
 /// socket or the endpoint's listener, which on macOS another thread may be making just then.
 fn child(
     exe: &Path,
@@ -662,8 +662,7 @@ fn child(
     log: &Arc<dyn Fn(String) + Send + Sync>,
 ) -> Result<GpuInfo, Fail> {
     let mut c = Command::new(exe);
-    #[cfg(unix)]
-    mcp::remote::stdio_only(&mut c);
+    ::child::stdio_only(&mut c);
     let mut c = c
         .args(["mcp", "gpu-check"])
         .args(pick.map(|w| format!("--gpu={w}")))
@@ -879,7 +878,7 @@ impl Check {
     /// which this start comes up without) never tried.
     pub fn start(lost: Option<&gpu::Lost>) -> Check {
         let none = |why: String| {
-            eprintln!("x5desk: {why}: the window starts without it");
+            eprintln!("xodesk: {why}: the window starts without it");
             let got = Checked {
                 got: Err(why),
                 no: vec![],
@@ -908,7 +907,7 @@ impl Check {
                 let s = Start {
                     cubecl: None,
                     child: Some(exe.clone()),
-                    log: Arc::new(|l| eprintln!("x5desk: {l}")),
+                    log: Arc::new(|l| eprintln!("xodesk: {l}")),
                     halt: Arc::new(AtomicBool::new(false)),
                 };
                 let c = window(&exe, &s, pick.as_deref(), prefer, &avoid);
@@ -931,7 +930,7 @@ impl Check {
             match h.join() {
                 Ok((c, d)) => {
                     eprintln!(
-                        "x5desk: the GPU check took {} ms, the start waited {} ms for it",
+                        "xodesk: the GPU check took {} ms, the start waited {} ms for it",
                         d.as_millis(),
                         w.elapsed().as_millis()
                     );
@@ -1212,10 +1211,10 @@ impl Render for Agent {
         on: &dyn Fn(&r::Adapter),
     ) -> Result<GpuInfo, (u8, String)> {
         let t0 = Instant::now();
-        let say = |l: String| eprintln!("x5desk mcp gpu-check: {l}");
+        let say = |l: String| eprintln!("xodesk mcp gpu-check: {l}");
         // the test hooks' failed self-test, crash, exit and hang on the first adapter tried (`Gpu::new`'s), the last
         // three before its device opens
-        let test = std::env::var("X5DESK_TEST").unwrap_or_default();
+        let test = std::env::var("XODESK_TEST").unwrap_or_default();
         let hook = |h: &str| test.split(',').any(|w| w.trim() == h);
         let (fail, crash, exit, hang) = (
             hook("gpu-check-fail"),
@@ -1234,21 +1233,21 @@ impl Render for Agent {
                 match k {
                     0 if crash => {
                         say(format!(
-                            "X5DESK_TEST=gpu-check-crash: aborts on {} before its device opens",
+                            "XODESK_TEST=gpu-check-crash: aborts on {} before its device opens",
                             a.name
                         ));
                         std::process::abort()
                     }
                     0 if exit => {
                         say(format!(
-                            "X5DESK_TEST=gpu-check-exit: exits with 3 on {} before its device opens",
+                            "XODESK_TEST=gpu-check-exit: exits with 3 on {} before its device opens",
                             a.name
                         ));
                         std::process::exit(3)
                     }
                     0 if hang => {
                         say(format!(
-                            "X5DESK_TEST=gpu-check-hang: hangs on {} before its device opens",
+                            "XODESK_TEST=gpu-check-hang: hangs on {} before its device opens",
                             a.name
                         ));
                         loop {
@@ -1260,7 +1259,7 @@ impl Render for Agent {
             },
             |k, g| {
                 if fail && k == 0 {
-                    return Err(Step(3, "the X5's H.265: X5DESK_TEST=gpu-check-fail".into()));
+                    return Err(Step(3, "the X5's H.265: XODESK_TEST=gpu-check-fail".into()));
                 }
                 ::export::scoped(&g.device, || Ok(stitch::Ctx::new(&g.device, &g.queue)))
                     .map_err(|e| Step(2, e))?;

@@ -1,29 +1,29 @@
-//! The per-user endpoint between x5desk processes: the first `x5desk mcp` binds it and hosts, later ones connect to
-//! it and proxy (`front`). Unix: a socket in an owner-only dir (Linux `$XDG_RUNTIME_DIR/x5desk/mcp.sock`, without it
-//! `<cache>/x5desk/mcp.sock`; macOS `<config>/x5desk/mcp.sock`; a path too long for `sun_path`
-//! `/tmp/x5desk-<uid>/mcp.sock`). The election is serialised by an `flock` on `<socket>.lock`: connect, else remove a
+//! The per-user endpoint between XoDesk processes: the first `xodesk mcp` binds it and hosts, later ones connect to
+//! it and proxy (`front`). Unix: a socket in an owner-only dir (Linux `$XDG_RUNTIME_DIR/xodesk/mcp.sock`, without it
+//! `<cache>/xodesk/mcp.sock`; macOS `<config>/xodesk/mcp.sock`; a path too long for `sun_path`
+//! `/tmp/xodesk-<uid>/mcp.sock`). The election is serialised by an `flock` on `<socket>.lock`: connect, else remove a
 //! stale socket and bind. A client connects only to a socket file of its own user and checks the peer too; a host
 //! closes connections of other users. The window connects without electing (`client`, unix), and takes the endpoint
 //! over from a headless host (`take`, unix: the host asked to yield under the lock). A host's socket goes when it does,
 //! under the lock and only if it is still its.
-//! Windows: `\\.\pipe\x5desk-mcp-<user SID>`, the first instance made exclusively (`first_pipe_instance`, so the
+//! Windows: `\\.\pipe\xodesk-mcp-<user SID>`, the first instance made exclusively (`first_pipe_instance`, so the
 //! election needs no lock), local clients only, a DACL of the current user alone, and the client checking that the
-//! server process runs as its user. `X5DESK_MCP_ENDPOINT` names another endpoint (tests); `--sim` and `X5DESK_TEST`
+//! server process runs as its user. `XODESK_MCP_ENDPOINT` names another endpoint (tests); `--sim` and `XODESK_TEST`
 //! use none without it.
 
 use std::{io, path::PathBuf};
 use tokio::io::{AsyncRead, AsyncWrite};
 
-/// The method x5desk's window asks a host to yield the endpoint with (`take`, unix): a host's own connections
+/// The method XoDesk's window asks a host to yield the endpoint with (`take`, unix): a host's own connections
 /// only, never a client's through a front (it answers -32601 itself).
-pub const YIELD: &str = "x5desk/yield";
+pub const YIELD: &str = "xodesk/yield";
 
-/// The method x5desk's window asks a host what it is with (`seen`, unix): its kind and whether it holds the camera,
+/// The method XoDesk's window asks a host what it is with (`seen`, unix): its kind and whether it holds the camera,
 /// nothing yielded; a host's own connections only, as [`YIELD`].
-pub const LOOK: &str = "x5desk/look";
+pub const LOOK: &str = "xodesk/look";
 
-/// What a host attached to x5desk's window answers a yield ([`YIELD`]): it refuses.
-pub const WINDOW: &str = "x5desk's window already hosts";
+/// What a host attached to XoDesk's window answers a yield ([`YIELD`]): it refuses.
+pub const WINDOW: &str = "XoDesk's window already hosts";
 
 /// What another window's yield gets while a host waits for one window (or yields to it).
 pub const ANOTHER: &str = "another window is taking over";
@@ -42,10 +42,10 @@ pub enum Role {
     Proxy(Read, Write),
 }
 
-/// The endpoint to use: `X5DESK_MCP_ENDPOINT` if set, else none for tests (`--sim`, `X5DESK_TEST`), else the
+/// The endpoint to use: `XODESK_MCP_ENDPOINT` if set, else none for tests (`--sim`, `XODESK_TEST`), else the
 /// user's (its dir made owner-only). An error when there is no home to put it in or its dir is not the user's.
 pub fn path(test: bool) -> io::Result<Option<PathBuf>> {
-    if let Some(p) = std::env::var_os("X5DESK_MCP_ENDPOINT").filter(|p| !p.is_empty()) {
+    if let Some(p) = std::env::var_os("XODESK_MCP_ENDPOINT").filter(|p| !p.is_empty()) {
         return Ok(Some(p.into()));
     }
     if test {
@@ -94,11 +94,11 @@ mod unix {
         io::Error::new(io::ErrorKind::PermissionDenied, s)
     }
 
-    /// `p` if it fits `sun_path`, else `/tmp/x5desk-<uid>/mcp.sock`.
+    /// `p` if it fits `sun_path`, else `/tmp/xodesk-<uid>/mcp.sock`.
     pub fn fit(p: PathBuf, uid: u32) -> PathBuf {
         match p.as_os_str().len() < SUN {
             true => p,
-            false => PathBuf::from(format!("/tmp/x5desk-{uid}/mcp.sock")),
+            false => PathBuf::from(format!("/tmp/xodesk-{uid}/mcp.sock")),
         }
     }
 
@@ -113,7 +113,7 @@ mod unix {
         };
         let d = base
             .ok_or_else(|| io::Error::other("no home for the endpoint (HOME not set)"))?
-            .join("x5desk");
+            .join("xodesk");
         let p = fit(d.join("mcp.sock"), euid());
         match p.starts_with(&d) {
             true => cam::dirs::private(&d)?,
@@ -236,8 +236,8 @@ mod unix {
         }
     }
 
-    /// How long x5desk's window holds the election's lock while it waits for a host's answer to its yield: then it lets
-    /// go (fronts and new `x5desk mcp` starts elect meanwhile, not stalled toward their clients' startup timeouts) and
+    /// How long XoDesk's window holds the election's lock while it waits for a host's answer to its yield: then it lets
+    /// go (fronts and new `xodesk mcp` starts elect meanwhile, not stalled toward their clients' startup timeouts) and
     /// takes it again for what follows, the socket looked at again before it binds.
     #[cfg(not(test))]
     pub const HOLD: Duration = Duration::from_secs(5);
@@ -270,10 +270,10 @@ mod unix {
     /// elector that waited for it gets it first.
     const GAP: Duration = Duration::from_millis(50);
 
-    /// What x5desk's window asks a host in its yield ([`take`]).
+    /// What XoDesk's window asks a host in its yield ([`take`]).
     #[derive(Clone, Debug)]
     pub struct Ask {
-        /// take over now: the host's renders cancelled ("x5desk's window took over"), its recording stopped
+        /// take over now: the host's renders cancelled ("XoDesk's window took over"), its recording stopped
         pub force: bool,
         /// the window wants the camera (its auto-connect on, the camera plugged in for the app): a busy host lends it
         pub want_camera: bool,
@@ -308,11 +308,11 @@ mod unix {
         /// the endpoint is the window's: nobody hosted (a stale socket removed), or the host yielded; whether a host
         /// was there (one that yielded or dropped, or a stale socket): its USB claim may outlast it a moment
         Bound(Listener, bool),
-        /// the host stays: x5desk's window hosts, or another window is taking over
+        /// the host stays: XoDesk's window hosts, or another window is taking over
         Refused { why: String },
         /// the host finishes its jobs first; the window asks again after `retry`
         Busy(Busy),
-        /// an older x5desk mcp hosts, without the yield (METHOD_NOT_FOUND)
+        /// an older xodesk mcp hosts, without the yield (METHOD_NOT_FOUND)
         Old,
         /// the host did not answer within [`ANSWER`], or (`yielded`) did not end within [`POLL`] once it answered that
         /// it yields
@@ -395,7 +395,7 @@ mod unix {
             "io.modelcontextprotocol/protocolVersion": "2026-07-28",
             "io.modelcontextprotocol/clientCapabilities": {},
             "io.modelcontextprotocol/clientInfo": {
-                "name": "x5desk window", "version": env!("CARGO_PKG_VERSION"),
+                "name": "XoDesk window", "version": env!("CARGO_PKG_VERSION"),
             },
         });
         let m =
@@ -558,9 +558,9 @@ mod unix {
         }
     }
 
-    /// x5desk's window takes the endpoint at `p` over (blocking: on a runtime's blocking thread, which the listener
+    /// XoDesk's window takes the endpoint at `p` over (blocking: on a runtime's blocking thread, which the listener
     /// registers with). Under the election's lock: nobody there (a stale socket removed), it binds as `elect` does;
-    /// a host of this user's is asked to yield (`x5desk/yield`, [`Ask`]), its answer read within [`ANSWER`], the lock
+    /// a host of this user's is asked to yield (`xodesk/yield`, [`Ask`]), its answer read within [`ANSWER`], the lock
     /// let go once held for [`HOLD`] and taken again for what follows. The host refuses (the window hosts, another
     /// window waits), is busy (its jobs first, perhaps the camera lent), is older (METHOD_NOT_FOUND), or yields: then,
     /// under the lock, its connection's end is waited for (within [`POLL`]). Once a host's connection ended, with an
@@ -708,15 +708,17 @@ mod unix {
     pub enum Seen {
         /// nobody: no socket, or nobody listens
         Nobody,
-        /// a host: x5desk's window's, or a headless one; whether it holds the camera (a session, or one opening)
+        /// a host: XoDesk's window's, or a headless one; whether it holds the camera (a session, or one opening)
         Host { window: bool, camera: bool },
-        /// a host that does not say: an older x5desk mcp (METHOD_NOT_FOUND), one that does not answer within
-        /// [`SEEN`] or closes the connection
+        /// a host that does not say: an older xodesk mcp (METHOD_NOT_FOUND), one that closes the connection
         Unknown,
+        /// a host that did not answer within [`SEEN`]: a slow one (a busy machine) says later; not one that cannot
+        /// say, which a yield would make let go of a camera it may not hold
+        Silent,
     }
 
     /// How long [`seen`] waits for a host's answer.
-    const SEEN: Duration = Duration::from_secs(2);
+    pub const SEEN: Duration = Duration::from_secs(2);
 
     /// What hosts at `p` (blocking; no election, as [`client`]): asked with [`super::LOOK`], which yields nothing.
     pub fn seen(p: &Path, stop: &AtomicBool) -> io::Result<Seen> {
@@ -735,6 +737,7 @@ mod unix {
                 window: v["kind"] == "window",
                 camera: v["camera"] == true,
             },
+            Heard::Silent => Seen::Silent,
             _ => Seen::Unknown,
         })
     }
@@ -802,6 +805,11 @@ mod unix {
         /// Closes the socket, then removes its file if it is still this one: under the lock, not waiting for it (an
         /// election under way finds the socket stale and replaces it).
         fn drop(&mut self) {
+            // in this crate's tests no child of another test's is between its fork and its exec meanwhile: it would
+            // hold a copy of the listener, and of the election's lock if one was held then (`remote::FORKS`), and
+            // leave the file behind where a test checks that it is gone
+            #[cfg(test)]
+            let _f = crate::remote::no_forks();
             drop(self.l.take());
             if let Ok(Some(_l)) = lock(&self.path, false)
                 && std::fs::symlink_metadata(&self.path)
@@ -841,14 +849,14 @@ mod unix {
 
         #[test]
         fn fallback() {
-            let short = PathBuf::from("/Users/a/Library/Application Support/x5desk/mcp.sock");
+            let short = PathBuf::from("/Users/a/Library/Application Support/xodesk/mcp.sock");
             assert_eq!(fit(short.clone(), 501), short);
             let at = |n: usize| PathBuf::from(format!("/{}", "d".repeat(n - 1)));
             assert_eq!(fit(at(SUN - 1), 501), at(SUN - 1), "fits with its NUL");
             for n in [SUN, 300] {
                 assert_eq!(
                     fit(at(n), 501),
-                    Path::new("/tmp/x5desk-501/mcp.sock"),
+                    Path::new("/tmp/xodesk-501/mcp.sock"),
                     "{n}"
                 );
             }
@@ -889,11 +897,8 @@ mod unix {
             let Role::Host(l) = elect(&p).await.unwrap() else {
                 panic!("stale: host")
             };
-            // nor holding the lock (a copy of the election's)
-            {
-                let _f = crate::remote::no_forks();
-                drop(l);
-            }
+            // with no child being started (its drop waits for those: `remote::FORKS`)
+            drop(l);
             assert!(!p.exists(), "removed with its host");
             std::fs::write(&p, b"").unwrap();
             let e = elect(&p).await.err().unwrap();
@@ -930,6 +935,28 @@ mod unix {
             std::fs::write(&p, b"").unwrap();
             let e = client(&p).err().unwrap();
             assert!(e.to_string().contains("not a socket"), "{e}");
+        }
+
+        /// In this crate's tests a listener's drop waits for the children being started (`remote::FORKS`): one between
+        /// its fork and its exec holds a copy of the election's lock, taken then, and the drop would leave the file.
+        #[tokio::test(flavor = "multi_thread")]
+        async fn drop_waits_forks() {
+            let d = Rm::new("epf");
+            let p = d.0.join("mcp.sock");
+            let Role::Host(l) = elect(&p).await.unwrap() else {
+                panic!("host")
+            };
+            // a child being started: the hold of a spawn, and its copy of the lock
+            let f = crate::remote::FORKS.read().unwrap();
+            let copy = lock(&p, false).unwrap().expect("the lock free");
+            let t = std::thread::spawn(move || drop(l));
+            std::thread::sleep(Duration::from_millis(200));
+            assert!(!t.is_finished(), "the drop waits for the child's exec");
+            // its exec: the copy closed, the spawn returns
+            drop(copy);
+            drop(f);
+            t.join().unwrap();
+            assert!(!p.exists(), "removed with its host");
         }
     }
 }
@@ -1045,10 +1072,10 @@ mod win {
         Ok(t)
     }
 
-    /// `\\.\pipe\x5desk-mcp-<user SID>`.
+    /// `\\.\pipe\xodesk-mcp-<user SID>`.
     pub(super) fn default() -> io::Result<PathBuf> {
         Ok(PathBuf::from(format!(
-            r"\\.\pipe\x5desk-mcp-{}",
+            r"\\.\pipe\xodesk-mcp-{}",
             sid_text()?
         )))
     }

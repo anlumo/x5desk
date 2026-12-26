@@ -7,8 +7,10 @@
 //! ([`Opening`], `inbox::Ask::Open`) to its `logic` pass, which also runs while it is hidden: checked again there (the
 //! read roots and X5 extensions, no live output streaming the Viewer, no run on it that the open would end), then
 //! [`Library::open_agent`]; the new player is settled from the host's thread ([`Player::settled`]: `tick(false)`, as
-//! the outputs' thread ticks it). A change goes only to the player still shown (the slot read again under its lock:
-//! another open meanwhile refuses it) and asks for the window's next pass, which shows it ([`Player::wake`]). Agents'
+//! the outputs' thread ticks it). A change goes only to the player still shown, and only if it is the recording of
+//! the file mcp read before the call (the slot read again under its lock and the file compared there: another open
+//! meanwhile, before or after the call read the slot, refuses it) and asks for the window's next pass, which shows it
+//! ([`Player::wake`]). Agents'
 //! frames are the live outputs' draw ([`Player::picture`]), read back once the player is let go, never the user's
 //! privacy preview. A view an agent sets is the Viewer's own controls' ([`aim`]): one that sets where it looks takes
 //! over from a view that follows a subject (tracking, auto framing) as a drag does; a preset or zoom alone keeps it
@@ -22,7 +24,7 @@ use crate::{
 use mcp::player::{self as mp, Aim, Error, Frame, Look, Open, St};
 use std::{
     panic::{AssertUnwindSafe, catch_unwind, resume_unwind},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Arc, Condvar, Mutex, OnceLock, PoisonError, RwLock, RwLockReadGuard, TryLockError, Weak,
         atomic::{
@@ -111,14 +113,14 @@ impl Opening {
             if now >= end {
                 if taken {
                     return Err(Error::Failed(format!(
-                        "x5desk's window took the open but did not finish it within {} s; it may still open: status \
+                        "XoDesk's window took the open but did not finish it within {} s; it may still open: status \
                          or view_frame shows what the Viewer shows",
                         (bound + apply).as_secs()
                     )));
                 }
                 if (self.claim.compare_exchange(ASKED, GAVE_UP, AcqRel, Acquire)).is_ok() {
                     return Err(Error::Late(format!(
-                        "x5desk's window did not take the open within {} s: withdrawn, nothing opened; call again",
+                        "XoDesk's window did not take the open within {} s: withdrawn, nothing opened; call again",
                         bound.as_secs()
                     )));
                 }
@@ -147,7 +149,7 @@ impl PartialEq for Opening {
     }
 }
 
-/// x5desk's window's Viewer as the player tools drive it (module doc).
+/// XoDesk's window's Viewer as the player tools drive it (module doc).
 pub struct Viewer {
     slot: Slot,
     /// the live outputs streaming the Viewer's player now (`live::Live::streams`)
@@ -198,7 +200,7 @@ impl Viewer {
         let runs = p.and_then(|p| locked(&p, |p| p.runs()));
         if let Some(r) = runs.or(grab) {
             return Err(Error::Busy(format!(
-                "x5desk's Viewer runs {r} on the file it shows, which opening another would end; call again once it \
+                "XoDesk's Viewer runs {r} on the file it shows, which opening another would end; call again once it \
                  is done"
             )));
         }
@@ -226,24 +228,27 @@ impl Viewer {
     fn streaming(&self) -> Result<(), Error> {
         match (self.streams)() {
             Some(o) => Err(Error::Busy(format!(
-                "x5desk's window is streaming this player; stop the output first ({o})"
+                "XoDesk's window is streaming this player; stop the output first ({o})"
             ))),
             None => Ok(()),
         }
     }
 
-    /// `f` on the player shown ([`Viewer::change_on`]).
-    fn change(&self, f: impl FnOnce(&mut Player)) -> Result<(), Error> {
-        self.change_on(&self.current()?, f)
+    /// `f` on the player shown ([`Viewer::change_on`]), if it plays file `on`.
+    fn change(&self, on: &Path, f: impl FnOnce(&mut Player)) -> Result<(), Error> {
+        self.change_on(&self.current()?, on, f)
     }
 
-    /// `f` on player `p`, the one shown when the call read the slot, under its lock, unless a live output streams it
-    /// or another open (the user's, another agent's) has replaced it in the slot since (read under that lock: the
+    /// `f` on player `p`, the one shown when the call read the slot, under its lock, unless a live output streams it,
+    /// another open (the user's, another agent's) has replaced it in the slot since (read under that lock: the
     /// Library swaps players without it, so one replaced past the check only differs by being changed a moment before
-    /// it went); the window's next pass asked for, which shows it ([`Player::wake`]).
+    /// it went), or it is not the recording of file `on`, the one mcp read before the call (an open between that read
+    /// and the slot's: one of the recording's files, so a switch to or from its proxy meanwhile still counts); the
+    /// window's next pass asked for, which shows it ([`Player::wake`]).
     pub(super) fn change_on(
         &self,
         p: &Arc<Mutex<Player>>,
+        on: &Path,
         f: impl FnOnce(&mut Player),
     ) -> Result<(), Error> {
         locked(p, |g| {
@@ -254,13 +259,13 @@ impl Viewer {
                 if !Weak::ptr_eq(&s.player, &Arc::downgrade(p)) {
                     return Err(match s.player.strong_count() {
                         0 => Error::Nothing,
-                        _ => Error::Failed(
-                            "x5desk's Viewer shows another file now (the user or another agent opened it \
-                             meanwhile): nothing changed; call again"
-                                .into(),
-                        ),
+                        _ => Error::Failed(mp::ANOTHER.into()),
                     });
                 }
+            }
+            let w = &g.work;
+            if w.main.first().map(PathBuf::as_path) != Some(on) && w.lrv.as_deref() != Some(on) {
+                return Err(Error::Failed(mp::ANOTHER.into()));
             }
             f(g);
             g.wake();
@@ -290,20 +295,20 @@ impl mp::Player for Viewer {
         o.wait(mp::OPEN, APPLY)
     }
 
-    fn seek(&self, t: f64) -> Result<(), Error> {
-        self.change(|p| p.seek_t(t))
+    fn seek(&self, on: &Path, t: f64) -> Result<(), Error> {
+        self.change(on, |p| p.seek_t(t))
     }
 
-    fn play(&self) -> Result<(), Error> {
-        self.change(Player::play)
+    fn play(&self, on: &Path) -> Result<(), Error> {
+        self.change(on, Player::play)
     }
 
-    fn pause(&self) -> Result<(), Error> {
-        self.change(Player::pause)
+    fn pause(&self, on: &Path) -> Result<(), Error> {
+        self.change(on, Player::pause)
     }
 
-    fn view(&self, a: &Aim) -> Result<(), Error> {
-        self.change(|p| {
+    fn view(&self, on: &Path, a: &Aim) -> Result<(), Error> {
+        self.change(on, |p| {
             let (e, v, looked) = aim(p.eye, p.view(), a);
             p.set_view(e, v, looked)
         })
@@ -331,7 +336,7 @@ impl mp::Player for Viewer {
             let s = p.shows();
             let none = || {
                 Error::Failed(
-                    "x5desk's Viewer shows no frame yet (a seek under way); call again".into(),
+                    "XoDesk's Viewer shows no frame yet (a seek under way); call again".into(),
                 )
             };
             let (k, t) = s.held.ok_or_else(none)?;
@@ -379,7 +384,7 @@ fn gate(l: &'static RwLock<()>) -> Result<RwLockReadGuard<'static, ()>, Error> {
             }
             Err(TryLockError::WouldBlock) => {
                 return Err(Error::Failed(
-                    "x5desk's window is setting up its picture again (its GPU surface); call again"
+                    "XoDesk's window is setting up its picture again (its GPU surface); call again"
                         .into(),
                 ));
             }
@@ -622,7 +627,7 @@ mod tests {
     /// extension, a proxy in place of a main file, missing, relative, nothing: refused.
     #[test]
     fn checks() {
-        let d = std::env::temp_dir().join(format!("x5desk-agent-open-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("xodesk-agent-open-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         let (inn, out) = (d.join("in"), d.join("out"));
         for x in [&inn, &out] {
@@ -738,7 +743,7 @@ mod tests {
             lrv: None,
         };
         let v = Viewer::new(Slot::default(), || Some("RTMP".into()));
-        let out = "x5desk's window is streaming this player; stop the output first (RTMP)";
+        let out = "XoDesk's window is streaming this player; stop the output first (RTMP)";
         assert_eq!(v.may_open(&w), Err(Error::Busy(out.into())));
         assert_eq!(mp::Player::state(&v).streaming.as_deref(), Some("RTMP"));
         // the host's read roots: not set yet, gone, the file outside them
@@ -759,10 +764,11 @@ mod tests {
         assert!(matches!(v.may_open(&w), Err(Error::Failed(_))));
         // nothing open
         use mp::Player as _;
-        assert_eq!(v.seek(1.0), Err(Error::Nothing));
-        assert_eq!(v.play(), Err(Error::Nothing));
-        assert_eq!(v.pause(), Err(Error::Nothing));
-        assert_eq!(v.view(&Aim::default()), Err(Error::Nothing));
+        let x = Path::new("/nowhere/VID_20260116_152935_00_603.insv");
+        assert_eq!(v.seek(x, 1.0), Err(Error::Nothing));
+        assert_eq!(v.play(x), Err(Error::Nothing));
+        assert_eq!(v.pause(x), Err(Error::Nothing));
+        assert_eq!(v.view(x, &Aim::default()), Err(Error::Nothing));
         assert_eq!(v.settle(), Err(Error::Nothing));
         assert_eq!(v.frame(100), Err(Error::Nothing));
     }

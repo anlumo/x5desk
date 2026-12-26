@@ -119,6 +119,28 @@ fn names() {
     assert_eq!(line(&f, None), "v635_flat1080 · 1080p");
 }
 
+/// The details' 360° audio comes from a video's trailer (audio mode 10): not a stereo recording's, nor one without
+/// sound.
+#[test]
+fn quad_known() {
+    let p = std::env::temp_dir().join(format!("xodesk-known-{}.insv", std::process::id()));
+    let hz = [500.0, 700.0, 900.0, 1100.0];
+    for (hz, want) in [
+        (Some(&hz[..]), true),
+        (Some(&hz[..2]), false),
+        (None, false),
+    ] {
+        let _ = std::fs::remove_file(&p);
+        match hz {
+            Some(hz) => ::export::synth::insv_aac(&p, 30, 64, &media::synth::aac(hz, 1)),
+            None => ::export::synth::insv(&p, 30, 64),
+        }
+        .unwrap();
+        assert_eq!(trailer(&p).unwrap().foa, want, "{hz:?}");
+    }
+    std::fs::remove_file(&p).unwrap();
+}
+
 fn put(p: &Path, t: u64) {
     std::fs::create_dir_all(p.parent().unwrap()).unwrap();
     std::fs::write(p, b"x").unwrap();
@@ -157,14 +179,22 @@ fn folders() {
         dl.join("VID_20260116_152935_00_603.insv"),
         old.join("VID_20260101_100000_00_500.insv"),
     ];
+    // the editor's media: a recent one, and two the recents no longer have, one of them gone, which are no items
+    let lost = d.join("card/VID_20260103_100000_00_502.insv");
+    let media = [
+        gone.clone(),
+        lost.clone(),
+        dl.join("VID_20260116_152935_00_603.insv"),
+    ];
     let f = look(
         &recent,
         &down,
+        &media,
         &[dl.clone(), ex.clone()],
         &HashMap::new(),
         0,
     );
-    assert_eq!(f.gone, HashSet::from([gone.clone()]));
+    assert_eq!(f.gone, HashSet::from([gone.clone(), lost]));
     let names = |v: &[Item]| -> Vec<Vec<String>> {
         v.iter()
             .map(|it| it.uris.iter().map(|u| album::name(u).to_owned()).collect())
@@ -206,7 +236,14 @@ fn folders() {
     // the one not there: dated by its name
     assert_eq!(f.items[2][1].date, 20260102100000);
     assert_eq!(f.facts.len(), 6, "{:?}", f.facts.keys());
-    let f2 = look(&recent, &down, &[dl.clone(), ex.clone()], &f.facts, 0);
+    let f2 = look(
+        &recent,
+        &down,
+        &media,
+        &[dl.clone(), ex.clone()],
+        &f.facts,
+        0,
+    );
     assert_eq!(f2.items, f.items);
     std::fs::remove_dir_all(&d).unwrap();
 }
@@ -229,8 +266,8 @@ fn item(n: &str, kind: Kind, date: u64, size: u64, fav: bool) -> Item {
 #[test]
 fn merge() {
     let loc = |n: &str, kind, date, size| Item {
-        key: format!("/home/x5desk/{}", key(n)),
-        uris: vec![format!("/home/x5desk/{n}")],
+        key: format!("/home/xodesk/{}", key(n)),
+        uris: vec![format!("/home/xodesk/{n}")],
         ..item(n, kind, date, size, false)
     };
     let local = [
@@ -345,8 +382,8 @@ fn merge() {
 #[test]
 fn search_entries() {
     let loc = |n: &str, kind, date| Item {
-        key: format!("/home/x5desk/{}", key(n)),
-        uris: vec![format!("/home/x5desk/{n}")],
+        key: format!("/home/xodesk/{}", key(n)),
+        uris: vec![format!("/home/xodesk/{n}")],
         ..item(n, kind, date, 1, false)
     };
     let vid = loc(
@@ -363,7 +400,7 @@ fn search_entries() {
         uris: [
             "640.insp", "642.insp", "641.insp", "640.dng", "642.dng", "641.dng",
         ]
-        .map(|x| format!("/home/x5desk/IMG_20260117_163412_00_{x}"))
+        .map(|x| format!("/home/xodesk/IMG_20260117_163412_00_{x}"))
         .into(),
         brackets: 3,
         ..loc(
@@ -421,7 +458,7 @@ fn search_entries() {
     assert_eq!(
         file(&cur[1]),
         Some(PathBuf::from(
-            "/home/x5desk/IMG_20260117_163412_00_640.insp"
+            "/home/xodesk/IMG_20260117_163412_00_640.insp"
         ))
     );
     assert_eq!(counts(v.iter().map(|x| x.1)), [2, 0, 2, 3, 2, 0, 4, 3, 3]);
@@ -452,7 +489,7 @@ fn judged() {
         9,
         false,
     );
-    let p = PathBuf::from("/home/x5desk/VID_20260117_141148_00_635.insv");
+    let p = PathBuf::from("/home/xodesk/VID_20260117_141148_00_635.insv");
     let (fi, ti) = (Id::File(p.clone()), Id::Thumb(it.key.clone()));
     let cam = || Some((&it, "SIM0001", None));
     let asked = |f: &find::Find| {

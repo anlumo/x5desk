@@ -10,7 +10,7 @@ use std::{
 };
 
 fn tmp(n: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("x5desk-act-{n}-{}", std::process::id()));
+    let d = std::env::temp_dir().join(format!("xodesk-act-{n}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
     d
@@ -37,7 +37,7 @@ fn files(d: &Path) -> [SystemTime; 3] {
         ],
     });
     let mut j =
-        format!("# x5desk mcp jobs: one JSON object a line\n{job}\nnot json\n").into_bytes();
+        format!("# xodesk mcp jobs: one JSON object a line\n{job}\nnot json\n").into_bytes();
     j.extend(b"\xff\xfe\n{\"job\": 7}\n");
     std::fs::write(d.join("mcp-jobs"), j).unwrap();
     let q = format!(
@@ -61,7 +61,7 @@ fn files(d: &Path) -> [SystemTime; 3] {
         "frames": 1, "bytes": 1,
     });
     let r = format!(
-        "# x5desk mcp renders: one JSON object a line\n{export}\n{{\"job\": \"x\"}}\n{still}\n"
+        "# xodesk mcp renders: one JSON object a line\n{export}\n{{\"job\": \"x\"}}\n{still}\n"
     );
     std::fs::write(d.join("mcp-renders"), r).unwrap();
     t
@@ -762,7 +762,7 @@ impl Own for Takes {
 /// A Cancel pressed while the window waits for its host goes to that host also when the window's attach takes the
 /// kept files' lock in the round its way turns `Own` (the host before it let go of the lock, nobody held it since):
 /// the way read before the lock, that round sees a host and sends the Cancel over the window's own connection, after
-/// a job_list, instead of failing it as "x5desk mcp does not run".
+/// a job_list, instead of failing it as "xodesk mcp does not run".
 #[cfg(unix)]
 #[test]
 fn own_attaches() {
@@ -839,7 +839,7 @@ fn cancel_after_an_answer() {
 /// The Agents header's host line for each state of this window's hosting: while it hosts, with what it lends agents
 /// and their count; while a headless host finishes its jobs first, with what for (an export's share, a still's, how
 /// many renders, its recording with its time and timer, a delete, a timed recording's start, several of them) and
-/// Take over now; another window, an older x5desk mcp, the split endpoint (danger, mcp's reason as tooltip), another
+/// Take over now; another window, an older xodesk mcp, the split endpoint (danger, mcp's reason as tooltip), another
 /// host that stays; a failure with Retry, none where Retry cannot act (its takeover's task ended); the passing
 /// states; without a hosting, why. The Camera place's wait text.
 #[cfg(unix)]
@@ -875,7 +875,7 @@ fn head_lines() {
             busy: busy(vec![("export", 0.423)])
         }),
         ok(
-            "An agent's x5desk mcp is finishing an export (42 %); this window takes over then",
+            "An agent's xodesk mcp is finishing an export (42 %); this window takes over then",
             take
         )
     );
@@ -898,13 +898,13 @@ fn head_lines() {
     assert_eq!(w(&b), "an export (50 %) and a delete on the camera");
     assert_eq!(
         head::camera(&busy(vec![("export", 0.5)])),
-        "An agent's x5desk mcp has the camera while it finishes an export (50 %); this window takes it over then"
+        "An agent's xodesk mcp has the camera while it finishes an export (50 %); this window takes it over then"
     );
     for why in [endpoint::WINDOW, endpoint::ANOTHER] {
         assert_eq!(
             l(Client { why: why.into() }),
             ok(
-                "Another x5desk window hosts agents; this one takes over once it closes",
+                "Another XoDesk window hosts agents; this one takes over once it closes",
                 None
             )
         );
@@ -914,7 +914,7 @@ fn head_lines() {
             why: mcp::window::OLD.into()
         }),
         ok(
-            "An older x5desk mcp hosts agents and cannot hand them to this window; restart the agent's session",
+            "An older xodesk mcp hosts agents and cannot hand them to this window; restart the agent's session",
             None
         )
     );
@@ -929,7 +929,7 @@ fn head_lines() {
             why: mcp::window::DROPPED.into()
         }),
         ok(
-            "An agent's x5desk mcp hosts: the x5desk mcp that hosts closed the connection without answering; this \
+            "An agent's xodesk mcp hosts: the xodesk mcp that hosts closed the connection without answering; this \
              window asks again every 30 s",
             None
         )
@@ -1130,7 +1130,7 @@ fn head_shows() {
     h = Head {
         line: Line {
             text:
-                "An agent's x5desk mcp is finishing an export (42 %); this window takes over then"
+                "An agent's xodesk mcp is finishing an export (42 %); this window takes over then"
                     .into(),
             tip: None,
             bad: false,

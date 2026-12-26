@@ -473,7 +473,7 @@ mod tests {
         }
 
         fn under(b: &Path, n: &str) -> Tmp {
-            let d = b.join(format!("x5desk-part-{n}-{}", std::process::id()));
+            let d = b.join(format!("xodesk-part-{n}-{}", std::process::id()));
             let _ = fs::remove_dir_all(&d);
             fs::create_dir_all(&d).unwrap();
             Tmp(d)

@@ -1,4 +1,4 @@
-//! `x5desk mcp render-worker`'s side of its protocol ([`serve`]): the render backend of a host of x5desk's window runs
+//! `xodesk mcp render-worker`'s side of its protocol ([`serve`]): the render backend of a host of XoDesk's window runs
 //! in this child, never on the window's GPU (`remote::Remote` is the parent's side). JSON lines over stdio, `"v": 1`
 //! ([`V`]) in every one:
 //! - parent → worker, one request a line with its `id` and `call`: `check` (`req`), `start` (`cubecl`: text, or its
@@ -179,7 +179,7 @@ struct W {
     act: Mutex<Act>,
     /// the newest start's halt
     halt: Mutex<Arc<AtomicBool>>,
-    /// this worker's executable, for the self-test child (`x5desk mcp gpu-check`)
+    /// this worker's executable, for the self-test child (`xodesk mcp gpu-check`)
     child: Option<PathBuf>,
 }
 
@@ -404,19 +404,19 @@ fn take(w: &Arc<W>, l: &str) {
     let v: Value = match serde_json::from_str(l) {
         Ok(v @ Value::Object(_)) => v,
         _ => {
-            eprintln!("x5desk mcp render-worker: not a request: {l:.200}");
+            eprintln!("xodesk mcp render-worker: not a request: {l:.200}");
             return;
         }
     };
     let Some(id) = v["id"].as_u64() else {
-        eprintln!("x5desk mcp render-worker: a request without an id: {l:.200}");
+        eprintln!("xodesk mcp render-worker: a request without an id: {l:.200}");
         return;
     };
     if v["v"] != V {
         return w.answer(
             id,
             Err(format!(
-                "protocol version {}: this x5desk's render worker speaks {V}",
+                "protocol version {}: this XoDesk's render worker speaks {V}",
                 v["v"]
             )),
         );
@@ -539,7 +539,7 @@ mod tests {
         let by = |id: u64| v.iter().find(|l| l["id"] == id).cloned().unwrap();
         assert_eq!(
             by(7)["err"],
-            "protocol version 2: this x5desk's render worker speaks 1"
+            "protocol version 2: this XoDesk's render worker speaks 1"
         );
         assert!(by(8)["err"].as_str().unwrap().starts_with("the request: "));
         assert_eq!(by(9)["err"], NO_GPU);
@@ -550,7 +550,7 @@ mod tests {
     /// another file at its name, a link there or none refused, nothing made.
     #[test]
     fn reopens() {
-        let d = std::env::temp_dir().join(format!("x5desk-mcp-reopen-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("xodesk-mcp-reopen-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         let dst = d.join("a.mp4");
@@ -722,7 +722,7 @@ mod tests {
     /// the parent, not as a crash's (the look thread need not come by in between).
     #[test]
     fn last_states() {
-        let d = std::env::temp_dir().join(format!("x5desk-mcp-last-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("xodesk-mcp-last-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         let dst = d.join("a.jpg");

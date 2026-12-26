@@ -1,4 +1,4 @@
-//! The host of x5desk's window (`Host::attach`) over a window this test plays: cam's camera worker and capture worker
+//! The host of XoDesk's window (`Host::attach`) over a window this test plays: cam's camera worker and capture worker
 //! on the simulated X5 (`mcp::sim::Sim`: its fake card, a fake mounted card), their own reports read as the app reads
 //! them, its own download queue and auto-connect, whether it uses the session; an rmcp client on the host. What the
 //! host sends the window's workers passes counters first; the camera worker's also looks at the kept files' lock when
@@ -90,7 +90,7 @@ struct Window {
 impl Window {
     fn new(name: &str, rate: u64, size: usize) -> Window {
         let dir =
-            std::env::temp_dir().join(format!("x5desk-mcp-attached-{name}-{}", std::process::id()));
+            std::env::temp_dir().join(format!("xodesk-mcp-attached-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("window")).unwrap();
         let sim = sim::Sim::new(&sim::Opts {
@@ -687,7 +687,7 @@ async fn deletes() {
     for k in [&v, &x, &b] {
         let e = err(&c, "camera_delete", json!({ "keys": [k, lone] })).await;
         assert!(
-            e.contains("x5desk's window is downloading these") && e.contains(k.as_str()),
+            e.contains("XoDesk's window is downloading these") && e.contains(k.as_str()),
             "{e}"
         );
     }
@@ -954,8 +954,6 @@ async fn stopped_delete() {
 /// `camera_release` leaves the session while the window uses it (its callback; a download of its own queued, here
 /// behind an agent's running on the lane, or running; its own delete running; its own connect, from its opening until
 /// its clock sync is answered) and ends it once nothing of the window's does.
-// the window's connect sets the camera clock, which needs an IANA zone, and Windows has none (`cam::camera::clock`)
-#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn release() {
     let w = Window::new("release", 20_000, 1_000_000);
@@ -964,7 +962,7 @@ async fn release() {
     ok(&c, "camera_connect", json!({})).await;
     let kept = |r: &Value| {
         r["connection"] == "on"
-            && r["note"] == "x5desk's window still uses the camera; it stays connected"
+            && r["note"] == "XoDesk's window still uses the camera; it stays connected"
     };
     w.uses.store(true, Relaxed);
     let r = ok(&c, "camera_release", json!({})).await;
@@ -1026,7 +1024,7 @@ async fn release() {
         (r["connection"].as_str(), r["note"].as_str()),
         (
             Some("connecting"),
-            Some("x5desk's window is connecting the camera; its connect goes on")
+            Some("XoDesk's window is connecting the camera; its connect goes on")
         ),
         "{r}"
     );
@@ -1072,8 +1070,6 @@ async fn never_idle() {
 /// stays the agent's across the window's auto-connect after a lost link, and ends with a Disconnect (the window's
 /// own connect then is the window's), or when the window connects itself after a lost link (it sets the clock); an
 /// agent's recording whose link was lost may still run in the camera, which capture_status says.
-// the window's connect sets the camera clock, which needs an IANA zone, and Windows has none (`cam::camera::clock`)
-#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn sessions() {
     let w = Window::new("sessions", 50_000_000, 200_000);
@@ -1086,7 +1082,7 @@ async fn sessions() {
     let _ = w.tx.send(Cmd::Source(Some(w.sim.card.clone())));
     assert!(until(5.0, || w.seen.lock().unwrap().info.src.is_some()).await);
     let r = ok(&c, "camera_connect", json!({})).await;
-    assert_eq!(r["session"], "x5desk's window's", "{r}");
+    assert_eq!(r["session"], "XoDesk's window's", "{r}");
     let note = r["note"].as_str().unwrap();
     assert!(
         note.starts_with("connected already; the album shows the card"),
@@ -1122,7 +1118,7 @@ async fn sessions() {
     let _ = w.tx.send(Cmd::Connect { clock: true });
     assert!(until(10.0, || w.conn() == Link::On).await);
     let cs = ok(&c, "camera_status", json!({})).await;
-    assert_eq!(cs["session"], "x5desk's window's", "{cs}");
+    assert_eq!(cs["session"], "XoDesk's window's", "{cs}");
 
     // an agent's session whose link is lost and not back (auto-connect off), then the window's own connect: the
     // window's session
@@ -1139,7 +1135,7 @@ async fn sessions() {
     assert!(until(10.0, || w.conn() == Link::On).await);
     assert!(until(5.0, || h.with(|s| s.agent.is_none())).await);
     let cs = ok(&c, "camera_status", json!({})).await;
-    assert_eq!(cs["session"], "x5desk's window's", "{cs}");
+    assert_eq!(cs["session"], "XoDesk's window's", "{cs}");
 
     // an agent's recording, the link lost and not back: it may still run in the camera
     ok(&c, "capture_mode", json!({ "mode": "VIDEO_NORMAL" })).await;
@@ -1243,7 +1239,7 @@ async fn stop_jobs() {
     assert!(part.exists(), "its partial file stays");
     assert!(h.unfinished().is_empty());
     assert_eq!(h.stop_jobs(), 0, "nothing left");
-    assert!(log(&w).contains("x5desk's window stopped agents' jobs: 2"));
+    assert!(log(&w).contains("XoDesk's window stopped agents' jobs: 2"));
     h.shutdown().await;
 }
 
@@ -1466,7 +1462,7 @@ async fn stop_end() {
     );
 }
 
-/// An agent's delete on the camera (`Host::deleting`: x5desk's window's Camera place says so): how many files, from
+/// An agent's delete on the camera (`Host::deleting`: XoDesk's window's Camera place says so): how many files, from
 /// its ask until its outcome came (the camera's answer slow here); none before and after, nor for the window's own.
 #[tokio::test(flavor = "multi_thread")]
 async fn deleting() {
@@ -1566,7 +1562,7 @@ async fn pause_and_window() {
         l.contains("window job_cancel") && !l.contains("window job_list {} ok"),
         "{l}"
     );
-    assert!(l.contains("x5desk's window paused agents"), "{l}");
+    assert!(l.contains("XoDesk's window paused agents"), "{l}");
 }
 
 /// While the window quits once its running work ends (its quit question's Quit when done) new calls are refused as
@@ -1601,8 +1597,8 @@ async fn quitting() {
     h.shutdown().await;
     let l = log(&w);
     assert!(
-        l.contains("x5desk's window quits once its running work ends")
-            && l.contains("x5desk's window stays open"),
+        l.contains("XoDesk's window quits once its running work ends")
+            && l.contains("XoDesk's window stays open"),
         "{l}"
     );
 }
@@ -1852,7 +1848,7 @@ async fn worker_gone() {
     let lock = config::lock_file(&w.dir.join("mcp-downloads.lock")).unwrap();
     assert!(until(8.0, || lock.try_lock().is_ok()).await, "K let go of");
     let l = log(&w);
-    assert!(l.contains("x5desk's window's camera worker ended"), "{l}");
+    assert!(l.contains("XoDesk's window's camera worker ended"), "{l}");
     // the worker's own end stopped and saved the agents' queue: said so, not as an ack that came late
     assert!(
         l.contains("camera worker is gone: its end stopped and saved the agents' queue")
@@ -1889,8 +1885,6 @@ async fn attach_gone() {
 
 /// The window's own connect (with the clock) begun just before an agent's, which the worker then leaves: the session
 /// is the window's, not the agent's, and the window's clock note stays out of the host's log.
-// the window's connect sets the camera clock, which needs an IANA zone, and Windows has none (`cam::camera::clock`)
-#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn connect_race() {
     let w = Window::new("race", 50_000_000, 200_000);
@@ -1898,14 +1892,14 @@ async fn connect_race() {
     let c = connect(&h).await;
     w.first.store(true, Relaxed);
     let r = ok(&c, "camera_connect", json!({})).await;
-    assert_eq!(r["session"], "x5desk's window's", "{r}");
+    assert_eq!(r["session"], "XoDesk's window's", "{r}");
     assert_eq!(w.sent("connect"), 1, "the agent's went too");
     assert!(h.with(|s| s.agent.is_none()));
     let st = ok(&c, "status", json!({})).await;
-    assert_eq!(st["camera"]["session"], "x5desk's window's", "{st}");
+    assert_eq!(st["camera"]["session"], "XoDesk's window's", "{st}");
     let l = log(&w);
     assert!(
-        l.contains("camera: connected by x5desk's window (its own session)")
+        l.contains("camera: connected by XoDesk's window (its own session)")
             && !l.contains("camera clock set to"),
         "{l}"
     );

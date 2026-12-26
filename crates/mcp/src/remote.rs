@@ -1,5 +1,5 @@
-//! [`Remote`] (unix): the render backend of a host of x5desk's window, every [`Render`] call handed as one request
-//! line to a helper child, `x5desk mcp render-worker` (`worker`: M3's engine in a process of its own, so a GPU fault in
+//! [`Remote`] (unix): the render backend of a host of XoDesk's window, every [`Render`] call handed as one request
+//! line to a helper child, `xodesk mcp render-worker` (`worker`: M3's engine in a process of its own, so a GPU fault in
 //! agents' work never touches the window's GPU or ends the window). The child starts at the first call that needs it
 //! (`check`, `start`, `submit`); `probe`, `wedge` and `trim` go only to a child that runs, `catalog` is the one the
 //! caller built in process (no GPU, no file: the tools list at once) and `gpu` reads a snapshot of the child's last
@@ -8,7 +8,7 @@
 //! a mirror the child's state lines update; its cancel is a line. The child writes the `.part` the host reserved: it
 //! opens it again by its path and checks its identity.
 //!
-//! The child ends: a run it had that was not finished reads `Failed("x5desk's GPU worker for agents ended (<signal or
+//! The child ends: a run it had that was not finished reads `Failed("XoDesk's GPU worker for agents ended (<signal or
 //! exit code>)")` (one already cancelled `Cancelled`), a call waiting for it fails likewise, and the next call that
 //! needs a child starts another on M3's restart schedule ([`RETRY`]): at once after a child that worked (it answered a
 //! call, and the GPU's start if one was asked), else after 60 s, then every 10 min while children keep ending so. Its
@@ -52,7 +52,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Child, ChildStdin, Command, ExitStatus, Stdio},
     sync::{
-        Arc, Condvar, Mutex, OnceLock, Weak,
+        Arc, Condvar, Mutex, Weak,
         atomic::{AtomicBool, AtomicU64, Ordering::Relaxed},
         mpsc,
     },
@@ -77,34 +77,12 @@ const HELD: usize = 64;
 const REAP: Duration = Duration::from_secs(2);
 
 /// What a call that needs a child gets after [`Remote::end`] (until [`Remote::reopen`]).
-pub const ENDED: &str = "x5desk's GPU worker for agents ended with its host";
+pub const ENDED: &str = "XoDesk's GPU worker for agents ended with its host";
 
-/// What this process inherited, as [`inherit`] noted it at its start.
-static INHERITED: OnceLock<Vec<crate::cli::Fd>> = OnceLock::new();
-
-/// Notes the descriptors this process inherited, before it opens anything of its own (`cli`'s: open without
-/// close-on-exec above stdio, each with its file): [`stdio_only`]'s children keep those while each is still the same
-/// file, such as an AppImage runtime's keepalive pipe and mount dir (its FUSE daemon unmounts at the pipe's last
-/// close: a child running from the mount, a render worker that outlives a crashed window, keeps it), as `x5desk mcp`'s
-/// start again does. x5desk's window calls it first in its main, `x5desk mcp` at its serve's start (after the hand-over
-/// of a start again, whose descriptors are its own) and the render worker at its own (for its gpu-check child); the
-/// first call counts.
-pub fn inherit() {
-    let _ = INHERITED.set(crate::cli::inherited());
-}
-
-/// `c`'s child gets its stdio only: every other descriptor of this process is closed at its exec, marked
-/// close-on-exec between its fork and its exec (Linux `close_range(CLOSE_RANGE_CLOEXEC)`, else `fcntl` on each up to
-/// [`bound`]: async-signal-safe, no allocation, no lock), but for what the process inherited ([`inherit`]). macOS
-/// makes std's sockets, socket pairs and pipes close-on-exec only after it made them (`FIOCLEX`), so a child spawned
-/// on another thread at that moment kept such one for its life: x5desk's window's endpoint listener, which then stayed
-/// connectable after the window closed it, or one end of a pair, whose peer then never saw its end. Linux makes them
-/// so at once (`SOCK_CLOEXEC`, `O_CLOEXEC`); the same cleanup runs there. With it std forks for the spawn (no
-/// `posix_spawn`). What it ends is a copy past the exec: until then the child holds a copy of every descriptor, as
-/// any spawn's does (`posix_spawn`'s too, in the kernel), for that moment only ([`FORKS`]).
-pub fn stdio_only(c: &mut Command) -> &mut Command {
-    keeping(c, INHERITED.get().cloned().unwrap_or_default())
-}
+// every child of the window's starts so (crate `child`), the worker too: it keeps what the process inherited (an
+// AppImage runtime's keepalive pipe and mount dir: a worker that outlives a crashed window keeps the mount), nothing
+// else past its exec; until then it holds a copy of every descriptor, as any spawn's does (`FORKS`)
+pub use child::{inherit, stdio_only};
 
 /// In this crate's tests every child starts under a shared hold of this ([`spawn`]), and a test that checks that a
 /// descriptor it closed is closed everywhere (a socket nobody listens on, the election's lock free) closes it under
@@ -131,79 +109,9 @@ pub(crate) fn no_forks() -> std::sync::RwLockWriteGuard<'static, ()> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// [`stdio_only`], the descriptors of `keep` left open at the exec while each is still the same file.
-fn keeping(c: &mut Command, keep: Vec<crate::cli::Fd>) -> &mut Command {
-    use std::os::unix::process::CommandExt;
-    let max = bound();
-    // SAFETY: the closure runs in the child between its fork and its exec and calls only close_range(2), fstat(2) and
-    // fcntl(2), all async-signal-safe; it allocates nothing (`keep` was made before the fork) and takes no lock
-    unsafe {
-        c.pre_exec(move || {
-            cloexec_above(2, max);
-            for &(n, id) in &keep {
-                if crate::cli::ident(n) == Some(id) {
-                    libc::fcntl(n, libc::F_SETFD, 0);
-                }
-            }
-            Ok(())
-        })
-    }
-}
-
-/// Descriptor numbers past the highest open that other threads may take while a child starts (the lowest free
-/// number is handed out first).
-const ROOM: i32 = 1024;
-
-/// One past the highest descriptor a child may get: the highest open now (`/dev/fd`) and [`ROOM`], within the soft
-/// `RLIMIT_NOFILE` (a terminal's may be 2^20: a loop to it takes about 0.1 s); that limit (at most 2^20) when
-/// `/dev/fd` can't be listed.
-fn bound() -> i32 {
-    // SAFETY: a zeroed rlimit is a valid value; getrlimit(2) writes only into ours
-    let mut r: libc::rlimit = unsafe { std::mem::zeroed() };
-    let lim: libc::rlim_t = match unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut r) } {
-        0 => r.rlim_cur,
-        _ => 1 << 16,
-    };
-    let lim = lim.min(1 << 20) as i32;
-    let top = (std::fs::read_dir("/dev/fd").ok()).map(|d| {
-        d.flatten()
-            .filter_map(|e| e.file_name().to_str()?.parse::<i32>().ok())
-            .max()
-            .unwrap_or(2)
-    });
-    match top {
-        // one open above a lowered limit too
-        Some(t) => (t + 1 + ROOM).min(lim).max(t + 1),
-        None => lim,
-    }
-}
-
-/// Marks every descriptor above `lo` and under `max` close-on-exec (in a child between its fork and its exec).
-fn cloexec_above(lo: i32, max: i32) {
-    #[cfg(target_os = "linux")]
-    {
-        // SAFETY: close_range(2) on this process's own descriptor table, with a flag that only marks them
-        let r = unsafe {
-            libc::syscall(
-                libc::SYS_close_range,
-                (lo + 1) as libc::c_uint,
-                libc::c_uint::MAX,
-                libc::CLOSE_RANGE_CLOEXEC,
-            )
-        };
-        if r == 0 {
-            return;
-        }
-    }
-    for n in lo + 1..max {
-        // SAFETY: F_SETFD on a descriptor number changes only whether an exec closes it (EBADF for one not open)
-        unsafe { libc::fcntl(n, libc::F_SETFD, libc::FD_CLOEXEC) };
-    }
-}
-
 /// What a run of a child that ended reads, and a call waiting for it: why.
 pub fn ended(why: &str) -> String {
-    format!("x5desk's GPU worker for agents ended ({why})")
+    format!("XoDesk's GPU worker for agents ended ({why})")
 }
 
 /// What a run of a child whose device was lost reads (the host's own words for a lost device).
@@ -211,8 +119,11 @@ fn lost(why: &str) -> String {
     format!("the GPU device was lost ({why})")
 }
 
-/// How long a child that exited is given for its reader to take the lines it left before it is told ended anyway.
-const DRAIN: Duration = Duration::from_millis(500);
+/// How long a child that exited is given for its reader to take the lines it left before it is told ended anyway. Its
+/// reader ends once it read the pipe empty, whoever else holds it ([`Gated`]); this bounds only a reader held up in a
+/// line's handling, which a loaded machine can hold up for a second (its `bye`, read late, made an idle exit a failed
+/// call when this was 500 ms).
+const DRAIN: Duration = Duration::from_secs(5);
 
 /// An exit as [`ended`] says it: `signal 9, SIGKILL`, `exit code 3`.
 fn exit(s: ExitStatus) -> String {
@@ -340,6 +251,8 @@ struct Kid {
     proto: Mutex<Option<String>>,
     /// its reader saw its stdout's end ([`watch`] leaves the rest to it)
     eof: AtomicBool,
+    /// [`watch`] saw it exit: its reader ends once it read the pipe empty ([`Gated`])
+    exited: AtomicBool,
     /// its end told ([`over`], once)
     over: AtomicBool,
     /// why it ended, once it did (`done` set after its runs and calls were told)
@@ -448,7 +361,7 @@ impl Me {
     }
 }
 
-/// The render backend over `x5desk mcp render-worker` (module doc).
+/// The render backend over `xodesk mcp render-worker` (module doc).
 pub struct Remote {
     cat: Catalog,
     cmd: Box<dyn Fn() -> Command + Send + Sync>,
@@ -506,7 +419,7 @@ impl Remote {
         let mut p = match self::spawn(stdio_only(&mut c)) {
             Ok(p) => p,
             Err(e) => {
-                let why = format!("x5desk's GPU worker for agents did not start: {e}");
+                let why = format!("XoDesk's GPU worker for agents did not start: {e}");
                 step(&mut s, false, &why);
                 return Err(Fail::Said(why));
             }
@@ -531,6 +444,7 @@ impl Remote {
             buried: AtomicBool::new(false),
             proto: Mutex::default(),
             eof: AtomicBool::new(false),
+            exited: AtomicBool::new(false),
             over: AtomicBool::new(false),
             end: Mutex::default(),
             done: (Mutex::new(false), Condvar::new()),
@@ -551,7 +465,7 @@ impl Remote {
             let _ = p.kill();
             let _ = p.wait();
             return Err(Fail::Said(format!(
-                "x5desk's GPU worker for agents: no thread for its pipes: {e}"
+                "XoDesk's GPU worker for agents: no thread for its pipes: {e}"
             )));
         }
         let (me, k2) = (Arc::downgrade(&self.me), k.clone());
@@ -568,7 +482,7 @@ impl Remote {
         drop(s);
         let pid = k.pid;
         self.me.say(format!(
-            "x5desk's GPU worker for agents started (pid {pid})"
+            "XoDesk's GPU worker for agents started (pid {pid})"
         ));
         Ok(Some(k))
     }
@@ -742,7 +656,7 @@ fn retire(me: &Me, k: &Arc<Kid>, why: Retire) {
             l.get_or_insert_with(|| w.clone());
             fresh.then(|| {
                 format!(
-                    "x5desk's GPU worker for agents lost its device ({w}): it ends, the next GPU call starts \
+                    "XoDesk's GPU worker for agents lost its device ({w}): it ends, the next GPU call starts \
                      another"
                 )
             })
@@ -750,7 +664,7 @@ fn retire(me: &Me, k: &Arc<Kid>, why: Retire) {
         Retire::Wedged(v) => first.then(|| {
             let n: Vec<&str> = v.iter().map(|l| l.name()).collect();
             format!(
-                "x5desk's GPU worker for agents has a stuck lane ({}): it ends once its other renders did, the next \
+                "XoDesk's GPU worker for agents has a stuck lane ({}): it ends once its other renders did, the next \
                  GPU call starts another",
                 n.join(", ")
             )
@@ -813,7 +727,7 @@ fn start_args(cubecl: &Option<PathBuf>, child: bool) -> Value {
 
 /// `v` as a request's argument (a path that is not UTF-8 in it: refused, never a panic).
 fn arg(v: impl serde::Serialize) -> Result<Value, String> {
-    serde_json::to_value(v).map_err(|e| format!("x5desk's GPU worker for agents: the request: {e}"))
+    serde_json::to_value(v).map_err(|e| format!("XoDesk's GPU worker for agents: the request: {e}"))
 }
 
 /// Child stdin `i`'s writer: the lines in the order they came, so no caller waits on the pipe; closed once the
@@ -827,10 +741,12 @@ fn feed(rx: mpsc::Receiver<String>, mut i: ChildStdin) {
 }
 
 /// Child `k`'s stdout: the answers to their calls, the runs' states into their mirrors, the GPU's state, the log
-/// lines; anything else to the log. At its end the process reaped and everything it had told ([`over`]).
+/// lines; anything else to the log. At its end (or once it read what an exited child left, [`Gated`]) the process
+/// reaped and everything it had told ([`over`]).
 fn read(me: Weak<Me>, k: Arc<Kid>, out: Option<std::process::ChildStdout>) {
     if let Some(o) = out {
-        for l in BufReader::new(o).split(b'\n').map_while(Result::ok) {
+        let g = Gated { o, k: &k };
+        for l in BufReader::new(g).split(b'\n').map_while(Result::ok) {
             let l = String::from_utf8_lossy(&l);
             let l = l.trim();
             if l.is_empty() {
@@ -841,13 +757,13 @@ fn read(me: Weak<Me>, k: Arc<Kid>, out: Option<std::process::ChildStdout>) {
                 Ok(v @ Value::Object(_)) => v,
                 // not the protocol's (a test harness's line): said, not taken
                 _ => {
-                    me.say(format!("x5desk's GPU worker on stdout: {l:.300}"));
+                    me.say(format!("XoDesk's GPU worker on stdout: {l:.300}"));
                     continue;
                 }
             };
             if v["v"] != V {
                 let why = format!(
-                    "x5desk's GPU worker for agents speaks version {} of its protocol, this x5desk {V}",
+                    "XoDesk's GPU worker for agents speaks version {} of its protocol, this XoDesk {V}",
                     v["v"]
                 );
                 me.say(why.clone());
@@ -885,9 +801,46 @@ fn why_ended(k: &Kid, st: Option<ExitStatus>) -> String {
     p.unwrap_or_else(|| ended(&st.map_or("no status".into(), exit)))
 }
 
+/// A child's stdout as its reader reads it: once [`watch`] saw the child exit, the pipe read empty is its end, though
+/// another process still holds it open (everything the child wrote was in it before its exit could be seen). So the
+/// reader has handled each line the child left, an idle exit's `bye` too, before it tells the child's end; a wait of
+/// [`watch`]'s for that is no race with a reader held up meanwhile.
+struct Gated<'a> {
+    o: std::process::ChildStdout,
+    k: &'a Kid,
+}
+
+impl std::io::Read for Gated<'_> {
+    fn read(&mut self, b: &mut [u8]) -> std::io::Result<usize> {
+        use std::os::fd::AsRawFd;
+        loop {
+            // read before the look at the pipe: set, the child's last bytes are in it
+            let exited = self.k.exited.load(Relaxed);
+            let mut p = libc::pollfd {
+                fd: self.o.as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            };
+            // SAFETY: poll(2) on one pollfd of ours, naming the pipe this reader owns
+            match unsafe { libc::poll(&mut p, 1, if exited { 0 } else { 50 }) } {
+                n if n > 0 => return std::io::Read::read(&mut self.o, b),
+                0 if exited => return Ok(0),
+                0 => {}
+                _ => {
+                    let e = std::io::Error::last_os_error();
+                    if e.kind() != std::io::ErrorKind::Interrupted {
+                        return Err(e);
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// Child `k`'s end looked for apart from its stdout, every 50 ms until its reader sees that end: another process may
 /// hold the pipe open (a fork elsewhere in the window inherits it before it is marked close-on-exec, a grandchild),
-/// so its exit alone tells what it had ([`over`]), once its reader had [`DRAIN`] for the lines it left.
+/// so once it exited its reader ends when it read the pipe empty ([`Gated`]) and tells what it had ([`over`]); this
+/// tells it after [`DRAIN`] should the reader not get there.
 fn watch(me: Weak<Me>, k: Arc<Kid>) {
     let st = loop {
         std::thread::sleep(Duration::from_millis(50));
@@ -902,6 +855,7 @@ fn watch(me: Weak<Me>, k: Arc<Kid>) {
             Err(_) => break None,
         }
     };
+    k.exited.store(true, Relaxed);
     let t = Instant::now() + DRAIN;
     while !k.eof.load(Relaxed) && Instant::now() < t {
         std::thread::sleep(Duration::from_millis(10))
@@ -921,7 +875,7 @@ fn line(me: &Me, k: &Arc<Kid>, v: Value) {
                 Ok(x.clone())
             }
             (_, Some(e)) => Err(Fail::Said(e.into())),
-            _ => Err(Fail::Said(format!("x5desk's GPU worker's answer: {v}"))),
+            _ => Err(Fail::Said(format!("XoDesk's GPU worker's answer: {v}"))),
         };
         let tx = k.pending.lock().unwrap().remove(&id);
         if let Some(tx) = tx {
@@ -931,7 +885,7 @@ fn line(me: &Me, k: &Arc<Kid>, v: Value) {
     } else if let (Some(id), Some(st)) = (v["run"].as_u64(), v.get("st")) {
         let st: RunSt = match serde_json::from_value(st.clone()) {
             Ok(s) => s,
-            Err(e) => RunSt::Failed(format!("x5desk's GPU worker's run state: {e}")),
+            Err(e) => RunSt::Failed(format!("XoDesk's GPU worker's run state: {e}")),
         };
         let last = fin(&st);
         {
@@ -964,14 +918,14 @@ fn line(me: &Me, k: &Arc<Kid>, v: Value) {
                     *me.gpu.lock().unwrap() = Some((g, Instant::now()))
                 }
             }
-            Err(e) => me.say(format!("x5desk's GPU worker's GPU state: {e}")),
+            Err(e) => me.say(format!("XoDesk's GPU worker's GPU state: {e}")),
         }
     } else if let Some(l) = v["log"].as_str() {
         me.say(l.into())
     } else if v.get("bye").is_some() {
         k.idle.store(true, Relaxed)
     } else {
-        me.say(format!("x5desk's GPU worker said {v:.300}"))
+        me.say(format!("XoDesk's GPU worker said {v:.300}"))
     }
 }
 
@@ -1037,13 +991,13 @@ fn over(me: Weak<Me>, k: &Arc<Kid>, why: String) {
         let more = k.err.lock().unwrap().1;
         if more > 0 {
             me.say(format!(
-                "x5desk's GPU worker for agents: {more} bytes more of its stderr left out"
+                "XoDesk's GPU worker for agents: {more} bytes more of its stderr left out"
             ))
         }
         let n = runs.iter().filter(|m| !m.cut.load(Relaxed)).count();
         match (idle, told, retired && n == 0) {
             (true, _, _) => me.say(
-                "x5desk's GPU worker for agents ended, idle (the next GPU call starts it again)"
+                "XoDesk's GPU worker for agents ended, idle (the next GPU call starts it again)"
                     .into(),
             ),
             (_, true, _) => {}
@@ -1087,7 +1041,7 @@ impl Render for Remote {
 
     fn check(&self, r: &Req) -> Result<Plan, String> {
         let v = self.call("check", json!({ "req": arg(r)? }), None)?;
-        serde_json::from_value(v).map_err(|e| format!("x5desk's GPU worker's plan: {e}"))
+        serde_json::from_value(v).map_err(|e| format!("XoDesk's GPU worker's plan: {e}"))
     }
 
     fn start(&self, s: &Start) -> Result<GpuInfo, String> {
@@ -1109,7 +1063,7 @@ impl Render for Remote {
                 Ok(v) => {
                     k.started.store(true, Relaxed);
                     return serde_json::from_value(v)
-                        .map_err(|e| format!("x5desk's GPU worker's GPU info: {e}"));
+                        .map_err(|e| format!("XoDesk's GPU worker's GPU info: {e}"));
                 }
             }
         }
@@ -1151,7 +1105,7 @@ impl Render for Remote {
     fn selftest(&self, _: &[Adapter], _: &dyn Fn(&Adapter)) -> Result<GpuInfo, (u8, String)> {
         Err((
             1,
-            "x5desk's GPU worker for agents runs its self-test in a gpu-check child of its own"
+            "XoDesk's GPU worker for agents runs its self-test in a gpu-check child of its own"
                 .into(),
         ))
     }

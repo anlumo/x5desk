@@ -1,10 +1,10 @@
-//! The seam to x5desk's window's player (M4b): what the player tools (`open_file`, `seek`, `play`, `pause`, `set_view`,
-//! `view_frame`; the `player` tier) ask of the Viewer, as plain data. Only a host of x5desk's window has one
+//! The seam to XoDesk's window's player (M4b): what the player tools (`open_file`, `seek`, `play`, `pause`, `set_view`,
+//! `view_frame`; the `player` tier) ask of the Viewer, as plain data. Only a host of XoDesk's window has one
 //! ([`crate::host::Attach::player`]); the app implements [`Player`] over its Library's player, an X5 recording's (a
-//! photo or a plain video is no recording here: [`St::open`] none). mcp decides every refusal from [`Player::state`]
-//! (a live output streaming the Viewer, a run of the Viewer's that an open would end, nothing open; the window hidden
-//! is `Attach::shown`), checks the paths, settles the player through [`Player::settle`] within its own bounds, and
-//! encodes and saves the frame; the app reports state and acts. Agents never write the window's state beyond the
+//! photo or a plain video is no recording here: [`St::open`] none). mcp decides every refusal from [`Player::state`] (a
+//! live output streaming the Viewer, a run of the Viewer's that an open would end, nothing open; the window not on
+//! screen is `Attach::shown`), checks the paths, settles the player through [`Player::settle`] within its own bounds,
+//! and encodes and saves the frame; the app reports state and acts. Agents never write the window's state beyond the
 //! player itself: an open is not added to the recents, switches no tab and raises no window; a view set is not saved.
 //!
 //! Threading: the host calls every method on a blocking thread of its runtime (`spawn_blocking`), never on the
@@ -17,10 +17,18 @@
 //! most (the host makes no new one while they hang, so none waits in a queue to run later).
 
 use cam::work::Work;
-use std::{fmt, path::PathBuf, time::Duration};
+use std::{
+    fmt,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 /// How long [`Player::open`] may take at most, the window's pass included (the host gives up a few seconds later).
 pub const OPEN: Duration = Duration::from_secs(20);
+
+/// What a change answers once another open replaced the file it was asked for ([`Player::seek`]).
+pub const ANOTHER: &str = "XoDesk's Viewer shows another file now (the user or another agent opened it meanwhile): \
+                           nothing changed; call again";
 
 /// The Viewer's lens presets (the app's `player::Lens`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -147,7 +155,7 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self {
             Error::Nothing => {
-                f.write_str("x5desk's Viewer shows no X5 recording: open_file opens one")
+                f.write_str("XoDesk's Viewer shows no X5 recording: open_file opens one")
             }
             Error::Busy(w) | Error::Late(w) | Error::Failed(w) => f.write_str(w),
             Error::Closing => f.write_str(crate::host::CLOSING),
@@ -155,7 +163,7 @@ impl fmt::Display for Error {
     }
 }
 
-/// x5desk's window's player as the player tools drive it (module doc: who calls, on which threads).
+/// XoDesk's window's player as the player tools drive it (module doc: who calls, on which threads).
 pub trait Player: Send + Sync + 'static {
     /// What the Viewer shows and what keeps agents off now; quick (the player's lock only).
     fn state(&self) -> St;
@@ -170,13 +178,18 @@ pub trait Player: Send + Sync + 'static {
     /// window took is answered once applied (a short part of its pass, within the host's few seconds past [`OPEN`]).
     fn open(&self, w: &Work) -> Result<(), Error>;
     /// Shows the frame at `t` (seconds from the first frame; past the end: the last), as the seek bar does.
-    fn seek(&self, t: f64) -> Result<(), Error>;
+    ///
+    /// This and the other changes name the file mcp checked (`on`, the [`Open::path`] it read): another open between
+    /// that read and the change (the user's, another agent's) would have it land on a file the agent never saw, so
+    /// the app refuses it under the player's lock unless the Viewer still shows that recording (`on` one of its files:
+    /// a switch to or from its proxy meanwhile is the same recording), [`Error::Failed`] with [`ANOTHER`].
+    fn seek(&self, on: &Path, t: f64) -> Result<(), Error>;
     /// Plays from the frame shown (from the start once at the end), its sound too.
-    fn play(&self) -> Result<(), Error>;
-    fn pause(&self) -> Result<(), Error>;
+    fn play(&self, on: &Path) -> Result<(), Error>;
+    fn pause(&self, on: &Path) -> Result<(), Error>;
     /// Changes the view ([`Aim`]); not saved anywhere. What a view that follows a subject (tracking, auto framing)
     /// does then is the app's.
-    fn view(&self, a: &Aim) -> Result<(), Error>;
+    fn view(&self, on: &Path, a: &Aim) -> Result<(), Error>;
     /// One step of the player from the calling thread (its tick, as the live outputs' thread runs it): whether it is
     /// settled, a frame shown and, paused, its RAFT stitch made (the first compiles GPU kernels: 9 to 17 s).
     fn settle(&self) -> Result<bool, Error>;
@@ -201,8 +214,9 @@ pub(crate) mod tests {
     /// its last open kept (`opened`), not settled for the first `unsettled` steps (`usize::MAX`: never), its frames
     /// `size` big, a call failing with `fail` once, the call `stall` names (`state` and `settle` too) sleeping once
     /// before it answers, the next listed call panicking once `panic` is set, the Viewer showing what `swap` holds
-    /// once the call it names (`frame` once drawn, `settle`, `seek` once sought) ran (another's open meanwhile; none:
-    /// a photo), its listed calls hanging while `block` is set (a player stuck).
+    /// once the call it names (`state` once read, `frame` once drawn, `settle`, `seek` once sought) ran (another's
+    /// open meanwhile; none: a photo), its listed calls hanging while `block` is set (a player stuck). A change naming
+    /// another file than the one open is refused as the app refuses it ([`ANOTHER`]), after it is listed.
     pub(crate) struct Fake {
         pub st: Mutex<St>,
         pub calls: Mutex<Vec<String>>,
@@ -276,10 +290,15 @@ pub(crate) mod tests {
             }
         }
 
-        /// The recording open, as `f` changes it.
-        fn with(&self, f: impl FnOnce(&mut Open)) -> Result<(), Error> {
+        /// The recording open, as `f` changes it, if it is the file `on` the change names (the app's check: none
+        /// changed else).
+        fn with(&self, on: &Path, f: impl FnOnce(&mut Open)) -> Result<(), Error> {
             let mut s = self.st.lock().unwrap();
-            f(s.open.as_mut().ok_or(Error::Nothing)?);
+            let o = s.open.as_mut().ok_or(Error::Nothing)?;
+            if o.path != on {
+                return Err(Error::Failed(ANOTHER.into()));
+            }
+            f(o);
             Ok(())
         }
     }
@@ -311,7 +330,9 @@ pub(crate) mod tests {
     impl Player for Fake {
         fn state(&self) -> St {
             self.stalls("state");
-            self.st.lock().unwrap().clone()
+            let st = self.st.lock().unwrap().clone();
+            self.swaps("state");
+            st
         }
         fn open(&self, w: &Work) -> Result<(), Error> {
             let p = w.main.first().or(w.lrv.as_ref()).ok_or(Error::Nothing)?;
@@ -320,26 +341,26 @@ pub(crate) mod tests {
             self.st.lock().unwrap().open = Some(open(p, true));
             Ok(())
         }
-        fn seek(&self, t: f64) -> Result<(), Error> {
+        fn seek(&self, on: &Path, t: f64) -> Result<(), Error> {
             self.call(format!("seek {t}"))?;
-            let r = self.with(|o| {
+            let r = self.with(on, |o| {
                 o.frame = ((t * o.fps) as usize).min(o.frames - 1);
                 o.time_s = o.frame as f64 / o.fps;
             });
             self.swaps("seek");
             r
         }
-        fn play(&self) -> Result<(), Error> {
+        fn play(&self, on: &Path) -> Result<(), Error> {
             self.call("play".into())?;
-            self.with(|o| o.playing = true)
+            self.with(on, |o| o.playing = true)
         }
-        fn pause(&self) -> Result<(), Error> {
+        fn pause(&self, on: &Path) -> Result<(), Error> {
             self.call("pause".into())?;
-            self.with(|o| o.playing = false)
+            self.with(on, |o| o.playing = false)
         }
-        fn view(&self, a: &Aim) -> Result<(), Error> {
+        fn view(&self, on: &Path, a: &Aim) -> Result<(), Error> {
             self.call(format!("view {a:?}"))?;
-            self.with(|o| {
+            self.with(on, |o| {
                 let l = &mut o.look;
                 l.lens = a.lens.unwrap_or(l.lens);
                 l.sphere = a.sphere.unwrap_or(l.sphere && a.lens.is_none());

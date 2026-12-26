@@ -1,22 +1,22 @@
-//! The player tools (the `player` tier, M4b): x5desk's window's Viewer driven through its [`Player`], which only a host
+//! The player tools (the `player` tier, M4b): XoDesk's window's Viewer driven through its [`Player`], which only a host
 //! of the window has (`Attach::player`); `call_tool` refuses them on any other host first ([`NO_WINDOW`], and
 //! [`NO_PLAYER`] for a window that gives none). What keeps them off is decided here from the player's state (M4's R3):
 //! every tool but `view_frame` while a running live output streams the Viewer ([`STREAMING`]), `open_file` while the
-//! Viewer runs a Deep Track, auto framing or a frame grab on the file it shows, `play` while the window is hidden
-//! ([`HIDDEN`]); Pause refuses them all, as it refuses any new call (`call_tool`), and a call that changes the player
-//! looks at Pause and the window's being shown again right before it is made. Every player call runs on a blocking
-//! thread, its panic the call's failure, and is answered within a bound of its own ([`QUICK`], an open [`OPENING`], a
-//! frame [`DRAW`], each step of a wait within the wait), whatever the window does: past it the tool answers and the
-//! call ends unseen, so a call never holds the host (its camera's release, App Nap) longer than [`WAIT_MAX`]; at most
-//! [`CALLS`] of them at once ([`Seat`]: a stuck player costs that many threads), a call waiting for one [`SEAT`] at
-//! most and made only then, the rest of its bound its own (none queues to run later or starts at its bound's end).
-//! `open_file` checks its path as `file_info` does (the read roots, the X5 extensions), the recording's files too,
-//! hands the player exactly those files, and answers once the player settled (up to [`SETTLE`]), from what the Viewer
-//! shows then only if that is its open's, and once opened never as a call not made; `view_frame` waits up to
-//! [`STITCH`] for it to settle (the first RAFT stitch compiles GPU kernels), has the window draw the frame shown at
-//! most [`PREVIEW`] px on its long side, and saves it as a JPEG in the agent folder (published without replacing
-//! anything, numbered past names in use or being written), named and answered from what the draw says it is of, with
-//! the file and the image as a done `render_still` is.
+//! Viewer runs a Deep Track, auto framing or a frame grab on the file it shows, `play` while the window is not on
+//! screen ([`HIDDEN`]); Pause refuses them all, as it refuses any new call (`call_tool`), and a call that changes the
+//! player looks at Pause and the window's being shown again right before it is made. Every player call runs on a
+//! blocking thread, its panic the call's failure, and is answered within a bound of its own ([`QUICK`], an open
+//! [`OPENING`], a frame [`DRAW`], each step of a wait within the wait), whatever the window does: past it the tool
+//! answers and the call ends unseen, so a call never holds the host (its camera's release, App Nap) longer than
+//! [`WAIT_MAX`]; at most [`CALLS`] of them at once ([`Seat`]: a stuck player costs that many threads), a call waiting
+//! for one [`SEAT`] at most and made only then, the rest of its bound its own (none queues to run later or starts at
+//! its bound's end). `open_file` checks its path as `file_info` does (the read roots, the X5 extensions), the
+//! recording's files too, hands the player exactly those files, and answers once the player settled (up to [`SETTLE`]),
+//! from what the Viewer shows then only if that is its open's, and once opened never as a call not made; `view_frame`
+//! waits up to [`STITCH`] for it to settle (the first RAFT stitch compiles GPU kernels), has the window draw the frame
+//! shown at most [`PREVIEW`] px on its long side, and saves it as a JPEG in the agent folder (published without
+//! replacing anything, numbered past names in use or being written), named and answered from what the draw says it is
+//! of, with the file and the image as a done `render_still` is.
 //! Frames are never blurred: the Viewer's privacy preview is the user's (GUI settings never set agents' defaults), so
 //! their names carry no `_blur_` (M3's mark of an agent's own `blur`).
 
@@ -31,19 +31,21 @@ use std::io::Write;
 
 /// What the player tools answer on a host with no window's player: every headless host.
 pub(crate) const NO_WINDOW: &str =
-    "needs x5desk's window: these drive its player; the user opens x5desk, then call again";
+    "needs XoDesk's window: these drive its player; the user opens XoDesk, then call again";
 
-/// What they answer on a host of x5desk's window that gives agents no player.
+/// What they answer on a host of XoDesk's window that gives agents no player.
 pub(crate) const NO_PLAYER: &str =
-    "x5desk's window hosts, but gives agents no player (a window without the player tools)";
+    "XoDesk's window hosts, but gives agents no player (a window without the player tools)";
 
 /// What every player-changing tool answers while a running live output shows the Viewer.
 pub(crate) const STREAMING: &str =
-    "x5desk's window is streaming this player; stop the output first";
+    "XoDesk's window is streaming this player; stop the output first";
 
-/// What `play` answers while the window is hidden.
-pub(crate) const HIDDEN: &str =
-    "the window is hidden: playing would only play sound; view_frame shows any frame";
+/// What `play` answers while the window is not shown (`Attach::shown`): AppKit and winit say so of a window that is
+/// minimised, hidden, covered by others or on another Space (X11: obscured; Wayland: none of these), not of one on
+/// screen.
+pub(crate) const HIDDEN: &str = "XoDesk's window is not on screen (minimised, hidden, covered or on another \
+     Space): playing would only play sound; view_frame shows any frame";
 
 /// What `view_frame` answers when the frame did not settle within [`STITCH`].
 pub(crate) const STITCHING: &str =
@@ -151,17 +153,17 @@ fn secs(d: Duration) -> String {
 /// What a player call past [`QUICK`] answers.
 fn busy() -> String {
     format!(
-        "x5desk's window's player is busy (no answer within {}); call again",
+        "XoDesk's window's player is busy (no answer within {}); call again",
         secs(QUICK)
     )
 }
 
 /// What a player call answers that [`CALLS`] calls still under way kept from being made within its bound.
 fn crowded() -> String {
-    format!("x5desk's window's player is busy ({CALLS} calls to it still unanswered); call again")
+    format!("XoDesk's window's player is busy ({CALLS} calls to it still unanswered); call again")
 }
 
-/// x5desk's window's player as its host holds it ([`crate::host::Attach::player`]): its calls under way counted.
+/// XoDesk's window's player as its host holds it ([`crate::host::Attach::player`]): its calls under way counted.
 #[derive(Clone)]
 pub(crate) struct Seat {
     p: Arc<dyn Player>,
@@ -223,7 +225,7 @@ async fn within<T: Send + 'static>(
         Err(_) => Err(No::Late),
         Ok(Ok(r)) => Ok(r.map_err(|e| e.to_string())),
         Ok(Err(e)) => Ok(Err(match e.try_into_panic() {
-            Ok(x) => format!("x5desk's window's player panicked: {}", panicked(&*x)),
+            Ok(x) => format!("XoDesk's window's player panicked: {}", panicked(&*x)),
             Err(e) => e.to_string(),
         })),
     }
@@ -324,7 +326,7 @@ fn opened(
                 _ => e,
             };
             return Err(format!(
-                "opened it, but x5desk's window's player has not answered since ({why}): status or view_frame \
+                "opened it, but XoDesk's window's player has not answered since ({why}): status or view_frame \
                  shows what the Viewer shows"
             ));
         }
@@ -357,7 +359,7 @@ fn openable(s: &str, roots: &[PathBuf]) -> Result<Work, String> {
         }
         "mp4" => {
             return Err(format!(
-                "{s}: an .mp4 has no Insta360 trailer (x5desk's own exports neither): give the camera's .insv"
+                "{s}: an .mp4 has no Insta360 trailer (XoDesk's own exports neither): give the camera's .insv"
             ));
         }
         _ => {}
@@ -465,7 +467,7 @@ impl Conn {
         self.sh().player().ok_or_else(|| self.no_player().into())
     }
 
-    /// Whether x5desk's window is shown.
+    /// Whether XoDesk's window is shown.
     fn shown(&self) -> bool {
         (self.sh().win.as_ref()).is_some_and(|w| w.shown.load(Relaxed))
     }
@@ -507,7 +509,8 @@ impl Conn {
         }
     }
 
-    /// The player and the recording it shows, for a tool that changes it: refused while a live output streams it.
+    /// The player and the recording it shows, for a tool that changes it: refused while a live output streams it. The
+    /// change names that recording's path ([`Player::seek`]), so the app refuses it if another open replaced it since.
     async fn changing(&self) -> Result<(Seat, Open), String> {
         let p = self.the_player()?;
         let st = state(&p).await?;
@@ -573,7 +576,7 @@ impl Conn {
         }
         if let Some(r) = &st.running {
             return Err(format!(
-                "x5desk's Viewer runs {r} on the file it shows, which opening another would end; call again once it \
+                "XoDesk's Viewer runs {r} on the file it shows, which opening another would end; call again once it \
                  is done"
             ));
         }
@@ -585,7 +588,7 @@ impl Conn {
         r.await.unwrap_or_else(|n| {
             Err(n.or(|| {
                 format!(
-                    "x5desk's window did not open it within {}; it may still open: status or view_frame shows what \
+                    "XoDesk's window did not open it within {}; it may still open: status or view_frame shows what \
                      the Viewer shows",
                     secs(OPENING)
                 )
@@ -605,7 +608,8 @@ impl Conn {
             ));
         }
         let (p, o) = self.changing().await?;
-        on(&p, self.go("seek", false), move |p| p.seek(t)).await?;
+        let sought = o.path.clone();
+        on(&p, self.go("seek", false), move |p| p.seek(&sought, t)).await?;
         let n = self.now(&p).await?;
         // the length as the player has it now, if it still shows the file sought in
         let len = if n.path == o.path {
@@ -621,24 +625,27 @@ impl Conn {
     }
 
     pub(super) async fn play(&self) -> Result<CallToolResult, String> {
-        let (p, _) = self.changing().await?;
+        let (p, o) = self.changing().await?;
         if !self.shown() {
             return Err(HIDDEN.into());
         }
-        on(&p, self.go("play", true), |p| p.play()).await?;
+        on(&p, self.go("play", true), move |p| p.play(&o.path)).await?;
         ok(shows(&self.now(&p).await?))
     }
 
     pub(super) async fn pause(&self) -> Result<CallToolResult, String> {
-        let (p, _) = self.changing().await?;
-        on(&p, self.go("pause", false), |p| p.pause()).await?;
+        let (p, o) = self.changing().await?;
+        on(&p, self.go("pause", false), move |p| p.pause(&o.path)).await?;
         ok(shows(&self.now(&p).await?))
     }
 
     pub(super) async fn set_view(&self, a: ViewArgs) -> Result<CallToolResult, String> {
         let aim = aim(&a)?;
-        let (p, _) = self.changing().await?;
-        on(&p, self.go("set_view", false), move |p| p.view(&aim)).await?;
+        let (p, o) = self.changing().await?;
+        on(&p, self.go("set_view", false), move |p| {
+            p.view(&o.path, &aim)
+        })
+        .await?;
         let mut v = shows(&self.now(&p).await?);
         let got = v["view"]["fov_deg"].as_f64();
         if let (Some(f), Some(g)) = (a.fov_deg, got)
@@ -668,14 +675,14 @@ impl Conn {
         let f = f.unwrap_or_else(|n| {
             Err(n.or(|| {
                 format!(
-                    "x5desk's window did not draw the frame within {}; call again",
+                    "XoDesk's window did not draw the frame within {}; call again",
                     secs(DRAW)
                 )
             }))
         })?;
         if f.rgba.len() as u64 != f.w as u64 * f.h as u64 * 4 || f.w == 0 || f.h == 0 {
             return Err(format!(
-                "x5desk's window drew a frame of {} x {} in {} bytes",
+                "XoDesk's window drew a frame of {} x {} in {} bytes",
                 f.w,
                 f.h,
                 f.rgba.len()

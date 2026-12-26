@@ -5,7 +5,7 @@
 //! its main files), the backend's check of the source, and once the GPU is up its limits. Then the job is reserved:
 //! the record saved before its `.part` exists, the `.part` made new at the first free name and its identity saved, the
 //! job kept in `runs`; it goes to its lane at once when the GPU is up, else it is parked for the host's start task.
-//! An export of a host of x5desk's window waits instead while the window encodes (`host::Attach::encoding`: its
+//! An export of a host of XoDesk's window waits instead while the window encodes (`host::Attach::encoding`: its
 //! `window_encoding` phase says what), and the poller submits it once the window is done ([`release`]). Every reader
 //! reads the record ([`crate::renders`]): its end, or the poller's snapshot of the run, never the backend. A done
 //! still answers with a preview image made from its file ([`preview`]).
@@ -59,7 +59,7 @@ const SHUT: &str = "the host is shutting down";
 
 /// What a host whose jobs are in memory only answers.
 const MEMORY: &str =
-    "another x5desk host holds the jobs file: GPU tools need it to clean up after a crash";
+    "another XoDesk host holds the jobs file: GPU tools need it to clean up after a crash";
 
 /// The fields only one of the tools takes.
 const STILL_ONLY: [&str; 4] = ["time_s", "jpeg_quality", "noise_reduction", "wait_s"];
@@ -298,10 +298,10 @@ render_args! {
         /// "source" (default), or 24, 25, 29.97, 30, 60 (a number or its label)
         fps: Option<FpsArg>,
         /// voice denoise of the audio (RNNoise: wind, hiss, hum, rumble, engines down, speech kept), strength 0-1;
-        /// default 0, off: the source's audio copied (catalog: denoise)
+        /// default 0, off: the source's audio copied, 360° audio mixed to stereo (catalog: denoise)
         denoise: Option<f32>,
         /// wind filter on the audio (wind rumble down, surroundings, engines and voices kept; before denoise),
-        /// strength 0-1; default 0, off: the source's audio copied (catalog: wind)
+        /// strength 0-1; default 0, off: the source's audio copied, 360° audio mixed to stereo (catalog: wind)
         wind: Option<f32>,
         /// output flat only: the view turns onto the recording's main subject (people first, then animals, sports
         /// gear, vehicles), along the direction of travel where none wins; view keeps its projection, roll and fov.
@@ -364,7 +364,7 @@ pub(crate) fn gpu_st(r: &dyn Render) -> GpuSt {
 }
 
 /// What the GPU tools answer while the GPU can't be used; none while it is up, off, starting, or its retry is due.
-/// `win`: a host of x5desk's window, whose render worker a lost device retires (the next GPU call starts another).
+/// `win`: a host of XoDesk's window, whose render worker a lost device retires (the next GPU call starts another).
 fn unusable(st: &GpuSt, win: bool) -> Option<String> {
     match st {
         GpuSt::Failed {
@@ -384,7 +384,7 @@ fn unusable(st: &GpuSt, win: bool) -> Option<String> {
             ))
         }
         GpuSt::Dead(why) if win => Some(format!(
-            "the GPU device was lost ({why}); x5desk's GPU worker for agents that had it ends, the next GPU call \
+            "the GPU device was lost ({why}); XoDesk's GPU worker for agents that had it ends, the next GPU call \
              starts another"
         )),
         GpuSt::Dead(why) => Some(format!(
@@ -515,7 +515,7 @@ fn view(v: &ViewArgs, c: &Catalog) -> Result<RView, String> {
         None => c
             .projections
             .first()
-            .ok_or("this x5desk has no flat views")?,
+            .ok_or("this XoDesk has no flat views")?,
     };
     let dewarp = v.dewarp.unwrap_or(true);
     if let Some(l) = lens
@@ -726,7 +726,7 @@ fn want(kind: RKind, a: &Ask, c: &Catalog) -> Result<Want, String> {
         _ => true,
     };
     if asks && c.blur.is_empty() {
-        return Err("blur: this x5desk has none".into());
+        return Err("blur: this XoDesk has none".into());
     }
     let pick = |s: &String| {
         named(&c.blur, s)
@@ -1030,7 +1030,7 @@ fn source(sh: &Shared, path: &str) -> Result<Vec<PathBuf>, String> {
         }
         "mp4" => {
             return Err(format!(
-                "{path}: an .mp4 has no Insta360 trailer (x5desk's own exports neither): give the camera's .insv"
+                "{path}: an .mp4 has no Insta360 trailer (XoDesk's own exports neither): give the camera's .insv"
             ));
         }
         _ => {}
@@ -1264,7 +1264,7 @@ fn shown_catalog(c: &Catalog, gpu: Value, raft: Option<&str>, blur: Option<&str>
         "cost": "the pass decodes the span again and comes before the first frame; the server's first blur loads the \
                  detectors",
     });
-    if let Some(w) = (c.blur.is_empty().then_some("this x5desk has none"))
+    if let Some(w) = (c.blur.is_empty().then_some("this XoDesk has none"))
         .or(raft)
         .or(blur)
     {
@@ -1331,8 +1331,10 @@ fn shown_catalog(c: &Catalog, gpu: Value, raft: Option<&str>, blur: Option<&str>
         },
         "export": {
             "default": "the whole clip at default_preset",
-            "audio": "the source's AAC, copied; wind-filtered or denoised (wind or denoise above 0): decoded, filtered \
-                      (the wind filter first) and encoded again (AAC 192 kbit/s), in step with the video and as long",
+            "audio": "the source's AAC, copied; 360° audio (file_info: ambisonic): mixed to stereo, the \
+                      omnidirectional channel on both sides; that, and audio wind-filtered or denoised (wind or \
+                      denoise above 0), is decoded, filtered (the wind filter first) and encoded again (AAC 192 \
+                      kbit/s), in step with the video and as long",
             "allow_frozen": "false: a picture that can't be decoded fails the export",
             "auto_framing": "flat only: the view follows the main subject the detector picks (people first, then \
                              animals, sports gear, vehicles; a new one only once it clearly wins for a while), along \
@@ -1364,7 +1366,7 @@ fn shown_catalog(c: &Catalog, gpu: Value, raft: Option<&str>, blur: Option<&str>
                          pair), under a read root; an .lrv or a _10_ file renders from the .insv beside it",
             "refused": {
                 ".lrv alone": "the camera's proxy: album_download without proxy fetches the .insv",
-                ".mp4": "no Insta360 trailer (x5desk's own exports too)",
+                ".mp4": "no Insta360 trailer (XoDesk's own exports too)",
                 ".insp/.jpg/.dng": "photos: later",
                 "camera items": "album_download them first",
             },
@@ -1436,17 +1438,17 @@ pub(crate) fn keep_preview(sh: &Shared, h: &str, p: Preview) {
     v.push_back((h.to_string(), p))
 }
 
-/// burn's cubecl base for the GPU's start: the user's `<cache>/x5desk/cubecl-mcp` (apart from the GUI's slots,
+/// burn's cubecl base for the GPU's start: the user's `<cache>/xodesk/cubecl-mcp` (apart from the GUI's slots,
 /// warm across sessions); under `--sim` and `dir` (the test hook) a dir of the test runs', as the app's.
 fn cubecl(sh: &Shared) -> Option<PathBuf> {
     match sh.downloads {
         true => {
-            cam::dirs::xdg("XDG_CACHE_HOME", ".cache").map(|d| d.join("x5desk").join("cubecl-mcp"))
+            cam::dirs::xdg("XDG_CACHE_HOME", ".cache").map(|d| d.join("xodesk").join("cubecl-mcp"))
         }
         false => cam::dirs::mine(
             std::env::var_os("XDG_RUNTIME_DIR")
                 .map_or_else(std::env::temp_dir, PathBuf::from)
-                .join("x5desk-cubecl"),
+                .join("xodesk-cubecl"),
         ),
     }
 }
@@ -1492,7 +1494,7 @@ fn reserve(
     if sh.yielding.load(Relaxed) {
         return Err(sh.gone().into());
     }
-    // nor while x5desk's window waits for this host's jobs (a call past its first check then; the lease's lock is a
+    // nor while XoDesk's window waits for this host's jobs (a call past its first check then; the lease's lock is a
     // leaf)
     if sh.leased().is_some() {
         return Err(crate::host::LEASED.into());
@@ -1622,10 +1624,10 @@ fn reserve(
 
 /// Submits job `h` to its lane, the device's limits checked first (it may have parked before the GPU was up; one
 /// that took RAFT by default on a GPU without it is checked again without). One cancelled before (job_cancel, the
-/// host's end) ends cancelled and never reaches its lane; an export while x5desk's window encodes waits ([`hold`]);
+/// host's end) ends cancelled and never reaches its lane; an export while XoDesk's window encodes waits ([`hold`]);
 /// else its run is kept in `runs` (read as queued until the poller reads it), cancelled at once when a cancel came
 /// meanwhile or, headless, the device was lost meanwhile ([`Shared::lost`]'s mark); a refusal or a panic fails the
-/// job, its `.part` settled. A host of x5desk's window ([`cut`]): one whose cancel came (job_cancel, the host's end,
+/// job, its `.part` settled. A host of XoDesk's window ([`cut`]): one whose cancel came (job_cancel, the host's end,
 /// which ends its render worker, so its calls fail) ends cancelled as soon as it is seen, also when the submit then
 /// fails.
 async fn submit(sh: &Arc<Shared>, h: String, p: Box<Parked>, i: &GpuInfo) -> Result<(), String> {
@@ -1734,7 +1736,7 @@ async fn submit(sh: &Arc<Shared>, h: String, p: Box<Parked>, i: &GpuInfo) -> Res
     Ok(())
 }
 
-/// Job `h`'s end on a host of x5desk's window when a cancel came for it (job_cancel; the host's end: cancelled as it
+/// Job `h`'s end on a host of XoDesk's window when a cancel came for it (job_cancel; the host's end: cancelled as it
 /// says); none: it goes on. A headless host's in-process engine fails a submit only for real, so it keeps its failure
 /// (none here).
 fn cut(sh: &Shared, h: &str) -> Option<End> {
@@ -1747,12 +1749,12 @@ fn cut(sh: &Shared, h: &str) -> Option<End> {
     })
 }
 
-/// What a held-back export's record says while x5desk's window encodes `what`.
+/// What a held-back export's record says while XoDesk's window encodes `what`.
 pub(crate) fn encoding(what: &str) -> String {
-    format!("x5desk's window is encoding: {what}")
+    format!("XoDesk's window is encoding: {what}")
 }
 
-/// Export `h` waits while x5desk's window encodes `what` ([`LiveSt::Waiting`]): its `.part` kept, its record saying
+/// Export `h` waits while XoDesk's window encodes `what` ([`LiveSt::Waiting`]): its `.part` kept, its record saying
 /// so; settled cancelled at once when a cancel came meanwhile, gone when the host's end took it. A lost device's mark
 /// of it while it was being submitted let go of: it never reached that device.
 fn hold(sh: &Shared, h: &str, p: Box<Parked>, what: &str) {
@@ -1772,7 +1774,7 @@ fn hold(sh: &Shared, h: &str, p: Box<Parked>, what: &str) {
     jobs.r.waits.insert(h.into(), w);
 }
 
-/// The poller's look at the exports held back while x5desk's window encodes: what it encodes kept current in their
+/// The poller's look at the exports held back while XoDesk's window encodes: what it encodes kept current in their
 /// records; once it is done, each submitted in the order they came (the GPU up), else parked for the start task (the
 /// window's render worker may have ended meanwhile, idle); none still waiting by then (cancelled meanwhile): nothing
 /// said, no start.
@@ -1829,7 +1831,7 @@ pub(crate) fn release(sh: &Arc<Shared>, r: &Arc<dyn Render>) {
         return;
     }
     sh.log
-        .line("x5desk's window no longer encodes: the exports that waited go on");
+        .line("XoDesk's window no longer encodes: the exports that waited go on");
     if !ready {
         if !sh.starting.swap(true, Relaxed) {
             tokio::spawn(starter(sh.clone()));
@@ -2153,7 +2155,7 @@ fn told(k: RKind, p: &RProg) -> String {
             m
         }
         Some("gpu_starting") => "starting the GPU".into(),
-        Some("window_encoding") => "x5desk's window is encoding".into(),
+        Some("window_encoding") => "XoDesk's window is encoding".into(),
         Some("waiting") => "waiting for the renders before it".into(),
         Some("setting_up") => "setting up".into(),
         Some("compiling") => {
@@ -2232,7 +2234,7 @@ impl Conn {
         // a record knows its file by the identity `create` saw, which FAT and exFAT change (macOS: as it is written)
         if media::part::fat(&dir) {
             return Err(format!(
-                "{}: on FAT or exFAT, whose file numbers can change while a file is written: x5desk can't \
+                "{}: on FAT or exFAT, whose file numbers can change while a file is written: XoDesk can't \
                  keep track of renders there",
                 paths::shown(&dir)
             ));
@@ -2753,11 +2755,11 @@ pub(crate) mod tests {
         for (b, w) in [
             (
                 BlurArg::All(true),
-                Err("blur: this x5desk has none".to_string()),
+                Err("blur: this XoDesk has none".to_string()),
             ),
             (
                 BlurArg::Many(vec!["faces".into()]),
-                Err("blur: this x5desk has none".into()),
+                Err("blur: this XoDesk has none".into()),
             ),
             (BlurArg::All(false), Ok(vec![])),
             (BlurArg::Many(vec![]), Ok(vec![])),
@@ -3235,7 +3237,7 @@ pub(crate) mod tests {
     /// A `--sim` host on fake `f` (tiers read, local, camera; its agent folder made) whose `--allow-dir` holds a
     /// recording, a proxy of another, an `.mp4` and a photo; a client on it.
     async fn setup(f: &Arc<F>, n: &str) -> (Arc<Host>, Cli, PathBuf) {
-        let d = std::env::temp_dir().join(format!("x5desk-mcp-rs-{n}-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("xodesk-mcp-rs-{n}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         for x in [
@@ -4403,17 +4405,20 @@ pub(crate) mod tests {
         let x = call(&c, "export", json!({ "path": p, "name": "x" }))
             .await
             .unwrap();
+        h.sh.watch_quick(&x["job"], true);
         f.run(0).stuck.store(true, Relaxed);
         f.run(0).set(running(Phase::Frames, 3));
         // a still that does not move in its setup, stopped by a cancel
         let y = call(&c, "render_still", json!({ "path": p, "wait_s": 0 }))
             .await
             .unwrap();
+        h.sh.watch_quick(&y["job"], true);
         f.run(1).set(running(Phase::Setup, 0));
         // finishing its file
         let z = call(&c, "export", json!({ "path": p, "name": "z" }))
             .await
             .unwrap();
+        h.sh.watch_quick(&z["job"], true);
         f.run(2).set(running(Phase::Finishing, 10));
         let s = reads(&c, &y["job"], "failed").await;
         assert_eq!(s["error"], "stuck in setup: nothing for 1 s");
@@ -4494,6 +4499,7 @@ pub(crate) mod tests {
         let x = call(&c, "export", json!({ "path": p, "blur": "faces" }))
             .await
             .unwrap();
+        h.sh.watch_quick(&x["job"], true);
         let n = x["note"].as_str().unwrap();
         assert!(
             n.ends_with(
@@ -4582,6 +4588,7 @@ pub(crate) mod tests {
             "{n}"
         );
         // a pass that stops searching
+        h.sh.watch_quick(&y["job"], true);
         f.run(1).set(pass(3));
         let s = reads(&c, &y["job"], "failed").await;
         assert_eq!(s["error"], "stuck in detecting: nothing for 1 s");
@@ -4813,12 +4820,12 @@ pub(crate) mod tests {
     }
 
     /// The window's Stop cancels an attached host's render as `job_cancel` does; the renders of a host attached to
-    /// x5desk's window end with the window's: cancelled, "x5desk's window closed", no file left.
+    /// XoDesk's window end with the window's: cancelled, "XoDesk's window closed", no file left.
     #[tokio::test(flavor = "multi_thread")]
     async fn window_closed() {
         let f = fake();
         *f.gpu.lock().unwrap() = GpuSt::Ready(info());
-        let d = std::env::temp_dir().join(format!("x5desk-mcp-rs-window-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("xodesk-mcp-rs-window-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         std::fs::write(d.join(REC), b"x").unwrap();
@@ -5011,7 +5018,7 @@ pub(crate) mod tests {
     /// A still's preview: the whole picture at a long edge of 1568, under 1 MB; refused once the name is another file.
     #[test]
     fn previews() {
-        let d = std::env::temp_dir().join(format!("x5desk-mcp-rs-pv-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("xodesk-mcp-rs-pv-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         let dst = d.join("s.jpg");

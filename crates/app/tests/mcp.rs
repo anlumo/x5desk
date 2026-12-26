@@ -1,8 +1,9 @@
-//! `x5desk mcp` as clients start it: the real binary, `--sim`, on an endpoint in a temp dir (never the user's; in
+//! `xodesk mcp` as clients start it: the real binary, `--sim`, on an endpoint in a temp dir (never the user's; in
 //! `/tmp` when its path would not fit `sun_path`; home, config, cache and temp dirs point into the temp dir too, and
 //! on macOS `CFFIXED_USER_HOME`, which Core ML's cache follows), driven over its stdio with the JSON-RPC lines of a
 //! 2025-11-25 client. Every child is killed and reaped when its guard drops, also when a test fails.
 
+use child::Only;
 use serde_json::{Value, json};
 use std::{
     io::{BufRead, BufReader, Read, Write},
@@ -44,7 +45,7 @@ impl Tmp {
         #[cfg(not(unix))]
         let short = None;
         let ep = match cfg!(windows) {
-            true => format!(r"\\.\pipe\x5desk-test-{name}-{}", std::process::id()).into(),
+            true => format!(r"\\.\pipe\xodesk-test-{name}-{}", std::process::id()).into(),
             false => short.as_ref().unwrap_or(&d).join("mcp.sock"),
         };
         Tmp { d, ep, short }
@@ -65,11 +66,12 @@ impl Drop for Tmp {
     }
 }
 
-/// `x5desk <args>` with the test's dirs and endpoint.
-fn x5desk(t: &Tmp, args: &[&str]) -> Command {
-    let mut c = Command::new(env!("CARGO_BIN_EXE_x5desk"));
-    c.args(args)
-        .env("X5DESK_MCP_ENDPOINT", t.endpoint())
+/// `xodesk <args>` with the test's dirs and endpoint.
+fn xodesk(t: &Tmp, args: &[&str]) -> Command {
+    let mut c = Command::new(env!("CARGO_BIN_EXE_xodesk"));
+    c.stdio_only()
+        .args(args)
+        .env("XODESK_MCP_ENDPOINT", t.endpoint())
         .env("HOME", t.d.join("home"))
         .env("CFFIXED_USER_HOME", t.d.join("home"))
         .env("XDG_CONFIG_HOME", t.d.join("config"))
@@ -82,12 +84,12 @@ fn x5desk(t: &Tmp, args: &[&str]) -> Command {
         .env("APPDATA", t.d.join("config"))
         .env("LOCALAPPDATA", t.d.join("cache"))
         .env_remove("XDG_RUNTIME_DIR")
-        .env_remove("X5DESK_TEST")
-        .env_remove("X5DESK_MCP_TIERS");
+        .env_remove("XODESK_TEST")
+        .env_remove("XODESK_MCP_TIERS");
     c
 }
 
-/// A running `x5desk mcp --sim`.
+/// A running `xodesk mcp --sim`.
 struct Kid {
     c: Child,
     stdin: Option<ChildStdin>,
@@ -113,7 +115,7 @@ fn spawn(t: &Tmp, env: &[(&str, &str)]) -> Kid {
 }
 
 fn spawn_args(t: &Tmp, args: &[&str], env: &[(&str, &str)]) -> Kid {
-    let mut c = x5desk(t, args);
+    let mut c = xodesk(t, args);
     c.envs(env.iter().copied());
     spawn_cmd(c)
 }
@@ -171,7 +173,7 @@ impl Kid {
             params["_meta"] = json!({
                 "io.modelcontextprotocol/protocolVersion": "2026-07-28",
                 "io.modelcontextprotocol/clientCapabilities": {},
-                "io.modelcontextprotocol/clientInfo": { "name": "x5desk-test", "version": "1" },
+                "io.modelcontextprotocol/clientInfo": { "name": "xodesk-test", "version": "1" },
             });
         }
         self.send(json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }));
@@ -209,7 +211,7 @@ impl Kid {
         let p = json!({
             "protocolVersion": "2025-11-25",
             "capabilities": {},
-            "clientInfo": { "name": "x5desk-test", "version": "1" },
+            "clientInfo": { "name": "xodesk-test", "version": "1" },
         });
         let id = self.request("initialize", p);
         let r = self.answer(id);
@@ -257,10 +259,10 @@ impl Kid {
 #[test]
 fn stdout_is_protocol() {
     let t = Tmp::new("stdout");
-    let mut k = spawn(&t, &[("X5DESK_TEST", "mcp-print")]);
+    let mut k = spawn(&t, &[("XODESK_TEST", "mcp-print")]);
     let r = k.init();
     assert_eq!(r["result"]["protocolVersion"], "2025-11-25", "{r}");
-    assert_eq!(r["result"]["serverInfo"]["name"], "x5desk");
+    assert_eq!(r["result"]["serverInfo"]["name"], "xodesk");
     let id = k.request("tools/list", json!({}));
     let tools = k.answer(id);
     assert!(
@@ -309,7 +311,7 @@ fn stdout_is_protocol() {
     }
     let e = k.stderr();
     assert!(
-        e.contains("X5DESK_TEST=mcp-print: a line printed on stdout"),
+        e.contains("XODESK_TEST=mcp-print: a line printed on stdout"),
         "{e}"
     );
     assert!(!e.contains(mcp::sim::MARKER) && !e.contains(mcp::sim::AP));
@@ -321,7 +323,7 @@ fn stdout_is_protocol() {
     );
 }
 
-/// A start-again variable the process did not set itself (`X5DESK_MCP_AGAIN`: inherited from another process, or
+/// A start-again variable the process did not set itself (`XODESK_MCP_AGAIN`: inherited from another process, or
 /// naming stdio, closed descriptors or nothing) starts afresh: said on stderr, nothing of the process's closed, stdout
 /// the protocol's (a `println!` on stderr), the client served as on any start.
 #[cfg(unix)]
@@ -329,8 +331,9 @@ fn stdout_is_protocol() {
 fn again_afresh() {
     let t = Tmp::new("again");
     for v in ["$$:0:1", "$$:1:2", "$$:97:98", "x", "1:3:4"] {
-        let x = x5desk(&t, &[]);
+        let x = xodesk(&t, &[]);
         let mut c = Command::new("/bin/sh");
+        c.stdio_only();
         for (k, val) in x.get_envs() {
             match val {
                 Some(val) => c.env(k, val),
@@ -339,9 +342,9 @@ fn again_afresh() {
         }
         // the shell's pid ($$) is the server's: exec keeps it
         c.arg("-c")
-            .arg(format!("X5DESK_MCP_AGAIN=\"{v}\" exec \"$0\" mcp --sim"))
-            .arg(env!("CARGO_BIN_EXE_x5desk"))
-            .env("X5DESK_TEST", "mcp-print");
+            .arg(format!("XODESK_MCP_AGAIN=\"{v}\" exec \"$0\" mcp --sim"))
+            .arg(env!("CARGO_BIN_EXE_xodesk"))
+            .env("XODESK_TEST", "mcp-print");
         let mut k = spawn_cmd(c);
         let r = k.init();
         assert_eq!(r["result"]["protocolVersion"], "2025-11-25", "{v}: {r}");
@@ -354,12 +357,12 @@ fn again_afresh() {
         assert!(k.close().success(), "{v}: {}", k.stderr());
         let e = k.stderr();
         assert!(
-            e.contains("x5desk mcp: X5DESK_MCP_AGAIN=") && e.contains("; starting afresh"),
+            e.contains("xodesk mcp: XODESK_MCP_AGAIN=") && e.contains("; starting afresh"),
             "{v}: {e}"
         );
         assert!(!e.contains("started again"), "{v}: {e}");
         assert!(
-            e.contains("X5DESK_TEST=mcp-print: a line printed on stdout"),
+            e.contains("XODESK_TEST=mcp-print: a line printed on stdout"),
             "{v}: {e}"
         );
         for l in k.all.lock().unwrap().iter() {
@@ -379,8 +382,9 @@ fn again_refused() {
     let f = t.d.join("handover.json");
     let h = json!({ "v": 1, "init": null, "inited": null, "lines": [], "rest": [], "skip": false });
     std::fs::write(&f, h.to_string()).unwrap();
-    let x = x5desk(&t, &[]);
+    let x = xodesk(&t, &[]);
     let mut c = Command::new("/bin/sh");
+    c.stdio_only();
     for (k, val) in x.get_envs() {
         match val {
             Some(val) => c.env(k, val),
@@ -389,15 +393,15 @@ fn again_refused() {
     }
     // the shell's pid ($$) is the server's: exec keeps it; fd 6 a copy of stdout, as the process before hands it over
     c.arg("-c")
-        .arg("exec 5<\"$1\" 6>&1; X5DESK_MCP_AGAIN=\"$$:5:6\" exec \"$0\" mcp --sim")
-        .arg(env!("CARGO_BIN_EXE_x5desk"))
+        .arg("exec 5<\"$1\" 6>&1; XODESK_MCP_AGAIN=\"$$:5:6\" exec \"$0\" mcp --sim")
+        .arg(env!("CARGO_BIN_EXE_xodesk"))
         .arg(&f);
     let mut k = spawn_cmd(c);
     let s = k.wait();
     // stdout's end, nothing on it
     let end = k.out.recv_timeout(Duration::from_secs(10));
     let said =
-        "X5DESK_MCP_AGAIN: not an unlinked file; the client's session not handed over; ending";
+        "XODESK_MCP_AGAIN: not an unlinked file; the client's session not handed over; ending";
     let t0 = Instant::now();
     while !k.stderr().contains(said) && t0.elapsed() < Duration::from_secs(5) {
         std::thread::sleep(Duration::from_millis(20))
@@ -475,7 +479,7 @@ fn shared_host() {
     assert!(c.close().success(), "{}", c.stderr());
 }
 
-/// `X5DESK_TEST=mcp-sim-dir=<dir>`: two `x5desk mcp --sim` processes on that dir, each hosting on an endpoint of its
+/// `XODESK_TEST=mcp-sim-dir=<dir>`: two `xodesk mcp --sim` processes on that dir, each hosting on an endpoint of its
 /// own (as with another XDG_RUNTIME_DIR), share one simulated camera and one kept state: while the first's session
 /// lives the second's connect is refused as a claim another process holds (`usb.lock`), and goes through once the
 /// first released the camera; the first's download is the second's local copy (one agent folder) and a job the next
@@ -485,7 +489,7 @@ fn sim_dir() {
     let t = Tmp::new("simdir");
     let d = t.d.join("cam");
     let test = format!("mcp-sim-dir={}", d.display());
-    let mut a = spawn(&t, &[("X5DESK_TEST", &test)]);
+    let mut a = spawn(&t, &[("XODESK_TEST", &test)]);
     a.init();
     assert_eq!(a.ok("camera_connect", json!({}))["connection"], "on");
     let la = a.ok("album_list", json!({ "limit": 500 }));
@@ -507,15 +511,15 @@ fn sim_dir() {
             .all(|f| f.starts_with(d.join("agent")) && f.is_file()),
         "{files:?}"
     );
-    let mut c = x5desk(&t, &["mcp", "--sim"]);
+    let mut c = xodesk(&t, &["mcp", "--sim"]);
     let e2 = t.short.as_ref().unwrap_or(&t.d).join("b.sock");
-    c.env("X5DESK_MCP_ENDPOINT", &e2).env("X5DESK_TEST", &test);
+    c.env("XODESK_MCP_ENDPOINT", &e2).env("XODESK_TEST", &test);
     let mut b = spawn_cmd(c);
     // its host waits for the kept files the first holds (15 s), then keeps them in memory
     let p = json!({
         "protocolVersion": "2025-11-25",
         "capabilities": {},
-        "clientInfo": { "name": "x5desk-test", "version": "1" },
+        "clientInfo": { "name": "xodesk-test", "version": "1" },
     });
     let id = b.request("initialize", p);
     b.answer_in(id, 60);
@@ -554,7 +558,7 @@ fn sim_dir() {
     assert_eq!(local, want, "{it}");
     assert!(a.close().success(), "{}", a.stderr());
     // the next host on the dir knows the first's download
-    let mut c = spawn(&t, &[("X5DESK_TEST", &test)]);
+    let mut c = spawn(&t, &[("XODESK_TEST", &test)]);
     c.init();
     let v = c.ok("job_status", json!({ "job": j["job"] }));
     assert_eq!(v["state"], "done", "{v}");
@@ -566,7 +570,7 @@ fn sim_dir() {
     assert!(l.lines().any(|x| x == pid(&b, "connected")), "{l}");
 }
 
-/// One fake card for the `x5desk mcp --sim` processes on one `mcp-sim-dir=<dir>` (`mcp::sim::ALBUM`): a photo taken
+/// One fake card for the `xodesk mcp --sim` processes on one `mcp-sim-dir=<dir>` (`mcp::sim::ALBUM`): a photo taken
 /// and an item deleted through the first are what the second lists once it connects; the second's delete of that
 /// photo and its own photo (the next number) are what a third lists.
 #[test]
@@ -575,8 +579,8 @@ fn sim_album() {
     let d = t.d.join("cam");
     let test = format!("mcp-sim-dir={}", d.display());
     let env = [
-        ("X5DESK_TEST", test.as_str()),
-        ("X5DESK_MCP_TIERS", "read,local,camera,delete"),
+        ("XODESK_TEST", test.as_str()),
+        ("XODESK_MCP_TIERS", "read,local,camera,delete"),
     ];
     let items = |k: &mut Kid| -> Vec<Value> {
         let l = k.ok("album_list", json!({ "limit": 500 }));
@@ -676,7 +680,7 @@ fn sighup() {
 fn nohup() {
     use std::os::unix::process::CommandExt;
     let t = Tmp::new("nohup");
-    let mut c = x5desk(&t, &["mcp", "--sim"]);
+    let mut c = xodesk(&t, &["mcp", "--sim"]);
     // SAFETY: signal(2) is async-signal-safe and touches nothing of the parent's; SIG_IGN stays across exec.
     unsafe {
         c.pre_exec(|| {
@@ -706,11 +710,11 @@ fn nohup() {
 }
 
 /// A host started with `--tiers read` narrows its own client only: a proxy without `--tiers` gets the host's tiers
-/// (here `X5DESK_MCP_TIERS`), and the narrowed client is not told to enable what is enabled.
+/// (here `XODESK_MCP_TIERS`), and the narrowed client is not told to enable what is enabled.
 #[test]
 fn tiers_per_client() {
     let t = Tmp::new("narrow");
-    let env = [("X5DESK_MCP_TIERS", "read,local")];
+    let env = [("XODESK_MCP_TIERS", "read,local")];
     let mut a = spawn_args(&t, &["mcp", "--sim", "--tiers", "read"], &env);
     a.init();
     let s = a.ok("status", json!({}));
@@ -759,7 +763,7 @@ fn stdin_end_answers() {
         let p = json!({
             "protocolVersion": "2025-11-25",
             "capabilities": {},
-            "clientInfo": { "name": "x5desk-test", "version": "1" },
+            "clientInfo": { "name": "xodesk-test", "version": "1" },
         });
         k.request("initialize", p);
         k.send(json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }));
@@ -812,40 +816,90 @@ fn stdin_end_answers() {
 #[test]
 fn command_line() {
     let t = Tmp::new("cli");
-    let o = x5desk(&t, &["mcp", "--bogus"]).output().unwrap();
+    let o = xodesk(&t, &["mcp", "--bogus"]).output().unwrap();
     assert_eq!(o.status.code(), Some(2));
     let e = String::from_utf8_lossy(&o.stderr);
     assert!(
-        e.contains("unknown argument") && e.contains("usage: x5desk mcp"),
+        e.contains("unknown argument") && e.contains("usage: xodesk mcp"),
         "{e}"
     );
     assert!(o.stdout.is_empty());
-    let o = x5desk(&t, &["mcp", "enable", "--tiers", "read,local"])
+    let o = xodesk(&t, &["mcp", "enable", "--tiers", "read,local"])
         .output()
         .unwrap();
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     assert!(String::from_utf8_lossy(&o.stdout).contains("enabled: read,local"));
-    let f = t.d.join("config").join("x5desk").join("mcp");
+    let f = t.d.join("config").join("xodesk").join("mcp");
     assert_eq!(std::fs::read_to_string(&f).unwrap(), "tiers = read,local\n");
-    let o = x5desk(&t, &["mcp", "disable"]).output().unwrap();
+    let o = xodesk(&t, &["mcp", "disable"]).output().unwrap();
     assert!(o.status.success());
     assert_eq!(std::fs::read_to_string(&f).unwrap(), "tiers = \n");
-    let o = x5desk(&t, &["mcp", "--print-config"]).output().unwrap();
+    let o = xodesk(&t, &["mcp", "--print-config"]).output().unwrap();
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     let s = String::from_utf8(o.stdout).unwrap();
     assert!(
-        s.contains("claude mcp add --transport stdio x5desk -- "),
+        s.contains("claude mcp add --transport stdio xodesk -- "),
         "{s}"
     );
     let j: Value = serde_json::from_str(&s[s.find('{').unwrap()..]).unwrap();
-    let exe = Path::new(env!("CARGO_BIN_EXE_x5desk"));
-    let got = PathBuf::from(j["mcpServers"]["x5desk"]["command"].as_str().unwrap());
+    let exe = Path::new(env!("CARGO_BIN_EXE_xodesk"));
+    let got = PathBuf::from(j["mcpServers"]["xodesk"]["command"].as_str().unwrap());
     assert_eq!(got.canonicalize().unwrap(), exe.canonicalize().unwrap());
-    assert_eq!(j["mcpServers"]["x5desk"]["args"], json!(["mcp"]));
+    assert_eq!(j["mcpServers"]["xodesk"]["args"], json!(["mcp"]));
+}
+
+/// `file_info` says what a recording's sound is: 360° audio (audio mode 10, four channels, ambisonic), a stereo
+/// recording's; a layout the decoder refuses has no channels and no kind; no mode in the trailer of one without sound.
+#[test]
+fn file_info_audio() {
+    let t = Tmp::new("info");
+    let src = t.d.join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    let mut k = spawn_args(
+        &t,
+        &["mcp", "--sim", "--allow-dir", src.to_str().unwrap()],
+        &[],
+    );
+    k.init();
+    let hz = [500.0, 700.0, 900.0, 1100.0];
+    for (name, hz, mode, ch, kind) in [
+        (
+            "quad.insv",
+            Some(&hz[..]),
+            json!(10),
+            json!(4),
+            json!("ambisonic"),
+        ),
+        (
+            "two.insv",
+            Some(&hz[..2]),
+            json!(9),
+            json!(2),
+            json!("stereo"),
+        ),
+        ("pce.insv", Some(&[]), json!(9), Value::Null, Value::Null),
+        ("silent.insv", None, Value::Null, Value::Null, Value::Null),
+    ] {
+        let p = src.join(name);
+        match hz {
+            Some(hz) => export::synth::insv_aac(&p, 30, 64, &media::synth::aac(hz, 1)),
+            None => export::synth::insv(&p, 30, 64),
+        }
+        .unwrap();
+        let f = k.ok("file_info", json!({ "path": p }));
+        assert_eq!(f["trailer"]["audio_mode"], mode, "{name}: {f}");
+        let ts = f["mp4"]["tracks"].as_array().unwrap();
+        assert_eq!(ts[0].get("channels"), None, "a video track: {f}");
+        let a = ts.iter().find(|t| t["handler"] == "soun");
+        assert_eq!(a.is_some(), hz.is_some(), "{name}: {f}");
+        let Some(a) = a else { continue };
+        assert_eq!((&a["channels"], &a["audio"]), (&ch, &kind), "{name}: {f}");
+        assert_eq!(a["sample_rate"], 48000, "{name}: {f}");
+    }
 }
 
 // The GPU tools on this machine's GPU: the binary's own engine (one per server process) on synth's recording and on
-// `X5_SAMPLES`. The servers run `--sim` with `X5DESK_TEST=mcp-sim-dir`, so their agent folder, log and records stay in
+// `X5_SAMPLES`. The servers run `--sim` with `XODESK_TEST=mcp-sim-dir`, so their agent folder, log and records stay in
 // the test's temp dir after they end (`kept`).
 
 /// The GPU tests one at a time: each server opens a device of its own, and some time what they do.
@@ -854,7 +908,7 @@ fn gpu() -> std::sync::MutexGuard<'static, ()> {
     GPU.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// The servers' `XDG_RUNTIME_DIR`: burn's cubecl cache in it (`x5desk-cubecl`) stays warm across the GPU tests and
+/// The servers' `XDG_RUNTIME_DIR`: burn's cubecl cache in it (`xodesk-cubecl`) stays warm across the GPU tests and
 /// runs; only `gpu_sigterm_compile` starts cold.
 fn warm() -> PathBuf {
     let d = std::env::temp_dir().join("x5mcp-gpu-run");
@@ -880,13 +934,13 @@ fn synth(t: &Tmp) -> PathBuf {
     p
 }
 
-/// `x5desk mcp --sim` with GPU tools, initialised: `allow` a read root, its dirs kept (`mcp-sim-dir`, then the tokens
+/// `xodesk mcp --sim` with GPU tools, initialised: `allow` a read root, its dirs kept (`mcp-sim-dir`, then the tokens
 /// in `more`), burn's cache under `run`.
 fn gpu_kid(t: &Tmp, allow: &Path, more: &str, run: &Path) -> Kid {
     let test = format!("mcp-sim-dir{more}");
     let args = ["mcp", "--sim", "--allow-dir", allow.to_str().unwrap()];
     let env = [
-        ("X5DESK_TEST", test.as_str()),
+        ("XODESK_TEST", test.as_str()),
         ("XDG_RUNTIME_DIR", run.to_str().unwrap()),
     ];
     let mut k = spawn_args(t, &args, &env);
@@ -896,7 +950,7 @@ fn gpu_kid(t: &Tmp, allow: &Path, more: &str, run: &Path) -> Kid {
 
 /// `k`'s kept dir (`mcp-sim-dir`): the agent folder `agent`, `mcp.log`, `mcp-renders`.
 fn kept(t: &Tmp, k: &Kid) -> PathBuf {
-    t.d.join("tmp").join(format!("x5desk-mcp-{}", k.c.id()))
+    t.d.join("tmp").join(format!("xodesk-mcp-{}", k.c.id()))
 }
 
 /// A tool result's JSON: its structured content, else (a done still) its first text block.
@@ -1051,7 +1105,7 @@ fn long(src: &Path) -> Value {
     a
 }
 
-/// Whether this machine's GPU encodes H.265 Main 10, as the self-test child (`x5desk mcp gpu-check`) reports it; asked
+/// Whether this machine's GPU encodes H.265 Main 10, as the self-test child (`xodesk mcp gpu-check`) reports it; asked
 /// once a run. Where it doesn't, the tests' long exports are 8-bit, at the same size and length. Called under [`gpu`].
 fn main10() -> bool {
     static MAIN10: OnceLock<bool> = OnceLock::new();
@@ -1096,7 +1150,7 @@ fn tried(all: &[String]) -> Vec<String> {
         .collect()
 }
 
-/// `x5desk mcp gpu-check`, the self-test child, on this machine's GPU (its stdin held open: it ends at its EOF): a
+/// `xodesk mcp gpu-check`, the self-test child, on this machine's GPU (its stdin held open: it ends at its EOF): a
 /// `"v":1,"trying"` line naming each adapter before it touches it, the last one the device's, then one
 /// `"v":1,"ok":true` line with the device's caps, nothing else on stdout, exit 0.
 #[test]
@@ -1121,14 +1175,14 @@ fn gpu_selftest() {
     assert!(has("decode", "h265") && has("encode", "h264"), "{v}");
 }
 
-/// `--gpu`: `x5desk --gpu list` lists this machine's adapters, one the default, and exits; `x5desk mcp gpu-check
+/// `--gpu`: `xodesk --gpu list` lists this machine's adapters, one the default, and exits; `xodesk mcp gpu-check
 /// --gpu=<X5_GPU>` (unset: the default's index) passes on the adapter the list has at that index or with that in its
 /// name, the only one it named, and one in no adapter's name fails at step 1 with the list, none named.
 #[test]
 fn gpu_flag() {
     let _g = gpu();
     let t = Tmp::new("gpuflag");
-    let o = x5desk(&t, &["--gpu", "list"]).output().unwrap();
+    let o = xodesk(&t, &["--gpu", "list"]).output().unwrap();
     let list = String::from_utf8_lossy(&o.stdout).into_owned();
     println!("{list}");
     assert!(o.status.success() && list.starts_with("GPUs"), "{o:?}");
@@ -1221,7 +1275,7 @@ fn gpu_attach_fail() {
     let mut k = gpu_kid(&t, src.parent().unwrap(), ",mcp-noattach", &warm());
     let mut a =
         json!({ "path": src.to_str().unwrap(), "output": "360", "width": 1024, "time_s": 1 });
-    let why = "attach turned off (X5DESK_TEST=mcp-noattach)";
+    let why = "attach turned off (XODESK_TEST=mcp-noattach)";
     let no = mcp::render::no_blur(why);
     let mut b = a.clone();
     b["blur"] = json!(["faces"]);
@@ -1461,8 +1515,8 @@ fn gpu_sigterm_compile() {
     let a = json!({ "path": src.to_str().unwrap(), "preset": "pano4k" });
     let (v, _) = k.render("export", a, 60);
     let h = job(&v);
-    // slots per GPU model: x5desk-cubecl/<vendor>-<device>/<n>
-    let cc = run.join("x5desk-cubecl");
+    // slots per GPU model: xodesk-cubecl/<vendor>-<device>/<n>
+    let cc = run.join("xodesk-cubecl");
     let db = || {
         (names(&cc).iter()).any(|g| {
             (names(&cc.join(g)).iter()).any(|n| cc.join(g).join(n).join("default.db").exists())
@@ -2056,6 +2110,7 @@ impl Rgb {
     /// The first `n` frames of `p` at `w` × `h`.
     fn open(p: &Path, [w, h]: [u32; 2], n: usize) -> Rgb {
         let c = Command::new("ffmpeg")
+            .stdio_only()
             .args(["-v", "error", "-i"])
             .arg(p)
             .args([
@@ -2351,10 +2406,10 @@ fn x5_blur() {
     assert_eq!(record(&kept(&t, &k), &h)["end"]["state"], "cancelled");
 }
 
-// The render worker of a host of x5desk's window: the real `x5desk mcp render-worker` (this binary's engine, this
+// The render worker of a host of XoDesk's window: the real `xodesk mcp render-worker` (this binary's engine, this
 // machine's GPU) driven through `mcp::remote::Remote`, as the window's host drives it, the `.part`s reserved here.
 
-/// A Remote over `x5desk mcp render-worker` with `t`'s dirs (its catalog is not read here) and a start whose log lines
+/// A Remote over `xodesk mcp render-worker` with `t`'s dirs (its catalog is not read here) and a start whose log lines
 /// `log` keeps, its self-test in the worker's own `gpu-check` child.
 #[cfg(unix)]
 fn worker(
@@ -2365,13 +2420,13 @@ fn worker(
     Arc<Mutex<Vec<String>>>,
 ) {
     let r = mcp::remote::Remote::new(Default::default(), move || {
-        x5desk(&t, &["mcp", "render-worker"])
+        xodesk(&t, &["mcp", "render-worker"])
     });
     let log = Arc::new(Mutex::new(vec![]));
     let l2 = log.clone();
     let s = mcp::render::Start {
         cubecl: None,
-        child: Some(env!("CARGO_BIN_EXE_x5desk").into()),
+        child: Some(env!("CARGO_BIN_EXE_xodesk").into()),
         log: Arc::new(move |l| l2.lock().unwrap().push(l)),
         halt: Arc::default(),
     };
@@ -2431,7 +2486,7 @@ fn still_req(f: &Path, t: f64) -> mcp::render::Req {
     }
 }
 
-/// `x5desk mcp render-worker` through `Remote` on synth's recording: the check, the GPU's start (its log lines
+/// `xodesk mcp render-worker` through `Remote` on synth's recording: the check, the GPU's start (its log lines
 /// passed on), a still published into the `.part` reserved here, the size asked; a whole-clip pano57 export killed with
 /// its worker (SIGKILL) mid-way: the run fails with the worker's end, its `.part` settled by identity, and the next
 /// call's new worker renders a still; that export again ended with the host (`Remote::end(host::WORKER)`): the worker
@@ -2527,7 +2582,7 @@ fn worker_synth() {
     drop(r);
 }
 
-/// `x5desk mcp render-worker` through `Remote` on `X5_SAMPLES` (its v635.insv, else its first .insv, read in place):
+/// `xodesk mcp render-worker` through `Remote` on `X5_SAMPLES` (its v635.insv, else its first .insv, read in place):
 /// a 360 still at 3840 and a 1 s flat 1280 × 720 H.264 export without RAFT rendered by the worker into the `.part`s
 /// reserved here, the still the size asked and the export the frames planned; then a whole-clip pano57 export killed
 /// with its worker (SIGKILL) mid-way: the run fails with the worker's end, its `.part` settled by identity, and the

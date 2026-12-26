@@ -1,10 +1,10 @@
-//! What agents may do: the tiers the user enabled, in `<config>/x5desk/mcp` (0600 on unix, its dir owner-only through
+//! What agents may do: the tiers the user enabled, in `<config>/xodesk/mcp` (0600 on unix, its dir owner-only through
 //! `cam::dirs::private`). One line `tiers = read,local,camera`; other keys and lines are kept and ignored, a missing
-//! or unreadable file enables nothing, as does a line with a tier name this x5desk does not know, but a host skips
+//! or unreadable file enables nothing, as does a line with a tier name this XoDesk does not know, but a host skips
 //! only that name, with a warning ([`Watch::host`], [`Tiers::lax`]). Command-line flags only narrow the set
 //! ([`Tiers::and`]), and `delete`, `untested` and `player` are only ever enabled by naming them (there is no "all"). A
 //! host re-reads the file at most every 2 s ([`Watch`]). Writers ([`set`]: `enable`, `disable`; [`get_or_set`]: a
-//! host's Wi-Fi id, looked up or made) take turns under a lock on `<config>/x5desk/mcp.lock`.
+//! host's Wi-Fi id, looked up or made) take turns under a lock on `<config>/xodesk/mcp.lock`.
 
 use std::{
     fmt,
@@ -25,11 +25,11 @@ pub enum Tier {
     Camera,
     /// deleting files on the camera
     Delete,
-    /// no tools of its own: the camera tier's modes, settings and shutters x5desk has not run on an X5 (`cam::conf`'s
+    /// no tools of its own: the camera tier's modes, settings and shutters XoDesk has not run on an X5 (`cam::conf`'s
     /// lists), and favourites (refused by the X5 so far)
     Untested,
-    /// x5desk's window's Viewer: a recording opened there, seeking, playing, its view turned, its picture seen (M4b;
-    /// every host lists the tools, only the window's runs them). Last: an older x5desk knows the tiers before it
+    /// XoDesk's window's Viewer: a recording opened there, seeking, playing, its view turned, its picture seen (M4b;
+    /// every host lists the tools, only the window's runs them). Last: an older XoDesk knows the tiers before it
     Player,
 }
 
@@ -69,7 +69,7 @@ impl Tiers {
     /// Nothing enabled.
     pub const NONE: Tiers = Tiers(0);
 
-    /// What `--sim` enables without `X5DESK_MCP_TIERS`: all but `delete`, `untested` and `player`.
+    /// What `--sim` enables without `XODESK_MCP_TIERS`: all but `delete`, `untested` and `player`.
     pub const SIM: Tiers = Tiers(0b0111);
 
     /// Every tier: no narrowing.
@@ -117,13 +117,13 @@ impl Tiers {
     }
 
     /// [`Tiers::parse`] that skips the names it does not know, and returns them: what a tiers file or a front's
-    /// `_meta` names, which a later x5desk may have written with a tier this one lacks (that tier only is off).
+    /// `_meta` names, which a later XoDesk may have written with a tier this one lacks (that tier only is off).
     pub fn lax(s: &str) -> (Tiers, Vec<String>) {
         lax_of(s, &Tier::ALL)
     }
 }
 
-/// [`Tiers::lax`] knowing only the tiers `known`: an older x5desk's reading (M4a's knew [`Tier::ALL`] but `player`).
+/// [`Tiers::lax`] knowing only the tiers `known`: an older XoDesk's reading (M4a's knew [`Tier::ALL`] but `player`).
 fn lax_of(s: &str, known: &[Tier]) -> (Tiers, Vec<String>) {
     let (mut t, mut unknown) = (Tiers::NONE, vec![]);
     for p in s.split(',').map(str::trim).filter(|p| !p.is_empty()) {
@@ -146,9 +146,9 @@ impl fmt::Display for Tiers {
     }
 }
 
-/// `<config>/x5desk/mcp`; none without a home.
+/// `<config>/xodesk/mcp`; none without a home.
 pub fn file() -> Option<PathBuf> {
-    cam::dirs::xdg("XDG_CONFIG_HOME", ".config").map(|d| d.join("x5desk").join("mcp"))
+    cam::dirs::xdg("XDG_CONFIG_HOME", ".config").map(|d| d.join("xodesk").join("mcp"))
 }
 
 /// The value of `key` in a config text: the last `key = value` line.
@@ -161,7 +161,7 @@ pub fn get<'a>(text: &'a str, key: &str) -> Option<&'a str> {
 }
 
 /// The tiers a config text enables: none unless its `tiers` line parses (the strict reading: [`load`], which
-/// `x5desk mcp enable` reads its write back with; hosts and the Settings card read with [`parse_lax`]).
+/// `xodesk mcp enable` reads its write back with; hosts and the Settings card read with [`parse_lax`]).
 pub fn parse(text: &str) -> Tiers {
     get(text, "tiers")
         .and_then(|v| Tiers::parse(v).ok())
@@ -173,7 +173,7 @@ pub fn load(p: &Path) -> Tiers {
     std::fs::read_to_string(p).map_or(Tiers::NONE, |s| parse(&s))
 }
 
-/// What a host enables of a config text: its `tiers` line with the names this x5desk does not know skipped
+/// What a host enables of a config text: its `tiers` line with the names this XoDesk does not know skipped
 /// ([`Tiers::lax`]: a later one's tier is off, the others count), and those names.
 pub fn parse_lax(text: &str) -> (Tiers, Vec<String>) {
     get(text, "tiers").map_or((Tiers::NONE, vec![]), Tiers::lax)
@@ -269,7 +269,7 @@ fn put(p: &Path, old: &str, key: &str, value: &str) -> io::Result<()> {
     r
 }
 
-/// Enables exactly `t` in the file at `p` (`x5desk mcp enable --tiers …` replaces the set); returns what it now
+/// Enables exactly `t` in the file at `p` (`xodesk mcp enable --tiers …` replaces the set); returns what it now
 /// enables.
 pub fn enable_at(p: &Path, t: Tiers) -> io::Result<Tiers> {
     let v: Vec<&str> = t.iter().map(Tier::name).collect();
@@ -308,7 +308,7 @@ pub struct Watch {
     /// the file's stamp when last read
     seen: Option<Stamp>,
     now: Tiers,
-    /// a host's reading: names this x5desk does not know skipped ([`parse_lax`]), else a line with one enables nothing
+    /// a host's reading: names this XoDesk does not know skipped ([`parse_lax`]), else a line with one enables nothing
     lax: bool,
     /// tier names the last read skipped, not yet taken ([`Watch::skipped`]); the same, kept ([`Watch::unknown`])
     skip: Vec<String>,
@@ -316,13 +316,13 @@ pub struct Watch {
 }
 
 impl Watch {
-    /// Reads the source once; `narrow`: the command line's `--tiers`. A line naming a tier this x5desk does not know
+    /// Reads the source once; `narrow`: the command line's `--tiers`. A line naming a tier this XoDesk does not know
     /// enables nothing (the strict reading, [`parse`]'s; hosts and the Settings card read with [`Watch::host`]).
     pub fn new(src: Source, narrow: Option<Tiers>) -> Watch {
         Watch::with(src, narrow, false)
     }
 
-    /// [`Watch::new`] for a host: a tier name this x5desk does not know (a later one's) is skipped, the others count,
+    /// [`Watch::new`] for a host: a tier name this XoDesk does not know (a later one's) is skipped, the others count,
     /// and [`Watch::skipped`] says which.
     pub fn host(src: Source, narrow: Option<Tiers>) -> Watch {
         Watch::with(src, narrow, true)
@@ -353,7 +353,7 @@ impl Watch {
         &self.names
     }
 
-    /// The tier names the file's last read skipped (a later x5desk's), once: a warning for the log.
+    /// The tier names the file's last read skipped (a later XoDesk's), once: a warning for the log.
     pub fn skipped(&mut self) -> Option<String> {
         let v = std::mem::take(&mut self.skip);
         let Source::File(p) = &self.src else {
@@ -361,7 +361,7 @@ impl Watch {
         };
         (!v.is_empty()).then(|| {
             format!(
-                "{}: unknown tiers {v:?} skipped (written by a later x5desk?); the others count",
+                "{}: unknown tiers {v:?} skipped (written by a later XoDesk?); the others count",
                 p.display()
             )
         })
@@ -452,8 +452,8 @@ mod tests {
         assert!(Tiers::parse("read,later").unwrap_err().contains("player"));
     }
 
-    /// A host's reading skips the names this x5desk does not know (a later one's tier, "all"), and says which; the
-    /// command line's still refuses them. "later" stands in for a later x5desk's tier (such as M4b's player).
+    /// A host's reading skips the names this XoDesk does not know (a later one's tier, "all"), and says which; the
+    /// command line's still refuses them. "later" stands in for a later XoDesk's tier (such as M4b's player).
     #[test]
     fn lax() {
         assert_eq!(
@@ -475,7 +475,7 @@ mod tests {
                 .unwrap_err()
                 .contains("\"later\"")
         );
-        // an older x5desk (M4a: the tiers but player, read so) skips this one's player and keeps the rest
+        // an older XoDesk (M4a: the tiers but player, read so) skips this one's player and keeps the rest
         let old = &Tier::ALL[..5];
         assert!(!old.contains(&Tier::Player));
         assert_eq!(
@@ -490,7 +490,7 @@ mod tests {
     }
 
     /// M4a's host reading (bc748a6's `parse_lax`, `Tiers::lax` and `get`, copied as they were there and kept so: what
-    /// an x5desk of then makes of a file this one writes): the names it knows that the `tiers` line enables, in its
+    /// an XoDesk of then makes of a file this one writes): the names it knows that the `tiers` line enables, in its
     /// order, and those it skipped.
     fn m4a(text: &str) -> (String, Vec<String>) {
         const ALL: [&str; 5] = ["read", "local", "camera", "delete", "untested"];
@@ -521,13 +521,13 @@ mod tests {
         }
     }
 
-    /// What this x5desk writes with the player tier, as each reading takes it: this one's strict and host readings in
+    /// What this XoDesk writes with the player tier, as each reading takes it: this one's strict and host readings in
     /// full, an older host's ([`m4a`]) without player, said once, the others on.
     #[test]
     fn older() {
-        let d = std::env::temp_dir().join(format!("x5desk-mcp-older-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("xodesk-mcp-older-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
-        let p = d.join("x5desk").join("mcp");
+        let p = d.join("xodesk").join("mcp");
         let t = enable_at(&p, Tiers::parse("read,camera,player").unwrap()).unwrap();
         assert_eq!(t.to_string(), "read,camera,player");
         let s = std::fs::read_to_string(&p).unwrap();
@@ -549,9 +549,9 @@ mod tests {
 
     #[test]
     fn file() {
-        let d = std::env::temp_dir().join(format!("x5desk-mcp-config-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("xodesk-mcp-config-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
-        let p = d.join("x5desk").join("mcp");
+        let p = d.join("xodesk").join("mcp");
         assert_eq!(load(&p), Tiers::NONE);
         let mut w = Watch::new(
             Source::File(p.clone()),
@@ -585,7 +585,7 @@ mod tests {
         assert_eq!(w.poll(), None, "gone: none, as before");
         let mut f = Watch::new(Source::Fixed(Tiers::SIM), None);
         assert_eq!((f.tiers(), f.poll()), (Tiers::SIM, None));
-        // a later x5desk's tier: nothing for the strict reading, the others for a host's, said once
+        // a later XoDesk's tier: nothing for the strict reading, the others for a host's, said once
         std::fs::write(&p, "tiers = read,later\n").unwrap();
         let mut strict = Watch::new(Source::File(p.clone()), None);
         assert_eq!((strict.tiers(), strict.skipped()), (Tiers::NONE, None));
@@ -604,7 +604,7 @@ mod tests {
     /// its writes), also once they were said; none for the strict reading.
     #[test]
     fn unknown() {
-        let d = std::env::temp_dir().join(format!("x5desk-mcp-unknown-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("xodesk-mcp-unknown-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         let p = d.join("mcp");
@@ -629,9 +629,9 @@ mod tests {
     /// temp file stays.
     #[test]
     fn concurrent() {
-        let d = std::env::temp_dir().join(format!("x5desk-mcp-config-race-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("xodesk-mcp-config-race-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
-        let p = d.join("x5desk").join("mcp");
+        let p = d.join("xodesk").join("mcp");
         set(&p, "other", "kept").unwrap();
         for i in 0..200 {
             let t = Tiers::parse(["read,local", "camera"][i % 2]).unwrap();
@@ -665,7 +665,7 @@ mod tests {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            let m = std::fs::metadata(d.join("x5desk").join("mcp.lock")).unwrap();
+            let m = std::fs::metadata(d.join("xodesk").join("mcp.lock")).unwrap();
             assert_eq!(m.permissions().mode() & 0o777, 0o600);
         }
         std::fs::remove_dir_all(&d).unwrap();
@@ -675,9 +675,9 @@ mod tests {
     /// tiers stay; later it is only read.
     #[test]
     fn one_id() {
-        let d = std::env::temp_dir().join(format!("x5desk-mcp-config-id-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("xodesk-mcp-config-id-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
-        let p = d.join("x5desk").join("mcp");
+        let p = d.join("xodesk").join("mcp");
         enable_at(&p, Tiers::parse("read").unwrap()).unwrap();
         for i in 0..50 {
             set(&p, "id", "").unwrap();

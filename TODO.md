@@ -32,6 +32,12 @@ comparison page <https://claude.ai/artifact/WzKEEXqGvqmLj1ojXMq9p8>). Their figu
   synthetic trailers; then the correction from a table by model and guard state, checked on a second body or scene.
   Field 68 is read since PR #8 (squash-merged 2026-12-20 as 51516cb): `media::insv::Meta::guard_code`, the raw value,
   not interpreted (the contributor's clips: X6 0 bare and 5 guarded, X5 0 bare on two clips at v1.14.21, X4 6 bare).
+  The X6's correction is in since PR #9 (squash-merged 2026-12-21 as f842757; `export::calibration`): chosen by optics
+  alone (the camera, guard code 5, lens type 193, calibration version 6, the calibration side and the crop), not by
+  firmware, resolution or frame rate. Checked on that tree: effects, stitch, export (all but `segments`, the Radeon's
+  rate control, below) and the app's unit tests. Open: the live USB preview stays uncorrected (the camera sends no
+  guard code there); the nadir got worse in 49 of the contributor's 60 frames; a second guarded X6 body would test the
+  fit.
   Unknown: what the X5 writes with guards. The user has X5 lens guards, stored away (2026-12-17): a pair of X5 clips
   with and without them comes later.
 - [ ] **Score colour matching against the Insta360 app's export.** golblick found lens balancing worse than none against
@@ -405,12 +411,20 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
   the clips hold almost no plate an export hides either (a pass over all of v635: 5 detections, none hidden), so
   `privacy_parity` compares plate detections only; the M4 figures (1.6 times the span, 160 MB freed by the trim)
   predate our detector.
-- [ ] **The window test's `encoding` failed for a while on 2026-12-20, cause unknown.** Four of four runs between 07:55
+- [ ] **The window test fails when other programs hold the CPU.** On 2026-12-26 (42d2f67, COSMIC through XWayland,
+  Radeon 8060S, other projects' builds, load 56–82) 63 of the 71 cases passed. `encoding` (5 of 6 runs), `quitexp`
+  (4 of 4), `quitshot` (3 of 3), `quitcl` and `quitrtmp` never said "exportfile: the exports wait for" within 60 s;
+  `lease`, `popup` and `menuextras` (its window drew 1 frame in some 10 s) failed once each. With nothing changed but
+  the test's scope at `systemd-run -p CPUWeight=10000`, all but `quitcl` passed on the first try, `encoding`,
+  `quitexp` and `quitshot` at load 53–65. Left: `quitcl` then failed twice because its 60 s export was done in 28 s,
+  before the window was ready (it passed at load 16); a longer clip would fix it.
+  Probably the same cause: `encoding` failed for a while on 2026-12-20. Four of four runs between 07:55
   and 08:01 never said "exportfile: the exports wait for" within 60 s (the window kept drawing at 60 fps; the Viewer
   never counted as idle); from 08:20 on the same code passed 11 of 11 and a build of 2026-12-16 01:31 5 of 5. In the
   failed runs the window's GPU check took 0.9–1.0 s against 0.16–0.21 s in cold runs by hand, so GPU or host were slow
-  just then (a guess). The whole window test passed after that (53 cases, 514 s). By hand the line comes 12–16 s after a cold start (debug and release), 2.6 s warm. If it comes
-  back: `target/window-scratch/why-instrument.patch` prints what the Viewer waits for.
+  just then (a guess). The whole window test passed after that (53 cases, 514 s), and again on 2026-12-21 (fbac1d2,
+  545 s). By hand the line comes 12–16 s after a cold start (debug and release), 2.6 s warm. If it comes back:
+  `target/window-scratch/why-instrument.patch` prints what the Viewer waits for.
 - [ ] **Tests that fail on main.** Fixed 2026-12-16: the app's `live::follow::tests::pick` ("the view 7.9° off the
   subject (0.0° in the window)", full suites under load 12-04, 12-06) took the view's window as the last 23 samples,
   but missing and lost samples weigh nothing in the smoothing and repeat the tracker's last box: with the models held
@@ -453,7 +467,8 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
   declaring 33.1; declaring 33 would shut out OBS 32). `remux_edit_lists`: the remux applied only the start of the
   source's edit, and FFmpeg 9.1 cuts the AAC remainder with the edit's end alone (9.0.2 also shortened the last
   frame), so the remux played 820 samples more; `Track::end` gives the edit's end and the remux ends the track there.
-  The export copies X5 audio, which has no edit list, and ends it with the video. `music::tests::formats`: 9.1's
+  The export copies the X5's two-channel audio, which has no edit list, and ends it with the video (360° audio is mixed
+  since S4). `music::tests::formats`: 9.1's
   `dash.m4a` states its remainder only in `sidx` and the MPD; FFmpeg and mpv play those 820 samples too, as our
   reader does, so the test expects the file's samples. `encodes_v635_like_ffmpeg` and `rates_across_samples` held
   our AAC encoder to the installed FFmpeg's (9.1's gained 3–12 dB SNR); now to our own figures of October, judged
@@ -538,7 +553,7 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
 
 ## UI redesign
 
-- [x] **Build the redesign** (mockup of 2026-11-07, the "x5desk Redesign" design canvas). Nine tabs become places
+- [x] **Build the redesign** (mockup of 2026-11-07, the "XoDesk Redesign" design canvas). Nine tabs become places
   in a slim icon rail: Library (files and the camera's album in one browser), Viewer (one side panel), Export as a sheet
   over it, Edit (inspector tabs; the Effects screen in one), Camera with Capture, Stream (a card per output); the
   "Darkroom" look (graphite, one amber accent, Inter and JetBrains Mono); the X5's lens presets (Tiny Planet, MegaView,
@@ -564,7 +579,7 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
      Capture, Stream = Live, Activity = Export, its queue being today's only activity). Left for the screens' stages:
      one amber button per view, switches in place of checkboxes, the 30 px controls crowding a small window, the music
      lane and speed curve, the album tile's star and tick, Activity's downloads and agent jobs. The Library: done
-     2026-11-30 (`library/browse.rs`): one browser of the x5desk folder, Exports, Recent, the camera's album (all, Not
+     2026-11-30 (`library/browse.rs`): one browser of the XoDesk folder, Exports, Recent, the camera's album (all, Not
      downloaded) and a mounted card, by day, with the album's filters and sorts, today's picture search and tags,
      details and actions on the right (one amber button: Open, or Download / Import); Open shows the item in place of
      the browser with "‹ Library" to go back, as the Viewer will have it; the Camera screen's Album pane went. Left:
@@ -689,7 +704,7 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
      Cancel through
      `job_cancel` over the endpoint (`mcp::endpoint::client`, unix; verified on a `--sim` host). The rail counts all
      three kinds. Left: Windows has no live reading or Cancel; AEB brackets are a row each; Settings has no agent tiers,
-     the panel says to use `x5desk mcp enable`; agents' finished jobs from before today hidden, Clear finished on them
+     the panel says to use `xodesk mcp enable`; agents' finished jobs from before today hidden, Clear finished on them
      only for the window's session; the folders shown in full (the design abbreviates `~`); nothing clicked by hand in a
      real window; a card import row, Earlier, several hosts not seen.
      Settings: done 2026-11-30 (`settings.rs`): the header with the config and cache folders; cards in up to three
@@ -697,17 +712,17 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
      with Clear, Limit, Folder), Camera link, Graphics (Passed over, the device's rows, Decode checks, GPU to use:
      Automatic or one adapter by name with its kind, driver and codecs, the one running marked; `gpu=<name>` in the
      settings file, read where `--gpu` is, applied at the next start, `--gpu` over it; a pick not present: Automatic,
-     said on stderr and on its card), AI agents (the tiers as switches through mcp's `config` as `x5desk mcp enable`
+     said on stderr and on its card), AI agents (the tiers as switches through mcp's `config` as `xodesk mcp enable`
      writes them, the agent folder, what agents read, the Claude Code command with Copy). Activity's panel points at
      Settings › AI agents. A picked GPU whose device fails falls back to Automatic (the user, 2026-11-30; built in the
-     polish below); `x5desk mcp` keeps its own `--gpu` (the pick would load the drivers in the host). Left: the menus,
+     polish below); `xodesk mcp` keeps its own `--gpu` (the pick would load the drivers in the host). Left: the menus,
      Copy, the cards and switches not
      clicked in a real window; a running host picking up a tier change not seen live; macOS not built; finding:
      `export::sheet::row` puts its switch in a `scope_builder` over a centred rect, so a row whose sub-line is taller
      than the switch overlaps the next (the sheet's one-line rows lose about 6 px); `capture::tests::replay_path`
      (real-time, runs only with `X5_LIVE`) failed once in the full suite with 67 packets lost and passed alone.
      Library picture search over photos and the album: done 2026-11-30 (`library/find.rs`, `library/browse.rs`): every
-     recording and photo of the x5desk folder, Exports and Recent and the album shown (camera or card); a photo by its
+     recording and photo of the XoDesk folder, Exports and Recent and the album shown (camera or card); a photo by its
      equirect scaled to the frames' width (an `.insp` the app can't stitch by its trailer's thumbnail), an album item
      with no file here by the thumbnail the camera worker fetched (the thumbnail cache, else handed over as it comes,
      `Cam::sink`) until it is downloaded, then by its file; an AEB shot once. The view as LibrarySearch draws it:
@@ -805,25 +820,105 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
 - [ ] **Four-channel AAC** (found by S9's real-X5 run, 2026-12-13, outside M4). The X5's recordings in that run have
   4-channel AAC (LC, 48 kHz, layout 4.0: the camera's "360° audio" setting, which the user records with since then); the
   user's own older sample `VID_20251128_134229_00_001.insv` has 2-channel AAC. symphonia-codec-aac 0.5.5 refuses more
-  than 2 channels ("aac: aac too complex", its `src/aac/mod.rs:456`), already at `media::audio::Aac::new`, so:
-  - the player (the Viewer, also for agents) plays such a file silently: "unsupported feature: aac: aac too complex:
-    silent clock" (`app/src/player.rs`, `audio::Player::open_on` failing; `audio::Conv` would refuse 4 channels too,
-    taking one or two only);
-  - the editor's preview sound mixes no such clip (its mixer reports the error and plays silence on, the clip's
-    `Voice::new` in `editor/sound.rs`), and the timeline draws no waveform for it (`sound::peaks` fails);
-  - exports that copy the source's AAC (the Viewer's and agents' exports, a plain cut of the editor's at 1×) copy the
-    4-channel track as it is, so other players hear it; exports that mix (an editor timeline with speed, volume, music,
-    or the wind filter or denoise on, which a Viewer or agent export with `wind` or `denoise` asks for too) fail when
-    they reach such a clip ("clip k: AAC: unsupported feature: aac: aac too complex", `export::Voice::new`), so the
-    wind filter and RNNoise never run on it;
-  - the live outputs (RTMP, OBS) get no sound from such a file played in the Viewer: `live::Outs::audio` decodes
-    nothing (RTMP's track stays silent, OBS gets none); the camera's preview carries no audio either way;
-  - the Auto edit fails outright on such a clip, not silently: its run scores loudness (`ai.rs`,
-    `track::high::Scores::audio`), whose decoder refuses the track, so the whole run ends with "<file>: unsupported
-    feature: aac: aac too complex".
-  Under way on its own branch (`audio-360`, 2026-12-13): the four channels are first-order ambisonics with the omni
-  channel (W) first (elements SCE CPE SCE, all decodable by the stock decoder one element at a time); every consumer
-  gets W on both sides first, the view-following decode and spatial 360° exports later.
+  than 2 channels, so until S4 (2026-12-22) such a file played silently in the player and the live outputs, had no
+  sound and no waveform in the editor, failed every export that mixes, was copied as four channels by those that do
+  not (other players take them for loudspeakers), and failed the Auto edit outright (from S3 to S4 only its loudness was
+  left out).
+  Built in stages S0–S4 (branch `audio-360`, 2026-12-13 to 2026-12-22): the four channels are first-order ambisonics
+  with the omni channel (W) first (elements SCE CPE SCE, all decodable by the stock decoder one element at a time);
+  every consumer gets W on both sides first, the view-following decode and spatial 360° exports later.
+  - Settled (S1, the decoder): `media::audio::Aac` decodes AAC-LC of channel configurations 1–7 at every standard
+    rate. Configurations 3–7 are split into their channel elements, each decoded on a stock symphonia decoder
+    (`media::aacsplit`: no fork); the planes come out in ffmpeg's order, so the X5's W is plane 0 (for configuration 7,
+    ffmpeg 8.1's 7.1 order). Elements are matched to the configuration by position and channel count, as symphonia
+    matches them, so an LFE coded where an SCE belongs, or the reverse (4.0 and 5.1 as some encoders write them),
+    decodes as in ffmpeg. Tested bit-exact against per-element decodes (every scalefactor band of every rate included, a
+    single wrong table value caught without ffmpeg) and at > 120 dB per channel against ffmpeg, the user's 360° clips
+    included. A packet it refuses reaches no element's decoder (it checks what the stock decoder checks, scalefactor
+    ranges included, each check with a test of its own, the limits it takes tested too), so no element runs a frame
+    ahead of the others.
+  - FFmpeg 9.1 (PR #11, squash-merged into `audio-360` 2026-12-20 as ba59deb): its encoder writes no per-band M/S for
+    the 4.0 fixture, so `quad_matches_ffmpeg` prints its count instead of asking for some, and `decode_both`'s
+    reference decode ignores the edit list, so complete tracks are compared. The X5's audio has no edit list; some X6
+    originals' has one, which makes FFmpeg's default decode 3 frames short (the contributor's clips). M/S and intensity
+    bands are compared with FFmpeg by `mid_side_matches_ffmpeg` (f4852d8), on AUs built by hand.
+  - Settled (S2, the channel model): `media::foa` says what a track's channels are (`Layout`: mono, stereo,
+    loudspeakers, first-order ambisonics) from the AAC channel configuration and the track's `SA3D` box, which
+    `mp4::Track::sa3d` keeps (strictly parsed, 66 channels at most; a malformed one is ignored, never an error opening
+    the file). Configuration 4 without a box is the X5's 360° audio (`foa::X5`: W is channel 0); first-order AmbiX
+    (ACN, SN3D, the identity map) in configuration 4 is `foa::AMBIX`; any other box on more than two channels gives W
+    alone, from the channel its map gives the first component (channel 0 if the track has no such channel), with a log
+    line; one on one or two channels is ignored (since S3: no ambisonic layout has two). Layouts tell
+    `X5` from `AMBIX` by which static it is, not by value, so a calibration cannot make them equal. The trailer's
+    audio mode (#61, `insv::Meta::audio_mode`) reads 10 in the user's 360° clips and their proxy, 9 in the two-channel
+    one. `Aac::stereo` hears any layout on two channels: one channel on both sides, stereo as decoded (both bit-exact
+    with `decode`), loudspeakers by ITU-R BS.775 (moved out of `music.rs`, bit-exact with music's downmix), 360° audio
+    as W on both sides by its static's `w` (bit-exact, the user's clips included); a layout set by hand that does not
+    fit the channels gives the first two, so it is always two samples a frame. `Aac::of` (a track) and `Aac::new`
+    (an ASC alone) set the layout.
+  - Settled (S3, every consumer on two channels): the player (and the movie player), the editor's preview sound and
+    waveforms, the export's mixdown, the Auto edit's loudness, M4A / MP4 music and the live outputs build their
+    decoder from the track (`Aac::of`; the live outputs, which have the ASC alone, `Aac::new`) and take their PCM
+    from `Aac::stereo`, no longer the first two planes; the decoded PCM of one and two channels is unchanged, bit for
+    bit (a mono track on both sides; the loudness is the mean square of the two sides, a mono track's as its one
+    channel's), tested per consumer through its own path with the workspace encoder's mono and stereo tracks (RTMP:
+    its encoder's input by `live::lay`'s test, bit for bit, the stream after its re-encode). Two device-level changes:
+    the player opens a two-channel stream for a mono track on Linux and, not run there yet, on Windows (one before, its
+    ring then 1.36 s of it, now 0.68 s as for stereo; macOS already chose the device's own channels, and plays the same
+    samples), and OBS gets a mono
+    source as dual mono with two channels announced (`live::format` says two for every source the decoder takes; one it
+    refuses, as its ASC says, as before). The Live screen's "no sound (format not supported)" also covers a one- or
+    two-channel track the decoder refuses (AAC Main, LTP, SSR, 960-sample frames: before, "the video's sound" while
+    silence went out) and an ASC that does not parse (before, "silent, the video has no sound"); with no rate for such a
+    track, the screen no longer says that the stream's rate differs. A one- or two-channel track with an `SA3D` box
+    plays as decoded, as before. Found on the way and fixed: the live outputs' decoder went on across a jump of the
+    source (a Viewer seek, a loop, a stall over 0.5 s), so RTMP and OBS got the first packet after it decoded on an
+    unrelated packet's overlap, a click at every seek while live; `live::Tap` now hands the packet before the first
+    heard, unheard, on which the decoder restarts (`live::hear`), as the player's does, so every packet is bit-exact
+    after a jump too (`live::tests::tap_restarts`, and `obs_on_two` with a jump). The same held after a packet that
+    fails to read (`Tap` restarts after it: `tap_unread`), at a switch to a source that does not restart there (the
+    webcam, or a player paused meanwhile, whose ASC is the last source's: an export's and the webcam microphone's are
+    the same two bytes), and within the webcam microphone's stream, at a new encoder after lost input or after a second
+    dropped while no output listened (Linux). The outputs' decoder now restarts at every switch of source
+    (`obs_switch`), and the webcam hands an empty packet, a restart, before those packets (`webcam::put`,
+    `webcam::tests::mic_restarts`).
+  - Settled (S4, 360° audio heard): the decoder takes what it can split (`Aac::of` of a track, `Aac::new` of an ASC
+    alone), so every consumer above plays, draws, mixes and scores 360° audio as W on both sides. Exports copy AAC of
+    one or two channels only (`export::copied`): 360° audio is mixed to stereo also by a plain cut, at `ABR`, which the
+    sheet's estimate says (`sheet::aac`, `soundtrack`); a `Cut::Segs` job, which copies only (the tests of `export` and
+    `effects`), fails on it. A track the decoder refuses (a PCE) or not at 48 kHz is copied as before, since a mix of it
+    would fail. Both sides are the same bit for bit in the mix; `aacenc` codes bands it takes as masked per side, so an
+    export's differ by 70 dB less than their level (`quad_mixed`). MCP's `file_info` gives a track's channels, sample
+    rate and kind (`foa::kind`) and the trailer's `audio_mode`, the Library's details an "Audio: 360° audio" line. Log
+    lines come once per process: a box `foa::Layout::of` does not take, and a recording whose audio mode (#61) and first
+    AAC track disagree about 360° audio (`foa::check`, by the player and the exports; the track decides). The tests'
+    tracks are the workspace encoder's, four channels joined from its mono and stereo ones (`media::synth`, also in
+    `export::synth`'s recording).
+  - Still open, for the user's recordings: W's level against the two-channel modes (`foa::X5`'s `w`, 1.0 and unmeasured)
+    needs a paired one, and so does the A/V offset of 360° audio against the two-channel modes' (within a frame, else
+    an offset per mode); the X5's dipoles (order, polarity, front and gains, an ACN lean, `known` false) wait for a clap
+    recording. A PCE or a CCE stays unsupported (music in ADTS too: symphonia's registry takes two channels at most).
+    The live outputs have the ASC alone, so an `SA3D` box is not read there: a file with one that is not the X5's is
+    heard there from channel 0, W unless its channel map says otherwise.
+  - Linux run of S3 and S4 (2026-12-22, Radeon, Mesa 26.3.2, kernel 7.3.9, FFmpeg 9.1, debug builds, d5e28ef with
+    v606, v635 and v627 in `X5_SAMPLES`): `cargo test -p media`, `-p track --lib`, `-p export`, `-p app --bin xodesk`
+    and the app's `file_info_audio` pass, but for the export's `segments`, whose first IDR is the Radeon's known
+    32.59 dB (its item is above); with that limit lowered for one run its audio half passes too (each clip's AAC frames
+    unchanged and back to back). The export's `quad_mixed` gives 82.1 dB SNR against W; v718 and v722 were not there.
+    Still open: the microphone's own restarts (`webcam::mic`) want a run of Webcam Mode live with its sound.
+  - Real clips (2026-12-22, macOS, the code merged with main 5bfe485): six loop-recorded minutes of 360° audio (2880 ×
+    2880 per lens at 59.94 fps, firmware 1.13.21) and three of their proxies, put in `X5_SAMPLES` under v718's and
+    v722's names. #61 reads 10 in each; every channel decodes within 135.0–136.5 dB of FFmpeg; `Aac::stereo` is W bit
+    for bit; `quad_mixed`'s exports of the first are 39.7 dB SNR against W at 192 kbit/s, their sides 67.4 dB apart. At
+    `w` = 1.0 W stays under full scale (peaks -4.3 to -11.0 dBFS, -26 to -35 LUFS). Its power is within 1.3 dB of the
+    other three channels' together, as first-order ambisonics in SN3D has it, but for the quietest clip (4.3 dB under).
+  - Still open, before `X5.known` is set (S5): a configuration-4 track whose `SA3D` box is malformed (short, longer than
+    its map, over 66 channels) is taken as the X5's, the box ignored as S2 has it, though the X5 writes none and such a
+    file comes from another tool: decide whether it should be W alone instead, which needs `Track::sa3d` to say that a
+    box was there.
+  - Found by S1, pre-existing: symphonia's decoder panics on a malformed packet whose max_sfb is past the scalefactor
+    bands, or that has more than 64 sections. The element path refuses such packets before they reach it, but the
+    1–2 channel path, unchanged, still hands them over.
 - [x] **Wayland frame pacing with the display on.** Measured 2026-12-07 on COSMIC 1.12 (release build of a5620f0,
   Radeon 8060S, RADV / Mesa 26.3.1), the window 910 × 431 on a 1920 × 515 output at 59.998 Hz (a 2560 × 1080 one at
   59.978 Hz beside it; no VRR), RAFT seam on (no hook switches it off), `stats=30` (`loop` on the short clips).
@@ -866,16 +961,16 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
 
 - [ ] **OBS on macOS.** Our plugin was Linux only (DMA-BUF); the user chose a Syphon server first, then the plugin's
   macOS port (2026-12-04). Syphon: done 2026-12-04 (branch `syphon`; ARCHITECTURE.md, macOS, Syphon output). The card
-  "Syphon (OBS)", servers `[x5desk] 360` and `[x5desk] view` for OBS's own Syphon Client source, each rendered while
+  "Syphon (OBS)", servers `[XoDesk] 360` and `[XoDesk] view` for OBS's own Syphon Client source, each rendered while
   live and a client is connected, kept across Stop while the card is on (Stop clears their pictures; the user's call,
-  2026-12-05; OBS 33.0.3 started while x5desk was live, a stale UUID saved, back after Stop and Go live, also when Stop
+  2026-12-05; OBS 33.0.3 started while XoDesk was live, a stale UUID saved, back after Stop and Go live, also when Stop
   retired them, 2026-12-06), retired, cleared first, when it is switched off or at quit, those without a client made
-  again 7 s after the start and 7 s after that (a relaunch after a crash: OBS back in 7.1 s, 14.2 s), one x5desk per
+  again 7 s after the start and 7 s after that (a relaunch after a crash: OBS back in 7.1 s, 14.2 s), one XoDesk per
   user (a lock in the user's own temp dir), App Nap held while live, no sound (the card points to OBS's macOS Audio
   Capture). Review fixes 2026-12-05: a stop waits for the last frame's command buffer (Syphon's completion handler used
   the freed connection manager), the framework looked for where the script builds it, its stamp hashing the script and
   the framework, the e2e reading libtest's arguments. Syphon.framework built from source at f476167, unpatched
-  (`packaging/macos/syphon.sh`, Xcode's Metal Toolchain), carried in x5desk.app and signed with the Developer ID as the
+  (`packaging/macos/syphon.sh`, Xcode's Metal Toolchain), carried in XoDesk.app and signed with the Developer ID as the
   app is. Tests: live's `syphon`, the app's `syphon`, `syphon_bg`, `syphon_card` and `tests/syphon.rs` (a second
   process, OBS 33's source modelled, a kill and relaunch), also against the signed bundle. OBS 33.0.3 with a throwaway
   config: on OpenGL the view byte for byte, the right way up (the surface bottom row first, as OBS draws it),
@@ -884,9 +979,9 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
   1b0b447 the IOSurface ring, 1e29d64 the app and Install in OBS, 1ed12d3 the plugin and
   `packaging/macos/obs-plugin.sh`, 527ee11 the e2e; ARCHITECTURE.md, macOS, OBS plugin). `cam::mono` on CLOCK_UPTIME_RAW
   (OBS's `os_gettime_ns`); the frame protocol over Mach messages (`obs_mach.rs`, a service checked in as
-  `io.github.anlumo.x5desk.obs`, tests and hook runs on names of their own); frames as BGRA IOSurfaces sent once their
+  `io.github.anlumo.xodesk.obs`, tests and hook runs on names of their own); frames as BGRA IOSurfaces sent once their
   GPU work is done; the OBS card is our plugin's on macOS too, Syphon a fourth card ("Syphon", off by default) sharing
-  each size's draw; x5desk.app carries the plugin (the user's choice, Q1) and its card installs it into OBS (a copy
+  each size's draw; XoDesk.app carries the plugin (the user's choice, Q1) and its card installs it into OBS (a copy
   without quarantine swapped in by renames; restart OBS), telling OBS's copy by CFBundleVersion, the build's time; About
   lists it with its GPL text; libobs 33.0.3's headers fetched into a build dir for the `layout` test (Q2, `X5_OBS_SRC`).
   The release, decided by the e2e's probe: a frame back one OBS tick after it was replaced (the spec's R1) held at 12
@@ -897,7 +992,7 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
   second (the user kept it, Q8); a playing player repaints on a timer while all windows are covered. OBS 33.0.3 isolated
   (a throwaway home, the user's OBS closed and its files compared after each launch), all of the e2e on OpenGL and on
   Metal in one run: three BGRA sources and straight alpha byte for byte (max error 0), the properties, a sender restart
-  reconnected in about 0.95 s, the sound, x5desk itself (the grabs byte for byte, hidden stops it, paused 30.0 fps,
+  reconnected in about 0.95 s, the sound, XoDesk itself (the grabs byte for byte, hidden stops it, paused 30.0 fps,
   playing 28.6-29.6 then 30.0 against 27); the script's ad hoc release bundle passes `obs` on both; the probe found no
   frame handed back early at 12 and 30 items. Developer ID signing of the script's bundle checked (TeamIdentifier
   G96388C3P5, a timestamp); 2026-12-06 `cargo packager --release` with the Developer ID: the plugin in
@@ -906,16 +1001,19 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
   the e2e with `X5_OBS_BUNDLE` that plugin and `X5_APP` the packaged binary 4 of 4 on OpenGL and Metal, twice.
   Notarised 2026-12-07: the disk image packaged from 1c3ccac (clean, pushed; the plugin's `SOURCE` names it) sent with
   the user's notarytool profile "x5desk" (README, macOS), accepted with no issues. The ticket lists the code hashes of
-  the disk image, the app and its binary, the framework and `x5desk-obs.plugin/Contents/MacOS/x5desk-obs`: Apple takes
+  the disk image, the app and its binary, the framework and `xodesk-obs.plugin/Contents/MacOS/xodesk-obs`: Apple takes
   the plugin's code in Contents/Resources and the framework without the hardened runtime. Stapled to the disk image and
   the app; spctl "source=Notarized Developer ID" for the app (`-a -vv`), the image and a quarantined copy (`-a -vv -t
   open --context context:primary-signature`), and the app inside it; `syspolicy_check distribution` passes the stapled
   app. Each new package needs the same steps, from a clean, pushed commit (the GPL source offer must name a commit that
-  exists; the script allows a dirty tree, Q6).
+  exists; the script allows a dirty tree, Q6). Under the name XoDesk (2026-12-25, 57f6f14): packaged and signed, not
+  notarised; `tests/syphon.rs` passes on the bundle and the e2e 4 of 4 on its app and plugin. `syphon.sh`'s stamp
+  hashes the script with its comments, so the rename makes it build a `target/syphon` from before again, which needs
+  the Metal Toolchain.
   Left:
   - The app inside the disk image has no ticket stapled to it (`syspolicy_check`: "Notary Ticket Missing"); spctl
     accepts it, and a copy taken out of the image, by its code hash (online lookup or this Mac's ticket store), which
-    doesn't show what an offline Mac does. To staple it too: `APPLE_KEYCHAIN_PROFILE=x5desk cargo packager --release`
+    doesn't show what an offline Mac does. To staple it too: `APPLE_KEYCHAIN_PROFILE=xodesk cargo packager --release`
     (cargo-packager 0.11.8 notarises and staples the app before it makes the disk image, which it signs but doesn't
     notarise), then notarytool and stapler on the image: two submissions, untried. No notarised copy has been launched
     yet (from Finder, quarantined, online or offline): only spctl and syspolicy_check judged it.
@@ -941,7 +1039,46 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
     window before it, not checked, 25.4-27.6) against 27, as RAFT's back-off still settles there (about 5-6 s after
     playback starts; the second window is 30.0). A window's shift, a slower GPU or a heavier clip could fail it; an
     option: `strain` turning RAFT off at once when a third of a second's ticks are strained.
-  - Linux has the same RAFT starvation of the outputs but no back-off.
+  - Linux's back-off (written 2026-12-21, no display connected; ARCHITECTURE.md, "Outputs short of GPU time"): left, the
+    e2e in OBS. Checked headless on the Radeon 8060S: a GPU load of over 50 ms a frame makes each output alone (RTMP,
+    the OBS protocol, the camera over MemFd) call the source strained on 27-60 of 60 ticks, none before or after it
+    (`strained`). v635 with RAFT into both OBS sources at 60 fps for 20 s (`raft_outputs`, a debug build, three times):
+    the view's frames done over 17 ms after their tick, of about 1194, 187, 115 and 44 without the back-off, 110, 30 and
+    31 with it, which stepped 6 times (RAFT gave up after 17 s), twice and never. So the signal steps RAFT back under
+    real RAFT, but the runs vary as much as the two sides differ: the gain is not shown yet. RAFT with
+    RTMP alone at 60 fps (1080p and 3840 × 1920) never strained: the encoder all but never filled. On a display, with
+    `<old>` a build of fbac1d2 (before the back-off) and `<new>` one of main, both `cargo build --release -p app`:
+    1. For each: `X5_OBS=<fresh>/obs X5_OBS_APP=<fresh>/obs-app X5_APP=<binary> X5_SAMPLES=<samples> cargo test -p obs
+       --test e2e -- --test-threads=1 --nocapture`. It must pass with `<new>`; compare the "pacing over 10 s, playing"
+       lines (fps shown, at least 27).
+    2. A heavy scene, by hand (the e2e's `load` is macOS only), for each: OBS with our plugin, canvas and output 3840 ×
+       2160 at 60 fps, our source on 360 with a Sharpen filter, in 12 and then 30 scene items at twice its size;
+       `XODESK_TEST=play,loop,live,obs <binary> <samples>/v635.insv`, Flow seams while playing on. Over 60 s a phase
+       compare the plugin's "fps shown" lines in OBS's log and OBS's own fps; with `<new>` the player should say "RAFT
+       seam: the GPU can't keep up while playing" and the source show more frames than with `<old>`.
+    3. The same with one plain scene item, `<new>` only, 60 s: the player's chip must still say "Flow seams" (no false
+       strain).
+  - The camera's buffers rewritten while a consumer reads them (seen 2026-12-22 over MemFd under a slow GPU): fixed in
+    `pw.rs`, `St::free`; older than the back-off (fbac1d2's `pw.rs` does it as often). PipeWire (1.6.12) hands a driver
+    stream its buffer back at the end of the cycle that sent it, without waiting for the consumer, an async node, which
+    marks it busy only once it wakes. With every other buffer in flight or being read, we got the newest one back and
+    drew the next frame into it. Now it stays out of use until a later one went out. DMA-BUF had the same fault, seen
+    with 2 buffers, not with 4. `pw_burst` (a consumer 20 ms late, every 8th frame slow, Radeon) failed 10 of 10 runs
+    on fbac1d2's and on main's `pw.rs`; with the fix no frame was overwritten. At 60 fps it sends as many frames as
+    before or more, as a busy buffer no longer hides a free one behind it. Left: a consumer preempted between taking
+    the buffer's number and marking it busy, for as long as we take to send the next frame, could still be overtaken.
+  - In some runs a test's PipeWire consumer was linked to the camera only after seconds (up to 14 s; once not in 30 s;
+    also on main's and fbac1d2's `pw.rs`). It comes with a busy disk, not a busy CPU: WirePlumber, which makes the
+    links, then waits for its own writes to reach the disk. `pw_burst` and `pw_late` wait 30 s for the link; the other
+    camera tests give up after 10 s and can still fail then (`pw_linear`, `pw_tiled`, `pw_memfd`, `pw_gst`, `pw_two`
+    together, seen on main and with the fix above). With a busy disk the test process itself also stood still for
+    seconds, so `pw_burst` now sends at least 30 frames however long that takes.
+  - A crash as a camera closes (seen once in the suite, 2026-12-22): fixed in `pw.rs`, `Cam::drop`; older than the fix
+    above. `pw_stream_trigger_process` only queues the cycle (`do_trigger_driver`) on the camera's loop, with a plain
+    pointer to the stream, and `pw_stream_destroy` (PipeWire 1.6.12) doesn't wait for it when another thread calls it:
+    the cycle then ran on the freed stream. Now the loop stops first, which runs what is queued, and the stream goes
+    after it. `pw_drop` (closes a camera right after `Frame::queue`; `X5_DROPS` sets how many) crashed 50 times in 1150
+    drops beside 28 busy threads and never in 4000 on an idle machine; with the fix never in 6000 and 4000.
   - If cargo-packager learns to fill Contents/PlugIns, the plugin moves there from Contents/Resources (the app looks in
     PlugIns first).
   - The checklists with the X5 (ARCHITECTURE.md, macOS: OBS plugin, then Syphon output): Install in OBS from the dmg's
@@ -961,14 +1098,29 @@ ride; held out of the flag training: 2026-04-16 and the sample clips v606 / v627
   `export`'s `jpeg_synthetic` (the `djpeg` there wants an output file, it doesn't write to stdout; MSYS2's
   libjpeg-turbo 3.2.1 `djpeg` writes to stdout and passes, PR #3's comments) and `media`'s `music::formats` (ffmpeg's
   DASH muxer wrote `-single_file_name` into its working directory; since 2026-12-17 it runs in the test's dir, the fix
-  that passed on Windows 11 with a Radeon 780M in a comment on PR #3; not run on Windows here). Gated with `cfg(unix)` because Windows has no IANA time
-  zone, so the camera's clock is never set (`cam::camera::clock`; a Windows to IANA zone mapping would lift it):
-  `camera::tests`' clock tests, `mcp`'s `attached::{release,sessions,connect_race}`, `app`'s `clock_row`; and
-  `live::tests::obs_card`, as OBS has no source here. Since PR #10 (squash-merged 2026-12-20 as 51b4009) cam's
-  `unsafe_names`, `delete_unnoted`, `deferred`, `claim_quiet`, `delete_passes` and `commands` run on Windows again:
-  `connected_with_clock` there takes the "camera clock not set" notice (`delete_unnoted` had taken it for the delete's
-  note) and checks that the clock is untouched; 75 camera library tests passed on Windows 11 (the contributor, simulated
-  cameras; not run on Windows here). The MCP tests' long exports are 8-bit on a GPU whose self-test lists no H.265
+  that passed on Windows 11 with a Radeon 780M in a comment on PR #3; not run on Windows here). Gated with
+  `cfg(unix)`: `live::tests::obs_card`, as OBS has no source here. Since PR #10 (squash-merged 2026-12-20 as 51b4009)
+  cam's `unsafe_names`, `delete_unnoted`, `deferred`, `claim_quiet`, `delete_passes` and `commands` run on Windows
+  again; 75 camera library tests passed on Windows 11 (the contributor, simulated cameras; not run on Windows here).
+  Since 2026-12-21 Windows sets the camera's clock too: `cam::camera::clock` takes the IANA name of the system's zone
+  from Windows' calendar (WinRT, `iana-time-zone` 0.1.65, already in the tree through chrono, its Windows crates in the
+  registry cache), the offsets from `GetTimeZoneInformation` as before, and the local time from unix time plus the
+  offset (`camera::stamp`, a date from days since 1970). Without a zone (that call failing) the worker still leaves the
+  clock and says so once (`time` and Sync time decide by the zone now, not by `cfg(unix)`). The clock tests are no
+  longer gated: cam's `connect_time`, `silent_time`, `acting` and the clock parts of `commands` and
+  `connect_no_clock`, `mcp`'s `attached::{release,sessions,connect_race}`, `app`'s `clock_row`; `connected_with_clock`
+  expects the clock set wherever a zone is found. `local_clock` stays unix only (it asks the `date` tool); the new
+  `clock_text` checks everywhere that the zone is an IANA name and the local time is unix time plus the offset;
+  `no_zone` runs where no zone is found and skips itself elsewhere. Checked here: the Windows type-check
+  (`--workspace --all-targets`, offline) with the same 21 warnings as before; cam's `camera::tests` on Linux (45
+  passed; `stamp_dates`, and `stamp_libc` against glibc's `gmtime_r` every 1 000 003 s from 1600 to 2400); mutations:
+  the year carry for January and February in `stamp` (both `stamp` tests fail), `time`'s zone check negated (the
+  clock tests fail), Sync time's negated (`commands`), and an empty zone forced on Linux: `no_zone` and the tests
+  through `connected_with_clock` pass there, `clock_text` and the clock tests fail. Not run on Windows: that its
+  calendar gives the zone (`clock_text`; a `GetTimezoneError` leaves it empty, then `no_zone` runs instead), that the
+  ungated tests pass there, and that a real X5 takes the zone and shows the local time after a connect (the app's Clock
+  row and the note "camera clock set to … (zone)"), DST and a zone without DST alike. The MCP tests' long exports are
+  8-bit on a GPU whose self-test lists no H.265
   Main 10 encode (fd2f5ff; the PR had a switch, `X5_TEST_H265_8BIT`); only the Main 10 side was run here (Radeon 8060S,
   and the 8-bit side forced on it).
 
@@ -981,9 +1133,10 @@ cuts on the music's beats), seam flow on exports and paused frames (RAFT-small),
 
 - [x] **Wind noise on every export.** Library exports take the editor's RNNoise (`Set::denoise` into
   `export::Edit::denoise`): the Export screen's Audio row, the MCP `export` tool's `denoise` (0–1; catalog: denoise).
-  Off by default: trailer audio mode (#61) 9 marks AI wind reduction, but all 46 X5 files we have carry 9 (firmware
-  1.7.43–1.13.21), so the mark tells nothing apart, and at strength 1 a ride without speech exports nearly silent. Those
-  recordings are dual mono (L = R). Score (no clean reference) on the five ride dates, wind and motor whine, no speech;
+  Off by default: trailer audio mode (#61) 9 marks AI wind reduction, but all 46 X5 files we had then (firmware
+  1.7.43–1.13.21) carry 9 (360° audio since: 10), so the mark tells nothing apart, and at strength 1 a ride without
+  speech exports nearly silent. Those recordings are dual mono (L = R). Score (no clean reference) on the five ride
+  dates, wind and motor whine, no speech;
   speech only in 910, 631 and 605: at strength 1 both RNNoise and DeepFilterNet 3 take a ride 35–45 dB down below 300 Hz
   and ~30 dB above; the strength mixes linearly (0.5: −6 dB). Clean LibriSpeech over ride noise, −10…+5 dB: DFN3 SI-SDR
   11.2–20.6 dB against RNNoise's 6.1–13.1, PESQ-WB 1.62–2.88 against 1.33–2.24; on real speech the two are close. Cost,
@@ -1010,7 +1163,7 @@ cuts on the music's beats), seam flow on exports and paused frames (RAFT-small),
   The wind filter alone sounded right to the user on 693's windiest stretch (2026-04-29 ride, with the cage).
 - [x] **Remembered export settings** (the user, 2026-11-29: "default it to off, but remember the last setting the user
   did"; `target/sticky-scratch`). The Export screen remembers every option the user sets there across starts
-  (`export.<key>` lines in `<config>/x5desk/settings`); each clip still brings its range, view, subject and the player's
+  (`export.<key>` lines in `<config>/xodesk/settings`); each clip still brings its range, view, subject and the player's
   stabilisation (the view is in that frame), and its blur preview adds to the user's blur. New editor projects start
   with the wind filter and denoise last set in the sound settings (`editor.wind`, `editor.denoise`). The first time, the
   built-in defaults: wind filter and denoise off. Picking Settings' default export preset applies its format now and is
@@ -1327,7 +1480,7 @@ cuts on the music's beats), seam flow on exports and paused frames (RAFT-small),
   (`find::TAGS`); near-duplicates: every frame of either clip has one in the other at 0.94 (a clip standing still
   scores 0.95–0.98 against itself at other moments, one on the move 0.73–0.92, the next minute of a ride 0.89 at
   most). The search starts on the first use of the box or the filter (`library/find.rs`): a worker of its own embeds
-  the lists' recordings one at a time on the app's models, a query first, and keeps them in `<cache>/x5desk/search`
+  the lists' recordings one at a time on the app's models, a query first, and keeps them in `<cache>/xodesk/search`
   (32 kB a recording, by path, size and time). Measured on 46 clips (the samples, 7 walks and indoor clips, 36 ride
   minutes) with 11 queries labelled by eye (models/README): mean average precision 0.938 in the app (0.953 for the
   float32 model under onnxruntime); TinyCLIP ViT-8M/16 (the only one that fits in float16 under 50 MB a file) 0.829,
@@ -1375,7 +1528,7 @@ format the SD card.
   borrowed until measured: squash-merged 2026-12-17 as e24da3f), #5 (an empty volume not opened by itself; on the review's
   suggestion for every model, squash-merged 2026-12-17 as 086f294), #6 (a test-only UCD2 framing codec on captured packets: asked to bring it with the X6 USB transport
   that uses it, with fixtures the tests build). Captured X6 data stays out of the repository as the X5's does.
-  #12 (`x5desk --x6-status [--watch]`: read-only status over USB in UCD2 envelopes, the X5 worker passing over an X6;
+  #12 (`xodesk --x6-status [--watch]`: read-only status over USB in UCD2 envelopes, the X5 worker passing over an X6;
   supersedes #6) squash-merged 2026-12-20 as b546ea9, then on its review: 7cf4932 (a read returns why the session
   ended, between reads or during one; watch mode retries a desync; a wrong model and a missing capture status are
   `Error::Unexpected`, not `Desync`), de12cfe (tests in test modules, the USB plug notes restored), 6be846c (README,
@@ -1388,13 +1541,14 @@ format the SD card.
   mode is `Plug::X6` (36b5bcd), named as such in the window's bar, header and not-connected screen and in MCP
   `status`, where it was "another USB mode", wrong for a camera in the mode the X5 needs; the I/O thread frames packets
   through one seam, `link::framing::Framing` (2cc1631), instead of `ucd2()` checks in five places. Checked: link 31,
-  cam 81, mcp 326, the app's 308 unit tests (no samples) and 31 MCP tests on the Radeon, the Windows type check; not
-  the window test (no display), nothing on an X6. Open: the USB tunnel's packets (`Link::http_*`) are still the X5's,
-  so X6 downloads need them in the seam too. #9 (draft, guard projection) builds on #8's field 68 (lens guards, above).
+  cam 81, mcp 326, the app's 308 unit tests (no samples) and 31 MCP tests on the Radeon, the Windows type check, and
+  on 2026-12-21 the window test (53 cases, fbac1d2); nothing on an X6. Open: the USB tunnel's packets (`Link::http_*`)
+  are still the X5's, so X6 downloads need them in the seam too. #9 (guard projection, merged as f842757) builds on
+  #8's field 68 (lens guards, above).
 - [x] **Live preview and downloads at once.** On 2026-12-04 the user's X5 left Android App mode "due to an error"
   (its own screen) during a download with the live view open, and came back as a USB disk. The Insta360 app never
   does both: opening its capture screen pauses all downloads, the album closes the preview, and it fetches one file at
-  a time over one tunnel connection; x5desk runs both, 4 connections a file (the preview ~1 MB/s, the download
+  a time over one tunnel connection; XoDesk runs both, 4 connections a file (the preview ~1 MB/s, the download
   29–42 MB/s, ~3 % of the bytes; whether the camera's sender struggles with both is a guess). Decide: pause the queue
   while the preview runs, or one connection a file (~18 MB/s). Fixed the same day (`target/stall-scratch`): the end
   of a dead link (26 s → ~6 s: `link::io` sent each connection's close through the dead transport), the live view
@@ -1424,10 +1578,10 @@ format the SD card.
   and logging each outcome as it comes); cam sizes an asked delete's requests by its worker (10 URIs beside the window's
   queue, else 200 as at this stage's base), so a headless host's go as before (the tool waits 60 s + 0.25 s a file as
   before, attached 0.5 s). Since stage 7b the Settings card reads the tiers file as a host does (`config::Watch::host`,
-  R7): a later x5desk's tier name is left off and named on the card, and a switch keeps it at the `tiers` line's end
+  R7): a later XoDesk's tier name is left off and named on the card, and a switch keeps it at the `tiers` line's end
   (any name it does not know, `all` too). An agent's session is followed by the camera's serial across reconnects; the
-  window's own connect ends it by its clock note, but one whose clock sync fails (or that sets no clock: no IANA zone,
-  Windows) still counts as the agent's. The window's downloads count as verified copies only while the app runs (their
+  window's own connect ends it by its clock note, but one whose clock sync fails (or that sets no clock: no IANA zone
+  found) still counts as the agent's. The window's downloads count as verified copies only while the app runs (their
   sizes are not kept in its queue file). `camera_connect` leaves the album on a card the window shows (one that appeared
   while no camera was connected) and says so in a note; the Library's note (stage 7b) is for an agent's `card_open`
   only (the host's word, `Host::opened`; not a card the camera worker shows by itself), as that card is the window's.
@@ -1441,34 +1595,40 @@ format the SD card.
   with an export running in the test's child, 0.09–0.13 s for the real worker's own end mid-export, 1.1 s with the child
   stopped; a killed child not reaped 2 s after the kill has its runs read cancelled without it, so about 3 s at worst),
   so they add nothing.
-- [ ] **M4 stage 3 left open** (the takeover, `endpoint::take`, `x5desk/yield`, `mcp::window::Hosting`). `on_exit` ends
+- [ ] **M4 stage 3 left open** (the takeover, `endpoint::take`, `xodesk/yield`, `mcp::window::Hosting`). `on_exit` ends
   hosting with `window::END` (7 s, stage 5a), which lets the attached end finish; whether macOS tolerates that (plus the
   exit's 5 s) at logout is unverified (since stage 7a a logout's quit goes on to `terminate:` and `on_exit` with no
-  question; checked by hand in stage 9; a shorter bound, the merged design's 4 s, leaves the rest to the next host);
+  question; a shorter bound, the merged design's 4 s, leaves the rest to the next host). Stage 9 by hand on macOS
+  (2026-12-13), an agent's export running: XoDesk got kAEQuitApplication with reason `rlgo`, quit without asking
+  ("xodesk: quit: the session ends (rlgo): XoDesk quits without asking"), handed the endpoint back in 0.2 s, the
+  export was cancelled ("XoDesk's window closed"), the agent's own `xodesk mcp` became the host, and the window's
+  process ended within about a second. The user then cancelled the logout (it would have ended the session the checks
+  ran in), so the logout itself finishing and the time applicationWillTerminate is given were not seen: still open,
+  and Linux's session end is not tried;
   `end_blocking` and `Hosting`'s drop block for up to the bound, on a runtime's thread too (the end then runs on a
   thread of its own), so neither belongs in async code. Since stage 7b `Hosting::state` shows in the Camera pane's text
   during the wait, Activity's host line and Settings' line, with "Take over now" (`take_now`) beside the last two. A
   waiting window asks every 5 s over a new connection, so the busy host's `mcp.log` gets "endpoint N connected" and
   "gone" every 5 s for as long as its export runs. The window holds the election's lock from a yield's answer until it
   binds: while the host waits for a camera write (up to 10 s) and with `force` stops its recording (up to 5.5 s), fronts
-  and new `x5desk mcp` starts wait that long. If the window's own connect after a lend is refused as "in use" (the
+  and new `xodesk mcp` starts wait that long. If the window's own connect after a lend is refused as "in use" (the
   host's session or its USB claim took longer to go), it is tried again every 250 ms within 5 s (stage 5a); one still
   refused then is noted and not retried while the window waits; it goes again once the window bound. One that came on is
   seen so only at the next ask's read (5 s): a Disconnect of the user's before it is undone by the connect once the
   window hosts. A host that keeps dropping the yield's connection while its socket takes connections gets 20 probe
-  connections a second for 1 s after each drop, three drops an ask, an ask every 30 s (an x5desk host logs each). A
+  connections a second for 1 s after each drop, three drops an ask, an ask every 30 s (an XoDesk host logs each). A
   window that turns client after a lend (the host stops answering or drops the yield mid-wait) keeps the camera's
   session it made, so the host's reconnect when the wait lapses fails ("in use"). A lend right after a lapse's reconnect
   (the window missed its asks for 15 s) reads the camera Off and records no session, so that wait's own lapse leaves the
-  host without one. A window that is a client (another window, an older `x5desk mcp`, one that did not answer, or did
+  host without one. A window that is a client (another window, an older `xodesk mcp`, one that did not answer, or did
   not end after it said it yields) asks again every 30 s, so a second window takes over once the first quits; each ask
   is a connection on the other's host (logged). One that could not host (the endpoint, its bind, its host's start) asks
   again only on `Hosting::retry`: since stage 7b Retry beside the error; a headless host still yields
   once to a window whose host then fails to start (its options are checked only by `Host::attach`). 2026-07-28 clients
   get no `tools/list_changed` after a switch (they replay nothing; their `subscriptions/listen` ends with -32603). The
-  takeover is unix-only: on Windows the window stays a client of the pipe's host (the host's side of `x5desk/yield`
+  takeover is unix-only: on Windows the window stays a client of the pipe's host (the host's side of `xodesk/yield`
   builds there).
-- [ ] **M4 stage 4 left open** (the render worker, `mcp::remote::Remote`, `x5desk mcp render-worker`, the encoder wait).
+- [ ] **M4 stage 4 left open** (the render worker, `mcp::remote::Remote`, `xodesk mcp render-worker`, the encoder wait).
   Stage 5a wires it (`main::hosting`; a `Hosting` reopens its backend before each attach, `Render::reopen`, as a host
   that ended before it served ended it). Only an export not yet on its lane waits for the window's encoder: one queued
   in the worker's export lane behind another starts when its turn comes, and a running one goes on, even if the window
@@ -1483,9 +1643,13 @@ format the SD card.
   read cancelled; its reader thread then looks for the reaping every 50 ms for as long as the teardown hangs (one thread
   per such worker, nothing else waits on it). A worker's end is seen apart from its stdout too (a thread per worker
   looks for its exit every 50 ms), so `lingers`, whose grandchild holds that pipe, no longer reaches `REAP`'s path: no
-  test covers it (nothing makes a killed process unreapable on demand). Its halt of a start under way, and the earlier
-  look at a window host's cancel before the RAFT re-check (it only saves a check), are not covered by tests of their
-  own. The yielded headless proxy's GPU device (R1) was measured in stage 6 and goes with its process, which starts
+  test covers it (nothing makes a killed process unreapable on demand). Its halt of a start under way has a test of its
+  own (`remote::tests::halted`: the fake's start waits for its halt, which ends it at once; the same worker then
+  starts and renders), and so has the earlier look at a window host's cancel before the RAFT re-check
+  (`remote::tests::cancel_unchecked`: two exports parked behind a gated start on a GPU without RAFT, the second
+  cancelled while the first's submit waits in the worker, ends cancelled with no check again). Each failed with its
+  path broken (the halt line not sent, or not acted on in the worker; the early look skipped). The yielded headless
+  proxy's GPU device (R1) was measured in stage 6 and goes with its process, which starts
   again (stage 6's item). `Remote` is unix-only, as the window's hosting; the worker's loop builds on Windows.
 - [ ] **M4 stage 5 left open** (the window hosts: `main::hosting`, the deferred connect, the split endpoint, `on_exit`,
   the hooks `msim=`, `close=`, `mcp-sim-dir=<dir>`; Activity over the window's own connection, Settings' line, stage
@@ -1516,7 +1680,7 @@ format the SD card.
   `ENDING` and `CLAIM` still holding the camera after it handed the kept files on is misread until it lets go. While
   split the window tries no claim of its own (as a refused auto-connect was never retried before stage 5a): it hosts
   once its camera is connected (the user's Connect, a replug's auto-connect), and every 30 s it looks at its endpoint
-  (`x5desk/look`: a host there that holds the camera or is a window's is asked as at first); with the other process gone
+  (`xodesk/look`: a host there that holds the camera or is a window's is asked as at first); with the other process gone
   and nobody connecting, it stays split (its agents get a headless host of its endpoint, which can connect the camera,
   whereupon the window takes over). On Linux with one XDG_CONFIG_HOME and two XDG_RUNTIME_DIRs the window's attach first
   waits `HANDOVER` (15 s) for the kept files the other host holds, then refuses. Bound with nobody there before (no
@@ -1539,11 +1703,11 @@ format the SD card.
   takes over). `Info::held` is cleared when a Wi-Fi connect begins too, untested (that test would open a network
   connection). Not covered by a test: a real logout reaching `on_exit` (stage 7a's `reroute` sends the window a logout's
   quit event, which does; Cmd-Q's key itself, pressed through the menu item by `askquit=`), a window covered or on
-  another Space while it hosts, App Nap (stage 9's runs; a minimised one is stage 7a's `hidden`), the window tests on
-  Linux (type-checked only here), the split's detection on a real X5 (nusb's `Busy` behind `link::Error::in_use`:
-  `nusb::Error` has no public constructor, so `link::tests::in_use` covers the simulated camera's `ResourceBusy` only;
-  stage 9: two processes, one holding the X5, the second's connect gives `Info::held` on macOS,
-  `kIOReturnExclusiveAccess` 0xe00002c5, and on Linux, `EBUSY`, and a window on a split endpoint refuses to host; run
+  another Space while it hosts, App Nap (stage 9's runs; a minimised one is stage 7a's `hidden`), the split's
+  detection on a real X5 (nusb's `Busy` behind `link::Error::in_use`: `nusb::Error` has no public constructor, so
+  `link::tests::in_use` covers the simulated camera's `ResourceBusy` only; stage 9: two processes, one holding the X5,
+  the second's connect gives `Info::held` on macOS, `kIOReturnExclusiveAccess` 0xe00002c5, and on Linux, `EBUSY`, and
+  a window on a split endpoint refuses to host; run
   by S9's real-X5 run, its case `x5held`, `X5_CAMERA_WINDOW=<scratch dir> X5_WINDOW_CASES=x5held cargo test -p app
   --test window`; macOS done on 2026-12-13: the real X5's text "could not open interface for exclusive access (error
   0xe00002c5)", the window hosted nobody, and after the release its Connect connected and it hosted in 0.6 s; Linux's
@@ -1552,7 +1716,7 @@ format the SD card.
   before each wait), and no claim sent after `CLAIM` when the loop's wait wakes late (by reading: the send checks the
   bound; `claim_late` would see one, but a late wake cannot be made at will).
 - [ ] **M4 stage 6 left open** (the switch tests, the shared fake card, the yielded proxy started again). The proxy's
-  start again is unix-only (the takeover is too). On macOS (`current_exe`, a path) an x5desk replaced since the process
+  start again is unix-only (the takeover is too). On macOS (`current_exe`, a path) an XoDesk replaced since the process
   started (an update during an agent's session) is not exec'd: said, and the process goes on in process with its device
   as after a failed exec, until its client starts it again; Linux's `/proc/self/exe` starts the running inode, replaced
   or not. A hand-over the new image cannot read (`cli::HANDOVER`'s version, a file cut short) ends it with exit 1, so
@@ -1566,9 +1730,9 @@ format the SD card.
   descriptors' flags) is lost (the new image never sees it). Before the `exec` the protocol's writer is waited for as
   long as it takes (a client that reads nothing more but keeps its end open, and sends no signal, keeps the process
   waiting there instead of proxying). stdin's reader now waits in `poll` and reads under its lock (every headless
-  `x5desk mcp`; no idle wake-ups; a non-blocking stdin is read on at EAGAIN, where its first EAGAIN ended the session
+  `xodesk mcp`; no idle wake-ups; a non-blocking stdin is read on at EAGAIN, where its first EAGAIN ended the session
   before); a stdin poll(2) cannot wait on (macOS's devices: `/dev/tty`, `/dev/null`) is read as before stage 6 and that
-  process never starts again (its device kept after a yield, as before). The `X5DESK_MCP_AGAIN` variable stays in the
+  process never starts again (its device kept after a yield, as before). The `XODESK_MCP_AGAIN` variable stays in the
   new image's environment (removing it needs `unsafe` with other threads possibly running); it counts only in the
   process with its pid, so a child that inherits it starts afresh. Descriptors the process inherited are kept at the
   exec (an AppImage's keepalive pipe and mount dir: from the runtime's design; no AppImage was run here). The shared
@@ -1579,52 +1743,63 @@ format the SD card.
   times faster would fail it there, not pass it wrongly. Not covered: the window lease variant with SIGSTOP (a stopped
   window keeps its USB claim, so the host's reconnect at the lapse is refused "in use", as the stage 3 item says of a
   client window), a 2026-07-28 client's `subscriptions/listen` again after a switch (the merged design's "B's
-  re-listen"), and the switch tests on Linux (type-checked only; `window.rs`' `devices` reads `/proc/<pid>/fd` there,
-  and `proxygpu` and `noexec` skip their device checks, said, where a software Vulkan opens no device file).
+  re-listen"), and, on Linux, the device checks of `proxygpu` and `noexec` where a software Vulkan opens no device
+  file (skipped, said; on the Radeon the switch tests passed whole on 2026-12-21, `window.rs`' `devices` reading
+  `/proc/<pid>/fd`).
 - [ ] **M4 stage 7a left open** (the window's `logic` pass, its inbox, the quit question, macOS's Quit rerouted). The
   question shows only while the window draws (a covered window is raised by `Focus`, which an X11 window manager may
   refuse; Wayland cannot un-minimise a window, so there it shows once the user brings the window back; on macOS a hidden
-  app is unhidden and the app activated, and a restored window focused again once it shows), and Linux runs none of it
-  here (type-checked only). Not seen here (the screen locked through every stage 7a run): that the Dock's Quit on a
-  minimised x5desk, another app in front, brings the restored window to the front with the question
-  (`activateIgnoringOtherApps` and the second `Focus`; the `hidden` case checks only that the second `Focus` is sent):
-  stage 9 by hand. Not tried: a real logout, restart or shutdown (System Events' `log out` would quit the user's apps):
-  stage 9 checks by hand, x5desk hosting with an agent's export running, that logging out shows no question, is not held
-  up, and hands the endpoint back (and how long applicationWillTerminate is given), and that the Dock's Quit asks, also
-  with x5desk hidden (Cmd-H). A quit event from another process is tested only where sending one needs no consent prompt
-  (here it would: `AEDeterminePermissionToAutomateTarget` -1744), so the `reroute` case sends the window its own by pid
-  from its main thread's run loop (`aequit=`, through the Apple event manager); Cmd-Q's key is stood in for by the menu
-  item's own action (`askquit=`, pressed from the run loop as the key's is). A plain quit event is answered at once (the
-  question comes later), so a script's `quit` returns as if x5desk quit; kAEQuitAll counts as the session's end (the
-  header lists it with the session's reasons), an unknown reason asks. Without a test: the handler's fallback for an
-  event sent from another thread of the process (the close asked, AppKit untouched; nothing sends one now); the screen
-  under the question taking no keys (no hook types into the window); `x5desk: quit: answered` said after the answer took
-  effect (the race it closes is too short to show). `uses`' Camera-place flag is still set in UI frames only (the pass
-  could keep it current; unchanged). The occlusion probe's move into `logic` is checked by the passes' reads while the
-  window was hidden (`hidden`), not by what AppKit reports, which a locked screen leaves at "all covered": stage 9
-  checks a change while eframe draws nothing (a playing file behind another app's window, Cmd-H, the live outputs' pace)
-  by hand. A close within about 12 s of a file showing waits in the teardown for the player's first RAFT stitch (burn
-  tuning its kernels; `gpu::live` names `raft`) and can pass the exit's bound (`_exit(1)`, "teardown still runs
-  (raft)"): seen in stage 7a's `quitrtmp`, which now asks only once the Library is idle (`reroute`'s logout too waits
-  for that); the teardown and the RAFT worker are as before (not tried at the base). An untimed agent recording at Quit
-  when done or Quit now is stopped by the window's end (`host::WINDOW_STOPPING`, 3 s), as at any close; a timed one
-  whose stop keeps failing past its timer is waited for `quit::GRACE` (10 s), then left to that end too. `hiddenwd`
-  shows Quit when done's close made by a hidden window's logic pass, not the 250 ms look alone: the simulated camera's
-  worker wakes the hidden window about once a second anyway, so a wait without the look closed as fast there. Help has
-  the question since stage 7b (Activity's Quitting).
+  app is unhidden and the app activated, and a restored window focused again once it shows), and the window test's cases
+  for it pass on Linux through XWayland only (2026-12-21; the test removes `WAYLAND_DISPLAY`), so native Wayland is
+  untried. Stage 9 by hand on macOS (2026-12-13), an agent's export running: the Dock's Quit on a hidden XoDesk (Cmd-H)
+  asked by itself; on a minimised one, another app in front, it did nothing until the user restored the window (the
+  question then showed at once). egui never hears of a minimise the user makes on macOS (egui-winit reads AppKit's state
+  at the start alone, emilk/egui#3494), so the pass held the close up but never restored the window, and winit's `Focus`
+  does nothing for a miniaturised one (Cmd-Q on a minimised window with XoDesk in front did the same, as `quitmin`
+  showed without the fix). Fixed in stage S9d: while work is unfinished the Quit handlers restore the window and
+  activate the app before they ask (`finder::close`), and the pass takes AppKit's answer on whether the window is
+  minimised (`App::logic`); window cases `quitmin` and `minidle`. The checks by hand with the fix: the stage 9d item
+  below. A logout: the stage 3 item above; restart and shutdown not tried (the same reasons' path, `finder::ends`).
+  A quit event from another process is tested only where sending one needs no consent prompt (here it would:
+  `AEDeterminePermissionToAutomateTarget` -1744), so the `reroute` case sends the window its own by pid from its main
+  thread's run loop (`aequit=`, through the Apple event manager); Cmd-Q's key is stood in for by the menu item's own
+  action (`askquit=`, pressed from the run loop as the key's is). A plain quit event is answered at once (the question
+  comes later), so a script's `quit` returns as if XoDesk quit; kAEQuitAll counts as the session's end (the header lists
+  it with the session's reasons), an unknown reason asks. Without a test: the handler's fallback for an event sent from
+  another thread of the process (the close asked, AppKit untouched; nothing sends one now); the screen under the
+  question taking no keys (no hook types into the window); `xodesk: quit: answered` said after the answer took effect
+  (the race it closes is too short to show). `uses`' Camera-place flag is still set in UI frames only (the pass could
+  keep it current; unchanged). The occlusion probe's move into `logic` is checked by the passes' reads while the window
+  was hidden (`hidden`), not by what AppKit reports, which a locked screen leaves at "all covered". Stage 9's checks by
+  hand settled part of a change while eframe draws nothing: a window covered by another app's or on another Space was
+  seen as not shown (the stage 8b item), and the Dock's Quit on a hidden XoDesk (Cmd-H) asked; still by hand: a playing
+  file's pace behind another app's window, and the live outputs' pace. A close within about 12 s of a file showing waits
+  in the teardown for the player's first RAFT stitch (burn tuning its kernels; `gpu::live` names `raft`) and can pass
+  the exit's bound (`_exit(1)`, "teardown still runs (raft)"): seen in stage 7a's `quitrtmp`, which now asks only once
+  the Library is idle (`reroute`'s logout too waits for that); the teardown and the RAFT worker are as before (not tried
+  at the base). An untimed agent recording at Quit when done or Quit now is stopped by the window's end
+  (`host::WINDOW_STOPPING`, 3 s), as at any close; a timed one whose stop keeps failing past its timer is waited for
+  `quit::GRACE` (10 s), then left to that end too. `hiddenwd` shows Quit when done's close made by a hidden window's
+  logic pass, not the 250 ms look alone: the simulated camera's worker wakes the hidden window about once a second
+  anyway, so a wait without the look closed as fast there. Help has the question since stage 7b (Activity's Quitting).
 - [ ] **M4 stage 7b left open** (what the window shows and asks while it hosts agents: Activity's Agents header,
   Stop agents' jobs, the Disconnect question, the Camera, Capture and Library labels, Settings' card on
   `config::Watch::host` with Take over now and Retry; `press=`, `mslow=`, `shotgate=`). Stage 8 (M4b) done: the player
   tier and its tools (mcp's side and R7's warning on the card: stage 8a), `open_file` through the inbox and the
   Viewer's "Opened by an agent" (stage 8b; their leftovers below). Stage 9 by hand: Show log on a desktop (under the
-  hook it only says the path; Finder or `xdg-open` never ran in a test), the Disconnect question and Stop agents' jobs
+  hook it only says the path; Finder or `xdg-open` never ran in a test; macOS done on 2026-12-13: Activity's Agents
+  filter, Show log opened Finder with `mcp.log` selected; Linux's `xdg-open` still open), the Disconnect question and
+  Stop agents' jobs
   with a real X5 recording (stage 9's opt-in run; run by S9's real-X5 run, its case `x5disc`, `X5_CAMERA_WINDOW=<scratch
   dir> X5_WINDOW_CASES=x5disc cargo test -p app --test window`; passed on 2026-12-13 with real recordings, and so did
   `x5quit`, Cmd-Q's question with an agent's recording, Quit now), the header and the questions on Linux (type-checked
   only here; the window cases run under `DISPLAY`), the Disconnect question withdrawn by an unplug (`… withdrawn: the
   camera is not connected`: no window case unplugs the simulated camera of a window; `discend` covers the recording's
-  own end). Pause, Stop agents' jobs and the recent calls are the window's own host's: while another process hosts the
-  header shows that host's line, Take over now while it waits, and Show log (the agents' log is that host's too).
+  own end; done by hand on macOS on 2026-12-13: with an agent's recording on the window's camera Disconnect asked,
+  unplugging the X5 withdrew the question, the camera went on recording on its own until the user stopped it at its
+  shutter, the window reconnected by itself after the replug (auto-connect), and the agent's clips were deleted
+  afterwards). Pause, Stop agents' jobs and the recent calls are the window's own host's: while another process hosts
+  the header shows that host's line, Take over now while it waits, and Show log (the agents' log is that host's too).
   `stop_own` runs one at a time within each caller's own bound: the window's end gives up on a stop of Stop agents' jobs
   or the Disconnect question still waiting for the camera past `host::WINDOW_STOPPING` and logs that the recording may
   still run (that stop goes on on its thread until the process exits; `attached::stop_end`). Retry is offered only while
@@ -1636,7 +1811,7 @@ format the SD card.
   the delete asked for, not those left (the worker's passes report no progress to the host). The Library's note is the
   window's host's `card_open` (`Host::opened`) only: a card an agent opened through a headless host before the window
   took over has none. The Settings card keeps every tier name it does not know at the `tiers` line's end, `all` and
-  typos too (an older x5desk's strict reading, before M4a, enables nothing for such a line, as before). Stop agents'
+  typos too (an older XoDesk's strict reading, before M4a, enables nothing for such a line, as before). Stop agents'
   jobs and the Disconnect question leave agents paused until Resume. When the recording ends while the Disconnect
   question shows, the window disconnects at once, so an agent's own `capture_record stop` answers only once its look for
   the clip in the album ran out (10 s, `in_album` false). The window's re-check of the state before Take over now and
@@ -1652,10 +1827,11 @@ format the SD card.
   card's Player row and R7's warning). What it left to stage 8b (the app's `mcp::player::Player`, the Viewer's label,
   the window cases) is done: "M4 stage 8b left open" below.
   Not in 8a: `view_frame` takes no `blur` (frames are the picture without the user's privacy preview; a blurred still
-  is `render_still`'s); its name has the stem of the file playing (the `.lrv`'s while the proxy plays); `x5desk mcp
-  enable --tiers player` in a terminal does not warn about older `x5desk mcp`s (only the card does); the worker's
-  descriptor cleanup marks descriptors up to the highest open one plus 1024 (`remote::ROOM`): one made at a number
-  above that between its look and the fork (an explicit `dup2` there, a burst of over 1024) would still go with it.
+  is `render_still`'s); its name has the stem of the file playing (the `.lrv`'s while the proxy plays); `xodesk mcp
+  enable --tiers player` in a terminal does not warn about older `xodesk mcp`s (only the card does); the worker's
+  descriptor cleanup marks descriptors up to the highest open one plus 1024 (`child::ROOM`) where it loops with
+  `fcntl` (no `close_range`): one made at a number above that between its look and the fork (an explicit `dup2` there,
+  a burst of over 1024) would still go with it (`remote::tests::cloexec_fallback` shows it; `close_range` has no top).
   The host's bounds on player calls (fix round 1) answer the agent, but a call past its bound stays on its blocking
   thread until the app returns: a window whose player is stuck for good keeps up to `server::player::CALLS` (4) such
   threads, after which every player tool answers busy until one returns (fix round 2), so 8b's implementation must
@@ -1664,17 +1840,33 @@ format the SD card.
   and the open is still opened (the same race as `file_info`'s and `render_still`'s checks). `status` stays in the read
   tier (fix round 3): a client with `player` alone, which the card allows, has the six tools but no `status`; the
   instructions say it is in the read tier, and the texts that point to it name `view_frame` beside it.
-  Stage 9 on Linux: `cargo test -p mcp --lib remote::` (the `close_range(CLOSE_RANGE_CLOEXEC)` path of
-  `remote::cloexec_above`, never run so far, and its `fcntl` loop on a kernel without it, before 5.11); the window
-  started from an AppImage with an agent's render, checking that the render worker keeps the runtime's keepalive pipe
-  and gets nothing else (`/proc/<pid>/fd`); the Player row and the six tools there.
+  Stage 9 on Linux: both paths of `child::cloexec_above` ran on 2026-12-21 on Linux 7.3.8 (Arch), `cargo test -p
+  mcp --lib remote::`, 44 passed. `close_range(CLOSE_RANGE_CLOEXEC)` is the one taken there (5.11 and later):
+  `remote::tests::cloexec_range` starts a shell through the cleanup with inheritable pipe ends open, one kept, one
+  not, a copy far up under the loop's bound, and one made past that bound after it was taken; only stdio and the kept
+  one reach the shell, not even the last of the others, which the `fcntl` loop would leave (no strace on this host:
+  that descriptor tells the paths apart). The `fcntl` loop, the path before 5.11, runs in
+  `remote::tests::cloexec_fallback` through a `close_range` that fails with ENOSYS (`child::keeping_by`): the same,
+  but for the one past the bound, which reaches the child as the item above says. Mutation-checked: the loop marking
+  nothing, stopping at 200, or the failing `close_range` ignored fails `cloexec_fallback`; a `close_range` that fails
+  (EINVAL) fails `cloexec_range`. Both hold `cli`'s descriptor lock and raise the soft `RLIMIT_NOFILE` to 65536
+  (within the hard limit) for room past the bound.
+  The window started from an AppImage with an agent's render, checked on 2026-12-22 with the draft v0.1.0's (e6b2621,
+  through XWayland): the render worker inherits the runtime's keepalive pipe and mount dir and nothing else of the
+  window's (`/proc/<pid>/fd` and `fdinfo`); the window closed, worker and mount are gone; the window killed during an
+  agent's export, the worker ended 0.05 s later and the mount lasted as long as it did.
+  Left: the Player row and the six tools there.
 - [ ] **M4 stage 8b left open** (the app's player for agents, `library::agent::Viewer`, `Library::open_agent`, the
-  Viewer's "Opened by an agent"; window cases `player`, `playermin`, `playerlib`, `playerout`). Stage 9 by hand: a
-  window covered by others on macOS (AppKit all covered: no UI pass ticks the player, agents' `settle` does; `play` is
-  refused only when eframe knows the window hidden, so a covered window may play with nobody seeing it, as the user's
-  own playback does today), on another Space, and on Linux minimised, obscured on X11 and hidden on Wayland (the open's
-  pass there comes about 250 ms after its ask); the first stitch on a cold kernel cache on a slower GPU (`open_file`
-  settles 20 s and then answers with its note, `view_frame` waits 30 s: here 12 to 15 s for synth on this Mac); real X5
+  Viewer's "Opened by an agent"; window cases `player`, `playermin`, `playerlib`, `playerout`). Stage 9 by hand on
+  macOS (2026-12-13): fully covered by another app's window, and on another Space (neither minimised nor hidden),
+  `status` said `window.shown: false` (AppKit's occlusion, which winit hands eframe), `play` was refused, and `seek`,
+  `set_view` and `view_frame` worked (their frames checked); so `play` is refused for a covered window too, not played
+  unseen, and its refusal now says so ("XoDesk's window is not on screen (minimised, hidden, covered or on another
+  Space)", stage S9d). Still by hand: on Linux minimised, obscured on X11 and hidden on Wayland (the open's pass there
+  comes about 250 ms after its ask; winit reports no occlusion on Wayland, nor egui-winit a minimise, so `play` would
+  be let on there, as its description's "while the system reports" allows); the first
+  stitch on a cold kernel cache on a slower GPU (`open_file` settles 20 s and then answers with its note, `view_frame`
+  waits 30 s: here 12 to 15 s for synth on this Mac); real X5
   recordings (H.265, the trailer's size, the proxy the player switches to when the full resolution falls behind while an
   agent plays it, a pair opened by its `.lrv` alone; run by S9's real-X5 run, its case `x5player`, `X5_CAMERA_WINDOW=
   <scratch dir> X5_WINDOW_CASES=x5player cargo test -p app --test window`, but for the proxy switch while playing; run
@@ -1706,13 +1898,30 @@ format the SD card.
   Grab still of the player shown, one of another recording not; `live::tests::picked`: only outputs on the player's
   source stream the Viewer); only the race between mcp's check from `state` and the app's under the player's lock (an
   output or a run beginning in between) has no test. A change reaches only the player the slot still names under that
-  lock (`Viewer::change_on`: another open since the call read the slot refuses it); the other order is not caught: mcp's
-  `changing` reads file A, the user opens B, and the agent's `seek`, `play`, `pause` or `set_view` then changes B (the
-  trait's change methods carry no path to compare; they would need the `Open::path` mcp checked, crate mcp's to add).
+  lock (`Viewer::change_on`: another open since the call read the slot refuses it), and only if that player plays the
+  file mcp read: the other order (mcp's `changing` reads file A, the user opens B, then the agent's `seek`, `play`,
+  `pause` or `set_view` reaches B) is now refused too. The trait's change methods carry the `Open::path` mcp checked
+  (`seek(on, t)`, `play(on)`, `pause(on)`, `view(on, aim)`), and `change_on` compares it under the player's lock with
+  the recording's files (its first main file or its `.lrv`, so a proxy switch meanwhile still counts as the same
+  recording): another file answers `Error::Failed` with `mcp::player::ANOTHER`, the existing "shows another file now
+  …; call again", nothing changed. Tested: mcp's `server::player::tests::changed_meanwhile` (the fake's Viewer swapped
+  to B right after `changing`'s read: each of the four refused, made and B untouched) and the app's
+  `library::tests::agent_open` (each of the four naming another file while one is open: refused, nothing changed);
+  each fails with the comparison dropped (mcp: the fake's check removed, or `changing`'s path replaced by a fresh
+  read's; app: `change_on`'s check removed). Not caught: the user opening A again (a new player of the same file)
+  between the read and the change, which then lands on that file, as asked.
   Nothing measures that `view_frame` keeps the player's lock off during its readback (it reads back after the lock,
   `player::Drawn`). synth's lens pictures are one grey each, which the stitch's colour fit evens out into one grey all
-  round, so the `player` and `playermin` cases patch its I_PCM samples into stripes for views that differ (`striped` in
-  tests/window.rs); a structured synthetic recording in crate export (`export::synth`) would serve other tests too.
+  round; the `player` and `playermin` cases (and `x5player`'s dry run) now open synth's patterned recording
+  (`export::synth::insv_as` with `Look::Pattern`: lens 0's grey in bands 8 rows high, lens 1's in 8 × 8 squares, the
+  other grey 100 levels away; `Look::Grey`, `insv` and `damaged` write what they wrote before, `video::check::flat`
+  now `picture` of one level), so the window test's `striped` patch of its I_PCM samples is gone. Tested by export's
+  `synth_pattern` (GPU, through the stitch with colour matching on): a 60° view ahead shows bands (steps one way
+  only, 3.6 a pixel against 0.2), one behind squares (3.7 both ways), the two 50 levels apart; the grey look's two
+  views are flat and alike (0 apart; 100 with colour matching off). It fails with the lenses' patterns swapped, with
+  both lenses banded, with `Pattern` drawn grey and with `insv` patterned. `player` and `playermin` pass on
+  the patterned recording under a display too (2026-12-21, the Radeon), the RAFT stitch and the turned equirect's
+  `d4 < 4` with them.
 - [ ] **M4 stage 9a left open** (the opt-in real-X5 run of the window hosting agents, app's `tests/window/x5.rs`; its
   dry run on the simulated camera, `X5_WINDOW_CASES=x5`). Written and dry-run only: never run against the X5 in stage
   9a. To be run by S9's real-X5 run on macOS, the X5 plugged in, Android App chosen on its USB menu, idle in plain Video
@@ -1722,12 +1931,13 @@ format the SD card.
   lending while a host renders, a capture through the window's preview, the clock, a download resumed on the lane,
   Cmd-Q with an agent recording). Not in it: the Linux run (the code builds there; its refusal text is taken to hold
   "busy", nusb's EBUSY, unverified; no Cmd-Q, the close button instead), App Nap, a logout, covered windows and other
-  Spaces, the player's proxy switch while an agent plays, the count of delete notifications (8279) during a long delete.
-  The headless hosts' `mcp-dir=` hook is checked by its unit test only (`cli::tests::hook_dirs`): an `x5desk mcp`
+  Spaces (the last three by hand on macOS since: the stage 3, 7a and 8b items), the player's proxy switch while an agent
+  plays, the count of delete notifications (8279) during a long delete.
+  The headless hosts' `mcp-dir=` hook is checked by its unit test only (`cli::tests::hook_dirs`): an `xodesk mcp`
   without `--sim` was kept out of this stage's runs, so the real run is its first use in a process. What the dry run
   cannot show and the real run's checks take instead: the clock (whole-second `clock_offset_s` before and after agents'
   connects, and their connect notes without "camera clock set to"; through the window's host also no "connected by
-  x5desk's window" line and no new note of a connect with the clock; the window's own connect has just set the clock to
+  XoDesk's window" line and no new note of a connect with the clock; the window's own connect has just set the clock to
   the Mac's, so a set to the same time would not show in the offset: the notes and the session are the evidence), the
   preview (the hook's `capture: preview` lines; the simulated camera streams none), H.265 and the trailer's size (an
   H.264 recording reads "not reached"; synth's trailer has no size), a real `.lrv` alone (the dry run opens a link to
@@ -1787,7 +1997,7 @@ format the SD card.
   capture time (`elapsed`) is taken as whole seconds, as everywhere; a bad one could only move the count to the camera's
   answer to the start, no earlier. A just-recorded clip's listed size: right after its stop the X5 lists its `.insv`
   without the Insta360 trailer (exactly); whether a later listing includes it, the rerun's prints say (a fresh listing
-  2, 5 and 10 s after the answer, and after the download). Meanwhile nothing x5desk does goes by a listed size:
+  2, 5 and 10 s after the answer, and after the download). Meanwhile nothing XoDesk does goes by a listed size:
   downloads take the size the camera serves (the job's totals and progress, link's sidecar), the verified-copy check of
   `camera_delete` compares with the bytes the camera sent (`job::File::size`), what counts as downloaded goes by name
   (mcp's `local`, the app's `have`), deletes count files, and no free-space check reads album sizes (an export's
@@ -1795,6 +2005,223 @@ format the SD card.
   Library's tile and Files sizes of a camera item not downloaded, each the trailer short; and the thumbnail caches
   (cam's `album::Cache`, the Library's search entries, `library::find::thumbed`), keyed by the listed size too, would
   fetch an item's thumbnail again (about 3.7 MB from an X5 clip's trailer) once a listing gives its full size.
+- [ ] **M4 stage 9d left open** (from S9's checks by hand on macOS: a plain Quit on a minimised window, `finder::close`
+  and `App::logic`'s read of AppKit's minimise, window cases `quitmin`, `minidle` and `quithand`; `play`'s refusal text;
+  the results recorded in the stage 3, 7a, 7b and 8b items above). By hand since (the menus' stage 3, below): the Dock's
+  own Quit on a minimised XoDesk with another app in front brings it back, in front, and asks. A real Cmd-M before Cmd-Q
+  is open. A plain Quit (the Dock's, Cmd-Q, a script's `quit`) with nothing unfinished closes the window unseen, as
+  before S9d (fix round 2: the handler shows the window only while agents' renders or recording, read at the quit, or
+  the user's exports, as the window's pass saw them last, are unfinished, and since the menus' stage 1 also while a live
+  output runs or the project has unsaved changes; `minidle` checks it); a user's export that ended since the last pass
+  would still show the window for a moment (not tested). `quitmin`'s three rounds, its two checks that the app is active
+  included, passed on an unlocked screen on 2026-12-14 (S9d's verification run, on fix round 1's code). Since fix round
+  2 every other check of `quitmin`, `minidle` and `reroute` is a plain one, which a locked screen does not skip, and the
+  pass's half and egui's stale flag were shown failing on a locked screen (`quitmin` at its first round's `status`,
+  `minidle` at its restore). Fix round 3's `quithand` checks the handler's effects with the pass's own restore left out
+  (the hook's `norestore`): it fails without the handler's `deminiaturize:` (`status` not shown again) and with
+  `finder::ASKS` never stored (`nothing unfinished`; S9d's `EXPORTS`, renamed and widened in the menus' stage 1); its
+  unhide fails the case only with its activation out too, as activating a hidden app unhides it. The final code passed
+  `quitmin`, `minidle` and `reroute` whole on an unlocked screen on 2026-12-20 (the whole window test on branch
+  `macos-menu`), `quithand` all but its check that the app is active. Still to see there: the pass's half taken out
+  failing at `quitmin`'s `askclose=` round. macOS's cooperative activation refuses `quithand`'s quit event there, the
+  app's own (`aequit=`), so its check that the app is active is "not reached" (`reached_or`, never a failure) and no
+  case fails without the handler's activation: that stays a check by hand. `reroute`'s minimised logout catches a
+  session's end that shows the window through `finder::close` (its line), not restore code put elsewhere: AppKit's
+  restore and activation take effect after the process has ended (a temporary restore before `terminate:` left AppKit
+  saying minimised and inactive), and winit closes the windows before `on_exit`. `quitmin`'s other app in front is the
+  hook's hide and unhide without activation (`deactivate` left the app active here), not a click on another app's
+  window, and its quit event the window's own. Linux is unchanged (egui-winit reads the minimised state there at each
+  pass; the window cases are type-checked only here). Still open from S9's list: the logout's end and the time
+  applicationWillTerminate is given (the stage 3 item), restart and shutdown, App Nap, Linux's checks by hand (Show
+  log's `xdg-open`, the header and the questions, a minimised, obscured or hidden window and its player, a session's
+  end), the first stitch on a slower GPU, the player's proxy switch while an agent plays, and a Mac with two GPUs (Host,
+  below).
+- [ ] **Menus, stage 1** (branch `macos-menu`, design `.claude/notes/menu/design.md` §6 stage 1: a close asks before it
+  ends a stream or drops an unsaved project). Settled: a running live output counts as work (`quit::Work::live`, Go live
+  on): the quit question lists "Live outputs: they stop" and, with only those running, offers Quit now and Cancel (Quit
+  when done never waits for them); the unsaved project's question (`unsaved.rs`, the user's decision "ask everywhere"):
+  Save, Don't Save or Cancel before the editor's New and Open… and before every close (the close button, Alt-F4, macOS's
+  Cmd-Q and the Dock's Quit), the quit question following while work runs; not asked at the session's end (macOS's
+  logout, restart or shutdown: the changes lost, as decided) nor at the lost GPU alert's restart; a failed save cancels;
+  Don't Save on a close drops the changes for that close only (`Editor::dropped`, cleared by a new project and by a
+  cancelled close); a close while the question is up for New or Open… takes it over; S9d's gate word renamed
+  `finder::ASKS` and widened to a live output and an unsaved project, so a minimised or hidden XoDesk shows the
+  question; `askclose=` repeatable; window case `unsaved`. Fix round 1: the quit question's Quit when done offered or
+  not as it first shows, so its buttons stay put while the work changes; its own close (Quit now, Quit when done's wait
+  over) asks the unsaved question first about changes made under it (`App::quit_close`), and a close while it is up
+  raises no second question; Save As's pick for the question taken whatever place shows; Save As and Open… after the
+  question refused, saying why, while another of the editor's file dialogs is up; the Project popup's New and Open…
+  disabled while the question is up. Fix round 2: Open…'s pick asks the question first, the file held and loaded once it
+  goes on, when the project got changes not saved since the dialog opened (Linux and Windows leave the window usable
+  under it); the test hook's `pedit=` changes the project, so case `unsaved` now checks the quit question's own closes
+  reading the project and a close under it raising no second question, and New disabled under the question. Fix round 3:
+  the hook's `pedit=` change is made by the next UI pass (none while the window is minimised), as the user's edits are,
+  so `logic`'s asks touch no project and `finder::ASKS` misses no edit (case `unsaved` checks it on macOS); the Project
+  popup's New and Open… go through one `Editor::want` (unit-tested), and Open… has a press name, `project-open`: case
+  `unsaved` checks that it asks and that it is disabled under the question. `App.modified` reads `Editor::modified` once
+  a UI pass: on a synthetic 300-clip project (156 KB of JSON) a call took 2.6 ms in a debug build and 0.6 ms in a
+  release one, 100 clips 0.9 and 0.2 ms; a generation counter in `Editor` is the follow-up should a real project show a
+  cost. Left by hand: `ed.modified()` timed once on a long real project in the running app; with nothing else running or
+  unsaved, an agent's job that ends while the window is minimised, then the Dock's Quit: `nothing unfinished`, the
+  window left as it is (agents stay out of `ASKS` by `quit::pass_would_ask`'s signature and the store in `App::logic`,
+  which no test reaches); the questions by hand on macOS from the Project popup's New and Open…, and Go live then Cmd-Q
+  (done 2026-12-16: Cmd-Q, the close button and the Dock's Quit with unsaved changes, Save on an untitled project
+  through Save As then on to the close); a real change under the quit question (a saved project, the user's export
+  running, a tracking run in the editor ending while the question shows), then Quit now or Quit when done's end: the
+  unsaved question, not a close (the window case changes the project by the hook's `pedit=`); Open… on Linux and
+  Windows: its dialog up, an edit in the window, then a pick: the question first, Don't Save loading the file, Cancel
+  keeping the project; Alt-F4 on Linux (the window case passed there, stage 4) and all of it on Windows by hand; and
+  whether their session's end reaches the window as an ordinary close, which would hold a logout up with the question,
+  against the user's decision: that goes back to the user. Case `unsaved`'s key step (the screens' keys under the
+  question, `keys=s`) came with stage 2's `keys=`.
+- [ ] **Menus, stage 2** (branch `macos-menu`, design `.claude/notes/menu/design.md` §6 stage 2: one command table for
+  the shortcuts, on every OS). Settled: `menu.rs`'s table (`menu::BAR`: every menu and item, its keys per OS, its rules
+  over the published `menu::State`, its kind) and the keymap, which takes the table's Ctrl keys on Linux and Windows
+  and, while no menu bar of ours is up, its Cmd keys on macOS (winit's menu keeps Cmd-Q, Cmd-H and Option-Cmd-H): exact
+  modifiers, the place digits by position first, a disabled command's key taken, a focused text field's Undo, Redo and
+  (off macOS) Ctrl+W left to it, Cut, Copy, Paste and Select All always egui's, F10 taken; egui's own keyboard zoom and
+  Cmd/Ctrl+Q off; the editor's Cmd-Z and Cmd-Y code gone; the screens' plain keys only with no widget focused, no popup
+  open and no Cmd or Ctrl held; commands run in `ui` (`App.due`), Mark Highlight in `logic`; the hooks `menu=`,
+  `menudump=` (the table's side), `keys=` (one spec a line, egui's layer) and `menubar=off`; Help's Edit card and Menu
+  commands card from the table; en-GB's "Minimise". New keys on every OS: Settings (Cmd/Ctrl+,), New Project (N), Open…
+  (O), Close Window (W), Save Project (S), Save Project As… (Shift+S), Export… (E), the places (1 to 5), Refresh (R; F5
+  off macOS), Control-Cmd-F or F11 for full screen, Cmd-? or F1 for Help; Cmd/Ctrl+Plus, Minus, 0 and Ctrl+Q are the
+  table's now. Since the merge with the Windows port (2026-12-20) the app type-checks for Windows from the Mac too, the
+  menus without a warning (`rc.exe` as a stand-in for `llvm-rc`, Windows port above); they have not been run there, so
+  the keys and the popup stay by hand (stage 4). Left by hand: the keys on real keyboards on Linux (the window cases
+  passed there, stage 4) and Windows (stage 4), Ctrl+W in a Linux text field, the digit rule on French AZERTY (Ctrl+4
+  reaching Stream) and Swiss German (Ctrl+Shift+1 zooming in) layouts, and the keypad with Num Lock off (Ctrl+keypad-4 a
+  word back in a text field, no place; Ctrl+keypad-5 is still Stream on Linux, whose Begin key egui-winit gives as the
+  digit, and none on Windows, whose Clear it names); on macOS before the bar, what a real Cmd-? (Cmd-Shift-/) and
+  Cmd-Plus give egui as their logical key (stage 3 checks them on the bar by hand). Follow-ups the table leaves out
+  (design §2.13): Start and Stop Live Preview, built as the shutter's press is, and Webcam Mode (Linux, the popup's) as
+  items; Loop Playback, Go to Beginning and Go to End, new keys no screen has; Undo and Redo named by their step, which
+  the editor's history does not name; Add XoDesk to an Agent…, an app-menu item after Settings… once Settings can scroll
+  to AI agents once.
+- [ ] **Menus, stage 3** (branch `macos-menu`, design `.claude/notes/menu/design.md` §6 stage 3: macOS's full menu
+  bar). Settled: the table is the whole bar (`menu/mac.rs`: XoDesk, File, Edit, View, Playback, Clip, Camera, Window,
+  Help; Services; Quit rerouted as before), built once in the app creator; the Edit responder between winit's view and
+  the window; the plain keys shown only while their menu is open; Window and Help registered (Help's search field);
+  window tabbing off; the Edit extras off in the registration domain; the bar retitled when the language changes; Help's
+  Menu commands card with Hide, Hide Others and Minimize and with the bar's keys as AppKit shows them; `finder::front`
+  split from S9d's `close` (the gate in `close` only); the hooks `menu=`, `menudump=` and `keys=` through the bar, and
+  `setlang=`; window cases `menubar`, `menuplaces`, `menutext`, `menuedit`, `menumin`, `menumodal`, `menugb`,
+  `menushutterbar` and `unsavedbar` (cases 11 and 12 through the bar) and `reroute`'s Quit through it. The spike (design
+  §5.3, 2026-12-14; automated on a locked screen, then by hand with the user and unlocked reruns): real key presses
+  behave as CGEvents made in the process, not as hand-built `NSEvent.keyEvent` ones, so a disabled item does not take
+  its key (winit's view, so egui, gets it; no table command runs of it with the bar up, the keymap being off), ('z',
+  Shift-Cmd) matches a real Shift-Cmd-Z, and hidden items fire (Cmd-Y, Cmd-=); window cases build their keys that way
+  (`menu::mac::cg_key`, for a US ANSI layout: with another keyboard layout, which the window says, the bar's cases are
+  not reached). Cmd-? runs XoDesk Help on German, Austrian, French and Swedish layouts; on US the system's Show Help
+  menu takes it (the Help menu's search opens) and AppKit then blanks the item's key, sometimes before any Cmd-? (Help's
+  row says so, the dump does not count it). French AZERTY: AppKit relabels Actual Size Cmd-À and Cmd-1 to Cmd-5 Cmd-& É
+  " ' ( and takes them on the digit row unshifted (Help's card reads the installed keys where only their characters
+  changed); AppKit also localises the hidden second keys (Zoom In's Cmd-= becomes Cmd-* on Austrian, Cmd-` on Swedish
+  Pro), which Help's card lists so too; German and Swedish Shift-Cmd-0 (their "=") matches no item and reaches egui,
+  which runs nothing (both have an unshifted + for Cmd-+). Display-only plain keys held by hand (shown at once, arrows
+  still move between menus, Space and Return pick the highlighted item, letters type-select, a closed menu matches
+  none), though Apple's NSMenu.h asks for no item changed in `menuWillOpen:` and `menuDidClose:`: check them again on
+  each new macOS. The three registered defaults leave no Edit extras (AutoFill's key is undocumented); an Emoji palette
+  pick never reached egui's focused field; Writing Tools is unavailable on this Mac (its default is registered all the
+  same). The Undo responder needs the content view's slot (the window's loses `undo:` to NSWindow). A video plays on
+  while a menu is open. The Dock's real Quit (unsaved project, window minimised, another app in front) restored the
+  window, activated XoDesk and asked; the window case `quithand`'s own quit event (`aequit=`, the app's own) is refused
+  activation by macOS's cooperative activation on an unlocked screen, so that one check is "not reached" there
+  (`reached_or`, never a failure: the activation is by hand). Found while building: `setServicesMenu:` changes nothing
+  after the first menu given (winit's), so the bar's Services takes that menu over. By hand with the user on the built
+  bar (2026-12-16, macOS 27.2, a US layout on a keyboard with no Fn key): every menu as designed in en-US, no extras in
+  Edit, View or Window, the plain keys shown; Cmd-Z, Shift-Cmd-Z, Cmd-A, Cmd-X and Cmd-V in the search field, Cmd-Z,
+  Shift-Cmd-Z and Cmd-Y on the Edit place; the sizes; Control-Cmd-F; Cmd-1 under Add Recording… runs nothing; Cmd-? the
+  Help menu's search; Cmd-H; Settings… on the minimised window and the Dock's Quit on it with another app in front bring
+  XoDesk to the front; Cmd-Q. It found five faults, fixed since: the Library's search field drew its text too high
+  (centred in it now); the full-screen item showed Fn-F (AppKit's doing for an item of `toggleFullScreen:`; the item is
+  ours now, AppKit's stands hidden for Fn-F); no dot in the close button for changes not saved (`menu::mac::unsaved`);
+  the Library's header moved under the search field as its first letter was typed (the kinds keep their place now, every
+  control its width); selected text hardly showed (`theme::SELECTED`). Left by hand: en-GB's menus by eye (window case
+  `menugb`); a real Control-Cmd-F on the item as it is now, held for a second too (on, and it stays on); a real Fn-F on
+  a keyboard that has the key; the French relabels on the built bar and on Help's Keys page; Austrian's Cmd-*
+  (Shift-Cmd-+) and Swedish Pro's Cmd-` as Zoom In, as Help's card lists them (no real press of either tried); Ctrl-F2
+  and VoiceOver through the bar; Writing Tools where it is available.
+- [ ] **Menus, stage 4** (branch `macos-menu`, the menus' design §6 stage 4: the menus from the logo on Linux and
+  Windows). Settled: the logo is a button there and the rail's first Tab stop, and a click or F10 opens the table's
+  menus as a popup (`menu/popup.rs`: File, Edit, View, Playback, Clip, Camera and Help as submenus, About XoDesk,
+  Settings… and Quit XoDesk at the foot), with the keys, rules, titles and checkmark of the one table; the focus goes
+  back in the pass after it closes, Edit's items following the text field it was taken from, whose selection comes back
+  with it; a Ctrl key or a function key typed while it is open closes it and acts as without it (Ctrl alone closes
+  nothing), and so does the focus going elsewhere; its nodes for screen readers; Help's row "F10: Open the menu"; the
+  press names `logo`, `menu-<menu id>` and `menu-<item id>`, which `menu=` uses wherever no bar of the table's is up (so
+  off macOS no command goes through the inbox any more: `inbox::Ask::Menu` is macOS's bar's alone); window case `popup`,
+  and `menukeys`, `menushutter` and `unsaved` through it. On macOS all of it runs only under the hook's `menubar=off`;
+  there the cases pass, on a locked screen too. First run on Linux 2026-12-25 (the Radeon, X11 on an Xvfb of its own
+  with Mesa's software presentation, `MESA_VK_WSI_DEBUG=sw`): every window case passes, `popup` (its Ctrl+W step runs
+  there only), `menukeys`, `menushutter`, `unsaved` and `discmenu` (whose Disconnect goes through the popup there)
+  included, and the app's 416 unit and MCP tests. `hidden`, `hiddenwd` and `playermin` need a window manager there (a
+  small one that maps, minimises and restores). `popup` failed once at the end of its first window, the machine at a
+  load of 40 and the kernel caches cold: the RAFT stitch still loading at the close passed the exit's bound. Known, not
+  run into: the hook's press that opens a submenu does not hold it against egui's hover rule, so a pointer resting on
+  another entry of the popup's first level can fail `menuextras` on X11 (`menu-file.recent.<n>: not shown`);
+  `Event::PointerGone` injected as the hook opens the popup would mend it. Left by hand on Linux (Wayland and X11): the
+  logo clicked, the submenus by hovering and clicking, F10 and the arrows; a pick with a text field focused (Undo, Cut,
+  Copy and Paste with a word selected, Select All on the Library's search); F10 held; Ctrl+W in a field and with none;
+  Alt-F4 and Ctrl+Q through the questions; Orca reading the logo, the entries, their keys and the checked place. On
+  Windows, which no test here reaches: the same with Narrator, Ctrl alone stopping its speech with the menu left open,
+  the logo and a submenu opened and closed by Narrator's own command (scan mode: AccessKit's Expand and Collapse there);
+  that F10 reaches the window at all and opens no system menu; Ctrl+4 on French AZERTY reaching Stream, Ctrl+Shift+1 on
+  Swiss German zooming in, AltGr (Ctrl+Alt) typing its character and running nothing; whether "Quit XoDesk" should read
+  "Exit" there (one title on every OS for now). Known and left: text selected in a label loses its selection at a click
+  anywhere else (egui), so Edit › Copy has it only through F10 and the arrows; an arrow typed within two passes of the
+  popup closing still moves the focus on from the text field that has it again, as egui does within one of a click into
+  it; F10 and Escape in one pass (a slow frame) leave a text field without the focus, as Escape alone does; a screen
+  reader's Collapse on a submenu that has the focus goes to its first entry instead, and only a second one closes it
+  (egui takes the click so); under about 425 points of window height the rail's places overlap (under 390 before the
+  small logo).
+- [ ] **Menus, stage 5** (branch `macos-menu`, the menus' design §6 stage 5: Open Recent, Find and a Stream menu).
+  Settled: File › Open Recent after Add Recording…, as the design orders it (the Library's recent list, the user's opens
+  and never an agent's, newest first; each file by its name, two of one name told apart by their folders' as macOS's
+  apps do, `menu::recent_titles`; a gone file's item off, as the Library greys it; then Clear Menu, alone and off with
+  no file), built on macOS in its `menuNeedsUpdate:` from the entries each UI pass publishes once they change
+  (`menu::publish_recents`), in the popup as a submenu of File's; an item opens the file it showed, wherever the list
+  has it by then, or nothing (`Cmd::Recent(n, mark)`, `Library::open_recent`; nothing too while the Library's last look
+  finds the file gone, the menu drawn before it), and shows a minimised or hidden window first; Clear Menu empties the
+  list and its file, and with them the Library's Recent source; the Edit place's media keep theirs (the user's decision,
+  2026-12-20: a list of its own, `<config>/xodesk/media`, which takes over the recents it lacks at each start, so all of
+  them on the first one with it; a file leaves it only once 20 newer ones were opened). Edit › Find… with Cmd/Ctrl+F (a
+  new key on every OS, in a text field too: no field of egui's uses it; macOS's Control+F stays TextEdit's): the
+  Library's browser with its search field focused, after a popup's pick has given the focus back, in the command's pass
+  only (a later visit to the browser takes nothing over), and no use of the field: the picture search starts at the
+  first word typed. A Stream menu between Camera and Window: Go Live (enabled as the Stream place's Go live button is,
+  `Live::can_go`) and Stop Streaming, no keys, both the place's own buttons' code (`Live::go_live`, `Live::stop`),
+  handed to the output thread at once; stopping still asks nothing, as the button does not. Hook lines `menu:
+  file.recent.<n>: opens <path>`, `… changed` and `… gone`, `library: shows: <path>|none`, `library: picture search:
+  running|done`, the bar's dump's `menu: dump: file.recent items: …` (Open Recent's items in order as AppKit holds them,
+  a mismatch where it holds anything else); press names `menu-file.recent`, `menu-file.recent.<n>`,
+  `menu-file.recent.clear`; window case `menuextras` (through the bar on macOS, then with `menubar=off` through the
+  popup), which passed on Linux on 2026-12-25, as the unit tests did (stage 4). By hand with the user on the built bar
+  (2026-12-20, macOS 27.2), all as designed: Open Recent's titles (two files of one name, a file gone greyed), an item
+  opened, one on the minimised window brought back for it, Find… from the Edit place and typing at once, Stop Streaming
+  ending a real RTMP stream (to a local ffmpeg), Clear Menu with the Edit place's media kept. Left by hand on macOS: Go
+  Live from the bar (the user went live by the Stream place's button; the window case and a trial run performed the
+  item, the stream arriving), Cmd-F while the search field has the focus and under File › Open… or Add Recording… (the
+  panel keeps it, AppKit disabling our items in its modal session), VoiceOver and Help's search reaching Open Recent's
+  files. On Linux and Windows: the popup's Open Recent by pointer and keys, Ctrl+F in a text field and with none, Orca
+  and Narrator reading the new submenu and Find…'s key. Not done: `CFBundleLocalizations` (the design's optional item:
+  AppKit's own items in en-GB on a British system), left out until conventions §12's test 5 is run. Seen, not this
+  stage's: a close within seconds of the first word typed in the search field (a click into it before this stage too)
+  waits for the picture search's GPU work (its models loading, burn's kernels) and can pass the exit's bound
+  (`_exit(1)`), as the RAFT stitch's can (above); `menuextras` and `menukeys` wait for the search (`library: picture
+  search: done`). The cases that need the app active (`quitmin`, `quithand`, `unsavedbar`, `menushutterbar`,
+  `menuplaces` with full screen, `menutext`, `menuedit`, `menumin`, `menumodal`) and `menuextras` passed on an unlocked
+  screen (2026-12-20), `quithand`'s activation by the handler alone not reached, as macOS refuses the test's own quit
+  (the Dock's real Quit is checked by hand, stage 3). Seen once, in a full run on 2026-12-25: after `quithand`'s first
+  quit the handler had restored the window, but no UI pass followed and its question was not drawn within 30 s; in 7
+  runs of the case alone it came. Fixed on the way: `live::tests::both` compared Syphon's last frame
+  with the plugin's before the plugin's last few had arrived (failed 6 of 25 runs, then 0 of 20).
+- [x] **Plain keys under the camera's questions** (found by reading in the review of 2026-12-20; older than the menus;
+  fixed 2026-12-20). With the Album's Delete question up, a recording opened from Finder or dropped on the window shows
+  under it, and Space and the arrows played and stepped it: the camera's and Bluetooth's questions are drawn in the
+  screen, so `asks` (`App::ui`) cannot take the pass's keys without taking theirs. `menu::busy` now also knows a
+  question, any modal layer of the last pass (`Memory::top_modal_layer`); window case `disc`, its run without an
+  agent's recording (`disc-none`), has Sync time…'s over a recording opened meanwhile.
 - [x] **`server::render::tests::polls` was flaky under load** (found in M4 stage 3's review, the same at its base
   7137e6c; fixed 2026-12-15): the poller trimmed once early and the count read 2. Not before the first export (the
   poller starts with the first job) but between the test's own jobs: after the first export the test makes a 3200 ×
@@ -1816,10 +2243,228 @@ format the SD card.
   `remote::stdio_only`, `remote::tests::stdio_alone`, `inherited_stay`, which ends a copy that outlived the exec; a
   child still holds one from its fork to its exec, so mcp's tests start every child under a shared hold of
   `remote::FORKS` and close the checked descriptors under it alone, fix round 3: `remote:: endpoint::` failed 9 of 10
-  runs without the hold, none of 15 with it), and, still open, `tests/tools.rs` `held_up` (its download at 0.4 MB/s
-  not done within `job_wait`'s 50 s, on a busy Mac). Also open: the window's other children (ffmpeg probes, `lsof`,
-  `open` or `xdg-open`, `plutil`, `ditto`) still start with whatever is open, so on macOS a socket another thread makes
-  just then (the endpoint's listener, a client's connection) goes with them for their short lives.
+  runs without the hold, none of 15 with it), and `tests/tools.rs` `held_up` (its download not done within `job_wait`'s
+  50 s, on a busy Mac; not reproduced here, see the next item). The window's other children (ffmpeg probes, `lsof`,
+  `open` or `xdg-open`, `plutil`, `ditto`), which still started with whatever was open, so that on macOS a socket
+  another thread made just then (the endpoint's listener, a client's connection) went with them for their short lives,
+  start so too (fixed 2026-12-21): the cleanup moved into a crate of its own, `child` (`stdio_only`, `inherit`, and
+  `Only::stdio_only` for a command built in one chain; mcp re-exports both as before; `keeping_by` with its injectable
+  `close_range`, `Range`, too), and every `Command::new` of the app, mcp, export and live crates goes through it, the
+  tests' too: the window's (`open` / `xdg-open` / `explorer`, `plutil`, `ditto`, `lsappinfo`, `pgrep`, the gpu-check
+  child, the lost-GPU restart's exec), the app's unit and process tests' (ffmpeg, `lsof`, `ps`, `ioreg`, `footprint`,
+  XoDesk itself), export's and live's (ffmpeg, ffprobe, `lsof`, `pw-dump`, `gst-launch-1.0`). Left as they are: mcp's
+  `exec_again` (it marks its own before the exec, `cli::closing`), the render worker's command (`Remote` applies it),
+  commands never started (`export::tests::host_env`) and `build.rs`. `remote::tests::cloexec_range` and
+  `cloexec_fallback` stay in mcp (they hold `cli::tests::FDS` apart from `cli::closing`) and call `child::keeping_by`.
+  New test `child::tests::other_thread`: a thread makes a socket without close-on-exec and holds it so while this
+  thread starts a child that counts its sockets, three times; the plain child gets it (the setup's check), the one
+  through `stdio_only` does not. Mutations: `stdio_only` returning the command untouched fails it (1 socket); the
+  close_range that `keeping` passes failing (the `fcntl` loop macOS runs) passes, and fails with the loop's range
+  emptied too; that loop marking nothing still fails `cloexec_fallback`.
+  Run: `child`, the full `cargo test -p mcp`, the app's `export::agent::tests::kid*`, `host_env`, `restart_args`,
+  `tests/mcp.rs` `again_afresh`, `again_refused`, `nohup`, live's `tests/rtmp.rs`; clippy on the five crates. Only a
+  macOS run can show: the macOS-only call sites build (`live/plugin.rs`, `reveal`'s `open`, the Syphon and `obs_mac`
+  tests: not compiled here), the `fcntl` loop doing on macOS what it did here, and whether `client_only` and
+  `election` stay green over repeated full `cargo test -p mcp` runs and the app's suites.
+- [x] **mcp's window-hosting tests failed under heavy load** (OBSERVED 2026-12-16; fixed 2026-12-21). `cargo test -p
+  mcp --lib window:: remote::` beside 24 busy-loop threads, other workers' jobs on the machine too (load average 115 to
+  180 on its 32 threads), failed 6 of 12 runs, and once without the burners at a load average of 60. None was a fault
+  of the takeover itself; one product race turned up beside them:
+  - `restarts` and `claim_again` shared one test dir (`Dir::new("again")`): run at once, each removed the other's
+    socket and files. `claim_again`'s is `claim` now, and `Dir::new` panics on a name another test took.
+  - `deferred`, `split_here`, `claim_again` (and `split`) read the window's camera through the test's own thread that
+    drains the worker's reports, which load holds back: Off while the window had seen it On and served. They read what
+    the window decided on now (`seen`, its `Me::info`), then wait for the test's copy and for the clock, which the
+    connect sends after it says On. `lent_then_now` waits the same way for its host's status, `claim_again` for the
+    test's count of the worker's tries.
+  - `end_in_answer` ("nothing bound": the socket's file still there) and `drive_panics`: a listener's drop removes
+    its file only under the election's lock, without waiting for it, and a child another test was starting held a
+    copy of that lock from its fork to its exec (the given-up takeover can still hold it, too). Their listeners close
+    under `remote::no_forks`; `end_in_answer` checks that nobody listens rather than that the file is gone.
+  - `remote::tests::stuck` read the log as soon as the job finished and the worker was gone: the probe's lines come
+    once it answers (under load after the run was settled at its grace's end), the worker's end once it is reaped. It
+    waits for both lines.
+  - `restarted_submit` and `release_none`: a GPU worker with the test's short idle period can end idle before its
+    first request reaches it, which goes to the next one (`leave_race`): one worker more than counted.
+    `restarted_submit`'s worker for the submit has the default idle period, and both count from the moment the first
+    ended.
+  - Product race, found by `can_retry`: `Hosting::can_retry` said yes from the moment the state said Hosting until the
+    takeover's task had ended. It is false once the host serves; `served_no_retry` shows it.
+
+  `held_up` (from the item above): its second host downloads at 8 MB/s a connection, and the resumed download took 0.6
+  to 0.8 s at a load average of 150; the first host's 0.4 MB/s is only the part it must not finish. 20 runs alone and
+  10 of the whole `tests/tools.rs` at that load passed. Its failure now prints the hosts' log, for the next Mac run.
+  It failed once in another spot, in a full run at a load average of 60 to 85: "the old worker kept off" found the
+  `.part` one 128 KiB chunk longer (2 655 360 to 2 786 432 bytes, the second connection's range) between the next
+  host's start and 12 s after the ask, no GET opened meanwhile. Not explained yet: the first host's end had told the
+  transfer to stop, and the link's I/O thread checks that after each message it handles.
+  Checked: 20 consecutive runs of `window:: remote::` beside the 24 burners at a load average of 124 to 146, each of
+  the tests above passing all 20 (an earlier round at 118 to 183 too, before `claim_again`'s count of tries, which
+  failed it once); the full `cargo test -p mcp` at the machine's own load of 60 to 135, four runs: the lib passed in
+  all four, `tests/tools.rs` in two of the three that got to it. Mutations: the old dir name (`restarts` panics),
+  `can_retry` without the fix (`served_no_retry` fails), no claim before serving (`deferred` fails at "connected
+  before it serves"), the fake host's listener kept (`end_in_answer` fails), the worker's end not said (`stuck`
+  fails). Left, each failing once or twice in 60 runs under that load: `hand_back_waiting` (1.06 s against a 1 s
+  bound), `hold_tries` (the lock held 2.1 s against 1 s), `leave_race`, and `encoder`, `encoder_idle`, `hand_back`,
+  `lost_submitting`, `lost_submit_window`, `lost_beside`, `wedged_waits`, `remote::tests::tools` (the test build's
+  1 s stuck watchdog fired on a healthy render); `end_in_runtime` (its socket's file, as `end_in_answer`'s), and
+  about 15 more `!d.sock().exists()` checks after an end can meet the same held lock. Outside the lib, in the full
+  runs: `tests/attached.rs` `asks_across_hosts` failed 2 of 4 (a host attached a moment before says the window's
+  connected camera is not connected), `tests/render.rs` 2 of 3 (`cancel`: a run not there yet; `blur_status`,
+  `backend_panics`).
+
+  The rest, second round (t_dc0de3f7, 2026-12-21): each was looked at for test timing or a product race.
+  - Product race, `leave_race` (and `encoder_idle`, `release_none`, which failed the same way, "ended (exit code
+    0)"): a worker's end was told 500 ms after its exit was seen, its reader done or not; a reader held up that long
+    missed the idle exit's `bye`, so the call it left unread failed instead of going to the next worker. Once the exit
+    is seen, `remote::Gated` ends the reader when it read the pipe empty (a grandchild may still hold it), and the
+    wait is a 5 s backstop for a reader stuck in a line. `bye_late` (the reader held 1.5 s in the line before the
+    `bye`) and `reader_ends` (a grandchild holding the pipe: the reader ends at once, not at the backstop) show it.
+  - Product race, `asks_across_hosts`: the window's camera worker puts its newest report into a new tee before it
+    acks the lane, but an attached host read it only once its pump got to it; a call right after the attach saw the
+    default, "not connected". `Host::launch` applies what the tee holds before the host serves (`attach_sees_camera`).
+  - Product race, `held_up`'s late chunk: the link's I/O thread looked at a cancel only after each message, so the
+    message that came next (one 128 KiB chunk, up to a heartbeat after the cancel) was still written, after the
+    host's end had handed the download on. Data for a cancelled transfer now fails it unwritten (`link`
+    `cancel_waiting`). The late bytes were the file's own at their offset, so a resume read them right (reasoned from
+    the code; not tested).
+  - Test timing, the 1 s watchdog: under load a healthy render went a second without a step its host saw (whole runs
+    failed together with it, at load averages of 85 to 100). Renders are watched at the app's periods in the test
+    build too; a test that means a run to stall marks that job for 1 s (`Shared::watch_quick`).
+  - Test timing, the socket's file after an end (`end_in_runtime` and the other `!d.sock().exists()` checks): a
+    listener's drop now holds `remote::no_forks` in this crate's tests, so no other test's child holds the election's
+    lock then (`drop_waits_forks`); the hand-made holds in `end_in_answer`, `drive_panics` and `stale` are gone.
+  - Test timing, bounds of wall time: `hand_back_waiting` checks the log has no wind-down line (the waiting export was
+    settled by the sweep) and the end within `END`; `hold_tries` that the elector got in while the takeover went on;
+    render.rs `cancel` waits for the fake's submit to begin (the cancel had come before it, so the job never reached
+    its lane: correct, and no run(2)); `blur_status` checks the rate is the frames' over the run's time less the pass
+    (the fake ran at 31 fps against `> 55`; no GPU is used, so the Radeon lock is not the cause); `backend_panics`
+    renders 30 frames held until the job failed, not 300 against a 10 s wait. Beside them in the render loop:
+    `refusals` counted a second start of a GPU that was already up (a job reserved as the first start ended), which
+    the trait's start answers at once: the fake does too now; `timed` accepts the refusal said while the camera has
+    not begun yet.
+  Checked, beside 24 busy loops: `window:: remote::` 30 runs at a load average of 54 to 99, every named test passed
+  all 30 (one run failed on `lent_then_now`, `lease_at_answer`, `lease_from_answer`, `split_here`; main failed 7 of
+  60 such runs, those among them); `tests/render.rs` 20 runs at 44 to 112, `cancel`, `blur_status` and
+  `backend_panics` all 20 (`refusals` 3 and `timed` 1; after their fixes 20 more at 56 to 128, all passed);
+  `tests/attached.rs` 20 runs at 101 to 132, all passed; `held_up` alone 20 runs at 118 to 131, all passed; the full
+  `cargo test -p mcp` at the machine's own load of 74 to 95 and `-p link --features sim` passed. Mutations: the
+  500 ms back (`bye_late` fails), the reader not ending at the exit (`reader_ends`), no pre-read of the tee
+  (`attach_sees_camera`), the drop without the hold (`drop_waits_forks`), the sweep leaving waiting exports
+  (`hand_back_waiting`), the lock not let go at `HOLD` (`hold_tries`), the quick period ignored (`stuck`,
+  `stuck_timed`, `wedged_waits`, `lost_beside`, `watchdog`, `blur_runs`), the link's check removed (`cancel_waiting`,
+  5 of 5), the rate over the run's time (`blur_status`), no cancel of a run whose submit returned after the cancel
+  (`cancel`); `refusals` and `timed` changed only what they accept, not mutation-checked. Left: the window's lease
+  tests under load (t_4a21b8db).
+
+  Final check (t_d269facb, 2026-12-21), on main 054feb3, which has the three items below (`Seen::Silent`, the lease
+  tests on the host's deadline, the rare flakes): `cargo test -p mcp --lib -- window:: remote::` beside 24 busy loops
+  passed 120 of 120 consecutive runs (logs `target/scratch/logs/final-*.log`), 11 to 12 s each. The load average
+  was 30 to 34 once the burners had warmed up (12 to 30 in the first 15 runs): the machine was otherwise quiet, well
+  under the 85 to 180 at which the flakes above were seen, so this shows no regression rather than that a load of
+  100 or more is safe. The full `cargo test -p mcp` without burners at a load average of 3 to 5 passed (246 unit,
+  attached 31, camera 2, capture 19, render 28, tools 11) in 2 min 32 s wall, against main 9b6ef58's 3 min 20 s at
+  about 80: the suite's binaries run one after another and their times are mostly fixed waits (capture alone 61 s).
+  Left: a run at a load of 100 or more, when the machine is that busy again.
+- [x] **A split window made an idle headless host yield for nothing when the host answered slowly** (found by
+  `split_here` under load; fixed 2026-12-21). `window::tests::split_here` failed 2 of 90 runs of `window:: remote::`
+  beside 24 burners (load average 65 and 98; logs `mcp-load-flakes-2/target/scratch/logs/{base-48,new-19}.log`). The
+  test's `camera_connect` got "XoDesk moves into its window; call again in a few seconds", which means the host had
+  been asked to yield before the call began, while it held no camera. Verdict: a product race, not test timing. A
+  split window looks at its endpoint every `AGAIN` (`endpoint::seen`), and a host that did not answer within `SEEN`
+  (2 s) counted as one that cannot say, like an older `xodesk mcp`. So the window asked it to yield as at first. A
+  yield then gets `ANSWER` (20 s; 3 s in tests), and an idle headless host gave it: its agents' calls were refused,
+  its downloads stopped, and the window then found the camera still another process's and split again. On a machine
+  slow enough this could repeat every `AGAIN`, against the split's rule of no yield for nothing. Now a look nobody
+  answers in time is `Seen::Silent` and is looked at again at the next `AGAIN`; only an older host
+  (METHOD_NOT_FOUND) or one that closes the connection is still asked. A wedged host that holds the camera is now
+  shown as split ("in use by another process") rather than "did not answer"; the window doesn't host either way.
+  The lease and `RETRY` timing is not involved: an idle host yields at once (no `Busy`, no lease). The lease tests
+  failed in the same two runs only because the same stall hit them. Checked: a 3.5 s stall of the test's runtime
+  right after the headless host starts (all four workers blocked) failed `split_here` in 6 of 6 runs before (the
+  look `Unknown` after 2.08 s, the window then took over) and passed 3 of 3 after. The new `split_slow`, a host
+  that answers the look 0.5 s past `SEEN`, gets no yield. Mutations: `Seen::Silent` not waited on in `looks`, and
+  `seen` mapping silence to `Unknown`; each fails `split_slow` with "only looked at: [look, yield]". Under load:
+  `split_here`, `split_slow` and `split` passed all 30 consecutive runs of `window:: remote::` beside 24 burners
+  (load average 62 to 129, other workers' burners too). Three other tests failed there once each and belong to
+  sibling cards: `remote::tests::idle`, `timed_unbegun` and `lent_then_now`. The unfixed branch had passed
+  `split_here` in 60 of 60 such runs (load average 81 to 131), so the flake is too rare to show the fix by
+  counting. The deterministic stall above is the evidence.
+- [x] **The window's wait to take over a busy host lapsed in tests under load** (OBSERVED 2026-12-21; fixed
+  2026-12-21). `window::tests::lent_then_now` ("still lent": the host's camera Connecting), `lease_from_answer` and
+  `lease_at_answer` ("no longer waits" in the host's log) failed in 4 of 60 runs of `window:: remote::` beside 24
+  busy loops at a load average of 85 to 98 on main, and together in 1 of 30 on `kanban/mcp-load-flakes-2`. Probes in
+  the host's yield and the window's ask loop, 29 runs at a load average of 84 to 131, decided each:
+  - All three: test timing. `lent_then_now`'s window asked every 1.0 to 1.1 s (1.4 s of the test build's 2.5 s
+    wait to spare); the other two ask a fixed `RETRY` after the host's answer (1.5 s to spare). In the failed run on
+    the branch the host logged each test's ask connecting, then 2 s later the lapse and the answer, all three in the
+    same second: the whole test process stalled longer than the wait left, the asks already in hand. The test
+    build's `host::LEASE` is 4 s now (3 s to spare; the app's 15 s leave 10). `lease_from_answer` and
+    `lease_at_answer` check the host's deadline instead of racing it (LEASE after the held write was let go; at least
+    `ACT` past the wait's start after a lend that gave up) and ask again at once; `lent_then_now` waits for the asks
+    to carry the wait a whole `LEASE` past the end it had, not a 3 x `LEASE` sleep.
+  - Product race beside them, in `lent_refused`'s asks: after a lend the window tried its own connect for up to the
+    host's `retry`, then slept a whole `retry`, so its next ask came two `retry`s after the answer the wait counts
+    from (0.48 to 0.50 s of 2.5 s to spare in every run; in the app 5 of 15 s). A delay past that lapses the wait
+    while the window waits: the host takes the camera back and connects under it. The window now waits only the rest
+    of the `retry` after the claim. `lent_asks_on_time` (claim refused for the whole `retry`) reads the steps of the
+    host's deadline: under two `retry`s.
+
+  Checked: the four tests passed all 40 consecutive runs of `window:: remote::` beside 24 busy loops, other workers'
+  jobs on the machine too, at a load average of 49 to 130 (one run failed in `remote::tests::dies_at_once` and
+  `encoder_idle`, outside this item). Mutations: no renewal at the answer (`lease_at_answer` fails), nor at the lend
+  (`lease_from_answer` fails), an ask that keeps the wait's end (`lent_then_now` fails at "still lent"), the
+  window's sleep a whole `retry` after the claim (`lent_asks_on_time` fails, 2.00 s, 3 of 3). Not done: a stall of
+  the test process longer than 3 s would still lapse a wait; the app's 10 s margin was not tested under load.
+- [x] **Rare mcp load flakes on main** (seen once each in 60 runs of `window:: remote::` beside 24 burners on bafa497,
+  none in 30 on `kanban/mcp-load-flakes-2`; fixed 2026-12-21 on `kanban/mcp-rare-flakes`, first on that branch, then
+  rebased onto main once main had it). Verdicts: (a) fixed by `kanban/mcp-load-flakes-2`, (b) test timing, (c) a
+  product race. None was (c).
+
+  | Test (`window::` but last)   | Failure on bafa497                         | Verdict  | Change                     |
+  |-------------------------------|--------------------------------------------|----------|----------------------------|
+  | `lent_again`                  | "tried again while it waits"               | (b)      | `Sim::refuse`              |
+  | `split`                       | not hosting 10 s after the user's Connect  | (b)      | 30 s wait, more said       |
+  | `unplugged`                   | `assert!(done)` after `end(hs, END)`       | (b)      | `end(hs, ENDS)`; watched   |
+  | `yield_stuck`                 | `assert!(done)` after `end(hs, END)`       | (b)      | `end(hs, ENDS)`            |
+  | `end_in_attach`               | "the socket went with the attach" (1 s)    | (a), (b) | 10 s wait; end in END      |
+  | `timed_unbegun`               | Busy, recording since 8.05 s, until 119.95 | (b)      | sim capture's `held`       |
+  | `remote::tests::dies_at_once` | `retry_in` 1.32 s, not over `RETRY[0]`     | (b)      | checked against time since |
+
+  - `lent_again`: the test lifted the sim's claim after a 400 ms sleep, under load after the lend's claim (the host's
+    1 s `RETRY`) and its last plain connect had gone; a lend is claimed once, by design. `Sim::refuse` refuses the
+    next n connects instead: the first claim is refused, the next goes through, whenever they come.
+  - `split`, `unplugged`, `yield_stuck`: all in run 60, with `encoder_idle` and `lost_submit_window`, whose fake
+    renders went 3 to 8 times slow then. `end_blocking` kept its bound (the helper's 10 s check passed); only the end
+    task was not done within END's 7 s, and `yield_stuck`'s end has nothing to wait for (the takeover aborted, no
+    host): its runtime did not get to run, no end deadline was overrun. The two end with `ENDS` (30 s; the end has to
+    finish, END's bound is not what they test), the helper allows 10 s past any bound, and `split` waits 30 s for
+    Hosting, as the file's other waits do, printing the camera's state and notes if not.
+  - `unplugged`, too (in review, once, at a load of 90 to 120): after a fixed `RETRY * 3` sleep it asserted one look at
+    `Waiting { !lent }`, but a re-ask past `endpoint::ANSWER` (3 s) under load leaves the window `Client { "did not
+    answer within 3 s" }` until its next ask after `AGAIN`, which is ordinary behaviour. The test now watches the whole
+    `RETRY * 3`: each look is `Waiting { !lent }` or that `Client`, the host's lease is never lent, and the host's and
+    window's connections stay `(On, Off)`. Take over now counts only while `Waiting`, so it is pressed again until the
+    window hosts.
+  - `end_in_attach`: a listener's drop left the socket's file for good when a fork held a copy of the election's lock
+    (034a9b1 waits for forks now), or 1 s was short. The kept files stay locked meanwhile, so 10 s still fails an
+    attach that waits for them; its end is bounded by END, not 1 s.
+  - `timed_unbegun`: the fake camera began at its fixed 8 s lag before the busy answer came (the start's 5 s wait, then
+    3 s), and the host counted correctly from the begin. cam's `sim::Capt::held` lets the camera begin when the test
+    says; the check allows for `host::LATE`, past which `until_s` shortens.
+  - `dies_at_once`: `retry_in` counts down, and was read 1.7 s after the second failure. The check is that `retry_in`
+    and the time since the second check began add up to at least `RETRY[1]`.
+
+  Checked: the 7 tests (`--exact`) 60 runs beside 24 burners at a load average of 109 to 134 (other workers' jobs
+  too), all passed; 15 runs of all of `window:: remote::` at 112 to 131 passed too, with a probe in the tests' scope
+  that saw no wake 300 ms late, and no end in them took over 1.6 s, so that stall was not reproduced. Mutations, each
+  failing its test: a lend's claim not tried again (`lent_again`), an unbegun recording counted from its ask
+  (`timed_unbegun`), the sim's `held` ignored (`timed_unbegun`, capturing at once), the second failure scheduled at
+  `RETRY[0]` (`dies_at_once`), the window asking with `want_camera: true` (`unplugged`: caught by its state check, and
+  by "never lent" with the state check disabled). After the rebase onto main 9b6ef58, the 7 tests 60 runs beside 24
+  burners (load 32 to 52) and 60 beside 48 (35 to 57; the machine was otherwise quieter than before), all passed.
+  Left: what slowed run 60 is not known; other `assert!(done)` after
+  `end(hs, END)` in `window/tests.rs` share that exposure.
 - [x] **A headless host never cancelled the run of a submit under way at a device loss** (found in M4 stage 4b's fix
   round, the same since M3; fixed 2026-12-15): `Shared::lost` marked the job, so it was settled failed with the loss
   `GRACE` after, but no cancel reached the run its submit then returned (the runs already on their lanes are
@@ -1847,17 +2492,17 @@ format the SD card.
   emptied the album since (also with the Library showing, or an album relisted shorter). The tiles are now made at the
   top of `Library::browse`; `library::tests::album_gone` panicked before the fix.
 
-- [x] **Hook runs and the real X5** (the user, 2026-12-01: build it). An app run under `X5DESK_TEST` with `camera=` and
+- [x] **Hook runs and the real X5** (the user, 2026-12-01: build it). An app run under `XODESK_TEST` with `camera=` and
   no `replay=` used to follow the real USB bus and auto-connect (the stage-1 screenshots of 2026-11-29 connected to the
   plugged-in X5 and set its clock). Now a hook run reaches a real camera only with the token `realcam`: without it the
   app follows no USB bus (also when `replay=`'s simulator fails to open), connects nothing over USB or Wi-Fi, opens no
-  Bluetooth adapter and no Webcam Mode UVC device, and says on stderr what its tokens asked for; `x5desk mcp` under
-  `X5DESK_TEST` without `--sim` likewise (no bus, mount table or connect). `replay=`, `ble=sim|sta`, `webcam=<file>`,
+  Bluetooth adapter and no Webcam Mode UVC device, and says on stderr what its tokens asked for; `xodesk mcp` under
+  `XODESK_TEST` without `--sim` likewise (no bus, mount table or connect). `replay=`, `ble=sim|sta`, `webcam=<file>`,
   `mount=<dir>` and `--sim` stand in as before; the cargo tests with `X5_CAMERA*` are unchanged. Since 2026-12-02
   `realcam` reads the mount table too (`main::disks`), so the X5 in U-disk mode shows.
 - [ ] **Wi-Fi tests in station mode** on the home network, which needs its credentials from the user. Never join the
   camera's own access point: it takes this machine offline.
-- [x] **Activation.** Dropped (the user, 2026-11-29): x5desk does no camera activation. The question was how the
+- [x] **Activation.** Dropped (the user, 2026-11-29): XoDesk does no camera activation. The question was how the
   firmware reacts to setting 19 = 0 or 100 (`WRITE_SETTINGS[19]`).
 - [x] **Untried settings** (2026-11-29, fw v1.13.21; logs in `target/cam-scratch/logs`). The Insta360 app writes none
   of 14 (mute), 76 (flicker), 88 (language), 66 (video encoding), 17 (button press) for the X5 (mute and language have
@@ -1883,10 +2528,11 @@ format the SD card.
     AEB night, star trails, loop and dash-cam recordings, split files.
   - Favourites: reading (201) works; setting (176) answers 400 on and off, with the album URI and with the camera's
     own path, so it stays behind `untested`. After deleting marked test files the camera kept their 7 entries.
-  - Audio mode: every X5 file on hand is 9 (AI wind reduction). `/CONF` has no audio key and the app writes no audio
-    setting (it parses option 109, wind reduction, and never writes it). Open: 10 and 11, from the camera's own audio
-    setting on its screen, a short clip per value (the user).
-- [x] **Firmware file.** Dropped (the user, 2026-11-29): x5desk does no firmware updates. Left unread: the X5 `.bin`'s
+  - Audio mode (#61): 9 is AI wind reduction (every two-channel X5 file on hand), 10 the 360° audio setting
+    ("Four-channel AAC", above). `/CONF` has no audio key and the app writes no audio setting (it parses option 109,
+    wind reduction, and never writes it). Open: 11, from the camera's own audio setting on its screen, a short clip
+    (the user).
+- [x] **Firmware file.** Dropped (the user, 2026-11-29): XoDesk does no firmware updates. Left unread: the X5 `.bin`'s
   format and signature checks; request 235 exists, but an upload goes to `/upload_fw` with no control message before it.
 
 ## Host
@@ -1935,7 +2581,7 @@ format the SD card.
   (`settings::alerts`, `ask`; the user: "yes to the alert"). When the check passed over the GPU the start would have
   taken, the alert names it and the check's words, says which GPU runs now, and offers Keep using this one for now (it
   checks again at the next start) or Always use this one (the Settings pick). With none passing, or `--gpu`'s failing,
-  it says x5desk runs on that GPU anyway and video may not decode or show right, with OK alone. No Try again: no marker
+  it says XoDesk runs on that GPU anyway and video may not decode or show right, with OK alone. No Try again: no marker
   keeps the failed GPU out, so the next start tries it first anyway. Once per start (`settings::Check::chose`); a lost
   GPU's alert first, the check's once that is answered, none after Try the lost one again. Hook `check=keep|always`
   (`settings::tests::check_alert`, no GPU; `agent::tests::window_failed`). The app's tests on the Radeon after the

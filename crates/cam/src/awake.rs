@@ -63,13 +63,13 @@ mod mac {
 
     pub static HOLD: Act = Act {
         on: Mutex::new((0, None)),
-        why: "x5desk: an export, analysis, live output or download runs",
+        why: "xodesk: an export, analysis, live output or download runs",
         opts: NSActivityOptions::UserInitiatedAllowingIdleSystemSleep,
     };
 
     pub static KEEP: Act = Act {
         on: Mutex::new((0, None)),
-        why: "x5desk: an agent's render runs",
+        why: "xodesk: an agent's render runs",
         opts: NSActivityOptions::UserInitiated,
     };
 

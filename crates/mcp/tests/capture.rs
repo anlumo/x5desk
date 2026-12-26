@@ -146,7 +146,7 @@ fn clockless(h: &Host) {
     }
 }
 
-/// The capture state, the modes and settings with what x5desk ran on an X5; a tested setting written and read back,
+/// The capture state, the modes and settings with what XoDesk ran on an X5; a tested setting written and read back,
 /// untested, unknown and disallowed ones refused before anything goes out; a photo answered with its key and
 /// downloadable; modes by name or label, live and untested modes refused; a setting fixed by another, a read-only
 /// one; a recording that keeps the camera's mode and settings and the camera itself, a highlight, its stop with the
@@ -207,7 +207,7 @@ async fn capture() {
         (
             "exposure_bias",
             json!("0.3"),
-            "`x5desk mcp enable --tiers read,local,camera,untested`",
+            "`xodesk mcp enable --tiers read,local,camera,untested`",
         ),
         ("white_balance", json!(1234), "not allowed"),
         ("record_resolution", json!("5760_2880_30"), "has no setting"),
@@ -956,7 +956,7 @@ async fn reconnect_unread() {
 /// keep it), one whose file changed meanwhile is not, and stays on the camera.
 #[tokio::test(flavor = "multi_thread")]
 async fn verified_later() {
-    let d = std::env::temp_dir().join(format!("x5desk-mcp-verified-{}", std::process::id()));
+    let d = std::env::temp_dir().join(format!("xodesk-mcp-verified-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     let mk = async || {
         Host::new(Opts {

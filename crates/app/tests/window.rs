@@ -1,9 +1,9 @@
-//! x5desk's window hosting agents end to end (unix): the real binary's window under the test hook with
-//! `X5DESK_MCP_ENDPOINT` on a socket in a temp dir, its camera mcp's simulated X5 (`msim=<dir>`, one camera with the
-//! `x5desk mcp --sim` processes given `X5DESK_TEST=mcp-sim-dir=<dir>`: its `usb.lock`, its `camera.log`), its agents'
+//! XoDesk's window hosting agents end to end (unix): the real binary's window under the test hook with
+//! `XODESK_MCP_ENDPOINT` on a socket in a temp dir, its camera mcp's simulated X5 (`msim=<dir>`, one camera with the
+//! `xodesk mcp --sim` processes given `XODESK_TEST=mcp-sim-dir=<dir>`: its `usb.lock`, its `camera.log`), its agents'
 //! files and tiers file in `agents=<dir>`, closed by the hook's `close=<file>`. Home, config, cache, data, runtime and
 //! temp dirs point into the temp dir (on macOS `CFFIXED_USER_HOME` too); no real camera, no user's endpoint. Clients
-//! are `x5desk mcp --sim` processes driven over stdio with JSON-RPC lines (2025-11-25, and 2026-07-28 with `_meta`):
+//! are `xodesk mcp --sim` processes driven over stdio with JSON-RPC lines (2025-11-25, and 2026-07-28 with `_meta`):
 //! - `hosts`: `status.host.kind` is `window` for both; the window's own connect, the only one with the clock (an
 //!   agent's connect sets none); `album_download` into the agent folder over the window's lane; `capture_mode` through
 //!   its capture worker; a `render_still` on synth runs in a `render-worker` child of the window (its pid in the log,
@@ -16,7 +16,7 @@
 //! - `sigterm`: SIGTERM to the window mid-export (the crash path), holding the camera: of two fronts one finds its
 //!   socket stale and hosts headless, the other proxies to it; the export the window's worker ran is settled as its
 //!   host's leaving it, the worker gone, `usb.lock` free.
-//! - `split`: another `x5desk mcp` on another endpoint holds the camera: the window refuses to host and says why.
+//! - `split`: another `xodesk mcp` on another endpoint holds the camera: the window refuses to host and says why.
 //! - `splitkept`: the same with the kept files shared (Linux's split: two XDG_RUNTIME_DIRs, one XDG_CONFIG_HOME): the
 //!   window waits for them, keeps its own in memory and refuses; the other host's jobs and files untouched.
 //! - `activity`: Activity's connection reaches the window's host: its reading shows an agent's export running, and its
@@ -28,17 +28,18 @@
 //!   cancels it over the endpoint; the window then takes over and Activity reads and cancels the next export over the
 //!   window's own connection, the window not restarted.
 //! - `card`: Settings' AI agents' line on the window's hosting (said on stderr under the hook): hosting with its
-//!   agents counted, a second window, an older `x5desk mcp` (a host the test plays), the split endpoint.
+//!   agents counted, a second window, an older `xodesk mcp` (a host the test plays), the split endpoint.
 //! - `second`: a second window on the endpoint stays a client and says why; its own camera auto-connects.
-//! - `noep`: the hook without `X5DESK_MCP_ENDPOINT`: nobody hosts, the camera auto-connects at once.
+//! - `noep`: the hook without `XODESK_MCP_ENDPOINT`: nobody hosts, the camera auto-connects at once.
 //! - `uses`: the window uses its camera's session (the Camera place with its live preview asked for; the Camera place
 //!   alone; an output on the preview alone): an agent's camera_release leaves it.
 //! - `encoding`: the window's user's export runs (begun once the render worker is warm, on the window's `--gpu` pick):
 //!   an agent's export is held back until it ended.
 //! - `tiers`: the tiers are `<agents>/mcp`'s: none lists no tools, `read` its tools alone; closed with no client, its
 //!   socket is gone.
-//! - `lost`: the lost GPU alert's restart (`on_exit`) and egui's panic on a lost device (the window's drop) each end
-//!   the hosting, an agent's export settled as the window's close; a window started again takes over.
+//! - `lost`: the lost GPU alert holds the menus' keys (`keys=`) and the Viewer's Space until Escape keeps this GPU for
+//!   now; its restart (`on_exit`) and egui's panic on a lost device (the window's drop) each end the hosting, an
+//!   agent's export settled as the window's close; a window started again takes over.
 //! - `proxygpu` (R1, issue 17): a headless host that rendered yields to the window; its process (the same pid) then
 //!   holds no GPU device and less memory (its front started itself again), a descriptor it inherited still open (an
 //!   AppImage's keepalive pipe), an `--allow-dir` gone meanwhile only said, and once the window closed it hosts and
@@ -79,12 +80,13 @@
 //!   closes by itself.
 //! - `noquit`: nothing unfinished: the close goes straight on, no question; also with an agent's download running
 //!   (downloads go on with the next host).
-//! - `quitshot`: a screenshot of the question over the user's export (`X5DESK_SHOT`, waiting for the question), the
+//! - `quitshot`: a screenshot of the question over the user's export (`XODESK_SHOT`, waiting for the question), the
 //!   screenshot's close going through without asking again.
 //! - `quitcl`: the window as a headless host's client while that runs an agent's export: a close asks nothing; with
 //!   the user's own export running in the window, it asks about that alone and `now` closes.
 //! - `quitrtmp`: the window streams to RTMP (`rtmp=`, a port nothing listens on: its publisher keeps trying) and holds
-//!   an agent's export back: the question says the export waits for the stream, and `when-done` closes at once.
+//!   an agent's export back: the question says the export waits for the stream, then the live outputs' line (Go live
+//!   is on), and `when-done` closes at once.
 //! - `hidden`: the window minimised (`min=`) still answers host-thread tools (`status`, `camera_status`, `job_list`,
 //!   `album_download`) while it draws no UI pass; a close asked while it is minimised restores it and asks, on macOS
 //!   AppKit's occlusion read by the passes that ran while it was hidden (`main::hidden`), fewer than ten a second (no
@@ -94,29 +96,144 @@
 //! - `reroute` (macOS): the app menu's Quit pressed as Cmd-Q presses it (the hook's `askquit=`) asks; a plain
 //!   kAEQuitApplication to the window's pid asks (the window's own, the hook's `aequit=`; the test's own only where
 //!   sending it needs no consent prompt, `AEDeterminePermissionToAutomateTarget` asked not to ask, else said and left
-//!   out), also while the app is hidden (the hook's `hide=`: it is unhidden to ask); a kAEOpenDocuments (the hook's
-//!   `aeopen=`) still reaches the window; once the Library is idle with that file, one whose reason is a logout goes
-//!   on without asking (`on_exit`'s hand-back).
+//!   out), also while the app is hidden (the hook's `hide=`: it is unhidden to ask), each quit's handler saying what
+//!   it did to show the window; a kAEOpenDocuments (the hook's `aeopen=`) still reaches the window; once the Library
+//!   is idle with that file and the window minimised with another app in front, one whose reason is a logout goes on
+//!   without asking and by no handler that shows the window (no handler's line; `on_exit`'s hand-back).
+//! - `quitmin` (macOS, S9's check by hand): the window minimised as by its yellow button (the hook's `minfile=`, which
+//!   egui does not hear of) while an agent's export runs; the Dock's Quit (`aequit=`) with another app in front
+//!   (`away`) and Cmd-Q (`askquit=`) with XoDesk in front have their handler restore it and activate the app before
+//!   it asks (`xodesk: finder: quit: …`), and a close the handler never saw (`askclose=`) is restored by the pass;
+//!   each question drawn and answered by its buttons (`press=`: `quit-cancel` twice, then `quit-now`).
+//! - `minidle` (macOS): minimised by `min=` (egui's own minimise) and restored as from the Dock (`minfile=`'s
+//!   `restore`): shown again; then minimised with another app in front, the Dock's Quit with nothing unfinished leaves
+//!   it minimised, and it closes unseen with no question.
+//! - `quithand` (macOS): the pass's own restore left out (the hook's `norestore`), the user's own export running and
+//!   no agent's job: the Dock's Quit on the window minimised with another app in front has its handler restore it
+//!   (`status` shown again) and activate the app (not reached where macOS's cooperative activation refuses the app's
+//!   own quit event on an unlocked screen: by hand the Dock's real Quit activated XoDesk), and on the app hidden
+//!   (Cmd-H) unhide it (the pass says the app shown; its activation alone unhides it too), each before the question,
+//!   which lists the user's export (`finder::ASKS`, the pass's word, which counts it).
+//! - `unsaved` (the menus' stage 1): a recording on the timeline (`clip=`) leaves the project with changes not saved: a
+//!   close (`askclose=`, repeatable) asks about them first (`press=`'s `unsaved-cancel` keeps the window; the Project
+//!   popup opened under it takes no press of its New or Open…), so do the Project popup's New and Open… (`project`,
+//!   `project-new`, `project-open`); a close while New's question is up takes it over, and its Don't Save closes, no
+//!   quit question with nothing running; Save on a titled project (`esave=`, then `project=`) from the Library shows
+//!   the Edit place, writes the file and closes; with an agent's export, Don't Save then the quit question, whose
+//!   Cancel keeps the window and the changes (asked again); a saved project (`esave=`) with an agent's export, the
+//!   project changed under the quit question (`pedit=`): a close meanwhile raises no second question, Quit now and the
+//!   end of Quit when done's wait (the agent's cancel) ask about the change first, the window kept; a live output alone
+//!   (`rtmp=`): the quit question with the outputs' line and no Quit when done. macOS, the pass's own restore left out
+//!   (`norestore`): the Dock's Quit on the window minimised with another app in front has its handler restore it for
+//!   the live output alone and for the changes alone (`finder::ASKS`), Cmd-Q on the hidden app unhides it; a logout's
+//!   quit (`rlgo`) asks nothing, the changes lost, by no handler; the hook's change (`pedit=`) on a saved project waits
+//!   while the window is minimised (`min=`: no logic-only pass makes it), is made once restored, the close button's dot
+//!   with it, and the Dock's Quit on the window minimised again has its handler restore it for the change. The screens'
+//!   keys under the question (`keys=`, `at=1` inside the clip): S splits nothing and F10 and the logo open nothing
+//!   while it asks; once cancelled F10 opens the logo's popup, under which S splits nothing, and closes it, S splits,
+//!   Cmd/Ctrl+W asks as a close does, and Ctrl+Q off macOS too (Cmd-Q as an egui event alone does nothing on macOS,
+//!   where it is winit's menu's); Cmd/Ctrl+N and the popup's Open Project… (`menu=`) ask first, Cancel keeping the
+//!   project; under the quit question (an agent's export) F10 and Cmd/Ctrl+1 do nothing. On macOS through the bar too:
+//!   `unsavedbar`, below.
+//! - `menukeys` (the menus' stage 2: the keymap through `keys=`, egui's layer, `menubar=off`): with a clip (undo 1,
+//!   redo 0) Cmd/Ctrl+Shift+Z runs nothing and leaves the history; Cmd/Ctrl+Z undoes the editor's step and Cmd/Ctrl+Y
+//!   redoes it; Cmd/Ctrl+1 and +2 run their places once each; Cmd/Ctrl+E opens the Export sheet, which holds Cmd/
+//!   Ctrl+1 until Escape closes it (`menudump=`); Cmd/Ctrl+1 and Cmd/Ctrl+E typed in one pass on the Edit place: the
+//!   Library shown, Export… checked against its state, off; in the Library's search field (`press=search`) Cmd/Ctrl+Z
+//!   undoes the typing, timing-proof (TextEdit's undo point waits for 1 s of the same text); on Linux Ctrl+W deletes a
+//!   word there (`xodesk: menu: ran`, eight in all).
+//! - `popup` (the menus' stage 4: the logo's popup, `menubar=off`): in a window lower than the rail's full height
+//!   (`zoom=2`, the small logo) over the Viewer its keys (F10, the arrows, Space, Escape) neither step nor play, nor
+//!   does Space in the pass of the Escape that closes it, an arrow in F10's pass leaves it open, its Next Frame and
+//!   Play do; View's Edit through it (`menu=`), a disabled item, macOS's own not in it; F10, →, Enter run New Project
+//!   once; Cmd/Ctrl+2 typed while it is open closes it and shows its place once; with a clip S splits nothing under it,
+//!   Cmd/Ctrl+Alt+S runs nothing, its Undo and Redo are the editor's; in the Library's search field they are the
+//!   field's (Undo by F10, ↓, → and Enter, timing-proof; Cmd/Ctrl+Z typed while it is open; Undo, then Redo in one
+//!   `menu=` file), typing goes on there after Escape, over what was selected, and after a pick, its Select All selects
+//!   the field's text; Cmd/Ctrl+Z in the pass after Cmd/Ctrl+2 left the field is the editor's; on Linux Ctrl+W deletes
+//!   a word there.
+//! - `menushutter` (the logo's popup, `menu=` with `menubar=off`; on macOS through the bar's items in `menushutterbar`,
+//!   below): on the simulated camera in Photo mode the shutter takes one photo (on its shared card); picked, then the
+//!   rail's Library pressed in the pass the press waits in, it is dropped (`not drawn`) and the shutter drawn again
+//!   takes none; on another place it is disabled and takes none; Space typed in the popup over the shutter takes none;
+//!   recording in Video mode Mark Highlight runs once.
+//! - macOS's menu bar (the menus' stage 3, `menu/mac.rs`; `menu=` performs the bar's items, `menudump=` compares the
+//!   bar with the table after its steps, `keys=` sends real presses: CGEvents made in the process, never posted):
+//!   `menubar` (the dump without a mismatch, the keys' case exact, Quit last and rerouted, the second keys hidden items
+//!   matched while hidden, the plain keys' items keyless, shown while their menu is open and keyless again once it
+//!   closed, the Services, Windows and Help menus ours, no Edit extras of AppKit's, no tab items, the Edit responder in
+//!   its slot and back there the pass after the dump's `unchain`, no defaults file written, the logo no button and no
+//!   popup of it), `menuplaces` (the places and Settings by key and item, Help's pages, the sizes' keys, a US
+//!   Shift-Cmd-0 running nothing, Cmd-0 then Actual Size's; full screen with `X5_MENU_FULLSCREEN=1`), `menutext` (a
+//!   disabled Undo's Cmd-Z runs nothing, its action never performed; the search field's own undo through the bar;
+//!   Undo's and Redo's titles ours again after a native panel's; ← moving its cursor; cut and paste with
+//!   `X5_MENU_CLIPBOARD=1`; Cmd-A the bar's Select All; the commands run, counted once settled), `menuedit` (S, Cmd-Z,
+//!   Shift-Cmd-Z, Cmd-Y, a disabled Redo's Shift-Cmd-Z, Split Clip's item, Cmd-S, ⌫ on the Edit place, the close
+//!   button's dot gone with the save and back with the ⌫; the commands run, counted once settled), `menumin` (a
+//!   minimised window shown first by Settings' item and focused for that, `refocus fronted`; Cmd-M), `menumodal` (the
+//!   items under the quit question, AppKit's as AppKit validates them, the Library's item never performed by Cmd-1),
+//!   `menugb` (Minimise, retitled after `setlang=`), `menushutterbar` (`menushutter` through the bar's items: the
+//!   shutter's off elsewhere on the bar's side and never performed; minimised once recording shows (`minfile=`, as the
+//!   user minimises it), Mark Highlight runs within 2 s and the window stays so, Undo's item is disabled, the Library's
+//!   shows the window first and focuses it for that), `unsavedbar` (`unsaved`'s New Project's, Open Project…'s and
+//!   Close Window's items, Cmd-N and Cmd-W ask first, Cancel keeping the project); `reroute` also performs the bar's
+//!   Quit.
+//! - `menuextras` (the menus' stage 5): File › Open Recent, Edit › Find… and the Stream menu, on macOS through the bar
+//!   (`menu=` performs the bar's items, Open Recent's once its `menuNeedsUpdate:` built them, `menu=` building them
+//!   first; `keys=` real presses), then with `menubar=off` through the popup, as off macOS: two synthetic recordings of
+//!   one name in two folders opened as the user opens them (`uopen=`); the older one's item, before any dump, picked on
+//!   the Edit place, opens it (`menu: file.recent.1: opens <it>`, the Library shown, `library: shows: <it>`), through
+//!   the bar on the window minimised as by its yellow button (`minfile=`), shown first and focused for that (`refocus
+//!   fronted`); Open Recent's items newest first, told apart by their folders, before Clear Menu, as the dump has them
+//!   (the bar's side too, no mismatch, and in that order, `menu: dump: file.recent items: …`); Go Live with RTMP
+//!   switched on and waiting for it (`notlive`, to a local port nothing listens on: no network) puts the stream live
+//!   (Go Live off, Stop Streaming on) and the output thread runs it (its line with RTMP), Stop Streaming stops it (a
+//!   line without); a file renamed away is off (the bar's item too) and its item runs nothing (`menu: file.recent.1:
+//!   disabled`); Clear Menu leaves Clear Menu alone, off (the bar holds nothing else), no first file's item to pick,
+//!   and the recents none at the end, while the editor's media keep the recording opened; Cmd/Ctrl+F on the Stream
+//!   place shows the Library's browser with its search field focused, no picture search made by it, typing going there,
+//!   and through the popup (Escape, Tab to the logo, F10, Edit › Find… by the keys, run once) it ends there too, not on
+//!   the logo the popup found and gives back; the close waits for the picture search the word typed started (`library:
+//!   picture search: done`).
+//!
+//! The menu cases on egui's layer (`menukeys`, `popup`, `menushutter`, `menuextras`'s popup window, `unsaved`'s key
+//! step, the key steps of `disc`, `headstop` and `lost`: `menubar=off`, egui's events and the logo's popup; `discmenu`
+//! off macOS) need no check of theirs the app active, so they run on a locked screen too. They take the focus where a
+//! step closes the window (`unsaved`'s Cmd/Ctrl+W, and Ctrl+Q off macOS: the quit trigger activates the app and focuses
+//! the window, as `askclose=` does). The cases through macOS's bar (the stage-3 cases above, `menuextras`'s bar window,
+//! whose items all show something, and on macOS `discmenu`, whose `menu=` performs the bar's Disconnect: it shows
+//! something, so it needs no key window and runs on a locked screen too) take the focus at each `menu=`, `menudump=`
+//! and `keys=` (the hook activates the app as a click would, and says whether the window is key, else whether the app
+//! is active); a check that needs the window key (an item on the window's content, a key its view gets) is not reached
+//! when the screen shows nothing or the app was not activated (another app stays in front: macOS's cooperative
+//! activation), the case saying why and stopping there; the app active without the window key fails. Their keys are a
+//! US layout's (`menu::mac::cg_key`'s codes, and the dump's keys as the table writes them): with another keyboard
+//! layout (the window says its id, `xodesk: menu: layout <id>`; US and ABC are taken) they are not reached either.
 //!
 //! Stage 7b's cases press the window's buttons by name (the hook's `press=`) and read what its agents' parts say on
-//! stderr, as drawn (`x5desk: activity: head: …`, `camera: wait: …`, `capture: agent: …`, `library: note: …`):
+//! stderr, as drawn (`xodesk: activity: head: …`, `camera: wait: …`, `capture: agent: …`, `library: note: …`):
 //! - `head`: Activity's Agents header while the window hosts (its line with the agents counted, Pause, Stop agents'
 //!   jobs, the lasting stop, the recent calls, Show log, in that order; no memory note, its kept files its own); a
 //!   call with a marker password in its arguments shown scrubbed and the marker nowhere in the window's output (R6);
 //!   Pause refuses the agent's export in Pause's words, Resume lets it on, neither writes the tiers file or the
 //!   window's config; Show log names the agents' log.
-//! - `headstop`: Stop agents' jobs asks first, listing an agent's export, recording and slow download; Cancel leaves
-//!   them; Stop pauses agents (said before the rest), cancels the export and the download, stops the recording (its
-//!   clip on the card), and writes neither the tiers file nor the window's config.
+//! - `headstop`: Stop agents' jobs asks first, listing an agent's export, recording and slow download, the menus' keys
+//!   held meanwhile; Cancel leaves them; Stop pauses agents (said before the rest), cancels the export and the
+//!   download, stops the recording (its clip on the card), and writes neither the tiers file nor the window's config.
 //! - `headtake`: a headless host's export makes the window wait: the header says what for, with Take over now
 //!   (Settings' line too, `cardtake`); pressed, the export ends with `host::TOOK` and the window hosts.
 //! - `headretry`: the endpoint's dir missing, the window cannot host, with Retry (header and `cardretry`); nothing
 //!   asks again by itself; once the dir is made, Retry hosts.
 //! - `headmem`: the agents' kept files held by another process (the test): the header's memory note.
-//! - `headshot`: a screenshot of the header, paused and with a call (`X5DESK_SHOT`, gated by `shotgate=`).
-//! - `disc`: with an agent's recording on the window's camera Disconnect asks; Cancel leaves it recording and
-//!   connected; Stop it and disconnect pauses agents (said before the stop), stops the recording (its clip on the
-//!   card), then disconnects; without one (`disc-none`) Disconnect asks nothing.
+//! - `headshot`: a screenshot of the header, paused and with a call (`XODESK_SHOT`, gated by `shotgate=`).
+//! - `disc`: with an agent's recording on the window's camera Disconnect asks, the menus' keys held meanwhile; Cancel
+//!   leaves it recording and connected; Stop it and disconnect pauses agents (said before the stop), stops the
+//!   recording (its clip on the card), then disconnects; without one (`disc-none`) Disconnect asks nothing, and the
+//!   camera's own question (Sync time…) holds the menus' keys while it shows, not once Escape answered it; over a
+//!   recording opened meanwhile (`uopen=`) it holds the Viewer's Space and → too.
+//! - `discmenu`: the menus' Disconnect (`menu=`; on macOS the bar's item) on the Library, the agent's recording begun
+//!   after the window left the Camera place, asks all the same; Cancel leaves it recording; after the agent's own stop
+//!   it disconnects at once.
 //! - `discend`: the question withdrawn once the agent's own stop ended the recording: the Disconnect goes as without
 //!   one, agents not paused.
 //! - `discshot`: a screenshot of the Disconnect question; the screenshot's close asks nothing.
@@ -130,8 +247,8 @@
 //! Stage 8b's cases drive the window's Viewer through the player tier (its tiers file with `player`):
 //! - `player`: an agent's `open_file` keeps the window's place (on Settings: no `tab:` line), the Viewer says "Opened
 //!   by an agent" once shown (the rail's Library pressed, `press=rail-library`); `seek` and `view_frame` (JPEGs that
-//!   differ between two times and two `set_view`s, on synth300 striped), `play`, `pause`; the user's own open
-//!   (`uopen=`) clears the label; the recents hold no agent's open; closed, a headless host answers "needs x5desk's
+//!   differ between two times and two `set_view`s, on synth300 patterned), `play`, `pause`; the user's own open
+//!   (`uopen=`) clears the label; the recents hold no agent's open; closed, a headless host answers "needs XoDesk's
 //!   window".
 //! - `playermin`: minimised (`min=`), `open_file` and `view_frame` work (the picture, turned by `set_view`) and the
 //!   window stays minimised; `play` refused.
@@ -143,7 +260,12 @@
 //! Not libtest (`harness = false`), as the Syphon test: the cases run one after another (each opens the GPU: a window
 //! and a render worker), and where no display exists (no GUI session on macOS, no `DISPLAY` on Linux) it says so and
 //! passes. It reads libtest's arguments as one test named `window` would ([`wanted`]); `X5_WINDOW_CASES=<name>,…` runs
-//! those cases only.
+//! those cases only. Only checks that the app becomes active can go unreached here, as a locked screen or a sleeping
+//! display keeps it behind (macOS's `quitmin` and `quithand`, [`reached`]; `quithand` also where macOS's cooperative
+//! activation refuses the app's own quit event, [`reached_or`]), and the checks through macOS's bar that need the
+//! window key ([`keyed_check`]): the case goes on (the bar's stops there) and then says `window: <name>: NOT REACHED in
+//! <s> s: <why>` instead of passing, and the run's last line is `window: done in <s> s; NOT REACHED: <name> (<why>)`
+//! instead of `window: passed in <s> s`; cargo still passes.
 //!
 //! Stage 9's opt-in run on a real X5 over USB is `window/x5.rs` (module `unix::x5`, its own file): with
 //! `X5_CAMERA_WINDOW=<scratch dir>` only its cases run (`X5_WINDOW_CASES` narrows them; arguments, a missing display or
@@ -230,6 +352,7 @@ mod unix {
     /// The real-X5 run (`X5_CAMERA_WINDOW`) and its dry run on the simulated camera, in a file of its own.
     mod x5;
 
+    use child::Only;
     use serde_json::{Value, json};
     use std::{
         io::{BufRead, BufReader, Read, Write},
@@ -273,6 +396,8 @@ mod unix {
             return;
         }
         let want = |n: &str| only.as_deref().is_none_or(|o| o.split(',').any(|x| x == n));
+        // the cases not reached here, with why: named in the run's last line too
+        let mut not = vec![];
         for (name, f) in [
             ("hosts", hosts as fn()),
             ("takeover", takeover),
@@ -309,6 +434,23 @@ mod unix {
             ("hidden", hidden),
             ("hiddenwd", hidden_wait),
             ("reroute", reroute),
+            ("quitmin", quit_min),
+            ("minidle", min_idle),
+            ("quithand", quit_hand),
+            ("unsaved", unsaved),
+            ("unsavedbar", unsaved_bar),
+            ("menukeys", menu_keys),
+            ("popup", popup),
+            ("menushutter", menu_shutter),
+            ("menushutterbar", menu_shutter_bar),
+            ("menubar", menu_bar),
+            ("menuplaces", menu_places),
+            ("menutext", menu_text),
+            ("menuedit", menu_edit),
+            ("menumin", menu_min),
+            ("menumodal", menu_modal),
+            ("menugb", menu_gb),
+            ("menuextras", menu_extras),
             ("head", head),
             ("headstop", head_stop),
             ("headtake", head_take),
@@ -316,6 +458,7 @@ mod unix {
             ("headmem", head_memory),
             ("headshot", head_shot),
             ("disc", disc),
+            ("discmenu", disc_menu),
             ("discagain", disc_again),
             ("discend", disc_end),
             ("discshot", disc_shot),
@@ -333,16 +476,144 @@ mod unix {
             }
             let t = Instant::now();
             f();
-            println!(
-                "window: {name}: passed in {:.1} s",
-                t.elapsed().as_secs_f64()
-            );
+            let s = t.elapsed().as_secs_f64();
+            let why = std::mem::take(&mut *UNREACHED.lock().unwrap()).join("; ");
+            match why.is_empty() {
+                false => {
+                    println!("window: {name}: NOT REACHED in {s:.1} s: {why}");
+                    not.push(format!("{name} ({why})"))
+                }
+                true => println!("window: {name}: passed in {s:.1} s"),
+            }
         }
         // the real-X5 run's dry run on the simulated camera: only when `X5_WINDOW_CASES` names its cases
         if x5::named(only.as_deref()) {
             x5::run(x5::Cam::Sim, None, only.as_deref());
         }
-        println!("window: passed in {:.1} s", t0.elapsed().as_secs_f64());
+        // a run with a check not reached did not pass whole: its last line says so (it still does not fail)
+        let s = t0.elapsed().as_secs_f64();
+        match not.is_empty() {
+            true => println!("window: passed in {s:.1} s"),
+            false => println!("window: done in {s:.1} s; NOT REACHED: {}", not.join(", ")),
+        }
+    }
+
+    /// Why the case running could not reach a check here, each part, said by the case loop instead of its passing.
+    static UNREACHED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+    /// Whether what `what` says came out (`ok`); when it did not because the screen shows nothing ([`screen_off`]),
+    /// "not reached" (said, the case going on, the case loop saying it instead of "passed"), else a failure with
+    /// window `w`'s output. Only for what such a screen keeps from coming: the app becoming active (`quitmin`,
+    /// `quithand`); AppKit minimises and restores, and the window draws, on a locked screen too (seen in S9d), so
+    /// those are plain checks.
+    #[cfg(target_os = "macos")]
+    fn reached(ok: bool, what: &str, w: &Win) {
+        if ok {
+            return;
+        }
+        match screen_off() {
+            Some(why) => {
+                let why = format!("{why}: {what}");
+                println!("  not reached: {why}");
+                UNREACHED.lock().unwrap().push(why)
+            }
+            None => panic!("{what}:\n{}", w.out()),
+        }
+    }
+
+    /// [`reached`] for a check that macOS's cooperative activation may also refuse on a screen that shows something:
+    /// then "not reached" too, for `why` (said); never a failure there, so whether the app activates is a by-hand check
+    /// (TODO.md: the Dock's real Quit, which macOS lets activate the app where the app's own quit event cannot).
+    #[cfg(target_os = "macos")]
+    fn reached_or(ok: bool, what: &str, w: &Win, why: &str) {
+        if ok || screen_off().is_some() {
+            return reached(ok, what, w);
+        }
+        let why = format!("{why}: {what}");
+        println!("  not reached: {why}");
+        UNREACHED.lock().unwrap().push(why)
+    }
+
+    /// The hook's file `p` written whole, by a rename (it reads and removes what it finds).
+    fn put(p: &Path, b: &[u8]) {
+        let tmp = p.with_extension("tmp");
+        std::fs::write(&tmp, b).unwrap();
+        std::fs::rename(&tmp, p).unwrap();
+    }
+
+    /// Which of the lines `v` the window's output `o` said last.
+    #[cfg(target_os = "macos")]
+    fn last_of<'a>(o: &str, v: &[&'a str]) -> Option<&'a str> {
+        (v.iter().filter_map(|l| Some((o.rfind(l)?, *l))))
+            .max()
+            .map(|(_, l)| l)
+    }
+
+    /// What macOS's plain Quit's handler did to show the window, at each such quit in the output `o` (`xodesk: finder:
+    /// quit: <what>`).
+    #[cfg(target_os = "macos")]
+    fn quits(o: &str) -> Vec<&str> {
+        o.lines()
+            .filter_map(|l| l.strip_prefix("xodesk: finder: quit: "))
+            .collect()
+    }
+
+    /// Why the screen shows nothing now, if it does not (macOS): the session's screen locked
+    /// (`CGSSessionScreenIsLocked` in `CGSessionCopyCurrentDictionary`), or the main display asleep.
+    #[cfg(target_os = "macos")]
+    fn screen_off() -> Option<&'static str> {
+        use std::ffi::{c_char, c_void};
+        #[link(name = "CoreGraphics", kind = "framework")]
+        unsafe extern "C" {
+            fn CGSessionCopyCurrentDictionary() -> *const c_void;
+            fn CGMainDisplayID() -> u32;
+            fn CGDisplayIsAsleep(display: u32) -> u32;
+        }
+        #[link(name = "CoreFoundation", kind = "framework")]
+        unsafe extern "C" {
+            fn CFRelease(cf: *const c_void);
+            fn CFStringCreateWithCString(
+                a: *const c_void,
+                s: *const c_char,
+                enc: u32,
+            ) -> *const c_void;
+            fn CFDictionaryGetValue(d: *const c_void, k: *const c_void) -> *const c_void;
+            fn CFGetTypeID(cf: *const c_void) -> usize;
+            fn CFBooleanGetTypeID() -> usize;
+            fn CFBooleanGetValue(b: *const c_void) -> u8;
+        }
+        // SAFETY: the session's dictionary (owned, or null) and the key made here (owned, UTF-8: kCFStringEncodingUTF8)
+        // are each released once; the value got is the dictionary's, read as a CFBoolean only if it is one
+        let locked = unsafe {
+            let d = CGSessionCopyCurrentDictionary();
+            if d.is_null() {
+                return Some("no GUI session");
+            }
+            let k = CFStringCreateWithCString(
+                std::ptr::null(),
+                c"CGSSessionScreenIsLocked".as_ptr(),
+                0x0800_0100,
+            );
+            let v = if k.is_null() {
+                k
+            } else {
+                CFDictionaryGetValue(d, k)
+            };
+            let l =
+                !v.is_null() && CFGetTypeID(v) == CFBooleanGetTypeID() && CFBooleanGetValue(v) != 0;
+            if !k.is_null() {
+                CFRelease(k)
+            }
+            CFRelease(d);
+            l
+        };
+        // SAFETY: plain functions of a display's id
+        let asleep = unsafe { CGDisplayIsAsleep(CGMainDisplayID()) != 0 };
+        match (locked, asleep) {
+            (true, _) => Some("the screen is locked"),
+            (_, true) => Some("the display is asleep"),
+            _ => None,
+        }
     }
 
     /// Why no window can open here, if none can: macOS without a GUI session (`CGSessionCopyCurrentDictionary` gives
@@ -418,11 +689,12 @@ mod unix {
             self.t.join(format!("{n}.sock"))
         }
 
-        /// `x5desk` with the case's dirs and endpoint `ep`; its `X5DESK_TEST` `test`.
+        /// `xodesk` with the case's dirs and endpoint `ep`; its `XODESK_TEST` `test`.
         fn cmd(&self, ep: &Path, test: &str) -> Command {
-            let mut c = Command::new(env!("CARGO_BIN_EXE_x5desk"));
-            c.env("X5DESK_MCP_ENDPOINT", ep)
-                .env("X5DESK_TEST", test)
+            let mut c = Command::new(env!("CARGO_BIN_EXE_xodesk"));
+            c.stdio_only()
+                .env("XODESK_MCP_ENDPOINT", ep)
+                .env("XODESK_TEST", test)
                 .env("HOME", self.t.join("home"))
                 .env("CFFIXED_USER_HOME", self.t.join("home"))
                 .env("XDG_CONFIG_HOME", self.t.join("cfg"))
@@ -430,9 +702,9 @@ mod unix {
                 .env("XDG_DATA_HOME", self.t.join("data"))
                 .env("XDG_RUNTIME_DIR", self.t.join("run"))
                 .env("TMPDIR", self.t.join("tmp"))
-                .env("X5DESK_MCP_TIERS", "read,local,camera")
-                .env_remove("X5DESK_SHOT")
-                .env_remove("X5DESK_SHOT_AFTER")
+                .env("XODESK_MCP_TIERS", "read,local,camera")
+                .env_remove("XODESK_SHOT")
+                .env_remove("XODESK_SHOT_AFTER")
                 .env_remove("WAYLAND_DISPLAY")
                 .env_remove("X5_CAMERA")
                 .env_remove("X5_CAMERA_AGENT")
@@ -454,7 +726,7 @@ mod unix {
             self.window_at(name, Some(ep), agents, cam, more, &[])
         }
 
-        /// [`Tmp::window_with`] on endpoint `ep` (none: without `X5DESK_MCP_ENDPOINT`), the files `args` opened.
+        /// [`Tmp::window_with`] on endpoint `ep` (none: without `XODESK_MCP_ENDPOINT`), the files `args` opened.
         fn window_at(
             &self,
             name: &str,
@@ -467,7 +739,7 @@ mod unix {
             self.window_env(name, ep, agents, cam, more, args, &[])
         }
 
-        /// [`Tmp::window_at`] with the environment's `env` too (`X5DESK_SHOT`).
+        /// [`Tmp::window_at`] with the environment's `env` too (`XODESK_SHOT`).
         #[allow(clippy::too_many_arguments)]
         fn window_env(
             &self,
@@ -489,7 +761,7 @@ mod unix {
             let f = std::fs::File::create(&log).unwrap();
             let mut c = self.cmd(ep.unwrap_or(Path::new("")), &test);
             if ep.is_none() {
-                c.env_remove("X5DESK_MCP_ENDPOINT");
+                c.env_remove("XODESK_MCP_ENDPOINT");
             }
             let c = c
                 .envs(env.iter().copied())
@@ -507,7 +779,7 @@ mod unix {
             }
         }
 
-        /// `x5desk mcp --sim` on endpoint `ep`, its simulated camera and kept files in `cam` (`mcp-sim-dir=`), a
+        /// `xodesk mcp --sim` on endpoint `ep`, its simulated camera and kept files in `cam` (`mcp-sim-dir=`), a
         /// 2025-11-25 client unless `modern`.
         fn mcp(&self, ep: &Path, cam: &Path, modern: bool) -> Kid {
             self.mcp_with(ep, cam, modern, "")
@@ -657,7 +929,7 @@ mod unix {
         }
     }
 
-    /// A running `x5desk mcp`: killed and reaped when it drops.
+    /// A running `xodesk mcp`: killed and reaped when it drops.
     struct Kid {
         c: Child,
         stdin: Option<ChildStdin>,
@@ -744,7 +1016,7 @@ mod unix {
                 params["_meta"] = json!({
                     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
                     "io.modelcontextprotocol/clientCapabilities": {},
-                    "io.modelcontextprotocol/clientInfo": { "name": "x5desk-test", "version": "1" },
+                    "io.modelcontextprotocol/clientInfo": { "name": "xodesk-test", "version": "1" },
                 });
             }
             let v = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params });
@@ -776,7 +1048,7 @@ mod unix {
             let p = json!({
                 "protocolVersion": "2025-11-25",
                 "capabilities": {},
-                "clientInfo": { "name": "x5desk-test", "version": "1" },
+                "clientInfo": { "name": "xodesk-test", "version": "1" },
             });
             let id = self.request("initialize", p);
             let r = self.answer(id, 60);
@@ -947,6 +1219,7 @@ mod unix {
     /// Process `pid`'s parent, by `ps`.
     fn ppid(pid: u32) -> Option<u32> {
         let o = Command::new("ps")
+            .stdio_only()
             .args(["-o", "ppid=", "-o", "stat=", "-p", &pid.to_string()])
             .output()
             .ok()?;
@@ -960,6 +1233,7 @@ mod unix {
     /// Process `pid`'s resident memory, MB, by `ps`.
     fn rss(pid: u32) -> f64 {
         let o = Command::new("ps")
+            .stdio_only()
             .args(["-o", "rss=", "-p", &pid.to_string()])
             .output()
             .unwrap();
@@ -977,6 +1251,7 @@ mod unix {
         #[cfg(target_os = "macos")]
         {
             let o = Command::new("ioreg")
+                .stdio_only()
                 .args(["-r", "-c", "IOUserClient", "-d", "1", "-l", "-w0"])
                 .output()
                 .unwrap();
@@ -1024,6 +1299,7 @@ mod unix {
             return format!("RSS {:.0} MB", rss(pid));
         }
         let o = Command::new("footprint")
+            .stdio_only()
             .args(["-p", &pid.to_string()])
             .output();
         let s = o
@@ -1044,13 +1320,14 @@ mod unix {
     /// Process `pid`'s command line, by `ps`.
     fn args(pid: u32) -> String {
         let o = Command::new("ps")
+            .stdio_only()
             .args(["-o", "args=", "-p", &pid.to_string()])
             .output()
             .unwrap();
         String::from_utf8_lossy(&o.stdout).trim().to_string()
     }
 
-    /// The first GPU `x5desk --gpu list` names.
+    /// The first GPU `xodesk --gpu list` names.
     fn first_gpu(t: &Tmp) -> String {
         let o = (t.cmd(Path::new(""), "").args(["--gpu", "list"]).output()).unwrap();
         let s = String::from_utf8_lossy(&o.stdout).to_string();
@@ -1077,7 +1354,7 @@ mod unix {
     fn library(o: &str) -> &str {
         let l = o
             .lines()
-            .find(|l| l.starts_with("x5desk: library: downloaded "));
+            .find(|l| l.starts_with("xodesk: library: downloaded "));
         l.unwrap_or_else(|| panic!("no library line:\n{o}"))
     }
 
@@ -1146,7 +1423,7 @@ mod unix {
         // the window's own connect, with the clock, before it served
         let c = a.ok("camera_status", json!({}));
         assert_eq!(c["connection"], "on", "{c}");
-        assert_eq!(c["session"], "x5desk's window's", "{c}");
+        assert_eq!(c["session"], "XoDesk's window's", "{c}");
         let wp = w.pid();
         assert!(
             until(5.0, || camlog(&d, wp, "clock") == 1),
@@ -1225,7 +1502,7 @@ mod unix {
         println!("  still in worker {wk} by {}", secs(t0));
         // the window's Library and Exports untouched: no media under its home, no job of its Exports (each printed)
         assert_eq!(t.media(), Vec::<PathBuf>::new());
-        assert!(!w.out().contains("x5desk export:"), "{}", w.out());
+        assert!(!w.out().contains("xodesk export:"), "{}", w.out());
         // closed while an agent's export runs in the worker
         let j = exporting(&mut a, &src);
         let id = sock(&ep).expect("the window's socket");
@@ -1234,7 +1511,7 @@ mod unix {
         assert!(x.success(), "{x:?}:\n{}", w.out());
         let o = w.out();
         assert!(
-            o.contains("x5desk: agents: the endpoint handed back in"),
+            o.contains("xodesk: agents: the endpoint handed back in"),
             "{o}"
         );
         println!("  closed in {}", secs(t1));
@@ -1256,12 +1533,12 @@ mod unix {
         let v = a.ok("job_status", json!({ "job": j }));
         assert_eq!(
             (&v["state"], &v["note"]),
-            (&json!("cancelled"), &json!("x5desk's window closed")),
+            (&json!("cancelled"), &json!("XoDesk's window closed")),
             "{v}"
         );
         let part = PathBuf::from(format!("{}.part", v["path"].as_str().unwrap()));
         assert!(!part.exists(), "its .part settled: {}", part.display());
-        assert!(!w.out().contains("x5desk export:"), "{}", w.out());
+        assert!(!w.out().contains("xodesk export:"), "{}", w.out());
         assert!(a.close().success(), "{}", a.stderr());
         assert!(b.close().success(), "{}", b.stderr());
         assert_eq!(t.media(), Vec::<PathBuf>::new());
@@ -1301,7 +1578,7 @@ mod unix {
         let e = a.stderr();
         let (went, took) = (
             e.find("; electing again"),
-            e.find("x5desk's window took over"),
+            e.find("XoDesk's window took over"),
         );
         assert!(went.is_some() && took.is_some() && went < took, "{e}");
         let wp = w.pid();
@@ -1317,7 +1594,7 @@ mod unix {
         // it did not race the host: no refused connect of its own said (its auto-connect deferred); one refused a
         // moment after the yield, while the host's link let go of the claim, is tried again quietly
         let o = w.out();
-        assert!(!o.contains("x5desk: camera: connect:"), "{o}");
+        assert!(!o.contains("xodesk: camera: connect:"), "{o}");
         println!(
             "  refused claims of the window's: {}",
             camlog(&d, wp, "in use")
@@ -1326,7 +1603,7 @@ mod unix {
         let c = a.ok("camera_status", json!({}));
         assert_eq!(
             (&c["connection"], &c["session"]),
-            (&json!("on"), &json!("x5desk's window's")),
+            (&json!("on"), &json!("XoDesk's window's")),
             "{c}"
         );
         assert!(w.close().success(), "{}", w.out());
@@ -1392,12 +1669,12 @@ mod unix {
             camlog(&d, a.pid(), "connected") + camlog(&d, b.pid(), "connected"),
             1
         );
-        assert!(!w.out().contains("x5desk export:"), "{}", w.out());
+        assert!(!w.out().contains("xodesk export:"), "{}", w.out());
         assert!(a.close().success(), "{}", a.stderr());
         assert!(b.close().success(), "{}", b.stderr());
     }
 
-    /// Another `x5desk mcp` on another endpoint (another XDG_RUNTIME_DIR or XDG_CONFIG_HOME) holds the camera: the
+    /// Another `xodesk mcp` on another endpoint (another XDG_RUNTIME_DIR or XDG_CONFIG_HOME) holds the camera: the
     /// window bound its own, then its connect is refused as another process's claim, so it hosts no agents (its
     /// socket goes) and says why on stderr and in its host's log; a client of its endpoint hosts headless.
     fn split() {
@@ -1412,7 +1689,7 @@ mod unix {
         std::fs::write(wd.join("mcp"), "tiers = read,local,camera\n").unwrap();
         let mut w = t.window("split", &e1, &wd, &d);
         let o = w.said(
-            "x5desk: agents: the camera is in use by another process",
+            "xodesk: agents: the camera is in use by another process",
             60.0,
         );
         println!(
@@ -1424,14 +1701,14 @@ mod unix {
         assert!(until(10.0, || !e1.exists()), "no socket of the window's");
         let l = std::fs::read_to_string(wd.join("mcp.log")).unwrap();
         assert!(
-            l.contains("x5desk's window does not host: the camera is in use"),
+            l.contains("XoDesk's window does not host: the camera is in use"),
             "{l}"
         );
         assert!(camlog(&d, w.pid(), "in use") >= 1, "its connect refused");
         assert_eq!(camlog(&d, w.pid(), "connected"), 0);
         // its Camera pane's note, once: the quiet tries say nothing
         let n = |o: &str| {
-            o.matches("x5desk: camera: connect: could not open interface")
+            o.matches("xodesk: camera: connect: could not open interface")
                 .count()
         };
         assert!(until(5.0, || n(&w.out()) == 1), "{}", w.out());
@@ -1474,13 +1751,13 @@ mod unix {
         let t0 = Instant::now();
         let mut w = t.window("skept", &e1, &d, &d);
         let o = w.said(
-            "x5desk: agents: the camera is in use by another process",
+            "xodesk: agents: the camera is in use by another process",
             60.0,
         );
         let took = t0.elapsed();
         println!("  refused {} after the start", secs(t0));
         assert!(took < Duration::from_secs(15 + 5 + 10), "{took:?}");
-        let first = o.lines().find(|l| l.starts_with("x5desk: agents:"));
+        let first = o.lines().find(|l| l.starts_with("xodesk: agents:"));
         assert!(
             first.is_some_and(|l| l.contains("the camera is in use")),
             "{o}"
@@ -1492,7 +1769,7 @@ mod unix {
             "{l}"
         );
         assert!(
-            l.contains("x5desk's window does not host: the camera is in use"),
+            l.contains("XoDesk's window does not host: the camera is in use"),
             "{l}"
         );
         assert!(w.alive());
@@ -1541,7 +1818,7 @@ mod unix {
             log()
         );
         assert!(w.close().success(), "{}", w.out());
-        assert!(!w.out().contains("x5desk export:"), "{}", w.out());
+        assert!(!w.out().contains("xodesk export:"), "{}", w.out());
         assert!(a.close().success(), "{}", a.stderr());
     }
 
@@ -1657,15 +1934,15 @@ mod unix {
             !l[at..].contains(" job_list {"),
             "a job_list after the switch: {l}"
         );
-        let started = l.matches(" started in x5desk's window").count();
+        let started = l.matches(" started in XoDesk's window").count();
         assert!(w.alive() && started == 1, "{started} starts: {}", w.out());
         assert!(w.close().success(), "{}", w.out());
         a.kind("headless", 20.0);
         assert!(a.close().success(), "{}", a.stderr());
     }
 
-    /// An older `x5desk mcp` as the test plays it at `p`: every request answered -32601, as rmcp's default answers
-    /// `x5desk/yield`; its socket goes when it drops.
+    /// An older `xodesk mcp` as the test plays it at `p`: every request answered -32601, as rmcp's default answers
+    /// `xodesk/yield`; its socket goes when it drops.
     struct Old(PathBuf);
 
     impl Old {
@@ -1699,13 +1976,13 @@ mod unix {
     }
 
     /// Settings' AI agents' line on the window's hosting, as the hook says it on stderr when it changes: hosting, with
-    /// no agent connected, then one; a second window on that endpoint: another window hosts; an older `x5desk mcp`
-    /// hosting; the split endpoint (another `x5desk mcp` on another endpoint holds the camera).
+    /// no agent connected, then one; a second window on that endpoint: another window hosts; an older `xodesk mcp`
+    /// hosting; the split endpoint (another `xodesk mcp` on another endpoint holds the camera).
     fn card() {
         let t = Tmp::new("card");
         let d = t.d.clone();
         let ep = t.sock("e1");
-        let line = |w: &Win, s: &str| w.said(&format!("x5desk: settings: agents: {s}\n"), 60.0);
+        let line = |w: &Win, s: &str| w.said(&format!("xodesk: settings: agents: {s}\n"), 60.0);
         let mut w = t.window_with("card1", &ep, &d, &d, ",settings=agents");
         line(&w, "Agents work through this window: 0 agents connected");
         let mut a = t.mcp(&ep, &d, false);
@@ -1715,7 +1992,7 @@ mod unix {
         let mut w2 = t.window_with("card2", &ep, &d2, &d2, ",settings=agents");
         line(
             &w2,
-            "Another x5desk window hosts agents; this one takes over once it closes",
+            "Another XoDesk window hosts agents; this one takes over once it closes",
         );
         assert!(w2.close().success(), "{}", w2.out());
         assert!(w.close().success(), "{}", w.out());
@@ -1727,7 +2004,7 @@ mod unix {
         let mut w3 = t.window_with("card3", &e3, &d3, &d3, ",settings=agents");
         line(
             &w3,
-            "An older x5desk mcp hosts agents and cannot hand them to this window; restart the agent's session",
+            "An older xodesk mcp hosts agents and cannot hand them to this window; restart the agent's session",
         );
         assert!(w3.close().success(), "{}", w3.out());
         drop(old);
@@ -1740,7 +2017,7 @@ mod unix {
         let mut w4 = t.window_with("card4", &e5, &d5, &d4, ",settings=agents");
         line(
             &w4,
-            "Another process holds the camera (an x5desk mcp on another endpoint, or another app): this window hosts \
+            "Another process holds the camera (an xodesk mcp on another endpoint, or another app): this window hosts \
              agents once its own camera is connected",
         );
         assert!(w4.close().success(), "{}", w4.out());
@@ -1759,13 +2036,13 @@ mod unix {
         let id = a.kind("window", 30.0)["host"]["id"].clone();
         let d2 = t.dir("d2");
         let mut w2 = t.window("second2", &ep, &d2, &d2);
-        let o = w2.said("x5desk: agents: x5desk's window already hosts", 60.0);
+        let o = w2.said("xodesk: agents: XoDesk's window already hosts", 60.0);
         let p2 = w2.pid();
         assert!(until(10.0, || camlog(&d2, p2, "clock") == 1), "{o}");
         assert_eq!(camlog(&d2, p2, "connected"), 1);
         let l = std::fs::read_to_string(d2.join("mcp.log")).unwrap_or_default();
         assert!(
-            l.contains("x5desk's window does not host: x5desk's window already hosts"),
+            l.contains("XoDesk's window does not host: XoDesk's window already hosts"),
             "{l}"
         );
         std::thread::sleep(Duration::from_secs(1));
@@ -1780,7 +2057,7 @@ mod unix {
         assert!(a.close().success(), "{}", a.stderr());
     }
 
-    /// The hook without `X5DESK_MCP_ENDPOINT`: nobody hosts (no socket anywhere, nothing said of agents), and the
+    /// The hook without `XODESK_MCP_ENDPOINT`: nobody hosts (no socket anywhere, nothing said of agents), and the
     /// window's camera auto-connects at once, as before the window hosted (the clock set).
     fn noep() {
         let t = Tmp::new("noep");
@@ -1796,7 +2073,7 @@ mod unix {
         assert_eq!(t.sockets(), Vec::<PathBuf>::new());
         assert!(w.close().success(), "{}", w.out());
         let o = w.out();
-        assert!(!o.contains("x5desk: agents:"), "{o}");
+        assert!(!o.contains("xodesk: agents:"), "{o}");
         assert_eq!(t.sockets(), Vec::<PathBuf>::new());
     }
 
@@ -1824,7 +2101,7 @@ mod unix {
             let r = a.ok("camera_release", json!({}));
             assert_eq!(r["connection"], "on", "{name}: {r}\n{}", w.out());
             assert_eq!(
-                r["note"], "x5desk's window still uses the camera; it stays connected",
+                r["note"], "XoDesk's window still uses the camera; it stays connected",
                 "{name}: {r}"
             );
             assert_eq!(a.ok("camera_status", json!({}))["connection"], "on");
@@ -1861,10 +2138,10 @@ mod unix {
         let cmd = args(wk);
         assert!(cmd.contains(&flag), "the window's pick: {cmd}");
         println!("  the worker: {cmd}");
-        let user = |w: &Win| w.out().contains("x5desk export:");
+        let user = |w: &Win| w.out().contains("xodesk export:");
         // the file shown: the user's export waits for its file alone, nothing of the user's encodes (an agent's
         // export is not held back)
-        w.said("x5desk: exportfile: the exports wait for", 60.0);
+        w.said("xodesk: exportfile: the exports wait for", 60.0);
         let x = json!({ "path": src, "preset": "pano57", "raft": false, "stabilisation": "off" });
         let r = a.call_in("export", x.clone(), 120);
         assert_eq!(r["result"]["isError"], false, "{r}");
@@ -1895,7 +2172,7 @@ mod unix {
         let held = v["waiting_for"].as_str().unwrap_or_default().to_string();
         println!("  held: {held}");
         assert!(
-            held.starts_with("x5desk's window is encoding: its user's export "),
+            held.starts_with("XoDesk's window is encoding: its user's export "),
             "{v}"
         );
         let mut n = 0;
@@ -1903,7 +2180,7 @@ mod unix {
             let v = a.ok("job_status", json!({ "job": j }));
             if v["phase"] != "window_encoding" {
                 // let go once the user's export ended: its line is printed at the window's next frame
-                w.said("x5desk export:", 2.0);
+                w.said("xodesk export:", 2.0);
                 break;
             }
             n += 1;
@@ -1911,7 +2188,7 @@ mod unix {
         }
         println!("  held over {n} looks");
         assert!(
-            w.said("x5desk export:", 120.0).contains(": done,"),
+            w.said("xodesk export:", 120.0).contains(": done,"),
             "{}",
             w.out()
         );
@@ -1935,7 +2212,7 @@ mod unix {
         let mut a = t.mcp(&ep, &d, false);
         assert_eq!(tools(&mut a), Vec::<String>::new());
         let l = std::fs::read_to_string(d.join("mcp.log")).unwrap_or_default();
-        assert!(l.contains("started in x5desk's window"), "{l}");
+        assert!(l.contains("started in XoDesk's window"), "{l}");
         std::fs::write(d.join("mcp"), "tiers = read\n").unwrap();
         let mut v = vec![];
         assert!(
@@ -1959,20 +2236,49 @@ mod unix {
     }
 
     /// The lost GPU alert's restart: a GPU lost last time that is not here was the Settings pick, so the alert shows at
-    /// the start; its choice `again` once `lostfile` exists (the hook's restart says what it would start): `on_exit`
-    /// ends the hosting while an agent's export runs (settled as the window's close), the endpoint goes back to a front
-    /// within the bound, and a window started again takes over. Then the window's device lost (`gpu-lose`): egui's
-    /// renderer panics out of the event loop (on this Mac before any alert), and the window's drop ends the hosting the
-    /// same way (an agent's export settled as the window's close, not as a host that just died).
+    /// the start (first a window whose alert holds the menus' keys, `keys=`, and the Viewer's Space, a recording open
+    /// under it, until Escape keeps this GPU for now, the marker kept); its choice `again` once `lostfile`
+    /// exists (the hook's restart says what it would start): `on_exit` ends the hosting while an agent's export runs
+    /// (settled as the window's close), the endpoint goes back to a front within the bound, and a window started again
+    /// takes over. Then the window's device lost (`gpu-lose`): egui's renderer panics out of the event loop (on this
+    /// Mac before any alert), and the window's drop ends the hosting the same way (an agent's export settled as the
+    /// window's close, not as a host that just died).
     fn lost() {
         let t = Tmp::new("lost");
         let d = t.d.clone();
         let src = long(&d);
         let ep = t.sock("e1");
         let prefs = t.t.join("prefs");
-        std::fs::write(&prefs, "gpu=x5desk test GPU\n").unwrap();
-        let mark = "name=x5desk test GPU\nvendor=0\ndevice=0\ndriver=test\nat=0\nwhy=a test's\n";
+        std::fs::write(&prefs, "gpu=XoDesk test GPU\n").unwrap();
+        let mark = "name=XoDesk test GPU\nvendor=0\ndevice=0\ndriver=test\nat=0\nwhy=a test's\n";
         std::fs::write(t.t.join("gpu-lost"), mark).unwrap();
+        // the alert is a modal state of the menus' until answered
+        let more = format!(
+            ",stab=off,prefs={},export=flat1080,exportfile={}{}",
+            prefs.display(),
+            t.t.join("never").display(),
+            holds(&t)
+        );
+        let mut w = t.window_at("lost0", Some(&ep), &d, &d, &more, &[&src]);
+        assert!(until(60.0, || ep.exists()), "no socket:\n{}", w.out());
+        // a recording open in the Viewer under the alert: Space plays nothing there (once the Library is idle: a
+        // close during the player's first RAFT stitch can outlast the exit's bound)
+        w.said("xodesk: viewer: paused\n", 60.0);
+        w.said("xodesk: exportfile: the exports wait for", 120.0);
+        let plays = "xodesk: viewer: playing\n";
+        keyed(&t, &w, "space");
+        std::thread::sleep(Duration::from_secs(1));
+        assert!(!w.out().contains(plays), "under the alert: {}", w.out());
+        held(&t, &w, "view.edit", "cmd+2", || keyed(&t, &w, "escape"));
+        w.said("xodesk: tab: editor\n", 10.0);
+        // answered, it does
+        keyed(&t, &w, "cmd+1");
+        let ok = until(10.0, || ran(&w.out(), "view.library") == 1);
+        assert!(ok, "the Library:\n{}", w.out());
+        keyed(&t, &w, "space");
+        w.said(plays, 10.0);
+        assert!(w.close().success(), "{}", w.out());
+        assert!(t.t.join("gpu-lost").exists(), "Keep leaves the marker");
         let go = t.t.join("go");
         let more = format!(
             ",lost=again,lostfile={},prefs={}",
@@ -1993,9 +2299,9 @@ mod unix {
         let x = w.wait(END);
         let o = w.out();
         assert!(x.success(), "{x:?}:\n{o}");
-        assert!(o.contains("x5desk: lost=again: would start"), "{o}");
+        assert!(o.contains("xodesk: lost=again: would start"), "{o}");
         assert!(
-            o.contains("x5desk: agents: the endpoint handed back in"),
+            o.contains("xodesk: agents: the endpoint handed back in"),
             "{o}"
         );
         a.kind("headless", 20.0);
@@ -2011,7 +2317,7 @@ mod unix {
         let v = a.ok("job_status", json!({ "job": j }));
         assert_eq!(
             (&v["state"], &v["note"]),
-            (&json!("cancelled"), &json!("x5desk's window closed")),
+            (&json!("cancelled"), &json!("XoDesk's window closed")),
             "{v}"
         );
         assert!(until(5.0, || gone(wk)), "the render worker went with it");
@@ -2031,11 +2337,11 @@ mod unix {
         let wk = worker(&d.join("mcp.log")).expect("the worker in the log");
         assert_eq!(ppid(wk), Some(w3.pid()));
         assert!(
-            !w3.out().contains("x5desk: gpu-lose: Device::destroy"),
+            !w3.out().contains("xodesk: gpu-lose: Device::destroy"),
             "the export began only after the loss:\n{}",
             w3.out()
         );
-        w3.said("x5desk: gpu-lose: Device::destroy", 60.0);
+        w3.said("xodesk: gpu-lose: Device::destroy", 60.0);
         let t1 = Instant::now();
         a.kind("headless", 20.0);
         println!(
@@ -2054,7 +2360,7 @@ mod unix {
         let v = a.ok("job_status", json!({ "job": j }));
         assert_eq!(
             (&v["state"], &v["note"]),
-            (&json!("cancelled"), &json!("x5desk's window closed")),
+            (&json!("cancelled"), &json!("XoDesk's window closed")),
             "its hosting ended by the window's drop, not left: {v}"
         );
         assert!(until(5.0, || gone(wk)), "no render worker left");
@@ -2134,9 +2440,9 @@ mod unix {
         let t0 = Instant::now();
         a.kind("window", 60.0);
         let e = a.stderr();
-        assert!(e.contains("x5desk's window took over"), "{e}");
+        assert!(e.contains("XoDesk's window took over"), "{e}");
         assert!(
-            e.contains("x5desk mcp: started again")
+            e.contains("xodesk mcp: started again")
                 && e.contains(&format!("--allow-dir {}", more.display())),
             "{e}"
         );
@@ -2174,7 +2480,7 @@ mod unix {
         assert!(eof, "EOF at A's end");
     }
 
-    /// That start again failing (`X5DESK_TEST=mcp-noexec`: an exec of a path that is not there): the yielded host's
+    /// That start again failing (`XODESK_TEST=mcp-noexec`: an exec of a path that is not there): the yielded host's
     /// process goes on in process and says so, proxies to the window (its client told the tools changed once, a still
     /// through the window's render worker), its GPU device kept (its idle memory freed: `mcp`'s `window::tests::
     /// restarts`); once the window closed it hosts again on that device, and a SIGTERM then is said once (one signal
@@ -2200,11 +2506,11 @@ mod unix {
         a.kind("window", 60.0);
         let e = a.stderr();
         assert!(
-            e.contains("x5desk mcp: starting again: ")
+            e.contains("xodesk mcp: starting again: ")
                 && e.contains("; this process goes on as it is (its GPU device kept"),
             "{e}"
         );
-        assert!(!e.contains("x5desk mcp: started again"), "{e}");
+        assert!(!e.contains("xodesk mcp: started again"), "{e}");
         let n = (a.notes.iter())
             .filter(|v| v["method"] == "notifications/tools/list_changed")
             .count();
@@ -2217,13 +2523,13 @@ mod unix {
         let r = a.call_in("render_still", st, 120);
         assert_eq!(r["result"]["isError"], false, "{r}");
         // a signal said and handled once, by the one listener the process keeps across the loop's runs
-        // SAFETY: kill(2) on the x5desk mcp this test started, not reaped yet
+        // SAFETY: kill(2) on the xodesk mcp this test started, not reaped yet
         assert_eq!(unsafe { libc::kill(ap as i32, libc::SIGTERM) }, 0);
         assert!(a.exit().success(), "{}", a.stderr());
         let eof = until(10.0, || a.eof.load(std::sync::atomic::Ordering::Acquire));
         let e = a.stderr();
         assert!(eof, "stderr's end: {e}");
-        assert_eq!(e.matches("x5desk mcp: stopping").count(), 1, "{e}");
+        assert_eq!(e.matches("xodesk mcp: stopping").count(), 1, "{e}");
     }
 
     /// A refused call's text (a tool result marked an error).
@@ -2251,7 +2557,7 @@ mod unix {
         let o = w.out();
         let l = o
             .lines()
-            .filter_map(|l| l.strip_prefix("x5desk: activity: agents: "));
+            .filter_map(|l| l.strip_prefix("xodesk: activity: agents: "));
         l.filter_map(|l| row(l, h)).collect()
     }
 
@@ -2314,8 +2620,8 @@ mod unix {
     }
 
     /// What A's log says when the window waits for a busy host, and when that host lent it the camera.
-    const WAITS: &str = "x5desk's window waits to take over once this host's jobs end";
-    const LENDS: &str = "lent the camera to x5desk's window until it takes over";
+    const WAITS: &str = "XoDesk's window waits to take over once this host's jobs end";
+    const LENDS: &str = "lent the camera to XoDesk's window until it takes over";
 
     /// The design's switch test (§8, steps 1-3 and 5): headless A on the dir hosts a 2025-11-25 client, B proxies to
     /// it with a 2026-07-28 one; B's export runs on A's GPU and A downloads at a crawl (`mcp-sim-rate`) when the window
@@ -2422,7 +2728,7 @@ mod unix {
             "{e}"
         );
         assert!(
-            e.contains("x5desk mcp: started again: its client's handshake and"),
+            e.contains("xodesk mcp: started again: its client's handshake and"),
             "{e}"
         );
         assert!(
@@ -2442,7 +2748,7 @@ mod unix {
         whole(&r, &d.join("agent"));
         let l = log(&d);
         let at = l
-            .find(" started in x5desk's window")
+            .find(" started in XoDesk's window")
             .expect("the window's host");
         assert!(
             l[at..].contains(&format!("downloaded {}", d.join("agent").join(n).display())),
@@ -2452,7 +2758,7 @@ mod unix {
         // yield), the window's own connection after (not logged), the rows across the switch
         let (lent, gave) = (
             l.find(LENDS).unwrap(),
-            l.find("yields to x5desk's window").unwrap(),
+            l.find("yields to XoDesk's window").unwrap(),
         );
         let read: Vec<&str> = l[lent..gave]
             .lines()
@@ -2515,7 +2821,7 @@ mod unix {
         assert!(x.success(), "{x:?}:\n{}", w.out());
         let o = w.out();
         assert!(
-            o.contains("x5desk: agents: the endpoint handed back in"),
+            o.contains("xodesk: agents: the endpoint handed back in"),
             "{o}"
         );
         let lib = library(&o);
@@ -2625,7 +2931,7 @@ mod unix {
         );
         let l = log(&d);
         assert!(
-            l.lines().any(|x| x.ends_with("yields to x5desk's window")),
+            l.lines().any(|x| x.ends_with("yields to XoDesk's window")),
             "{l}"
         );
         assert!(!l.contains(", which took over"), "not forced: {l}");
@@ -2662,12 +2968,12 @@ mod unix {
         );
         assert!(w.alive() && !log(&d).contains("yields to"), "{}", log(&d));
         std::fs::write(&go, b"").unwrap();
-        w.said("x5desk: takenow=", 10.0);
+        w.said("xodesk: takenow=", 10.0);
         let t0 = Instant::now();
         a.kind("window", 30.0);
         println!("  taken over {} after the press", secs(t0));
         let gave =
-            "yields to x5desk's window, which took over: renders cancelled, its recording stopped";
+            "yields to XoDesk's window, which took over: renders cancelled, its recording stopped";
         assert!(log(&d).contains(gave), "{}", log(&d));
         let v = a.ok("job_status", json!({ "job": j }));
         assert_eq!(
@@ -2703,7 +3009,7 @@ mod unix {
         std::fs::write(&go, b"").unwrap();
         let more = format!(",takenow={}", go.display());
         let mut w = t.window_with("takeearly", &ep, &d, &d, &more);
-        let o = w.said("x5desk: takenow=", 60.0);
+        let o = w.said("xodesk: takenow=", 60.0);
         assert!(o.contains(": taking over now"), "{o}");
         assert!(
             log(&d).contains(&format!("{WAITS} (1 renders)")),
@@ -2760,7 +3066,7 @@ mod unix {
         );
         assert_eq!(camlog(&d, wp, "in use"), 0, "nor tries to");
         let o = w.out();
-        assert!(!o.contains("x5desk: camera: connect:"), "{o}");
+        assert!(!o.contains("xodesk: camera: connect:"), "{o}");
         assert_eq!(
             a.ok("camera_status", json!({}))["connection"],
             "on",
@@ -2815,7 +3121,7 @@ mod unix {
         assert_eq!(unsafe { libc::kill(wp as i32, libc::SIGKILL) }, 0);
         w.wait(Duration::from_secs(5));
         let t0 = Instant::now();
-        let back = "x5desk's window no longer waits to take over: the camera is this host's again";
+        let back = "XoDesk's window no longer waits to take over: the camera is this host's again";
         assert!(until(30.0, || log(&d).contains(back)), "{}", log(&d));
         let took = t0.elapsed();
         println!("  the wait lapsed {} after the kill", secs(t0));
@@ -2880,7 +3186,7 @@ mod unix {
         a.kind("window", 30.0);
         let l = log(&d);
         assert!(l.contains(
-            "yields to x5desk's window, which took over: renders cancelled, its recording stopped"
+            "yields to XoDesk's window, which took over: renders cancelled, its recording stopped"
         ));
         let stop = "stopped the recording this host started: ";
         let clip = l
@@ -2977,12 +3283,12 @@ mod unix {
         assert!(a.close().success(), "{}", a.stderr());
     }
 
-    /// The quit question's stderr lines in the window's output `o`: its lines when it showed (`x5desk: quit: …`, not
+    /// The quit question's stderr lines in the window's output `o`: its lines when it showed (`xodesk: quit: …`, not
     /// its answers, Quit when done's wait nor the session's end).
     fn asked(o: &str) -> Vec<&str> {
         let not = ["answered ", "the ", "waiting: "];
         (o.lines())
-            .filter_map(|l| l.strip_prefix("x5desk: quit: "))
+            .filter_map(|l| l.strip_prefix("xodesk: quit: "))
             .filter(|l| !not.iter().any(|n| l.starts_with(n)))
             .collect()
     }
@@ -3052,7 +3358,7 @@ mod unix {
             let t0 = Instant::now();
             ask(&t);
             let last = answer.rsplit('+').next().unwrap();
-            let o = w.said(&format!("x5desk: quit: answered {last}"), 30.0);
+            let o = w.said(&format!("xodesk: quit: answered {last}"), 30.0);
             let q = asked(&o);
             println!("  {answer}: asked in {}: {q:?}", secs(t0));
             assert_eq!(q.len(), 1, "{o}");
@@ -3062,7 +3368,7 @@ mod unix {
             match jd {
                 Some(_) => assert_eq!(
                     body[1..],
-                    ["Downloads continue when an agent next uses x5desk"],
+                    ["Downloads continue when an agent next uses XoDesk"],
                     "{o}"
                 ),
                 None => assert_eq!(body.len(), 1, "{o}"),
@@ -3070,7 +3376,7 @@ mod unix {
             if answer.starts_with("when-done+") {
                 let wl = o
                     .lines()
-                    .find_map(|l| l.strip_prefix("x5desk: quit: waiting: "));
+                    .find_map(|l| l.strip_prefix("xodesk: quit: waiting: "));
                 assert!(
                     wl.is_some_and(|l| l.starts_with(&line)),
                     "its wait shown: {o}"
@@ -3091,7 +3397,7 @@ mod unix {
                     assert_eq!(asked(&w.out()).len(), 1, "{}", w.out());
                     a.kind("headless", 20.0);
                     let v = a.ok("job_status", json!({ "job": j }));
-                    assert_eq!(v["note"], "x5desk's window closed", "{v}");
+                    assert_eq!(v["note"], "XoDesk's window closed", "{v}");
                 }
                 "now" | "when-done+now" => {
                     let x = w.wait(END);
@@ -3099,7 +3405,7 @@ mod unix {
                     println!("  {answer}: closed {} after the ask", secs(t0));
                     assert!(
                         w.out()
-                            .contains("x5desk: agents: the endpoint handed back in"),
+                            .contains("xodesk: agents: the endpoint handed back in"),
                         "{}",
                         w.out()
                     );
@@ -3107,7 +3413,7 @@ mod unix {
                     let v = a.ok("job_status", json!({ "job": j }));
                     assert_eq!(
                         (&v["state"], &v["note"]),
-                        (&json!("cancelled"), &json!("x5desk's window closed")),
+                        (&json!("cancelled"), &json!("XoDesk's window closed")),
                         "{v}"
                     );
                     let part = PathBuf::from(format!("{}.part", v["path"].as_str().unwrap()));
@@ -3135,18 +3441,18 @@ mod unix {
                     assert!(x.success(), "{x:?}:\n{}", w.out());
                     println!("  when-done: closed by itself {} after the ask", secs(t0));
                     let o = w.out();
-                    assert!(o.contains("x5desk: quit: the work is done; closing"), "{o}");
+                    assert!(o.contains("xodesk: quit: the work is done; closing"), "{o}");
                     assert!(
-                        o.contains("x5desk: agents: the endpoint handed back in"),
+                        o.contains("xodesk: agents: the endpoint handed back in"),
                         "{o}"
                     );
                     a.kind("headless", 20.0);
                     let v = a.ok("job_status", json!({ "job": j }));
                     assert_eq!(v["state"], "cancelled", "{v}");
-                    assert_ne!(v["note"], "x5desk's window closed", "{v}");
+                    assert_ne!(v["note"], "XoDesk's window closed", "{v}");
                 }
             }
-            assert!(!w.out().contains("x5desk export:"), "{}", w.out());
+            assert!(!w.out().contains("xodesk export:"), "{}", w.out());
             assert!(a.close().success(), "{}", a.stderr());
         }
     }
@@ -3199,7 +3505,7 @@ mod unix {
             std::thread::sleep(Duration::from_secs(1));
             let t0 = Instant::now();
             ask(&t);
-            let o = w.said(&format!("x5desk: quit: answered {answer}"), 30.0);
+            let o = w.said(&format!("xodesk: quit: answered {answer}"), 30.0);
             let q = asked(&o);
             println!("  {name}: asked: {q:?}");
             assert!(
@@ -3213,7 +3519,7 @@ mod unix {
             assert!(x.success(), "{x:?}:\n{}", w.out());
             if answer == "when-done" {
                 let o = w.out();
-                assert!(o.contains("x5desk: quit: the work is done; closing"), "{o}");
+                assert!(o.contains("xodesk: quit: the work is done; closing"), "{o}");
             }
             let l = log(&d);
             let stop = "stopped the recording this host started: ";
@@ -3263,12 +3569,12 @@ mod unix {
                 out.display()
             );
             let mut w = t.window_at(&name, Some(&ep), &d, &d, &more, &[&src]);
-            w.said("x5desk: exportfile: the exports wait for", 60.0);
+            w.said("xodesk: exportfile: the exports wait for", 60.0);
             std::fs::write(&go, b"").unwrap();
-            w.said("x5desk: exportfile: queued, 1 running or waiting", 30.0);
+            w.said("xodesk: exportfile: queued, 1 running or waiting", 30.0);
             let t0 = Instant::now();
             std::fs::write(&ask, b"").unwrap();
-            let o = w.said(&format!("x5desk: quit: answered {answer}"), 30.0);
+            let o = w.said(&format!("xodesk: quit: answered {answer}"), 30.0);
             let q = asked(&o);
             println!("  {answer}: asked: {q:?}");
             assert_eq!(q, ["Your export: 1 running"], "{o}");
@@ -3283,23 +3589,23 @@ mod unix {
                 .collect();
             match answer {
                 "now" => {
-                    assert!(!o.contains("x5desk export:"), "{o}");
+                    assert!(!o.contains("xodesk export:"), "{o}");
                     assert!(left.is_empty(), "nothing of the export left: {left:?}");
                 }
                 _ => {
                     // the end said by the UI half of the pass whose `logic` saw the export over and closed
                     assert!(
-                        o.contains("x5desk: quit: waiting: Your export: 1 running")
-                            && o.contains("x5desk: quit: the work is done; closing"),
+                        o.contains("xodesk: quit: waiting: Your export: 1 running")
+                            && o.contains("xodesk: quit: the work is done; closing"),
                         "{o}"
                     );
-                    let end = (o.lines().find(|l| l.starts_with("x5desk export:")))
+                    let end = (o.lines().find(|l| l.starts_with("xodesk export:")))
                         .unwrap_or_else(|| panic!("no end said: {o}"));
                     assert!(end.contains(": done, "), "{o}");
                     let f = PathBuf::from(end.rsplit_once(" → ").unwrap().1);
                     assert_eq!(left, [f], "its file whole, alone: {o}");
                     assert!(
-                        o.contains("x5desk: agents: the endpoint handed back in"),
+                        o.contains("xodesk: agents: the endpoint handed back in"),
                         "{o}"
                     );
                 }
@@ -3307,7 +3613,7 @@ mod unix {
         }
     }
 
-    /// The question as it shows: a screenshot (`X5DESK_SHOT`, which waits for the question under `askclose=`) over the
+    /// The question as it shows: a screenshot (`XODESK_SHOT`, which waits for the question under `askclose=`) over the
     /// user's export of synth1800 asked about, nobody answering; the screenshot's close then goes through without
     /// asking again, the export cancelled (its PNG at the window's size; copied into `X5_WINDOW_SHOTS=<dir>` when that
     /// is set, to look at).
@@ -3326,23 +3632,23 @@ mod unix {
         );
         // taken once the window is ready and the question has shown (faded in: `askclose=` makes the shot wait)
         let env = [
-            ("X5DESK_SHOT", png.as_os_str()),
-            ("X5DESK_SHOT_AFTER", std::ffi::OsStr::new("1")),
+            ("XODESK_SHOT", png.as_os_str()),
+            ("XODESK_SHOT_AFTER", std::ffi::OsStr::new("1")),
         ];
         let t0 = Instant::now();
         let mut w = t.window_env("quitshot", Some(&ep), &d, &d, &more, &[&src], &env);
-        w.said("x5desk: exportfile: the exports wait for", 60.0);
+        w.said("xodesk: exportfile: the exports wait for", 60.0);
         std::fs::write(&go, b"").unwrap();
-        w.said("x5desk: exportfile: queued, 1 running or waiting", 30.0);
+        w.said("xodesk: exportfile: queued, 1 running or waiting", 30.0);
         ask(&t);
-        w.said("x5desk: quit: Your export: 1 running", 30.0);
+        w.said("xodesk: quit: Your export: 1 running", 30.0);
         println!("  asked {} after the start", secs(t0));
         let x = w.wait(Duration::from_secs(150) + END);
         let o = w.out();
         assert!(x.success(), "{x:?}:\n{o}");
         let at = |s: &str| o.find(s).unwrap_or_else(|| panic!("no {s:?}:\n{o}"));
         assert!(
-            at("x5desk: quit: Your export") < at("x5desk: screenshot "),
+            at("xodesk: quit: Your export") < at("xodesk: screenshot "),
             "the question shows first: {o}"
         );
         assert_eq!(
@@ -3350,10 +3656,10 @@ mod unix {
             1,
             "the screenshot's close asks nothing: {o}"
         );
-        assert!(!o.contains("x5desk: quit: answered"), "{o}");
+        assert!(!o.contains("xodesk: quit: answered"), "{o}");
         let l = o
             .lines()
-            .find_map(|l| l.strip_prefix("x5desk: screenshot "))
+            .find_map(|l| l.strip_prefix("xodesk: screenshot "))
             .unwrap();
         let (wh, p) = l.split_once(" → ").unwrap();
         let (sw, sh) = wh.split_once(" × ").unwrap();
@@ -3399,9 +3705,9 @@ mod unix {
             let x = w.wait(END);
             assert!(x.success(), "{x:?}:\n{}", w.out());
             let o = w.out();
-            assert!(!o.contains("x5desk: quit:"), "{o}");
+            assert!(!o.contains("xodesk: quit:"), "{o}");
             assert!(
-                o.contains("x5desk: agents: the endpoint handed back in"),
+                o.contains("xodesk: agents: the endpoint handed back in"),
                 "{o}"
             );
             a.kind("headless", 20.0);
@@ -3442,20 +3748,20 @@ mod unix {
             };
             assert!(until(60.0, || log(&d).contains(WAITS)), "{}", log(&d));
             if user {
-                w.said("x5desk: exportfile: the exports wait for", 60.0);
+                w.said("xodesk: exportfile: the exports wait for", 60.0);
                 std::fs::write(&go, b"").unwrap();
-                w.said("x5desk: exportfile: queued, 1 running or waiting", 30.0);
+                w.said("xodesk: exportfile: queued, 1 running or waiting", 30.0);
             }
             ask(&t);
             let x = w.wait(END);
             assert!(x.success(), "{x:?}:\n{}", w.out());
             let o = w.out();
-            assert!(o.contains("x5desk: askclose="), "{o}");
+            assert!(o.contains("xodesk: askclose="), "{o}");
             match user {
-                false => assert!(!o.contains("x5desk: quit:"), "{o}"),
+                false => assert!(!o.contains("xodesk: quit:"), "{o}"),
                 true => {
                     assert_eq!(asked(&o), ["Your export: 1 running"], "{o}");
-                    assert!(o.contains("x5desk: quit: answered now"), "{o}");
+                    assert!(o.contains("xodesk: quit: answered now"), "{o}");
                     let left: Vec<_> = std::fs::read_dir(&out).unwrap().flatten().collect();
                     assert!(left.is_empty(), "the user's export cancelled: {left:?}");
                 }
@@ -3471,7 +3777,7 @@ mod unix {
 
     /// The window streams to RTMP (the hook's `rtmp=` on the file it shows, to a port nothing listens on here: its
     /// publisher keeps trying, so the stream runs) and holds an agent's export back meanwhile: the question says the
-    /// export waits for the stream, which ends with x5desk, and Quit when done waits for neither (the question is
+    /// export waits for the stream, which ends with XoDesk, and Quit when done waits for neither (the question is
     /// modal: nobody could stop the stream): the window closes by itself at once, the export settled as its close. The
     /// close waits for the Library to be idle (the user's `export=` gated by an `exportfile=` that never comes says
     /// so, and asks nothing): a close during the player's first RAFT stitch, burn tuning its kernels, would wait for
@@ -3494,7 +3800,7 @@ mod unix {
         );
         let mut w = t.window_at("quitrtmp", Some(&ep), &d, &d, &more, &[&short(&d)]);
         assert!(until(60.0, || ep.exists()), "no socket:\n{}", w.out());
-        w.said("x5desk: exportfile: the exports wait for", 60.0);
+        w.said("xodesk: exportfile: the exports wait for", 60.0);
         let mut a = t.mcp(&ep, &d, false);
         a.kind("window", 30.0);
         let x = json!({ "path": src, "preset": "pano57", "raft": false, "stabilisation": "off" });
@@ -3512,7 +3818,7 @@ mod unix {
             a.ok("job_cancel", json!({ "job": j }));
             std::thread::sleep(Duration::from_millis(300));
         };
-        let held = "x5desk's window is encoding: its live stream (RTMP)";
+        let held = "XoDesk's window is encoding: its live stream (RTMP)";
         assert_eq!(v["waiting_for"], held, "{v}");
         let t0 = Instant::now();
         ask(&t);
@@ -3520,24 +3826,26 @@ mod unix {
         let o = w.out();
         assert!(x.success(), "{x:?}:\n{o}");
         println!("  closed {} after the ask", secs(t0));
+        // Go live is on: the outputs' line after the export's
         let line = format!(
-            "An agent's export {file}_pano57.mp4: waits for your RTMP stream, which ends with x5desk"
+            "An agent's export {file}_pano57.mp4: waits for your RTMP stream, which ends with XoDesk; Live outputs: \
+             they stop"
         );
         assert_eq!(asked(&o), [line], "{o}");
         assert!(
-            o.contains("x5desk: quit: answered when-done")
-                && o.contains("x5desk: quit: the work is done; closing"),
+            o.contains("xodesk: quit: answered when-done")
+                && o.contains("xodesk: quit: the work is done; closing"),
             "{o}"
         );
         assert!(
-            o.contains("x5desk: agents: the endpoint handed back in"),
+            o.contains("xodesk: agents: the endpoint handed back in"),
             "{o}"
         );
         a.kind("headless", 20.0);
         let v = a.ok("job_status", json!({ "job": j }));
         assert_eq!(
             (&v["state"], &v["note"]),
-            (&json!("cancelled"), &json!("x5desk's window closed")),
+            (&json!("cancelled"), &json!("XoDesk's window closed")),
             "{v}"
         );
         assert!(a.close().success(), "{}", a.stderr());
@@ -3545,7 +3853,7 @@ mod unix {
 
     /// The UI passes the window said it had drawn when it went hidden (`hidden`) or showed again.
     fn passes(o: &str, what: &str) -> Option<u64> {
-        let p = format!("x5desk: window: {what} after ");
+        let p = format!("xodesk: window: {what} after ");
         let l = o.lines().find_map(|l| l.strip_prefix(p.as_str()))?;
         l.split(' ').next()?.parse().ok()
     }
@@ -3565,7 +3873,7 @@ mod unix {
         assert!(until(60.0, || ep.exists()), "no socket:\n{}", w.out());
         let mut a = t.mcp(&ep, &d, false);
         a.kind("window", 30.0);
-        let o = w.said("x5desk: window: hidden after ", 30.0);
+        let o = w.said("xodesk: window: hidden after ", 30.0);
         let th = Instant::now();
         let n = passes(&o, "hidden").unwrap();
         println!("  hidden after {n} UI passes");
@@ -3580,15 +3888,15 @@ mod unix {
         let j = exporting(&mut a, &src);
         let o = w.out();
         assert!(
-            !o.contains("x5desk: window: shown again"),
+            !o.contains("xodesk: window: shown again"),
             "still hidden: {o}"
         );
         ask(&t);
-        w.said("x5desk: window: shown again", 30.0);
+        w.said("xodesk: window: shown again", 30.0);
         // how long it was hidden, give or take the 50 ms of each look
         let hid = th.elapsed().as_secs_f64();
         println!("  shown again {hid:.1} s after it hid");
-        let o = w.said("x5desk: quit: answered cancel", 30.0);
+        let o = w.said("xodesk: quit: answered cancel", 30.0);
         let shown = passes(&o, "shown again").unwrap_or_else(|| panic!("not shown again: {o}"));
         assert_eq!(shown, n, "no UI pass while hidden: {o}");
         // macOS: AppKit's occlusion read while no UI pass ran (`main::hidden`: the player's timer repaints then), but
@@ -3598,7 +3906,7 @@ mod unix {
         {
             let l = o
                 .lines()
-                .find(|l| l.starts_with("x5desk: window: shown again after "))
+                .find(|l| l.starts_with("xodesk: window: shown again after "))
                 .unwrap();
             let k: u64 = (l.split("; read ").nth(1))
                 .and_then(|r| r.split(' ').next()?.parse().ok())
@@ -3610,10 +3918,10 @@ mod unix {
                 "no logic-only spin while hidden: {k} passes in {hid:.1} s: {o}"
             );
         }
-        let o = w.said("x5desk: window: focused again once restored", 10.0);
+        let o = w.said("xodesk: window: focused again once restored", 10.0);
         let at = |s: &str| o.find(s).unwrap();
         assert!(
-            at("x5desk: window: shown again") < at("x5desk: window: focused again"),
+            at("xodesk: window: shown again") < at("xodesk: window: focused again"),
             "focused once it shows: {o}"
         );
         let q = asked(&o);
@@ -3629,7 +3937,7 @@ mod unix {
         assert!(w.close().success(), "{}", w.out());
         a.kind("headless", 20.0);
         let v = a.ok("job_status", json!({ "job": j }));
-        assert_eq!(v["note"], "x5desk's window closed", "{v}");
+        assert_eq!(v["note"], "XoDesk's window closed", "{v}");
         assert!(a.close().success(), "{}", a.stderr());
     }
 
@@ -3650,12 +3958,12 @@ mod unix {
         a.kind("window", 30.0);
         let j = exporting(&mut a, &src);
         ask(&t);
-        let o = w.said("x5desk: quit: answered when-done", 30.0);
+        let o = w.said("xodesk: quit: answered when-done", 30.0);
         assert!(
-            !o.contains("x5desk: window: hidden after"),
+            !o.contains("xodesk: window: hidden after"),
             "answered before it hid (min={MIN} too soon here): {o}"
         );
-        let o = w.said("x5desk: window: hidden after ", 60.0);
+        let o = w.said("xodesk: window: hidden after ", 60.0);
         println!("  hidden after {} UI passes", passes(&o, "hidden").unwrap());
         let s = a.kind("window", 5.0);
         assert_eq!(s["host"]["window"]["shown"], false, "{s}");
@@ -3673,28 +3981,31 @@ mod unix {
         println!("  closed by itself {} after the agent's cancel", secs(t0));
         let at = |s: &str| o.find(s).unwrap_or_else(|| panic!("no {s:?}: {o}"));
         assert!(
-            at("x5desk: window: hidden after") < at("x5desk: quit: the work is done; closing"),
+            at("xodesk: window: hidden after") < at("xodesk: quit: the work is done; closing"),
             "{o}"
         );
         assert!(
-            !o.contains("x5desk: window: shown again"),
+            !o.contains("xodesk: window: shown again"),
             "closed while hidden: {o}"
         );
-        at("x5desk: agents: the endpoint handed back in");
+        at("xodesk: agents: the endpoint handed back in");
         a.kind("headless", 20.0);
         let v = a.ok("job_status", json!({ "job": j }));
         assert_eq!(v["state"], "cancelled", "{v}");
-        assert_ne!(v["note"], "x5desk's window closed", "{v}");
+        assert_ne!(v["note"], "XoDesk's window closed", "{v}");
         assert!(a.close().success(), "{}", a.stderr());
     }
 
-    /// macOS: the app menu's Quit, pressed as Cmd-Q presses it (`askquit=`, from the main thread's run loop), asks; so
-    /// does a plain kAEQuitApplication to the window's pid (the window's own, `aequit=`, through the Apple event
+    /// macOS: the app menu's Quit, pressed as Cmd-Q presses it (`askquit=`, from the main thread's run loop), asks, and
+    /// so does its item performed through the menu bar (`menu=app.quit`: the bar's Quit, rerouted); so does a plain
+    /// kAEQuitApplication to the window's pid (the window's own, `aequit=`, through the Apple event
     /// manager as the Dock's; and the test's, where sending one needs no consent prompt), also while the app is hidden
-    /// (`hide=`, as by Cmd-H: it is unhidden to ask); a kAEOpenDocuments (`aeopen=`) still reaches the window beside
-    /// the quit handler; once the Library is idle with that file, one whose reason is a logout (kAEReallyLogOut) goes
-    /// on to AppKit's quit without asking, `on_exit` handing the endpoint back and settling the agent's export as the
-    /// window's close.
+    /// (`hide=`, as by Cmd-H: it is unhidden to ask); each such quit's handler says what it did to show the window
+    /// (`xodesk: finder: quit: …`: unhidden only the hidden app). A kAEOpenDocuments (`aeopen=`) still reaches the
+    /// window beside the quit handler; once the Library is idle with that file, and the window then minimised with
+    /// another app in front (`minfile=`'s `away`), one whose reason is a logout (kAEReallyLogOut) goes on to AppKit's
+    /// quit without asking and without the handler that shows the window (no handler's line), `on_exit` handing the
+    /// endpoint back and settling the agent's export as the window's close.
     #[cfg(target_os = "macos")]
     fn reroute() {
         let t = Tmp::new("reroute");
@@ -3702,20 +4013,22 @@ mod unix {
         let src = long(&d);
         let ep = t.sock("e1");
         let (menu, ev, hide) = (t.t.join("menu"), t.t.join("ev"), t.t.join("hide"));
-        let open = t.t.join("open");
+        let (open, min, bar) = (t.t.join("open"), t.t.join("min"), t.t.join("bar"));
         let more = format!(
-            ",askquit={},aequit={},hide={},aeopen={}",
+            ",askquit={},aequit={},hide={},aeopen={},minfile={},menu={}",
             menu.display(),
             ev.display(),
             hide.display(),
-            open.display()
+            open.display(),
+            min.display(),
+            bar.display()
         );
         let mut w = asking(&t, "reroute", &ep, "cancel", &more);
         assert!(until(60.0, || ep.exists()), "no socket:\n{}", w.out());
         let mut a = t.mcp(&ep, &d, false);
         a.kind("window", 30.0);
         let j = exporting(&mut a, &src);
-        let n = |w: &Win| w.out().matches("x5desk: quit: answered cancel").count();
+        let n = |w: &Win| w.out().matches("xodesk: quit: answered cancel").count();
         // the hook's event, its reason `why`: the file written whole (the hook reads and removes what it finds)
         let event = |why: &[u8]| {
             let tmp = t.t.join("ev.tmp");
@@ -3728,19 +4041,26 @@ mod unix {
             "the menu's Quit asks:\n{}",
             w.out()
         );
-        event(b"");
+        // the bar's Quit performed as a click performs it (`menu=`): the same rerouted item
+        put(&bar, b"app.quit");
         assert!(
             until(30.0, || n(&w) == 2),
+            "the bar's Quit asks:\n{}",
+            w.out()
+        );
+        event(b"");
+        assert!(
+            until(30.0, || n(&w) == 3),
             "a plain quit event asks:\n{}",
             w.out()
         );
-        let mut asks = 2;
+        let mut asks = 3;
         match ae::quit(w.pid(), None) {
             Err(e) => println!("  the test's own Apple event left out: {e}"),
             Ok(()) => {
                 asks += 1;
                 assert!(
-                    until(30.0, || n(&w) == 3),
+                    until(30.0, || n(&w) == 4),
                     "the test's plain quit asks:\n{}",
                     w.out()
                 );
@@ -3749,7 +4069,7 @@ mod unix {
         // the app hidden (Cmd-H): the Dock's Quit, a plain quit event, unhides it to ask (`hide:` from the main
         // thread's run loop always hides an app in a GUI session, so its line missing is a failure)
         std::fs::write(&hide, b"").unwrap();
-        let hid = "x5desk: window: the app hidden";
+        let hid = "xodesk: window: the app hidden";
         assert!(
             until(10.0, || w.out().contains(hid)),
             "the app hidden:\n{}",
@@ -3764,10 +4084,14 @@ mod unix {
             w.out()
         );
         let shown = until(10.0, || {
-            (w.out()[at..]).contains("x5desk: window: the app shown")
+            (w.out()[at..]).contains("xodesk: window: the app shown")
         });
         assert!(shown, "the app unhidden to ask:\n{}", w.out());
         assert_eq!(asked(&w.out()).len(), asks, "{}", w.out());
+        // each quit's handler: the hidden app's last
+        let mut f = vec!["unhidden false, restored 0, the app activated"; asks - 1];
+        f.push("unhidden true, restored 0, the app activated");
+        assert_eq!(quits(&w.out()), f, "{}", w.out());
         assert!(w.alive());
         // Finder's Open: the file the agent exports, opened in the window (its handler kept beside the quit's); the
         // logout once the Library is idle with it (a close during the player's first RAFT stitch can outlast the
@@ -3776,35 +4100,64 @@ mod unix {
         std::fs::write(&tmp, src.to_str().unwrap()).unwrap();
         std::fs::rename(&tmp, &open).unwrap();
         w.said(
-            &format!("x5desk: finder: asked to open {}", src.display()),
+            &format!("xodesk: finder: asked to open {}", src.display()),
             30.0,
         );
         let t1 = Instant::now();
         w.said(
-            &format!("x5desk: finder: {} shown, the Library idle", src.display()),
+            &format!("xodesk: finder: {} shown, the Library idle", src.display()),
             90.0,
         );
         println!(
             "  the Library idle with Finder's file {} after it opened",
             secs(t1)
         );
+        // the logout with the window minimised and another app in front, as the pass sees it
+        let at = w.out().len();
+        put(&min, b"away");
+        let m = "xodesk: minfile: windows miniaturized: 1; the app inactive";
+        let shows = [
+            "xodesk: window: hidden after",
+            "xodesk: window: shown again",
+        ];
+        let app = [
+            "xodesk: window: the app inactive",
+            "xodesk: window: the app active",
+        ];
+        let ok = until(20.0, || w.out()[at..].contains(m))
+            && until(10.0, || {
+                let o = w.out();
+                last_of(&o, &shows) == Some(shows[0]) && last_of(&o, &app) == Some(app[0])
+            });
+        assert!(
+            ok,
+            "the logout's window minimised, another app in front:\n{}",
+            w.out()
+        );
+        let at = w.out().len();
         event(b"rlgo");
         let x = w.wait(END);
         let o = w.out();
         println!("  the logout's quit: {x:?}");
+        // a session's end goes by no `finder::close`: no handler's line. (Restore code elsewhere goes unseen: AppKit
+        // restores and activates after the process has ended, and winit closes the windows before `on_exit`.)
         assert!(
-            o.contains("x5desk: quit: the session ends (rlgo): x5desk quits without asking"),
+            !o[at..].contains("xodesk: finder: quit: "),
+            "no handler at the logout: {o}"
+        );
+        assert!(
+            o.contains("xodesk: quit: the session ends (rlgo): XoDesk quits without asking"),
             "{o}"
         );
         assert_eq!(asked(&o).len(), asks, "no question at the logout: {o}");
         assert!(
-            o.contains("x5desk: agents: the endpoint handed back in"),
+            o.contains("xodesk: agents: the endpoint handed back in"),
             "{o}"
         );
         assert!(x.success(), "{x:?}:\n{o}");
         a.kind("headless", 20.0);
         let v = a.ok("job_status", json!({ "job": j }));
-        assert_eq!(v["note"], "x5desk's window closed", "{v}");
+        assert_eq!(v["note"], "XoDesk's window closed", "{v}");
         assert!(a.close().success(), "{}", a.stderr());
     }
 
@@ -3813,24 +4166,2879 @@ mod unix {
         println!("  macOS only");
     }
 
-    /// Presses the window's buttons `names` by name (the hook's `press=<t>/press`), one after another: each written
-    /// once the hook took the last one (a rename: whole), and waited for until the window says it was taken.
-    fn press(t: &Tmp, w: &Win, names: &[&str]) {
-        let (p, tmp) = (t.t.join("press"), t.t.join("press.tmp"));
-        for n in names {
-            assert!(until(10.0, || !p.exists()), "the last press not taken");
-            let said = format!("x5desk: press: {n}\n");
-            let before = w.out().matches(&said).count();
-            std::fs::write(&tmp, n).unwrap();
-            std::fs::rename(&tmp, &p).unwrap();
-            let ok = until(15.0, || w.out().matches(&said).count() > before);
-            assert!(ok, "{n} not pressed:\n{}", w.out());
+    /// macOS: a plain Quit while the window is minimised as by its yellow button (`minfile=`, AppKit's own minimise,
+    /// which egui does not hear of) and an agent's export runs: the question is drawn (its lines said) and answered by
+    /// its own buttons (`press=`). The pass's half is checked on its own (`askclose=`); the handler's here by its
+    /// line, by its effects in `quithand`. The Dock's Quit (a plain kAEQuitApplication, the window's own by
+    /// `aequit=`) with another app in front (`away`, seen by the pass first)
+    /// and the app menu's Quit (Cmd-Q, `askquit=`) with XoDesk in front have their handler restore the window and
+    /// activate the app at once, work being unfinished (`xodesk: finder: quit: unhidden false, restored 1, …`, before
+    /// the question's lines); a close the handler never saw (`askclose=`, the inbox's close alone) is restored by the
+    /// pass, which asks AppKit whether the window is minimised (the window focused once it shows, which only that
+    /// restore asks for). Answered Cancel twice: the window and the export stay, `status` says it is shown again, after
+    /// the Dock's Quit the app is active again; then Quit now: the window closes, the export settled as its close, the
+    /// endpoint handed back. Before, the pass held the close up but never restored the window (S9's check by hand:
+    /// nothing happened until the user did). A locked screen or a sleeping display keeps the app from becoming active
+    /// (XoDesk in front for Cmd-Q, active again after the Dock's Quit): those two are then "not reached" ([`reached`]),
+    /// the rest still checked.
+    #[cfg(target_os = "macos")]
+    fn quit_min() {
+        let t = Tmp::new("quitmin");
+        let d = t.d.clone();
+        let src = long(&d);
+        let ep = t.sock("e1");
+        let (ev, menu) = (t.t.join("ev"), t.t.join("menu"));
+        let (ask, min) = (t.t.join("ask"), t.t.join("min"));
+        let more = format!(
+            ",aequit={},askquit={},askclose={},minfile={}{}",
+            ev.display(),
+            menu.display(),
+            ask.display(),
+            min.display(),
+            presses(&t)
+        );
+        let mut w = t.window_with("quitmin", &ep, &d, &d, &more);
+        assert!(until(60.0, || ep.exists()), "no socket:\n{}", w.out());
+        let mut a = t.mcp(&ep, &d, false);
+        a.kind("window", 30.0);
+        let j = exporting(&mut a, &src);
+        // what the hook says of its minimise a second later, from the main thread's run loop
+        let said = |w: &Win| {
+            let o = w.out();
+            let v = o.lines().filter(|l| l.starts_with("xodesk: minfile: "));
+            v.map(String::from).collect::<Vec<_>>()
+        };
+        let shown = |a: &mut Kid, on: bool| {
+            until(10.0, || {
+                a.kind("window", 5.0)["host"]["window"]["shown"] == on
+            })
+        };
+        let app = [
+            "xodesk: window: the app inactive",
+            "xodesk: window: the app active",
+        ];
+        // each round: another app in front, the quit (the Dock's, the inbox's close alone, the menu's), the answer
+        let rounds = [
+            (true, "dock", "cancel"),
+            (false, "close", "cancel"),
+            (false, "menu", "now"),
+        ];
+        for (away, quit, answer) in rounds {
+            let before = said(&w).len();
+            put(&min, if away { b"away" } else { b"" });
+            let done = until(20.0, || said(&w).len() > before);
+            let l = said(&w).pop().unwrap_or_default();
+            assert!(
+                done && l.starts_with("xodesk: minfile: windows miniaturized: 1; the app "),
+                "{quit}: minimised: {l:?}:\n{}",
+                w.out()
+            );
+            let front = l.ends_with(" active");
+            match quit {
+                // another app in front, as the pass sees it: "the app active" after the quit is then news
+                "dock" => {
+                    assert!(!front, "another app in front: {}", w.out());
+                    let ok = until(10.0, || last_of(&w.out(), &app) == Some(app[0]));
+                    assert!(
+                        ok,
+                        "{quit}: the pass sees another app in front:\n{}",
+                        w.out()
+                    );
+                }
+                // XoDesk in front as Cmd-Q comes: not so on a screen that shows nothing (not reached, the round runs)
+                "menu" => reached(front, &format!("{quit}: XoDesk in front: {l:?}"), &w),
+                _ => {}
+            }
+            assert!(
+                shown(&mut a, false),
+                "{quit}: status: not shown:\n{}",
+                w.out()
+            );
+            let (asks, t0, at) = (asked(&w.out()).len(), Instant::now(), w.out().len());
+            match quit {
+                "dock" => put(&ev, b""),
+                "close" => std::fs::write(&ask, b"").unwrap(),
+                _ => std::fs::write(&menu, b"").unwrap(),
+            }
+            // the handler says what it did at once, before the question is drawn
+            if quit != "close" {
+                let ok = until(10.0, || !quits(&w.out()[at..]).is_empty());
+                let o = w.out();
+                assert!(ok, "{quit}: no handler's line:\n{o}");
+                let f = ["unhidden false, restored 1, the app activated"];
+                assert_eq!(quits(&o[at..]), f, "{quit}: {o}");
+            }
+            let ok = until(30.0, || asked(&w.out()).len() > asks);
+            let o = w.out();
+            assert!(ok, "{quit}: a quit on the minimised window asks:\n{o}");
+            println!("  {quit}: the question drawn {} after the quit", secs(t0));
+            let q = asked(&o);
+            assert!(
+                q.len() == asks + 1 && q[asks].starts_with("An agent's export synth1800"),
+                "{o}"
+            );
+            let o = &o[at..];
+            match quit {
+                // no handler: the pass restored the window, and focuses it once it shows
+                "close" => {
+                    assert!(quits(o).is_empty(), "{quit}: no handler: {o}");
+                    let f = "xodesk: window: focused again once restored";
+                    let ok = until(10.0, || w.out()[at..].contains(f));
+                    assert!(ok, "{quit}: the pass restored it:\n{}", w.out());
+                }
+                _ => {
+                    let fa = o.find("xodesk: finder: quit: ").unwrap();
+                    let qa = o.find(&format!("xodesk: quit: {}", q[asks])).unwrap();
+                    assert!(fa < qa, "{quit}: restored before it asks: {o}");
+                }
+            }
+            let p = format!("quit-{answer}");
+            assert!(pressed(&t, &w, &p), "{quit}: {p} not pressed:\n{}", w.out());
+            // said by the pass that took the press
+            let s = format!("xodesk: quit: answered {answer}");
+            let ok = until(10.0, || w.out()[at..].contains(&s));
+            assert!(ok, "{quit}: answered {answer}:\n{}", w.out());
+            if answer == "cancel" {
+                assert!(w.alive(), "{}", w.out());
+                let v = a.ok("job_status", json!({ "job": j }));
+                assert_eq!(v["state"], "running", "the export goes on: {v}");
+                assert!(
+                    shown(&mut a, true),
+                    "{quit}: status: shown again:\n{}",
+                    w.out()
+                );
+                // a screen that shows nothing keeps the app behind: not reached, the rounds after still run
+                let ok = !away || until(10.0, || w.out()[at..].contains(app[1]));
+                reached(ok, &format!("{quit}: the app active again"), &w);
+            }
         }
+        let x = w.wait(END);
+        let o = w.out();
+        assert!(x.success(), "{x:?}:\n{o}");
+        assert!(
+            o.contains("xodesk: agents: the endpoint handed back in"),
+            "{o}"
+        );
+        a.kind("headless", 20.0);
+        let v = a.ok("job_status", json!({ "job": j }));
+        assert_eq!(v["note"], "XoDesk's window closed", "{v}");
+        assert!(a.close().success(), "{}", a.stderr());
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn quit_min() {
+        println!("  macOS only");
+    }
+
+    /// macOS: the window with nothing unfinished (an agent attached, no job of its). Minimised by the hook's `min=`
+    /// (egui's own `Minimized`, which egui then goes on believing) and restored as from the Dock (`minfile=`'s
+    /// `restore`: AppKit's, egui not told): shown again, `status` too, as the pass reads AppKit's minimise, and drawn
+    /// again (a rail place pressed: only a UI pass takes it), as the pass puts egui's flag right. Then minimised as by
+    /// its yellow button with another app in front, and the Dock's Quit (`aequit=`): its handler leaves the window as
+    /// it is (`xodesk: finder: quit: nothing unfinished, …`), and the window closes unseen (not shown again) with no
+    /// question, handing the endpoint back.
+    #[cfg(target_os = "macos")]
+    fn min_idle() {
+        let t = Tmp::new("minidle");
+        let d = t.d.clone();
+        let ep = t.sock("e1");
+        let (ev, min) = (t.t.join("ev"), t.t.join("min"));
+        let more = format!(
+            ",min=2,aequit={},minfile={}{}",
+            ev.display(),
+            min.display(),
+            presses(&t)
+        );
+        let mut w = t.window_with("minidle", &ep, &d, &d, &more);
+        assert!(until(60.0, || ep.exists()), "no socket:\n{}", w.out());
+        let mut a = t.mcp(&ep, &d, false);
+        a.kind("window", 30.0);
+        let shown = |a: &mut Kid, on: bool| {
+            until(10.0, || {
+                a.kind("window", 5.0)["host"]["window"]["shown"] == on
+            })
+        };
+        let hid = [
+            "xodesk: window: hidden after",
+            "xodesk: window: shown again",
+        ];
+        let ok = until(30.0, || last_of(&w.out(), &hid) == Some(hid[0]));
+        assert!(
+            ok && shown(&mut a, false),
+            "minimised by `min=`:\n{}",
+            w.out()
+        );
+        let at = w.out().len();
+        put(&min, b"restore");
+        let back = "xodesk: minfile: windows miniaturized: 0; ";
+        let ok = until(20.0, || w.out()[at..].contains(back));
+        assert!(ok, "restored as from the Dock:\n{}", w.out());
+        let ok = until(10.0, || last_of(&w.out(), &hid) == Some(hid[1]));
+        assert!(
+            ok && shown(&mut a, true),
+            "shown again once restored:\n{}",
+            w.out()
+        );
+        // drawn again: a press is taken by a UI pass alone (eframe draws by egui's flag)
+        let p = pressed(&t, &w, "rail-library");
+        assert!(p, "a UI pass once restored:\n{}", w.out());
+        let at = w.out().len();
+        put(&min, b"away");
+        let m = "xodesk: minfile: windows miniaturized: 1; the app inactive";
+        let ok = until(20.0, || w.out()[at..].contains(m));
+        assert!(ok, "minimised, another app in front:\n{}", w.out());
+        let ok = until(10.0, || last_of(&w.out(), &hid) == Some(hid[0]));
+        assert!(ok && shown(&mut a, false), "hidden again:\n{}", w.out());
+        let (at, t0) = (w.out().len(), Instant::now());
+        put(&ev, b"");
+        let x = w.wait(END);
+        let o = w.out();
+        assert!(x.success(), "{x:?}:\n{o}");
+        println!("  closed {} after the Dock's Quit", secs(t0));
+        let f = ["nothing unfinished, the window left as it is"];
+        assert_eq!(quits(&o[at..]), f, "{o}");
+        assert!(!o[at..].contains(hid[1]), "closed unseen: {o}");
+        assert!(asked(&o).is_empty(), "nothing to ask: {o}");
+        assert!(
+            o.contains("xodesk: agents: the endpoint handed back in"),
+            "{o}"
+        );
+        a.kind("headless", 20.0);
+        assert!(a.close().success(), "{}", a.stderr());
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn min_idle() {
+        println!("  macOS only");
+    }
+
+    /// macOS: what a plain Quit's handler does, each seen by its effect: the pass shows nothing of a close it holds up
+    /// (the hook's `norestore`), and only the user's own export runs (`export=` of synth1800; an agent attached with no
+    /// job), which the handler knows from the passes (`finder::ASKS`, the pass's word, which counts the user's
+    /// exports). The Dock's Quit (`aequit=`) on the window minimised as by its yellow button with another app in front
+    /// (`minfile=`'s `away`): the handler's line `unhidden false, restored 1, …` (not `nothing unfinished`), the
+    /// question listing the export, `status` shown again (the handler's `deminiaturize:` alone), the app active again
+    /// (its activation alone; not reached on a screen that shows nothing, [`reached`], nor where macOS's cooperative
+    /// activation refuses the app's own quit event on an unlocked screen, [`reached_or`]: by hand on 2026-12-14 the
+    /// Dock's real Quit activated XoDesk); Cancel. Then the Dock's Quit on the app hidden as by Cmd-H (`hide=`):
+    /// `unhidden true, restored 0, …`, the question, the pass saying the app shown (the handler's unhide, or its
+    /// activation, which unhides a hidden app too, also on a locked screen where it stays inactive); Quit now: the
+    /// window closes, the export cancelled (nothing in its folder), the endpoint handed back.
+    #[cfg(target_os = "macos")]
+    fn quit_hand() {
+        let t = Tmp::new("quithand");
+        let d = t.d.clone();
+        let src = long(&d);
+        let ep = t.sock("e1");
+        let (go, out) = (t.t.join("go"), t.t.join("out"));
+        std::fs::create_dir_all(&out).unwrap();
+        let (ev, hide, min) = (t.t.join("ev"), t.t.join("hide"), t.t.join("min"));
+        let more = format!(
+            ",norestore,aequit={},hide={},minfile={},stab=off,export=flat1080,exportfile={},dest={}{}",
+            ev.display(),
+            hide.display(),
+            min.display(),
+            go.display(),
+            out.display(),
+            presses(&t)
+        );
+        let mut w = t.window_at("quithand", Some(&ep), &d, &d, &more, &[&src]);
+        assert!(until(60.0, || ep.exists()), "no socket:\n{}", w.out());
+        let mut a = t.mcp(&ep, &d, false);
+        a.kind("window", 30.0);
+        w.said("xodesk: exportfile: the exports wait for", 60.0);
+        std::fs::write(&go, b"").unwrap();
+        w.said("xodesk: exportfile: queued, 1 running or waiting", 30.0);
+        let shown = |a: &mut Kid, on: bool| {
+            until(10.0, || {
+                a.kind("window", 5.0)["host"]["window"]["shown"] == on
+            })
+        };
+        let app = [
+            "xodesk: window: the app inactive",
+            "xodesk: window: the app active",
+        ];
+        let at = w.out().len();
+        put(&min, b"away");
+        let m = "xodesk: minfile: windows miniaturized: 1; the app inactive";
+        let ok = until(20.0, || w.out()[at..].contains(m))
+            && until(10.0, || last_of(&w.out(), &app) == Some(app[0]));
+        assert!(
+            ok && shown(&mut a, false),
+            "minimised, another app in front:\n{}",
+            w.out()
+        );
+        // each Dock's Quit: the handler's line at once, then the question (the user's export alone)
+        let quit = |w: &Win, round: &str, line: &str| {
+            let (t0, at) = (Instant::now(), w.out().len());
+            put(&ev, b"");
+            let ok = until(10.0, || !quits(&w.out()[at..]).is_empty());
+            let o = w.out();
+            assert!(ok, "{round}: no handler's line:\n{o}");
+            assert_eq!(quits(&o[at..]), [line], "{round}: {o}");
+            let ok = until(30.0, || !asked(&w.out()[at..]).is_empty());
+            let o = w.out();
+            assert!(ok, "{round}: the question:\n{o}");
+            println!("  {round}: the question drawn {} after the quit", secs(t0));
+            assert_eq!(asked(&o[at..]), ["Your export: 1 running"], "{round}: {o}");
+            at
+        };
+        let at = quit(&w, "dock", "unhidden false, restored 1, the app activated");
+        assert!(
+            shown(&mut a, true),
+            "dock: restored by the handler alone:\n{}",
+            w.out()
+        );
+        // the hook's Quit is the app's own Apple event (`aequit=`), and macOS's cooperative activation refuses an app
+        // that activates itself while another is in front on an unlocked screen; the Dock's real Quit (unsaved project,
+        // window minimised, another app in front) restored the window, activated XoDesk and asked, by hand on
+        // 2026-12-14: not reached then, with why
+        let ok = until(10.0, || w.out()[at..].contains(app[1]));
+        let why = "activation refused (the quit event is the app's own, `aequit=`: macOS's cooperative activation)";
+        reached_or(ok, "dock: the app activated by the handler alone", &w, why);
+        assert!(pressed(&t, &w, "quit-cancel"), "{}", w.out());
+        w.said("xodesk: quit: answered cancel", 10.0);
+        assert!(w.alive(), "{}", w.out());
+        // the app hidden as by Cmd-H (its windows ordered out)
+        let at = w.out().len();
+        std::fs::write(&hide, b"").unwrap();
+        let ok = until(10.0, || {
+            w.out()[at..].contains("xodesk: window: the app hidden")
+        });
+        assert!(ok, "the app hidden:\n{}", w.out());
+        let at = quit(&w, "hidden", "unhidden true, restored 0, the app activated");
+        let ok = until(10.0, || {
+            w.out()[at..].contains("xodesk: window: the app shown")
+        });
+        assert!(ok, "hidden: unhidden by the handler:\n{}", w.out());
+        assert!(pressed(&t, &w, "quit-now"), "{}", w.out());
+        let x = w.wait(END);
+        let o = w.out();
+        assert!(x.success(), "{x:?}:\n{o}");
+        assert!(o.contains("xodesk: quit: answered now"), "{o}");
+        assert!(!o.contains("xodesk export:"), "cancelled, no end said: {o}");
+        let left: Vec<_> = (std::fs::read_dir(&out).unwrap().flatten())
+            .map(|e| e.path())
+            .collect();
+        assert!(left.is_empty(), "nothing of the export left: {left:?}");
+        assert!(
+            o.contains("xodesk: agents: the endpoint handed back in"),
+            "{o}"
+        );
+        a.kind("headless", 20.0);
+        assert!(a.close().success(), "{}", a.stderr());
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn quit_hand() {
+        println!("  macOS only");
+    }
+
+    /// The window's lines `xodesk: unsaved: <s>` in its output `o` (the unsaved project's question asked and answered).
+    fn unsaved_said(o: &str, s: &str) -> usize {
+        o.matches(&format!("xodesk: unsaved: {s}\n")).count()
+    }
+
+    /// The unsaved project's question and live outputs as work (the menus' stage 1). A synthetic recording on the
+    /// timeline (`clip=`) leaves the project with changes not saved. A close by the hook's `askclose=` (repeatable)
+    /// asks about them first, not about work (the Project popup opened under the question takes no press of its New or
+    /// Open…): Cancel keeps the window; the Project popup's New (`press=project`, `project-new`) and Open…
+    /// (`project-open`) ask too, and Cancel keeps the clips (New asks again); a close while New's question is up takes
+    /// it over (asked close again), and its Don't Save closes (nothing runs: no quit question; New's Don't Save would
+    /// have kept the window). Save on a titled project (saved with the clip by `esave=`, opened by `project=` with a
+    /// second) asked from the Library: the Edit place shown again, the file written with both clips, the window closed.
+    /// The screens' keys under the question (`keys=`): S and F10 do nothing, nor does the logo; once cancelled F10
+    /// opens the logo's popup, under which S does nothing, and closes it, S splits; Cmd/Ctrl+W asks as a close does,
+    /// off macOS Ctrl+Q too, and Cmd/Ctrl+N and the popup's Open Project… (`menu=`) ask first, Cancel keeping the
+    /// project (the keymap's layer and the popup, `menubar=off`; on macOS through the bar in case `unsavedbar`,
+    /// [`unsaved_bar`]). With an agent's export running, Don't Save goes on to the quit question, under which F10
+    /// and Cmd/Ctrl+1 do nothing, and whose Cancel keeps the window and the changes (the next close asks again). A
+    /// saved project (`esave=`) with an agent's export: the quit question alone; the project changed under it
+    /// (`pedit=`): a close meanwhile raises no second question, its Quit now asks about the change first, the window
+    /// kept, Don't Save brings the quit question back and its Quit now closes; the end of Quit when done's wait (the
+    /// agent's cancel) asks first likewise, and Don't Save closes, nothing running. With only a live output (`rtmp=`,
+    /// Go live on) a close asks the quit question with the outputs' line and no Quit when done. On macOS, with the
+    /// pass's own restore left out (`norestore`, as `quithand`): the Dock's Quit on the window minimised with another
+    /// app in front has its handler restore it for the live output alone and for the unsaved project alone
+    /// (`finder::ASKS`), Cmd-Q on the app hidden unhide it; the session's end (a logout, `rlgo`) quits without asking,
+    /// the changes lost, by no handler that shows the window; and the hook's change (`pedit=`) waits for a UI pass
+    /// while the window is minimised, as the user's do ([`unsaved_mac`]).
+    fn unsaved() {
+        let t = Tmp::new("unsaved");
+        let d = t.d.clone();
+        let rec = short(&d);
+        let ep = t.sock("e1");
+        let asking = t.t.join("ask");
+        // the keys as egui's events, the keymap's (`menubar=off`: macOS's bar would take Cmd-W and Cmd-Q, and leave
+        // F10)
+        let more = format!(
+            ",clip={},askclose={},keys={},menubar=off{}",
+            rec.display(),
+            asking.display(),
+            t.t.join("keys").display(),
+            presses(&t)
+        );
+        // the clip on the timeline: the project modified
+        let mut w = t.window_with("unsaved", &ep, &d, &d, &more);
+        // set up, and its first RAFT stitch done: a close's teardown never waits for that past its bound
+        w.said("xodesk editor: 1 clips", 60.0);
+        w.said("xodesk editor: settled", 120.0);
+        let asks = |w: &Win| unsaved_said(&w.out(), "asked close");
+        ask(&t);
+        assert!(until(30.0, || asks(&w) == 1), "{}", w.out());
+        // New and Open… wait for its answer: the Project popup opens under it, they take no press
+        press(&t, &w, &["project"]);
+        unpressed(&t, &w, "project-new");
+        unpressed(&t, &w, "project-open");
+        assert_eq!(unsaved_said(&w.out(), "asked new"), 0, "{}", w.out());
+        assert_eq!(unsaved_said(&w.out(), "asked open"), 0, "{}", w.out());
+        press(&t, &w, &["unsaved-cancel"]);
+        w.said("xodesk: unsaved: answered cancel", 10.0);
+        // New, then Open…, from the Project popup: each asks, and Cancel keeps the clips
+        press(&t, &w, &["project", "project-new"]);
+        w.said("xodesk: unsaved: asked new", 10.0);
+        press(&t, &w, &["unsaved-cancel"]);
+        assert!(until(10.0, || unsaved_said(&w.out(), "answered cancel") == 2));
+        press(&t, &w, &["project", "project-open"]);
+        w.said("xodesk: unsaved: asked open", 10.0);
+        press(&t, &w, &["unsaved-cancel"]);
+        assert!(until(10.0, || unsaved_said(&w.out(), "answered cancel") == 3));
+        assert!(w.alive(), "{}", w.out());
+        // the clip kept: New asks again; a close while it is up takes it over (said again), and its Don't Save then
+        // closes, nothing running (New's would have made a new project and kept the window)
+        press(&t, &w, &["project", "project-new"]);
+        let ok = until(10.0, || unsaved_said(&w.out(), "asked new") == 2);
+        assert!(ok, "New asks again:\n{}", w.out());
+        ask(&t);
+        assert!(until(30.0, || asks(&w) == 2), "taken over:\n{}", w.out());
+        press(&t, &w, &["unsaved-dont"]);
+        let x = w.wait(END);
+        let o = w.out();
+        assert!(x.success(), "{x:?}:\n{o}");
+        assert!(asked(&o).is_empty(), "no quit question: {o}");
+        assert_eq!(unsaved_said(&o, "answered dont"), 1, "{o}");
+        assert!(
+            o.contains("xodesk: agents: the endpoint handed back in"),
+            "{o}"
+        );
+        drop(w);
+        println!("  a close over New's question, closed by Don't Save");
+
+        // the screens' keys under the question (`keys=`, egui's layer): S splits nothing while it asks and F10 and the
+        // logo open nothing; once cancelled F10 opens the popup, S splits nothing under it and splits once it is closed
+        // (the playhead inside the clip, `at=1`: none at its start); then Cmd/Ctrl+W asks as a close does (Decision 3),
+        // and off macOS Ctrl+Q too; the menus' New Project (Cmd/Ctrl+N) and Open Project… (the popup's, `menu=`) ask
+        // first (Decision 1), Cancel keeping the project
+        let keys = format!(
+            ",clip={},at=1,askclose={},keys={},menu={},menubar=off{}",
+            rec.display(),
+            asking.display(),
+            t.t.join("keys").display(),
+            t.t.join("menu").display(),
+            presses(&t)
+        );
+        let mut w = t.window_with("unsaved-k", &ep, &d, &d, &keys);
+        w.said("xodesk editor: 1 clips", 60.0);
+        w.said("xodesk editor: settled", 120.0);
+        w.said("xodesk: editor: history 1/0\n", 10.0);
+        ask(&t);
+        assert!(until(30.0, || asks(&w) == 1), "{}", w.out());
+        keyed(&t, &w, "s");
+        keyed(&t, &w, "f10");
+        std::thread::sleep(Duration::from_secs(1));
+        let o = w.out();
+        let history = |o: &str| o.matches("xodesk: editor: history ").count();
+        assert_eq!(history(&o), 1, "S taken by the question: {o}");
+        assert!(
+            !o.contains("xodesk: menu: f10"),
+            "F10 under a question: {o}"
+        );
+        unpressed(&t, &w, "logo");
+        unpressed(&t, &w, "menu-file");
+        press(&t, &w, &["unsaved-cancel"]);
+        w.said("xodesk: unsaved: answered cancel", 10.0);
+        // F10 opens the logo's popup, which holds the screens' keys; F10 again closes it, and S splits (after it: S
+        // twice at one place splits once anyway)
+        keyed(&t, &w, "f10");
+        w.said("xodesk: menu: f10\n", 10.0);
+        w.said("xodesk: keys: down (f10)\n", 10.0);
+        press(&t, &w, &["menu-file"]);
+        keyed(&t, &w, "s");
+        std::thread::sleep(Duration::from_secs(1));
+        assert_eq!(history(&w.out()), 1, "S under the popup: {}", w.out());
+        keyed(&t, &w, "f10");
+        unpressed(&t, &w, "menu-file");
+        keyed(&t, &w, "s");
+        w.said("xodesk: editor: history 2/0\n", 10.0);
+        // Close Window's Cmd/Ctrl+W (no field focused) closes as the close button does: the question first
+        keyed(&t, &w, "cmd+w");
+        assert!(until(30.0, || asks(&w) == 2), "Close Window:\n{}", w.out());
+        press(&t, &w, &["unsaved-cancel"]);
+        assert!(until(10.0, || unsaved_said(&w.out(), "answered cancel") == 2));
+        // Quit's key: off macOS Ctrl+Q, the keymap's, likewise; on macOS Cmd-Q is winit's menu's (finder's reroute),
+        // never the keymap's, so as an egui event alone it does nothing
+        keyed(&t, &w, "cmd+q");
+        #[cfg(not(target_os = "macos"))]
+        {
+            assert!(until(30.0, || asks(&w) == 3), "Quit:\n{}", w.out());
+            press(&t, &w, &["unsaved-cancel"]);
+            assert!(until(10.0, || unsaved_said(&w.out(), "answered cancel") == 3));
+        }
+        #[cfg(target_os = "macos")]
+        {
+            std::thread::sleep(Duration::from_secs(1));
+            assert_eq!(asks(&w), 2, "Cmd-Q no key of the keymap's:\n{}", w.out());
+        }
+        // New Project's Cmd/Ctrl+N and Open Project… through the popup: the question first, Cancel keeping the
+        // project (no new one: its history would be 0/0) and opening no dialog
+        for (how, route, id) in [
+            ("key", "new", "file.new"),
+            ("item", "open", "file.openproject"),
+        ] {
+            let n = unsaved_said(&w.out(), "answered cancel");
+            match how {
+                "key" => keyed(&t, &w, "cmd+n"),
+                _ => item(&t, id),
+            }
+            let ok = until(30.0, || {
+                unsaved_said(&w.out(), &format!("asked {route}")) == 1
+            });
+            assert!(ok, "{id}: asked first:\n{}", w.out());
+            press(&t, &w, &["unsaved-cancel"]);
+            let ok = until(10.0, || unsaved_said(&w.out(), "answered cancel") == n + 1);
+            assert!(ok, "{id}: cancelled:\n{}", w.out());
+            assert_eq!(ran(&w.out(), id), 1, "{}", w.out());
+        }
+        std::thread::sleep(Duration::from_secs(1));
+        let o = w.out();
+        assert_eq!(history(&o), 2, "the project kept: {o}");
+        assert!(!o.contains("xodesk: editor: history 0/0"), "{o}");
+        assert_eq!(ran(&o, "file.close"), 1, "{o}");
+        assert!(w.close().success(), "{}", w.out());
+        drop(w);
+        println!(
+            "  the screens' keys under the question, Close Window's, Quit's, New Project's and Open Project…'s"
+        );
+
+        // Save on a titled project (saved with the clip, opened with a second one) from another place: the Edit place
+        // shown again, the file written, the close going on, nothing running
+        let p = t.t.join("p.xoedit");
+        let clips = |p: &Path| {
+            (std::fs::read_to_string(p).unwrap())
+                .matches("{\"file\": ")
+                .count()
+        };
+        let saving = format!(",clip={},esave={}", rec.display(), p.display());
+        let mut w = t.window_with("unsaved-s0", &ep, &d, &d, &saving);
+        w.said("xodesk editor: 1 clips", 60.0);
+        w.said("xodesk editor: settled", 120.0);
+        assert!(w.close().success(), "{}", w.out());
+        assert_eq!(clips(&p), 1, "saved by the hook");
+        let titled = format!(
+            ",project={},clip={},askclose={}{}",
+            p.display(),
+            rec.display(),
+            asking.display(),
+            presses(&t)
+        );
+        let mut w = t.window_with("unsaved-s", &ep, &d, &d, &titled);
+        w.said("xodesk editor: 2 clips", 60.0);
+        w.said("xodesk editor: settled", 120.0);
+        press(&t, &w, &["rail-library"]);
+        w.said("xodesk: tab: library", 10.0);
+        ask(&t);
+        assert!(until(30.0, || asks(&w) == 1), "{}", w.out());
+        press(&t, &w, &["unsaved-save"]);
+        let x = w.wait(END);
+        let o = w.out();
+        assert!(x.success(), "{x:?}:\n{o}");
+        let edit = o.matches("xodesk: tab: editor\n").count();
+        assert_eq!(edit, 2, "the Edit place shown again: {o}");
+        assert!(asked(&o).is_empty(), "no quit question: {o}");
+        assert_eq!(unsaved_said(&o, "answered save"), 1, "{o}");
+        assert_eq!(clips(&p), 2, "saved to its file");
+        drop(w);
+        println!("  Save on a titled project");
+
+        // an agent's export: Don't Save, then the quit question; its Cancel keeps the window and the changes
+        let src = long(&d);
+        let mut w = t.window_with("unsaved-x", &ep, &d, &d, &more);
+        // set up, and its first RAFT stitch done: a close's teardown never waits for that past its bound
+        w.said("xodesk editor: 1 clips", 60.0);
+        w.said("xodesk editor: settled", 120.0);
+        assert!(until(60.0, || ep.exists()), "no socket:\n{}", w.out());
+        let mut a = t.mcp(&ep, &d, false);
+        a.kind("window", 30.0);
+        let j = exporting(&mut a, &src);
+        ask(&t);
+        assert!(until(30.0, || asks(&w) == 1), "{}", w.out());
+        assert!(
+            asked(&w.out()).is_empty(),
+            "the unsaved question first: {}",
+            w.out()
+        );
+        press(&t, &w, &["unsaved-dont"]);
+        let ok = until(30.0, || asked(&w.out()).len() == 1);
+        let o = w.out();
+        assert!(ok, "the quit question after Don't Save:\n{o}");
+        assert!(
+            asked(&o)[0].starts_with("An agent's export synth1800"),
+            "{o}"
+        );
+        // the quit question is a modal state of the menus': F10 opens nothing, Cmd/Ctrl+1 runs nothing
+        let at = w.out().len();
+        keyed(&t, &w, "f10");
+        keyed(&t, &w, "cmd+1");
+        std::thread::sleep(Duration::from_secs(1));
+        let o = w.out();
+        let menus = [
+            "xodesk: menu: f10",
+            "xodesk: menu: ran",
+            "xodesk: tab: library",
+        ];
+        let m: Vec<_> = menus.iter().filter(|m| o[at..].contains(**m)).collect();
+        assert!(m.is_empty(), "under the quit question, {m:?}: {o}");
+        unpressed(&t, &w, "menu-file");
+        press(&t, &w, &["quit-cancel"]);
+        w.said("xodesk: quit: answered cancel", 10.0);
+        ask(&t);
+        assert!(until(30.0, || asks(&w) == 2), "asks again: {}", w.out());
+        press(&t, &w, &["unsaved-cancel"]);
+        assert!(until(10.0, || unsaved_said(&w.out(), "answered cancel") == 1));
+        assert!(w.alive(), "{}", w.out());
+        assert!(w.close().success(), "{}", w.out());
+        a.kind("headless", 20.0);
+        let v = a.ok("job_status", json!({ "job": j }));
+        assert_eq!(v["note"], "XoDesk's window closed", "{v}");
+        assert!(a.close().success(), "{}", a.stderr());
+        println!("  the quit question after Don't Save");
+
+        // the project changed under the quit question: a close meanwhile raises no second question; Quit now asks about
+        // the change first (`App::quit_close`), the window kept; Don't Save, then the quit question again, whose Quit
+        // now closes
+        let (mut w, mut a, j) = changed_under_quit(&t, "unsaved-q", &ep, &rec, &src);
+        let closes = |w: &Win| w.out().matches("xodesk: askclose=").count();
+        let n = closes(&w);
+        ask(&t);
+        assert!(until(10.0, || closes(&w) > n), "{}", w.out());
+        std::thread::sleep(Duration::from_secs(3));
+        assert_eq!(asks(&w), 0, "no second question: {}", w.out());
+        press(&t, &w, &["quit-now"]);
+        assert!(
+            until(30.0, || asks(&w) == 1),
+            "Quit now asks first:\n{}",
+            w.out()
+        );
+        assert!(w.alive(), "{}", w.out());
+        press(&t, &w, &["unsaved-dont"]);
+        let ok = until(30.0, || asked(&w.out()).len() == 2);
+        assert!(ok, "the quit question again:\n{}", w.out());
+        press(&t, &w, &["quit-now"]);
+        let x = w.wait(END);
+        let o = w.out();
+        assert!(x.success(), "{x:?}:\n{o}");
+        assert_eq!(unsaved_said(&o, "asked close"), 1, "{o}");
+        drop(w);
+        a.kind("headless", 20.0);
+        let v = a.ok("job_status", json!({ "job": j }));
+        assert_eq!(v["note"], "XoDesk's window closed", "{v}");
+        assert!(a.close().success(), "{}", a.stderr());
+        println!("  a change under the quit question, then Quit now");
+
+        // likewise Quit when done: its wait over (the agent's cancel) asks about the change first, the window kept;
+        // Don't Save then closes, nothing running
+        let (mut w, mut a, j) = changed_under_quit(&t, "unsaved-w", &ep, &rec, &src);
+        press(&t, &w, &["quit-when-done"]);
+        w.said("xodesk: quit: waiting: ", 10.0);
+        a.ok("job_cancel", json!({ "job": j }));
+        assert!(
+            until(30.0, || asks(&w) == 1),
+            "the wait's end asks first:\n{}",
+            w.out()
+        );
+        assert!(w.alive(), "{}", w.out());
+        press(&t, &w, &["unsaved-dont"]);
+        let x = w.wait(END);
+        let o = w.out();
+        assert!(x.success(), "{x:?}:\n{o}");
+        assert_eq!(asked(&o).len(), 1, "no quit question again: {o}");
+        assert!(
+            !o.contains("xodesk: quit: the work is done; closing"),
+            "{o}"
+        );
+        drop(w);
+        a.kind("headless", 20.0);
+        assert!(a.close().success(), "{}", a.stderr());
+        println!("  a change under Quit when done's wait");
+
+        // a live output alone (Go live on with RTMP to a port nothing listens on): the quit question, no Quit when done
+        let port = (std::net::TcpListener::bind("127.0.0.1:0").unwrap())
+            .local_addr()
+            .unwrap()
+            .port();
+        #[cfg(target_os = "macos")]
+        let (min, ev) = (t.t.join("min"), t.t.join("ev"));
+        #[cfg(target_os = "macos")]
+        let mac = format!(
+            ",norestore,minfile={},aequit={}",
+            min.display(),
+            ev.display()
+        );
+        #[cfg(not(target_os = "macos"))]
+        let mac = String::new();
+        let live = format!(
+            ",rtmp=rtmp://127.0.0.1:{port}/live/k,askclose={}{}{mac}",
+            asking.display(),
+            presses(&t)
+        );
+        let mut w = t.window_with("unsaved-l", &ep, &d, &d, &live);
+        assert!(until(60.0, || ep.exists()), "no socket:\n{}", w.out());
+        let outs = "Live outputs: they stop";
+        ask(&t);
+        assert!(until(30.0, || asked(&w.out()).len() == 1), "{}", w.out());
+        assert_eq!(asked(&w.out()), [outs], "{}", w.out());
+        unpressed(&t, &w, "quit-when-done");
+        press(&t, &w, &["quit-cancel"]);
+        w.said("xodesk: quit: answered cancel", 10.0);
+        // macOS: minimised with another app in front, the Dock's Quit: its handler restores it for the output alone
+        #[cfg(target_os = "macos")]
+        {
+            let m = "xodesk: minfile: windows miniaturized: 1; the app inactive";
+            let at = w.out().len();
+            put(&min, b"away");
+            assert!(until(20.0, || w.out()[at..].contains(m)), "{}", w.out());
+            let at = w.out().len();
+            put(&ev, b"");
+            let ok = until(10.0, || !quits(&w.out()[at..]).is_empty());
+            let o = w.out();
+            assert!(ok, "no handler's line:\n{o}");
+            let f = ["unhidden false, restored 1, the app activated"];
+            assert_eq!(quits(&o[at..]), f, "{o}");
+            assert!(until(30.0, || asked(&w.out()).len() == 2), "{}", w.out());
+            assert_eq!(asked(&w.out())[1], outs, "{}", w.out());
+            press(&t, &w, &["quit-cancel"]);
+            assert!(until(10.0, || {
+                w.out().matches("xodesk: quit: answered cancel").count() == 2
+            }));
+        }
+        assert!(unsaved_said(&w.out(), "asked close") == 0, "{}", w.out());
+        assert!(w.close().success(), "{}", w.out());
+        println!("  a live output alone");
+        #[cfg(target_os = "macos")]
+        unsaved_mac(&t, &ep, &rec);
+    }
+
+    /// [`unsaved`]'s New Project, Open Project… and Close Window through macOS's bar (no `menubar=off`), the project
+    /// changed (`clip=`): New Project's and Open Project…'s items (`menu=`, performed as clicks; they show something,
+    /// so no key window is needed) ask first, then Close Window's item (on the window's content: the window key, else
+    /// not reached); on a US layout ([`layout`]) Cmd-N and Cmd-W too (`keys=`, real presses); each run once, Cancel
+    /// keeping the project (its history as it was, no new one). A step not reached ends the case there.
+    #[cfg(target_os = "macos")]
+    fn unsaved_bar() {
+        let t = Tmp::new("unsavedbar");
+        let d = t.d.clone();
+        let rec = short(&d);
+        let ep = t.sock("e1");
+        let more = format!(
+            ",clip={},keys={},menu={}{}",
+            rec.display(),
+            t.t.join("keys").display(),
+            t.t.join("menu").display(),
+            presses(&t)
+        );
+        let mut w = t.window_with("unsavedbar", &ep, &d, &d, &more);
+        w.said("xodesk editor: 1 clips", 60.0);
+        w.said("xodesk editor: settled", 120.0);
+        w.said("xodesk: editor: history 1/0\n", 10.0);
+        let asked = |w: &Win, r: &str| unsaved_said(&w.out(), &format!("asked {r}"));
+        let cancels = |w: &Win| unsaved_said(&w.out(), "answered cancel");
+        let steps = [
+            ("item", "new", "file.new"),
+            ("item", "open", "file.openproject"),
+            ("item", "close", "file.close"),
+            ("cmd+n", "new", "file.new"),
+            ("cmd+w", "close", "file.close"),
+        ];
+        let mut done = 0;
+        for (how, route, id) in steps {
+            if how != "item" && !layout(&w) {
+                break;
+            }
+            let (at, n) = (w.out().len(), cancels(&w));
+            let (a, r) = (asked(&w, route), ran(&w.out(), id));
+            match how {
+                "item" => item(&t, id),
+                k => keyed(&t, &w, k),
+            }
+            let ok = until(30.0, || asked(&w, route) == a + 1);
+            if route == "close" && !keyed_check(ok, &format!("{id} by {how}"), &w, at) {
+                break;
+            }
+            assert!(ok, "{id} by {how}: asked first:\n{}", w.out());
+            press(&t, &w, &["unsaved-cancel"]);
+            let ok = until(10.0, || cancels(&w) == n + 1);
+            assert!(ok, "{id} by {how}: cancelled:\n{}", w.out());
+            assert_eq!(ran(&w.out(), id), r + 1, "{id} by {how}: {}", w.out());
+            done += 1;
+        }
+        std::thread::sleep(Duration::from_secs(1));
+        let o = w.out();
+        let history = o.matches("xodesk: editor: history ").count();
+        assert_eq!(history, 1, "the project kept: {o}");
+        assert!(w.close().success(), "{}", w.out());
+        if done == steps.len() {
+            println!("  New Project, Open Project… and Close Window through the bar");
+        }
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn unsaved_bar() {
+        println!("  macOS only");
+    }
+
+    /// [`unsaved`]'s macOS part: the unsaved project alone, the pass's own restore left out (`norestore`). The Dock's
+    /// Quit on the window minimised with another app in front: the handler restores it (`restored 1`, not `nothing
+    /// unfinished`: `finder::ASKS` counts the changes), then the question; Cmd-Q (`askquit=`) on the app hidden
+    /// (`hide=`): `unhidden true`, the question; each Cancel. Then the session's end (`aequit=` with `rlgo`, as
+    /// `reroute`'s logout): no question, no handler's line, the session's line, a clean exit. Then a saved project
+    /// (`esave=`) and the window minimised by egui (`min=`): the hook's change (`pedit=`) waits for a UI pass (none
+    /// said while it is minimised), is made once it is restored (`minfile=`'s `restore`), the close button's dot with
+    /// it, and the Dock's Quit on the window minimised again has the handler restore it for the change (`restored 1`),
+    /// then the question, whose Don't Save closes.
+    #[cfg(target_os = "macos")]
+    fn unsaved_mac(t: &Tmp, ep: &Path, rec: &Path) {
+        let d = &t.d;
+        let (min, ev, hide, menu) = (
+            t.t.join("min"),
+            t.t.join("ev"),
+            t.t.join("hide"),
+            t.t.join("menu"),
+        );
+        let more = format!(
+            ",norestore,clip={},minfile={},aequit={},hide={},askquit={}{}",
+            rec.display(),
+            min.display(),
+            ev.display(),
+            hide.display(),
+            menu.display(),
+            presses(t)
+        );
+        let mut w = t.window_with("unsaved-m", ep, d, d, &more);
+        // set up, and its first RAFT stitch done: a close's teardown never waits for that past its bound
+        w.said("xodesk editor: 1 clips", 60.0);
+        w.said("xodesk editor: settled", 120.0);
+        // a pass that ended with the clip on the timeline stores the word
+        assert!(until(60.0, || ep.exists()), "no socket:\n{}", w.out());
+        let asks = |w: &Win| unsaved_said(&w.out(), "asked close");
+        let m = "xodesk: minfile: windows miniaturized: 1; the app inactive";
+        let at = w.out().len();
+        put(&min, b"away");
+        assert!(until(20.0, || w.out()[at..].contains(m)), "{}", w.out());
+        // each quit: the handler's line at once, then the question
+        let quit = |w: &Win, round: &str, line: &str, n: usize| {
+            let at = w.out().len();
+            match round {
+                "dock" => put(&ev, b""),
+                _ => std::fs::write(&menu, b"").unwrap(),
+            }
+            let ok = until(10.0, || !quits(&w.out()[at..]).is_empty());
+            let o = w.out();
+            assert!(ok, "{round}: no handler's line:\n{o}");
+            assert_eq!(quits(&o[at..]), [line], "{round}: {o}");
+            assert!(until(30.0, || asks(w) == n), "{round}: {}", w.out());
+            assert!(asked(&w.out()).is_empty(), "{round}: {}", w.out());
+        };
+        quit(
+            &w,
+            "dock",
+            "unhidden false, restored 1, the app activated",
+            1,
+        );
+        press(t, &w, &["unsaved-cancel"]);
+        w.said("xodesk: unsaved: answered cancel", 10.0);
+        let at = w.out().len();
+        std::fs::write(&hide, b"").unwrap();
+        let hid = "xodesk: window: the app hidden";
+        assert!(until(10.0, || w.out()[at..].contains(hid)), "{}", w.out());
+        quit(
+            &w,
+            "hidden",
+            "unhidden true, restored 0, the app activated",
+            2,
+        );
+        press(t, &w, &["unsaved-cancel"]);
+        assert!(until(10.0, || unsaved_said(&w.out(), "answered cancel") == 2));
+        // the session's end: quits without asking, the changes lost
+        let at = w.out().len();
+        put(&ev, b"rlgo");
+        let x = w.wait(END);
+        let o = w.out();
+        assert!(x.success(), "{x:?}:\n{o}");
+        let o = &o[at..];
+        assert!(!o.contains("xodesk: unsaved: asked"), "no question: {o}");
+        assert!(!o.contains("xodesk: finder: quit: "), "no handler: {o}");
+        assert!(
+            o.contains("xodesk: quit: the session ends (rlgo): XoDesk quits without asking"),
+            "{o}"
+        );
+        println!("  macOS: the handler for the project alone; the session's end");
+        drop(w);
+
+        // the hook's change (`pedit=`) on a saved project while the window is minimised waits for a UI pass, as the
+        // user's own edits do: once restored the change is made, and the Dock's Quit on the window minimised again has
+        // its handler show it for the change (the pass's word, from the end of the last UI pass, misses no edit).
+        // Minimised by egui's own `Minimized` (`min=`, after the set-up's UI pass), so eframe runs logic-only passes
+        // alone: AppKit's minimise (`minfile=`) may still get UI passes where eframe hears of no occlusion (a locked
+        // screen's window is covered from its start)
+        let pedit = t.t.join("pedit");
+        let more = format!(
+            ",norestore,clip={},esave={},min=3,pedit={},minfile={},aequit={}{}",
+            rec.display(),
+            t.t.join("unsaved-p.xoedit").display(),
+            pedit.display(),
+            min.display(),
+            ev.display(),
+            presses(t)
+        );
+        let mut w = t.window_with("unsaved-p", ep, d, d, &more);
+        w.said("xodesk editor: 1 clips", 60.0);
+        let hidden = [
+            "xodesk: window: hidden after",
+            "xodesk: window: shown again",
+        ];
+        let ok = until(30.0, || last_of(&w.out(), &hidden) == Some(hidden[0]));
+        assert!(ok, "minimised by `min=`:\n{}", w.out());
+        let changed = "xodesk: pedit: the project changed";
+        let at = w.out().len();
+        std::fs::write(&pedit, b"").unwrap();
+        let ok = until(10.0, || w.out()[at..].contains("xodesk: pedit="));
+        assert!(ok, "pedit= not taken:\n{}", w.out());
+        // the watcher's passes for 2 s, logic-only ones
+        std::thread::sleep(Duration::from_secs(3));
+        assert!(
+            !w.out()[at..].contains(changed),
+            "changed by no logic-only pass:\n{}",
+            w.out()
+        );
+        put(&min, b"restore");
+        let back = "xodesk: minfile: windows miniaturized: 0; ";
+        assert!(until(20.0, || w.out()[at..].contains(back)), "{}", w.out());
+        let ok = until(10.0, || w.out()[at..].contains(changed));
+        assert!(ok, "changed by the UI pass once restored:\n{}", w.out());
+        // and the close button's dot with it
+        let dot = "xodesk: window: the unsaved dot on\n";
+        let ok = until(10.0, || w.out()[at..].contains(dot));
+        assert!(ok, "the dot once changed:\n{}", w.out());
+        // its first RAFT stitch done: a close's teardown never waits for that past its bound
+        w.said("xodesk editor: settled", 120.0);
+        let at = w.out().len();
+        put(&min, b"away");
+        assert!(until(20.0, || w.out()[at..].contains(m)), "{}", w.out());
+        let at = w.out().len();
+        put(&ev, b"");
+        let ok = until(10.0, || !quits(&w.out()[at..]).is_empty());
+        let o = w.out();
+        assert!(ok, "no handler's line:\n{o}");
+        let f = ["unhidden false, restored 1, the app activated"];
+        assert_eq!(quits(&o[at..]), f, "{o}");
+        assert!(until(30.0, || asks(&w) == 1), "{}", w.out());
+        press(t, &w, &["unsaved-dont"]);
+        let x = w.wait(END);
+        let o = w.out();
+        assert!(x.success(), "{x:?}:\n{o}");
+        assert!(asked(&o).is_empty(), "no quit question: {o}");
+        assert_eq!(o.matches(changed).count(), 1, "{o}");
+        println!("  macOS: the hook's change waits for a UI pass");
+    }
+
+    /// [`unsaved`]'s window `name` on a project saved as it is (`clip=`, then `esave=`) with an agent's export of
+    /// `src` running: a close asks the quit question alone; then the project changed under it (`pedit=`).
+    fn changed_under_quit(
+        t: &Tmp,
+        name: &str,
+        ep: &Path,
+        rec: &Path,
+        src: &Path,
+    ) -> (Win, Kid, Value) {
+        let d = &t.d;
+        let more = format!(
+            ",clip={},esave={},askclose={},pedit={}{}",
+            rec.display(),
+            t.t.join(format!("{name}.xoedit")).display(),
+            t.t.join("ask").display(),
+            t.t.join("pedit").display(),
+            presses(t)
+        );
+        let w = t.window_with(name, ep, d, d, &more);
+        w.said("xodesk editor: 1 clips", 60.0);
+        w.said("xodesk editor: settled", 120.0);
+        assert!(until(60.0, || ep.exists()), "no socket:\n{}", w.out());
+        let mut a = t.mcp(ep, d, false);
+        a.kind("window", 30.0);
+        let j = exporting(&mut a, src);
+        ask(t);
+        assert!(until(30.0, || asked(&w.out()).len() == 1), "{}", w.out());
+        let o = w.out();
+        assert!(
+            asked(&o)[0].starts_with("An agent's export synth1800"),
+            "{o}"
+        );
+        let n = unsaved_said(&o, "asked close");
+        assert_eq!(n, 0, "saved: the quit question alone: {o}");
+        std::fs::write(t.t.join("pedit"), b"").unwrap();
+        w.said("xodesk: pedit: the project changed", 10.0);
+        (w, a, j)
+    }
+
+    /// Presses the window's buttons `names` by name (the hook's `press=<t>/press`), one after another ([`pressed`]).
+    fn press(t: &Tmp, w: &Win, names: &[&str]) {
+        for n in names {
+            assert!(pressed(t, w, n), "{n} not pressed:\n{}", w.out());
+        }
+    }
+
+    /// Presses the window's button `n` by name: written once the hook took the last one (a rename: whole); whether the
+    /// window said within 15 s that it was taken.
+    fn pressed(t: &Tmp, w: &Win, n: &str) -> bool {
+        let (p, tmp) = (t.t.join("press"), t.t.join("press.tmp"));
+        assert!(until(10.0, || !p.exists()), "the last press not taken");
+        let said = format!("xodesk: press: {n}\n");
+        let before = w.out().matches(&said).count();
+        std::fs::write(&tmp, n).unwrap();
+        std::fs::rename(&tmp, &p).unwrap();
+        until(15.0, || w.out().matches(&said).count() > before)
+    }
+
+    /// Offers the window's button `n` by name as [`pressed`] does, in a pass that draws no button taking it: said so
+    /// within 15 s (`xodesk: press: <n>: not shown`).
+    fn unpressed(t: &Tmp, w: &Win, n: &str) {
+        let (p, tmp) = (t.t.join("press"), t.t.join("press.tmp"));
+        assert!(until(10.0, || !p.exists()), "the last press not taken");
+        let said = format!("xodesk: press: {n}: not shown\n");
+        let before = w.out().matches(&said).count();
+        std::fs::write(&tmp, n).unwrap();
+        std::fs::rename(&tmp, &p).unwrap();
+        let ok = until(15.0, || w.out().matches(&said).count() > before);
+        assert!(ok, "{n} taken:\n{}", w.out());
     }
 
     /// The hook's `press=` token for case `t`.
     fn presses(t: &Tmp) -> String {
         format!(",press={}", t.t.join("press").display())
+    }
+
+    /// The hook's file `p` written whole once the hook took the last one ([`put`]).
+    fn hand(p: &Path, b: &[u8]) {
+        assert!(until(10.0, || !p.exists()), "{} not taken", p.display());
+        put(p, b)
+    }
+
+    /// Presses key spec `s` as egui-winit would (`keys=<t>/keys`, one spec a line): once the window said it delivered
+    /// it (`xodesk: keys: <s>`).
+    fn keyed(t: &Tmp, w: &Win, s: &str) {
+        let said = format!("xodesk: keys: {s}\n");
+        let n = w.out().matches(&said).count();
+        hand(&t.t.join("keys"), s.as_bytes());
+        let ok = until(15.0, || w.out().matches(&said).count() > n);
+        assert!(ok, "{s} not delivered:\n{}", w.out());
+    }
+
+    /// Asks for menu item `id` as the menus ask (`menu=<t>/menu`).
+    fn item(t: &Tmp, id: &str) {
+        hand(&t.t.join("menu"), id.as_bytes())
+    }
+
+    /// Item `id`'s line of the table as the last UI pass's state has it (`menudump=<t>/dump`), after `want ` (the
+    /// table's side alone: macOS's bar adds ` | got …`, [`got`]).
+    fn dumped(t: &Tmp, w: &Win, id: &str) -> String {
+        let l = dump_of(t, w, id);
+        l.split(" | got ").next().unwrap().to_string()
+    }
+
+    /// Item `id`'s line of the dump whole (`menudump=`), after `want `.
+    fn dump_of(t: &Tmp, w: &Win, id: &str) -> String {
+        let at = w.out().len();
+        hand(&t.t.join("dump"), b"");
+        let last = "xodesk: menu: help.keys | want ";
+        let ok = until(15.0, || w.out()[at..].contains(last));
+        assert!(ok, "no dump:\n{}", w.out());
+        let o = w.out();
+        let p = format!("xodesk: menu: {id} | want ");
+        let l = o[at..].lines().find_map(|l| l.strip_prefix(p.as_str()));
+        l.unwrap_or_else(|| panic!("no {id}:\n{o}")).to_string()
+    }
+
+    /// macOS's bar: item `id` as AppKit holds it (`menudump=`, after ` | got `): its title, action, key, mask, `on` or
+    /// `off` as validated (a command on the window's content off while the window is not key; AppKit's own items
+    /// `appkit-on` or `appkit-off`), checkmark, `shown` or `hidden` (`hidden when-hidden`: its key still matched).
+    #[cfg(target_os = "macos")]
+    fn got(t: &Tmp, w: &Win, id: &str) -> String {
+        let l = dump_of(t, w, id);
+        let g = l.split_once(" | got ").map(|g| g.1.to_string());
+        g.unwrap_or_else(|| panic!("{id}: no bar's side: {l}"))
+    }
+
+    /// The commands run, `xodesk: menu: ran <id>` (every id with none).
+    fn ran(o: &str, id: &str) -> usize {
+        o.matches(&format!("xodesk: menu: ran {id}")).count()
+    }
+
+    /// A modal state of the menus' (a question, the Export sheet, the lost GPU alert) in the window: once the state
+    /// published has it (`menudump=`: the place item `id` off), the place's key `k` (`keys=`) runs nothing; once
+    /// `answer` ended it (`id` on again), the key runs `id`.
+    fn held(t: &Tmp, w: &Win, id: &str, k: &str, answer: impl FnOnce()) {
+        let ok = until(30.0, || dumped(t, w, id).contains(" off "));
+        assert!(ok, "{id} not held:\n{}", w.out());
+        let n = ran(&w.out(), "");
+        keyed(t, w, k);
+        std::thread::sleep(Duration::from_secs(1));
+        let o = w.out();
+        assert_eq!(ran(&o, ""), n, "{k} under the modal state: {o}");
+        answer();
+        let ok = until(10.0, || dumped(t, w, id).contains(" on "));
+        assert!(ok, "{id} not on again:\n{}", w.out());
+        let n = ran(&w.out(), id);
+        keyed(t, w, k);
+        let ok = until(10.0, || ran(&w.out(), id) == n + 1);
+        assert!(ok, "{k} once answered:\n{}", w.out());
+    }
+
+    /// The hook's tokens for [`held`] in case `t`: `keys=`, `menudump=`, `menubar=off`.
+    fn holds(t: &Tmp) -> String {
+        format!(
+            ",keys={},menudump={},menubar=off",
+            t.t.join("keys").display(),
+            t.t.join("dump").display()
+        )
+    }
+
+    /// The menus' keys through the keymap, as egui-winit sends them (`keys=`, egui's layer; `menubar=off`): with a clip
+    /// on the timeline (undo 1, redo 0) Cmd/Ctrl+Shift+Z runs nothing and leaves the history (no Undo for it); Cmd/
+    /// Ctrl+Z undoes the editor's step and Cmd/Ctrl+Y redoes it, the table's Undo and Redo; Cmd/Ctrl+1 and +2 each run
+    /// their place once; Cmd/Ctrl+E opens the Export sheet, under which Cmd/Ctrl+1 runs nothing, and once Escape closed
+    /// it the Library; Cmd/Ctrl+1 and Cmd/Ctrl+E typed together (one UI pass) on the Edit place: the Library shown,
+    /// then Export… checked against the state as it runs, the Library's with nothing open (a state taken once, Edit's
+    /// with its clip, opens the sheet); in the Library's search field (`press=search`) Cmd/Ctrl+Z undoes the typing,
+    /// not the editor's step (timing-proof: TextEdit makes an undo point once its text was the same for 1 s), and on
+    /// Linux Ctrl+W deletes the word before the cursor, the window kept. Eight commands run in all. The close waits for
+    /// the picture search the typing started ([`searched`]).
+    fn menu_keys() {
+        let t = Tmp::new("menukeys");
+        let d = t.d.clone();
+        let rec = short(&d);
+        let ep = t.sock("e1");
+        let more = format!(",clip={}{}{}", rec.display(), holds(&t), presses(&t));
+        let mut w = t.window_with("menukeys", &ep, &d, &d, &more);
+        w.said("xodesk editor: 1 clips", 60.0);
+        w.said("xodesk editor: settled", 120.0);
+        w.said("xodesk: editor: history 1/0\n", 10.0);
+        let history = |w: &Win| w.out().matches("xodesk: editor: history ").count();
+        keyed(&t, &w, "cmd+shift+z");
+        std::thread::sleep(Duration::from_secs(1));
+        let o = w.out();
+        assert_eq!((ran(&o, ""), history(&w)), (0, 1), "nothing to redo: {o}");
+        // the editor's Undo and Redo, the table's now: Cmd/Ctrl+Z, then Redo's second key, Cmd/Ctrl+Y
+        keyed(&t, &w, "cmd+z");
+        w.said("xodesk: editor: history 0/1\n", 10.0);
+        keyed(&t, &w, "cmd+y");
+        let redone = |w: &Win| w.out().matches("xodesk: editor: history 1/0\n").count();
+        assert!(until(10.0, || redone(&w) == 2), "redone:\n{}", w.out());
+        let o = w.out();
+        let undo = (ran(&o, "edit.undo"), ran(&o, "edit.redo"), history(&w));
+        assert_eq!(undo, (1, 1, 3), "{o}");
+        let tab = |w: &Win, s: &str| w.out().matches(&format!("xodesk: tab: {s}\n")).count();
+        keyed(&t, &w, "cmd+1");
+        assert!(until(10.0, || tab(&w, "library") == 1), "{}", w.out());
+        keyed(&t, &w, "cmd+2");
+        assert!(until(10.0, || tab(&w, "editor") == 2), "{}", w.out());
+        // the Export sheet holds the menus' keys until Escape closes it: Cmd/Ctrl+1 then runs
+        keyed(&t, &w, "cmd+e");
+        w.said("xodesk: menu: ran file.export", 10.0);
+        held(&t, &w, "view.library", "cmd+1", || keyed(&t, &w, "escape"));
+        assert!(until(10.0, || tab(&w, "library") == 2), "{}", w.out());
+        let o = w.out();
+        assert_eq!(
+            (ran(&o, "view.library"), ran(&o, "view.edit")),
+            (2, 1),
+            "{o}"
+        );
+        // two keys in one UI pass, each command checked against the state as it runs: Export… on the Library, which the
+        // first showed, is off
+        keyed(&t, &w, "cmd+2");
+        assert!(until(10.0, || tab(&w, "editor") == 3), "{}", w.out());
+        let at = w.out().len();
+        keyed(&t, &w, "cmd+1 cmd+e");
+        let off = "xodesk: menu: file.export: disabled";
+        assert!(until(10.0, || w.out()[at..].contains(off)), "{}", w.out());
+        assert!(until(10.0, || tab(&w, "library") == 3), "{}", w.out());
+        assert_eq!(ran(&w.out(), "file.export"), 1, "{}", w.out());
+        // the search field's own undo
+        press(&t, &w, &["search"]);
+        keyed(&t, &w, "text:a b");
+        w.said("xodesk: library: search: a b\n", 10.0);
+        std::thread::sleep(Duration::from_millis(1200));
+        keyed(&t, &w, "text:x");
+        w.said("xodesk: library: search: a bx\n", 10.0);
+        std::thread::sleep(Duration::from_millis(1200));
+        keyed(&t, &w, "cmd+z");
+        let undone = |w: &Win| w.out().matches("xodesk: library: search: a b\n").count();
+        assert!(until(10.0, || undone(&w) == 2), "undone:\n{}", w.out());
+        #[cfg(not(target_os = "macos"))]
+        {
+            keyed(&t, &w, "ctrl+w");
+            w.said("xodesk: library: search: a \n", 10.0);
+            assert!(w.alive(), "Ctrl+W in a field closes nothing:\n{}", w.out());
+        }
+        let o = w.out();
+        assert_eq!((ran(&o, ""), history(&w)), (8, 3), "{o}");
+        searched(&w);
+        assert!(w.close().success(), "{}", w.out());
+    }
+
+    /// The picture search that typed words started is done (its last word so): a close before it waits for it, past the
+    /// exit's bound on a busy machine.
+    fn searched(w: &Win) {
+        let p = "xodesk: library: picture search: ";
+        let done = |o: &str| {
+            o.rfind(p)
+                .is_some_and(|i| o[i + p.len()..].starts_with("done\n"))
+        };
+        assert!(until(120.0, || done(&w.out())), "{}", w.out());
+    }
+
+    /// The logo's popup (`menubar=off` on macOS, as on Linux; `keys=`, egui's layer). First in a window lower than the
+    /// rail's full height, whose logo is the small one (`zoom=2`: the app's 900 points are 450). Over the Viewer its
+    /// keys act in it alone ([`popup_viewer`]). The logo opens it (`press=logo`) and View's Edit runs through it once
+    /// (`menu=`, the item's press names; the logo's opens, never closes), showing the Edit place; a disabled item is
+    /// said so and runs nothing, macOS's own are not in it. By keyboard: F10, its own ↓ (`keys: down (f10)`), → and
+    /// Enter run File's New Project once; Cmd/Ctrl+2 typed while it is open shows its place once and closes it. In a
+    /// window with a clip on the timeline Cmd/Ctrl+Alt+S (AltGr) runs nothing, S splits nothing while it is open, its
+    /// Undo and Redo are the editor's; on the Library with a text field focused they are the field's ([`popup_field`]),
+    /// until Cmd/Ctrl+2 shows the Edit place: a Cmd/Ctrl+Z in the next pass is the editor's.
+    fn popup() {
+        let t = Tmp::new("popup");
+        let d = t.d.clone();
+        let rec = short(&d);
+        let ep = t.sock("e1");
+        let uopen = t.t.join("uopen");
+        let more = format!(
+            ",stab=off,zoom=2,uopen={},menu={}{}{}",
+            uopen.display(),
+            t.t.join("menu").display(),
+            holds(&t),
+            presses(&t)
+        );
+        let mut w = t.window_with("popup", &ep, &d, &d, &more);
+        assert!(until(60.0, || ep.exists()), "no socket:\n{}", w.out());
+        w.said("xodesk: tab: library\n", 30.0);
+        w.said("xodesk: window: zoom 2.0\n", 10.0);
+        // over the Viewer first, so its RAFT stitch is loaded long before the close
+        put(&uopen, rec.display().to_string().as_bytes());
+        popup_viewer(&t, &w);
+        println!("  over the Viewer");
+        let tab = |w: &Win, s: &str| w.out().matches(&format!("xodesk: tab: {s}\n")).count();
+        press(&t, &w, &["logo", "menu-view"]);
+        item(&t, "view.edit");
+        assert!(until(10.0, || tab(&w, "editor") == 1), "{}", w.out());
+        // with the Viewer's three
+        assert_eq!(ran(&w.out(), ""), 4, "{}", w.out());
+        unpressed(&t, &w, "menu-view");
+        item(&t, "edit.undo window.min");
+        w.said("xodesk: menu: edit.undo: disabled\n", 10.0);
+        w.said("xodesk: menu: window.min: not in the popup\n", 10.0);
+        // a disabled item leaves it open
+        press(&t, &w, &["menu-file"]);
+        keyed(&t, &w, "escape");
+        unpressed(&t, &w, "menu-file");
+        keyed(&t, &w, "cmd+1");
+        assert!(until(10.0, || tab(&w, "library") == 2), "{}", w.out());
+        assert_eq!(ran(&w.out(), "edit."), 0, "{}", w.out());
+        f10(&t, &w);
+        keyed(&t, &w, "right");
+        keyed(&t, &w, "enter");
+        assert!(until(10.0, || tab(&w, "editor") == 2), "{}", w.out());
+        assert_eq!(ran(&w.out(), "file."), 1, "{}", w.out());
+        assert_eq!(ran(&w.out(), "file.new"), 1, "{}", w.out());
+        keyed(&t, &w, "cmd+1");
+        assert!(until(10.0, || tab(&w, "library") == 3), "{}", w.out());
+        f10(&t, &w);
+        keyed(&t, &w, "cmd+2");
+        assert!(until(10.0, || tab(&w, "editor") == 3), "{}", w.out());
+        unpressed(&t, &w, "menu-file");
+        assert_eq!(ran(&w.out(), "view.edit"), 2, "{}", w.out());
+        println!("  clicks and keys");
+        assert!(w.close().success(), "{}", w.out());
+        drop(w);
+
+        let clip = format!(
+            ",clip={},at=1,menu={}{}{}",
+            rec.display(),
+            t.t.join("menu").display(),
+            holds(&t),
+            presses(&t)
+        );
+        let mut w = t.window_with("popup-c", &ep, &d, &d, &clip);
+        w.said("xodesk editor: 1 clips", 60.0);
+        w.said("xodesk editor: settled", 120.0);
+        w.said("xodesk: editor: history 1/0\n", 10.0);
+        let history = |w: &Win| w.out().matches("xodesk: editor: history ").count();
+        keyed(&t, &w, "cmd+alt+s");
+        f10(&t, &w);
+        keyed(&t, &w, "s");
+        std::thread::sleep(Duration::from_secs(1));
+        let o = w.out();
+        assert_eq!((ran(&o, ""), history(&w)), (0, 1), "{o}");
+        keyed(&t, &w, "escape");
+        item(&t, "edit.undo");
+        w.said("xodesk: editor: history 0/1\n", 10.0);
+        item(&t, "edit.redo");
+        let redone = |w: &Win| w.out().matches("xodesk: editor: history 1/0\n").count();
+        assert!(until(10.0, || redone(&w) == 2), "redone:\n{}", w.out());
+        let o = w.out();
+        let runs = (ran(&o, ""), ran(&o, "edit.undo"), ran(&o, "edit.redo"));
+        assert_eq!(runs, (2, 1, 1), "{o}");
+        println!("  the editor's Undo and Redo");
+        // (the Library lists no recording here, whose pictures the search would still read as the window closes)
+        keyed(&t, &w, "cmd+1");
+        w.said("xodesk: tab: library\n", 10.0);
+        popup_field(&t, &w);
+        assert_eq!(history(&w), 3, "the editor's steps kept: {}", w.out());
+        println!("  a text field's focus");
+        // Cmd/Ctrl+2 with the search field focused, and Cmd/Ctrl+Z in the very next pass: the field is gone with its
+        // place, so the key is the editor's
+        hand(&t.t.join("keys"), b"cmd+2\ncmd+z");
+        let undone = |w: &Win| w.out().matches("xodesk: editor: history 0/1\n").count();
+        assert!(until(10.0, || undone(&w) == 2), "undone:\n{}", w.out());
+        assert!(w.close().success(), "{}", w.out());
+    }
+
+    /// F10, the popup opened by it, its own ↓ delivered (egui keeps only the last arrow of a pass).
+    fn f10(t: &Tmp, w: &Win) {
+        f10_by(t, w, "f10")
+    }
+
+    /// [`f10`] by key spec `s`, which may have other keys in F10's pass.
+    fn f10_by(t: &Tmp, w: &Win, s: &str) {
+        let down = |w: &Win| w.out().matches("xodesk: keys: down (f10)\n").count();
+        let n = down(w);
+        keyed(t, w, s);
+        assert!(until(10.0, || down(w) == n + 1), "no ↓:\n{}", w.out());
+    }
+
+    /// [`popup`] with the Library's search field focused (`press=search`), emptied before each step: after F10 and
+    /// Escape typing goes on in it, over what was selected (egui drops a field's selection with its focus); Undo picked
+    /// by F10, ↓, → and Enter undoes the typing (timing-proof, as `menukeys`), the Enter ending nothing and the
+    /// editor's step untouched, and typing goes on; so does Cmd/Ctrl+Z typed while the popup is open, no command of the
+    /// menus'; Undo and Redo asked for in one `menu=` file undo and redo the typing, each once; Select All by its item
+    /// selects its text; on Linux Ctrl+W deletes the word before the cursor.
+    fn popup_field(t: &Tmp, w: &Win) {
+        let search = |s: &str| format!("xodesk: library: search: {s}\n");
+        // `what` typed as `keys` say, and the search's words then
+        let words = |keys: &[&str], s: &str| {
+            let at = w.out().len();
+            keys.iter().for_each(|k| keyed(t, w, k));
+            let ok = until(10.0, || w.out()[at..].contains(&search(s)));
+            assert!(ok, "{keys:?}: no {s:?}:\n{}", &w.out()[at..]);
+        };
+        let empty = || {
+            press(t, w, &["search"]);
+            keyed(t, w, "cmd+a");
+            keyed(t, w, "backspace");
+        };
+        empty();
+        words(&["text:a"], "a");
+        f10(t, w);
+        words(&["escape", "text:c"], "ac");
+        keyed(t, w, "cmd+a");
+        f10(t, w);
+        words(&["escape", "text:b"], "b");
+        // Undo picked, then its key typed with the popup open, which runs no command
+        let n = ran(&w.out(), "edit.undo") + 1;
+        for undo in [["down", "right", "enter"].as_slice(), &["cmd+z"]] {
+            empty();
+            words(&["text:a b"], "a b");
+            std::thread::sleep(Duration::from_millis(1200));
+            words(&["text:x"], "a bx");
+            std::thread::sleep(Duration::from_millis(1200));
+            f10(t, w);
+            words(undo, "a b");
+            assert_eq!(ran(&w.out(), "edit.undo"), n, "{undo:?}: {}", w.out());
+            unpressed(t, w, "menu-file");
+            words(&["text:c"], "a bc");
+        }
+        std::thread::sleep(Duration::from_millis(1200));
+        let redo = ran(&w.out(), "edit.redo") + 1;
+        let at = w.out().len();
+        item(t, "edit.undo edit.redo");
+        let back = |o: &str| {
+            o.find(&search("a b"))
+                .is_some_and(|i| o[i..].contains(&search("a bc")))
+        };
+        let ok = until(10.0, || back(&w.out()[at..]));
+        assert!(ok, "Undo, then Redo:\n{}", &w.out()[at..]);
+        let o = w.out();
+        let runs = (ran(&o, "edit.undo"), ran(&o, "edit.redo"));
+        assert_eq!(runs, (n + 1, redo), "{o}");
+        item(t, "edit.selectall");
+        let ok = until(10.0, || ran(&w.out(), "edit.selectall") == 1);
+        assert!(ok, "Select All:\n{}", w.out());
+        words(&["text:z"], "z");
+        #[cfg(not(target_os = "macos"))]
+        {
+            empty();
+            words(&["text:a b"], "a b");
+            words(&["ctrl+w"], "a ");
+        }
+    }
+
+    /// [`popup`] over the Viewer with a recording open, paused: F10, ↓, →, ← and Escape, and Space on nothing in a
+    /// popup the logo's press opened, neither step nor play it, nor does Space in the pass of the Escape that closes it
+    /// (an arrow in F10's pass left it open); its Next Frame and Play do, as → does once it is closed; Back to Browser
+    /// then. Each of the three ran once.
+    fn popup_viewer(t: &Tmp, w: &Win) {
+        w.said("xodesk: viewer: paused\n", 60.0);
+        w.said("xodesk: viewer: frame 0\n", 10.0);
+        let viewer = |w: &Win| w.out().matches("xodesk: viewer: ").count();
+        let n = viewer(w);
+        f10(t, w);
+        for k in ["down", "right", "left", "escape"] {
+            keyed(t, w, k);
+        }
+        press(t, w, &["logo"]);
+        for k in ["space", "right"] {
+            keyed(t, w, k);
+        }
+        keyed(t, w, "escape");
+        f10_by(t, w, "f10 down");
+        press(t, w, &["menu-file"]);
+        keyed(t, w, "escape space");
+        std::thread::sleep(Duration::from_secs(1));
+        assert_eq!(viewer(w), n, "{}", w.out());
+        unpressed(t, w, "menu-file");
+        keyed(t, w, "right");
+        w.said("xodesk: viewer: frame 1\n", 20.0);
+        item(t, "play.next");
+        w.said("xodesk: viewer: frame 2\n", 20.0);
+        item(t, "play.play");
+        w.said("xodesk: viewer: playing\n", 20.0);
+        item(t, "view.browser");
+        let ok = until(10.0, || ran(&w.out(), "view.browser") == 1);
+        assert!(ok, "Back to Browser:\n{}", w.out());
+        let o = w.out();
+        let runs = ["", "play.next", "play.play"].map(|i| ran(&o, i));
+        assert_eq!(runs, [3, 1, 1], "each once: {o}");
+    }
+
+    /// The photos on the simulated camera's shared card (`album.json`'s files, `.insp`).
+    fn photos(d: &Path) -> usize {
+        let s = std::fs::read_to_string(d.join("album.json")).unwrap_or_default();
+        let v: Value = serde_json::from_str(&s).unwrap_or(Value::Null);
+        (v["uris"].as_array().into_iter().flatten())
+            .filter(|u| u.as_str().is_some_and(|u| u.ends_with(".insp")))
+            .count()
+    }
+
+    /// The menus' shutter and Mark Highlight on the simulated camera (`msim=`) through the logo's popup (`menu=` with
+    /// no bar of the table's, `menubar=off`: the item's press names, the shutter's state as its title showed it; on
+    /// macOS through the bar's items in case `menushutterbar`, [`menu_shutter_bar`]). On the Camera place in Photo mode
+    /// the shutter takes one photo (on the shared card); picked, then the rail's Library pressed in the pass the press
+    /// waits in (`press=`'s names, one a pass), it is dropped at that pass's end (`not drawn`) and the shutter drawn
+    /// again takes none; on another place it is disabled and takes none, the popup left open. Space typed with the
+    /// popup open over the drawn shutter, nothing focused in it, takes none (`keys=`). Recording in Video mode, Mark
+    /// Highlight runs once, the window shown: a popup shows in no minimised window. Through the bar the window is
+    /// minimised first (`minfile=`, as the user minimises it): Mark Highlight runs within 2 s of its item, the window
+    /// left so, as it needs none (`logic` runs it); Undo's item is disabled then (no key window) and runs neither then
+    /// nor once the window shows; the Library's shows the window first (`run:`, `… window shown first`), has it focused
+    /// once shown and runs once.
+    fn menu_shutter() {
+        menu_shutter_on(false)
+    }
+
+    /// [`menu_shutter`] through macOS's bar (`menu=` with the bar: `run:`, the state the item was validated with; the
+    /// shutter on the window's content, so the window key, else not reached and its Photo part ends there; the
+    /// minimised part needs none), the Library's item saying the window shown first by `run:` and focused for that
+    /// (`refocus fronted`).
+    #[cfg(target_os = "macos")]
+    fn menu_shutter_bar() {
+        menu_shutter_on(true)
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn menu_shutter_bar() {
+        println!("  macOS only");
+    }
+
+    /// [`menu_shutter`] with macOS's bar (`bar`), else through the popup (`menubar=off`).
+    fn menu_shutter_on(bar: bool) {
+        let name = ["menushutter", "menushutterbar"][bar as usize];
+        let t = Tmp::new(name);
+        let d = t.d.clone();
+        let ep = t.sock("e1");
+        let off = format!(",keys={},menubar=off", t.t.join("keys").display());
+        let hooks = format!(
+            ",menu={},menudump={}{}{}",
+            t.t.join("menu").display(),
+            t.t.join("dump").display(),
+            presses(&t),
+            if bar { "" } else { &off }
+        );
+        shutter_photo(&t, name, &hooks, bar);
+        // through the bar minimised on demand once recording shows (AppKit's own minimise)
+        let min = t.t.join("min");
+        let more = format!(
+            ",capture,cmode=VIDEO_NORMAL,crec{hooks},minfile={}",
+            min.display()
+        );
+        let mut w = t.window_with(&format!("{name}-h"), &ep, &d, &d, &more);
+        assert!(until(60.0, || ep.exists()), "no socket:\n{}", w.out());
+        let ok = until(90.0, || dumped(&t, &w, "camera.highlight").contains(" on "));
+        assert!(ok, "recording in a mode that marks:\n{}", w.out());
+        if !bar {
+            item(&t, "camera.highlight");
+            let ok = until(10.0, || ran(&w.out(), "camera.highlight") == 1);
+            assert!(ok, "through the popup:\n{}", w.out());
+            assert!(w.close().success(), "{}", w.out());
+            assert_eq!(ran(&w.out(), "camera.highlight"), 1, "{}", w.out());
+            println!("  Mark Highlight, the window shown");
+            return;
+        }
+        let at = w.out().len();
+        put(&min, b"");
+        let m = "xodesk: minfile: windows miniaturized: 1";
+        assert!(until(20.0, || w.out()[at..].contains(m)), "{}", w.out());
+        w.said("xodesk: window: hidden after", 40.0);
+        let at = w.out().len();
+        item(&t, "camera.highlight");
+        let ok = until(2.0, || ran(&w.out()[at..], "camera.highlight") == 1);
+        let o = w.out();
+        assert!(ok, "run while minimised:\n{o}");
+        assert!(!o[at..].contains("xodesk: window: shown again"), "{o}");
+        println!("  Mark Highlight, minimised");
+        // a command on the window's content is disabled while it is hidden (no key window), and does not run once it
+        // shows again
+        item(&t, "edit.undo");
+        w.said("xodesk: menu: edit.undo: disabled", 10.0);
+        // one that shows something brings it back (`run:` first, `finder::front`), focuses it once shown and runs there
+        // (AppKit restores and the window draws on a locked screen too)
+        item(&t, "view.library");
+        let o = w.said("xodesk: window: focused again once restored", 30.0);
+        for l in [
+            "xodesk: window: shown again",
+            "xodesk: menu: view.library: window shown first",
+            "xodesk: menu: view.library: refocus fronted",
+        ] {
+            assert!(o[at..].contains(l), "{l}: {o}");
+        }
+        assert!(
+            until(10.0, || ran(&w.out(), "view.library") == 1),
+            "{}",
+            w.out()
+        );
+        w.said("xodesk: tab: library\n", 10.0);
+        std::thread::sleep(Duration::from_secs(1));
+        let o = w.out();
+        assert_eq!(
+            (ran(&o, "edit.undo"), ran(&o, "view.library")),
+            (0, 1),
+            "{o}"
+        );
+        assert!(w.close().success(), "{}", w.out());
+        println!("  minimised: Undo disabled, the Library shown");
+    }
+
+    /// [`menu_shutter_on`]'s shutter in Photo mode (its window `name`, hooks `hooks`); through the bar (`bar`) the
+    /// window key, else not reached, and the rest left out.
+    fn shutter_photo(t: &Tmp, name: &str, hooks: &str, bar: bool) {
+        // (no bar off macOS)
+        #[cfg(not(target_os = "macos"))]
+        let _ = bar;
+        let (d, ep) = (t.d.clone(), t.sock("e1"));
+        let more = format!(",capture,cmode=PHOTO_SINGLE{hooks}");
+        let mut w = t.window_with(name, &ep, &d, &d, &more);
+        assert!(until(60.0, || ep.exists()), "no socket:\n{}", w.out());
+        let photo = "\"Take Photo\" run: \"-\" 0x0 on ";
+        let ok = until(90.0, || dumped(&t, &w, "camera.shutter").starts_with(photo));
+        assert!(ok, "the shutter drawn, in Photo mode:\n{}", w.out());
+        let n = photos(&d);
+        // Space in the popup, nothing focused in it, is none of the shutter's
+        if !bar {
+            press(&t, &w, &["logo"]);
+            keyed(&t, &w, "space");
+            keyed(&t, &w, "escape");
+            let more = until(5.0, || photos(&d) != n);
+            assert!(!more, "Space in the popup took a photo:\n{}", w.out());
+        }
+        let at = w.out().len();
+        item(&t, "camera.shutter");
+        let ok = until(10.0, || ran(&w.out()[at..], "camera.shutter") == 1);
+        #[cfg(target_os = "macos")]
+        if bar && !keyed_check(ok, "the shutter's item", &w, at) {
+            assert!(w.close().success(), "{}", w.out());
+            return;
+        }
+        assert!(ok, "the shutter's item:\n{}", w.out());
+        assert!(
+            until(30.0, || photos(&d) == n + 1),
+            "one photo:\n{}",
+            w.out()
+        );
+        // a press no shutter takes, the place changed in its pass: dropped at the pass's end, so the shutter drawn
+        // again takes no photo. The bar's items of one file run in one UI pass; the popup's pick runs in the pass after
+        // it, in which the rail's Library is pressed (one name a pass)
+        let ok = until(10.0, || dumped(&t, &w, "camera.shutter").starts_with(photo));
+        assert!(ok, "the shutter usable again:\n{}", w.out());
+        let at = w.out().len();
+        match bar {
+            true => item(&t, "camera.shutter view.library"),
+            false => {
+                let p = b"logo menu-camera menu-camera.shutter rail-library";
+                hand(&t.t.join("press"), p)
+            }
+        }
+        let ok = until(10.0, || {
+            w.out()[at..].contains("xodesk: menu: camera.shutter: not drawn")
+        });
+        #[cfg(target_os = "macos")]
+        if bar && !keyed_check(ok, "the shutter with the Library", &w, at) {
+            assert!(w.close().success(), "{}", w.out());
+            return;
+        }
+        assert!(ok, "not drawn:\n{}", w.out());
+        let o = w.out();
+        let runs = (ran(&o, "camera.shutter"), ran(&o, "view.library"));
+        assert_eq!(runs, (2, bar as usize), "{o}");
+        press(&t, &w, &["rail-camera"]);
+        let ok = until(10.0, || dumped(&t, &w, "camera.shutter").starts_with(photo));
+        assert!(ok, "the shutter drawn again:\n{}", w.out());
+        let more = until(5.0, || photos(&d) != n + 1);
+        assert!(!more, "no photo of the press dropped:\n{}", w.out());
+        press(&t, &w, &["rail-library"]);
+        let elsewhere = |w: &Win| w.out().matches("xodesk: tab: library\n").count() == 2;
+        assert!(until(10.0, || elsewhere(&w)), "{}", w.out());
+        let ok = until(10.0, || dumped(&t, &w, "camera.shutter").contains(" off "));
+        assert!(ok, "off elsewhere:\n{}", w.out());
+        // the bar's item off too (its side of the dump)
+        #[cfg(target_os = "macos")]
+        if bar {
+            let g = got(&t, &w, "camera.shutter");
+            assert!(g.contains(" off "), "the bar's item off elsewhere: {g}");
+        }
+        let at = w.out().len();
+        item(&t, "camera.shutter");
+        let off = "xodesk: menu: camera.shutter: disabled";
+        assert!(until(10.0, || w.out()[at..].contains(off)), "{}", w.out());
+        std::thread::sleep(Duration::from_secs(2));
+        let o = w.out();
+        assert_eq!((photos(&d), ran(&o, "camera.shutter")), (n + 1, 2), "{o}");
+        // through the bar, the hook found the item disabled and performed nothing (a performed one would have said
+        // `enabled`, the run then refusing it in the same words)
+        assert!(
+            !bar || !o[at..].contains("xodesk: menu: camera.shutter: enabled"),
+            "{o}"
+        );
+        assert!(w.close().success(), "{}", w.out());
+        drop(w);
+        println!("  the shutter, and a press dropped");
+    }
+
+    /// What the window's last hook line since `at` said of the egui window (macOS's bar: `xodesk: menu: key …`,
+    /// `xodesk: keys: key …`): `yes`, `no (app active)`, `no (app inactive)`; empty for no such line.
+    #[cfg(target_os = "macos")]
+    fn key_since(w: &Win, at: usize) -> String {
+        let o = w.out();
+        let o = &o[at.min(o.len())..];
+        let k = (o.lines().rev()).find_map(|l| {
+            (l.strip_prefix("xodesk: menu: key ")).or_else(|| l.strip_prefix("xodesk: keys: key "))
+        });
+        k.unwrap_or_default().to_string()
+    }
+
+    /// A check of macOS's bar that needs the egui window key (a command on the window's content, a key its view
+    /// gets): `ok`; else, when the hooks found it not key since `at` (they activated the app and waited 2 s) because
+    /// the screen shows nothing ([`screen_off`]) or the app was not activated (macOS's cooperative activation: another
+    /// app in front), not reached (said, [`UNREACHED`]) and false, the case to stop there; else (the window key, the
+    /// app active without it, or no hook's line) a failure.
+    #[cfg(target_os = "macos")]
+    fn keyed_check(ok: bool, what: &str, w: &Win, at: usize) -> bool {
+        if ok {
+            return true;
+        }
+        let k = key_since(w, at);
+        let why = match (k.as_str(), screen_off()) {
+            ("no (app active)" | "no (app inactive)", Some(off)) => format!("{off}: {what}"),
+            ("no (app inactive)", None) => {
+                format!(
+                    "the app not activated (another app in front: macOS's cooperative activation): {what}"
+                )
+            }
+            _ => panic!("{what} (the window key: {k:?}):\n{}", w.out()),
+        };
+        println!("  not reached: {why}");
+        UNREACHED.lock().unwrap().push(why);
+        false
+    }
+
+    /// Whether macOS's bar cases can run their keys here: the window's keyboard layout (`xodesk: menu: layout <id>`,
+    /// said once the bar is up) one whose keys are the cases' (`menu::mac::cg_key`'s US ANSI codes, the dump's keys as
+    /// the table writes them, which AppKit localises for other layouts): US or ABC; else not reached (said,
+    /// [`UNREACHED`]) and false, the case to stop there.
+    #[cfg(target_os = "macos")]
+    fn layout(w: &Win) -> bool {
+        let p = "xodesk: menu: layout ";
+        let o = w.said(p, 60.0);
+        let id = o
+            .lines()
+            .find_map(|l| l.strip_prefix(p))
+            .unwrap_or_default();
+        if ["com.apple.keylayout.US", "com.apple.keylayout.ABC"].contains(&id) {
+            return true;
+        }
+        let why = format!("the keyboard layout is {id}: the cases' keys are a US layout's");
+        println!("  not reached: {why}");
+        UNREACHED.lock().unwrap().push(why);
+        false
+    }
+
+    /// macOS's bar: a whole dump (`menudump=`), the window's output from its first line to its last, the last's newline
+    /// included ([`bar_dump_with`]).
+    #[cfg(target_os = "macos")]
+    fn bar_dump(t: &Tmp, w: &Win) -> String {
+        bar_dump_with(t, w, "")
+    }
+
+    /// [`bar_dump`] with the dump's steps `steps` taken first (`menu::mac::step`, one a line: `open <menu id>`, `close
+    /// <menu id>`, `title <identifier> <title>`, `validate <identifier>`, `unchain`), each said, `xodesk: menu: dump:
+    /// <step>: <what it did>`; waited for whole, to the last line's newline.
+    #[cfg(target_os = "macos")]
+    fn bar_dump_with(t: &Tmp, w: &Win, steps: &str) -> String {
+        let at = w.out().len();
+        hand(&t.t.join("dump"), steps.as_bytes());
+        let end = "xodesk: menu: dump: services ";
+        let whole = |o: &str| {
+            let e = at + o[at..].find(end)?;
+            o[e..].find('\n').map(|n| e + n + 1)
+        };
+        assert!(
+            until(20.0, || whole(&w.out()).is_some()),
+            "no dump:\n{}",
+            w.out()
+        );
+        let o = w.out();
+        o[at..whole(&o).unwrap()].to_string()
+    }
+
+    /// How many of [`bar_dump_with`]'s `title` steps said `done`, by the steps' own lines: the window's other lines
+    /// land among them too, and some end so (the Library's `picture search: done`).
+    #[cfg(target_os = "macos")]
+    fn titled(o: &str) -> usize {
+        let step = |l: &&str| l.starts_with("xodesk: menu: dump: title ") && l.ends_with(": done");
+        o.lines().filter(step).count()
+    }
+
+    /// macOS's menu bar as built from the table (`menudump=`: the table's side and AppKit's, `menu::mac::dump`): no
+    /// mismatch (the keys' case exact); Quit last in the app menu, built as `terminate:` and rerouted to the handler's
+    /// `quit:`, the only item with either; Close Window ours (`run:`); Redo's Cmd-Y and Zoom In's Cmd-= hidden items
+    /// with their keys, matched while hidden (`allowsKeyEquivalentWhenHidden`: by hand AppKit's second pass gives Cmd-=
+    /// to Cmd-+ without it, so `menuplaces`' Cmd-= cannot tell); the plain keys' items with no key while their menus
+    /// are closed; the full-screen item ours with Control-Cmd-F shown, Fn-F on AppKit's own, hidden; the Services,
+    /// Windows and Help menus registered ours; no Edit extras of AppKit's (Emoji & Symbols, Dictation, AutoFill: the
+    /// registered defaults); in View no Enter Full Screen of AppKit's beside ours and no tab items, none in Window
+    /// (Show Tab Bar, Merge All Windows: tabbing off); each menu with plain keys opened, as AppKit tells its delegate
+    /// (the dump's `open <menu>`): those keys shown with their masks, no mismatch, and closed (`close <menu>`): keyless
+    /// again; the Edit responder in its slot (winit's view's next responder, the window its own), and taken out (the
+    /// dump's `unchain`) back after the next pass (`rechain`); the logo the picture it is on macOS, no button
+    /// (`press=logo` finds none) and no popup of the menus under it; and no defaults file of XoDesk's in the home's
+    /// Preferences afterwards (the registration domain only).
+    #[cfg(target_os = "macos")]
+    fn menu_bar() {
+        let t = Tmp::new("menubar");
+        let d = t.d.clone();
+        let ep = t.sock("e1");
+        let more = format!(",menudump={}{}", t.t.join("dump").display(), presses(&t));
+        let mut w = t.window_with("menubar", &ep, &d, &d, &more);
+        assert!(until(60.0, || ep.exists()), "no socket:\n{}", w.out());
+        if !layout(&w) {
+            assert!(w.close().success(), "{}", w.out());
+            return;
+        }
+        let o = bar_dump(&t, &w);
+        let o = o.as_str();
+        for l in [
+            "xodesk: menu: dump: 0 mismatches\n",
+            "xodesk: menu: dump: edit extras: none\n",
+            "xodesk: menu: dump: fn-f on\n",
+            "xodesk: menu: dump: view extras: none\n",
+            "xodesk: menu: dump: window tabbing off\n",
+            "xodesk: menu: dump: responder ours\n",
+            "xodesk: menu: dump: services ours, windows ours, help ours\n",
+        ] {
+            assert!(o.contains(l), "{l}: {o}");
+        }
+        // no tab items in Window either (tabbing off; AppKit adds none to a bar set after launch with no window key,
+        // hence the setting's own line): AppKit's window tiling may add its own
+        let p = "xodesk: menu: dump: window extras: ";
+        let extras = o.lines().find_map(|l| l.strip_prefix(p));
+        let extras = extras.unwrap_or_else(|| panic!("no window extras: {o}"));
+        assert!(
+            !extras.contains("Tab") && !extras.contains("Merge All Windows"),
+            "{extras}"
+        );
+        let lines: Vec<&str> = o.lines().filter(|l| l.contains(" | got ")).collect();
+        let of = |id: &str| -> Vec<&str> {
+            let p = format!("xodesk: menu: {id} | ");
+            lines
+                .iter()
+                .filter(|l| l.starts_with(&p))
+                .copied()
+                .collect()
+        };
+        let got = |l: &str| l.split_once(" | got ").unwrap().1.to_string();
+        // Quit last in the app menu, rerouted; the only item with `terminate:` or `quit:`
+        let app: Vec<&str> = (lines.iter())
+            .skip_while(|l| !l.starts_with("xodesk: menu: app |"))
+            .skip(1)
+            .take_while(|l| !l.starts_with("xodesk: menu: file |"))
+            .copied()
+            .collect();
+        let quit = app.last().copied().unwrap_or_default();
+        assert!(
+            quit.starts_with(
+                "xodesk: menu: app.quit | want \"Quit XoDesk\" terminate: \"q\" 0x100000"
+            ) && got(quit).starts_with("\"Quit XoDesk\" quit: \"q\" 0x100000 on "),
+            "{quit}"
+        );
+        let quits = (lines.iter()).filter(|l| {
+            let g = got(l);
+            g.contains(" quit: ") || g.contains(" terminate: ")
+        });
+        assert_eq!(quits.count(), 1, "{o}");
+        assert!(got(of("file.close")[0]).starts_with("\"Close Window\" run: \"w\" 0x100000 "));
+        // the second keys: hidden items
+        let hidden = |id: &str, k: &str| {
+            let l = of(id);
+            assert_eq!(l.len(), 2, "{id}: {l:?}");
+            let g = got(l[1]);
+            // hidden, its key still matched (`allowsKeyEquivalentWhenHidden`)
+            assert!(
+                g.contains(&format!("{k} 0x100000 ")) && g.ends_with(" hidden when-hidden"),
+                "{id}: {g}"
+            );
+            assert!(got(l[0]).ends_with(" shown"), "{id}: {l:?}");
+        };
+        hidden("edit.redo", "\"y\"");
+        hidden("view.zoomin", "\"=\"");
+        // plain keys: none while their menus are closed
+        for id in [
+            "play.play",
+            "play.prev",
+            "play.next",
+            "play.back",
+            "play.fwd",
+            "clip.split",
+            "clip.key",
+            "edit.delete",
+            "camera.shutter",
+        ] {
+            let l = of(id);
+            assert!(l[0].contains(" run: \"-\" 0x0 "), "{id}: {l:?}");
+            assert!(got(l[0]).contains(" run: - 0x0 "), "{id}: {l:?}");
+        }
+        let full = got(of("view.full")[0]);
+        assert!(
+            full.starts_with("\"Enter Full Screen\" run: \"f\" 0x140000 ")
+                && full.ends_with(" shown"),
+            "{full}"
+        );
+        // Undo and Redo retitled as a native panel's window leaves them ("Undo Typing"), then validated by the Edit
+        // responder as AppKit asks it while the egui window is key (here asked directly: no key window needed): ours
+        // again, the hidden Cmd-Y item's too
+        let steps = ["edit.undo Undo", "edit.redo Redo", "edit.redo.1 Redo"];
+        let steps = (steps.map(|x| format!("title x5.{x} Typing")).into_iter())
+            .chain(["edit.undo", "edit.redo", "edit.redo.1"].map(|x| format!("validate x5.{x}")))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let o = bar_dump_with(&t, &w, &steps);
+        assert_eq!(titled(&o), 3, "{o}");
+        assert!(
+            o.contains("xodesk: menu: dump: 0 mismatches\n"),
+            "titles: {o}"
+        );
+        for (id, title) in [("edit.undo", "Undo"), ("edit.redo", "Redo")] {
+            let p = format!("xodesk: menu: {id} | ");
+            for l in o.lines().filter(|l| l.starts_with(&p)) {
+                assert!(got(l).starts_with(&format!("\"{title}\" ")), "{l}");
+            }
+        }
+        // the plain keys while their menu is open (the delegate's `menuWillOpen:`), none once it closed
+        // (`menuDidClose:`): the dump wants them so
+        let (shift, q) = (0x20000, |c: &str| format!("{c:?}"));
+        let open = [
+            (
+                "play",
+                vec![
+                    ("play.play", q(" "), 0),
+                    ("play.prev", q("\u{f702}"), 0),
+                    ("play.next", q("\u{f703}"), 0),
+                    ("play.back", q("\u{f702}"), shift),
+                    ("play.fwd", q("\u{f703}"), shift),
+                ],
+            ),
+            (
+                "clip",
+                vec![("clip.split", q("s"), 0), ("clip.key", q("k"), 0)],
+            ),
+            ("edit", vec![("edit.delete", q("\u{8}"), 0)]),
+            ("camera", vec![("camera.shutter", q(" "), 0)]),
+        ];
+        for (menu, keys) in open {
+            for step in ["open", "close"] {
+                let o = bar_dump_with(&t, &w, &format!("{step} {menu}"));
+                for l in [
+                    format!("xodesk: menu: dump: {step} {menu}: done\n"),
+                    "xodesk: menu: dump: 0 mismatches\n".into(),
+                ] {
+                    assert!(o.contains(&l), "{step} {menu}: {l}: {o}");
+                }
+                for (id, c, mask) in &keys {
+                    let p = format!("xodesk: menu: {id} | ");
+                    let l = o.lines().find(|l| l.starts_with(&p)).unwrap_or_default();
+                    let k = match step {
+                        "open" => format!(" run: {c} {mask:#x} "),
+                        _ => " run: - 0x0 ".into(),
+                    };
+                    assert!(got(l).contains(&k), "{step} {menu}: {k}: {l}");
+                }
+            }
+        }
+        // the Edit responder out of its slot (`unchain`: winit's view's next responder the window again, as winit may
+        // leave it): the next pass's `logic` puts it back (`menu::mac::rechain`)
+        let o = bar_dump_with(&t, &w, "unchain");
+        for l in [
+            "xodesk: menu: dump: unchain: done\n",
+            "xodesk: menu: dump: responder not ours\n",
+        ] {
+            assert!(o.contains(l), "{l}: {o}");
+        }
+        let ok = until(10.0, || {
+            bar_dump(&t, &w).contains("xodesk: menu: dump: responder ours\n")
+        });
+        assert!(ok, "the responder back in its slot:\n{}", w.out());
+        // the menus are the bar's alone: the logo takes no press, nothing of its popup is drawn
+        unpressed(&t, &w, "logo");
+        unpressed(&t, &w, "menu-file");
+        assert!(w.close().success(), "{}", w.out());
+        // nothing of XoDesk's in the defaults: the extras' keys are registered, never written
+        let prefs = t.t.join("home").join("Library").join("Preferences");
+        let mine: Vec<_> = (std::fs::read_dir(&prefs).into_iter().flatten().flatten())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| n.to_lowercase().contains("xodesk"))
+            .collect();
+        assert!(mine.is_empty(), "{mine:?}");
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn menu_bar() {
+        println!("  macOS only");
+    }
+
+    /// macOS's bar, the places and sizes (`keys=` as real presses, `menu=` as clicks): from Settings, Cmd-1 to Cmd-5
+    /// and Cmd-, each run their item once and show their place (they show something: no key window needed); then the
+    /// same items, and XoDesk Help, by `menu=`; About's item shows Help's About page, Keyboard Shortcuts its Keys page.
+    /// (Cmd-? is a by-hand check: on a US layout the system's Show Help menu takes it.) The window key (else not
+    /// reached): Cmd-+, the hidden Cmd-=, Cmd-− and Cmd-0 size the interface, 1.1, 1.2, 1.1, 1.0, each once (egui's own
+    /// zoom keys off); a US layout's Shift-Cmd-0 matches no item and runs nothing (egui's then; German and Swedish
+    /// Shift-Cmd-0, their "=", as egui gets it is `menu::tests::keymap`'s), and Cmd-0 then is Actual Size's, once; the
+    /// full-screen item ours and enabled (`X5_MENU_FULLSCREEN=1`: Control-Cmd-F on and off again, then Fn-F, its title
+    /// following, then Control-Cmd-F twice at once, whose second press is dropped, and a held key's repeats, dropped
+    /// too; each moves the window to a Space of its own and back).
+    #[cfg(target_os = "macos")]
+    fn menu_places() {
+        let t = Tmp::new("menuplaces");
+        let d = t.d.clone();
+        let ep = t.sock("e1");
+        let more = format!(
+            ",settings,keys={},menu={},menudump={}",
+            t.t.join("keys").display(),
+            t.t.join("menu").display(),
+            t.t.join("dump").display()
+        );
+        let mut w = t.window_with("menuplaces", &ep, &d, &d, &more);
+        w.said("xodesk: tab: settings\n", 60.0);
+        if !layout(&w) {
+            assert!(w.close().success(), "{}", w.out());
+            return;
+        }
+        let tab = |w: &Win, s: &str| w.out().matches(&format!("xodesk: tab: {s}\n")).count();
+        let places = [
+            ("cmd+1", "view.library", "library"),
+            ("cmd+2", "view.edit", "editor"),
+            ("cmd+3", "view.camera", "camera"),
+            ("cmd+4", "view.stream", "live"),
+            ("cmd+5", "view.activity", "activity"),
+            ("cmd+comma", "app.settings", "settings"),
+        ];
+        for (k, id, p) in places {
+            let (n, m) = (ran(&w.out(), id), tab(&w, p));
+            keyed(&t, &w, k);
+            let ok = until(10.0, || ran(&w.out(), id) == n + 1 && tab(&w, p) == m + 1);
+            assert!(ok, "{k}: {id}:\n{}", w.out());
+        }
+        let items = places
+            .iter()
+            .map(|x| (x.1, x.2))
+            .chain([("help.help", "help")]);
+        for (id, p) in items {
+            let (n, m) = (ran(&w.out(), id), tab(&w, p));
+            item(&t, id);
+            let ok = until(10.0, || ran(&w.out(), id) == n + 1 && tab(&w, p) == m + 1);
+            assert!(ok, "{id}:\n{}", w.out());
+        }
+        item(&t, "app.about");
+        w.said("xodesk: help: page about\n", 10.0);
+        item(&t, "help.keys");
+        let ok = until(10.0, || {
+            w.out().matches("xodesk: help: page keys\n").count() == 2
+        });
+        assert!(ok, "{}", w.out());
+        assert_eq!(ran(&w.out(), ""), 15, "{}", w.out());
+        // the interface's size: on the window's content, so the window key
+        for (k, id, z) in [
+            ("cmd+plus", "view.zoomin", "1.1"),
+            ("cmd+equals", "view.zoomin", "1.2"),
+            ("cmd+minus", "view.zoomout", "1.1"),
+            ("cmd+0", "view.actual", "1.0"),
+            ("cmd+plus", "view.zoomin", "1.1"),
+        ] {
+            let at = w.out().len();
+            keyed(&t, &w, k);
+            let said = format!("xodesk: window: zoom {z}\n");
+            let ok = until(10.0, || w.out()[at..].contains(&said));
+            if !keyed_check(ok, k, &w, at) {
+                assert!(w.close().success(), "{}", w.out());
+                return;
+            }
+            assert_eq!(ran(&w.out()[at..], id), 1, "{k}: {}", w.out());
+        }
+        // Shift-Cmd-0: no item's, so egui's, which runs nothing; Actual Size stays Cmd-0's (at 1.1: the last key's)
+        let at = w.out().len();
+        keyed(&t, &w, "cmd+shift+0");
+        std::thread::sleep(Duration::from_secs(1));
+        let o = w.out();
+        assert!(
+            !o[at..].contains("xodesk: menu: ran") && !o[at..].contains("xodesk: window: zoom"),
+            "Shift-Cmd-0: {o}"
+        );
+        let (at, n) = (w.out().len(), ran(&w.out(), "view.actual"));
+        keyed(&t, &w, "cmd+0");
+        let ok = until(10.0, || {
+            let o = w.out();
+            ran(&o, "view.actual") == n + 1 && o[at..].contains("xodesk: window: zoom 1.0\n")
+        });
+        if !keyed_check(ok, "cmd+0 after Shift-Cmd-0", &w, at) {
+            assert!(w.close().success(), "{}", w.out());
+            return;
+        }
+        // full screen: enabled with the window key
+        let g = got(&t, &w, "view.full");
+        assert!(g.contains(" run: ") && g.contains(" on "), "{g}");
+        if std::env::var_os("X5_MENU_FULLSCREEN").is_some_and(|v| v == "1") {
+            for key in ["ctrl+cmd+f", "fn+f"] {
+                for (on, title) in [("on", "Exit"), ("off", "Enter")] {
+                    let at = w.out().len();
+                    keyed(&t, &w, key);
+                    let l = format!("xodesk: window: full screen {on}\n");
+                    let ok = until(20.0, || w.out()[at..].contains(&l));
+                    assert!(ok, "{key}: {on}:\n{}", w.out());
+                    // the move to the Space over, the next key acts
+                    std::thread::sleep(Duration::from_secs(2));
+                    let g = got(&t, &w, "view.full");
+                    assert!(g.starts_with(&format!("\"{title} Full Screen\"")), "{g}");
+                }
+                // Fn-F is AppKit's own item's
+                assert_eq!(ran(&w.out(), "view.full"), 2, "{key}: {}", w.out());
+            }
+            // a second press while the window moves to its Space finds the item off (the window not key): dropped; a
+            // held key's repeats once it is there are too
+            let full = ["on", "off"].map(|x| format!("xodesk: window: full screen {x}\n"));
+            let full = [full[0].as_str(), full[1].as_str()];
+            let at = w.out().len();
+            hand(&t.t.join("keys"), b"ctrl+cmd+f\nctrl+cmd+f");
+            let ok = until(20.0, || {
+                let o = &w.out()[at..];
+                o.matches("xodesk: keys: ctrl+cmd+f\n").count() == 2 && o.contains(full[0])
+            });
+            assert!(ok, "pressed twice:\n{}", w.out());
+            std::thread::sleep(Duration::from_secs(3));
+            hand(&t.t.join("keys"), b"repeat:ctrl+cmd+f\nrepeat:ctrl+cmd+f");
+            let dropped = "xodesk: menu: view.full: a repeat, dropped\n";
+            let ok = until(20.0, || w.out()[at..].matches(dropped).count() == 2);
+            assert!(ok, "two repeats dropped:\n{}", w.out());
+            std::thread::sleep(Duration::from_secs(2));
+            let o = w.out();
+            assert_eq!(last_of(&o[at..], &full), Some(full[0]), "{o}");
+            assert_eq!(ran(&o[at..], "view.full"), 1, "{o}");
+            // off by AppKit's item: the hook sends a press past the queue, so NSApp's current event, which ours reads
+            // for a repeat, stays the last repeat (a real press always comes through the queue)
+            keyed(&t, &w, "fn+f");
+            let ok = until(20.0, || last_of(&w.out()[at..], &full) == Some(full[1]));
+            assert!(ok, "off again:\n{}", w.out());
+        }
+        assert!(w.close().success(), "{}", w.out());
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn menu_places() {
+        println!("  macOS only");
+    }
+
+    /// macOS's bar and a text field (`keys=` as real presses; the window key, else not reached). On the Library with
+    /// the editor's step to undo (`clip=`), Cmd-Z's item is disabled (no text field, not the Edit place: the dump's
+    /// `off`): AppKit leaves the key to the view, egui, which runs nothing (the editor's step stays, and Undo's action
+    /// never ran: no `edit.undo: disabled` of the run's; by hand a disabled item takes no key on macOS 27). In the
+    /// search field (`press=search`), timing-proof as `menukeys`: Cmd-Z is the bar's Undo, the field's own undo (the
+    /// responder's `undo:`, an injected Cmd-Z). Undo and Redo retitled as a native panel's window retitles them while
+    /// it is key (the dump's `title` steps, "Undo Typing"): the next validation puts ours back, the hidden Cmd-Y item's
+    /// too. Playback opened and closed again (the dump's `open play`, `close play`, as AppKit tells its delegate), ←
+    /// through AppKit (arrows go to the menus first) moves the field's cursor (Previous Frame is disabled here, and a
+    /// disabled item leaves its key alone, so whether Playback's closing cleared ← is `menuedit`'s → to show). With
+    /// `X5_MENU_CLIPBOARD=1` (it uses the general pasteboard): Cmd-A, Cmd-X, then Cmd-V twice through the bar's items.
+    /// Cmd-A is the bar's Select All (the responder's `selectAll:`, run once), what is typed next replacing the text.
+    /// Then, settled, the commands run in all: Undo and Select All once each (and the clipboard's; none late of a key
+    /// that runs none).
+    #[cfg(target_os = "macos")]
+    fn menu_text() {
+        let t = Tmp::new("menutext");
+        let d = t.d.clone();
+        let rec = short(&d);
+        let ep = t.sock("e1");
+        let more = format!(
+            ",clip={},keys={},menu={},menudump={}{}",
+            rec.display(),
+            t.t.join("keys").display(),
+            t.t.join("menu").display(),
+            t.t.join("dump").display(),
+            presses(&t)
+        );
+        let mut w = t.window_with("menutext", &ep, &d, &d, &more);
+        w.said("xodesk editor: settled", 120.0);
+        w.said("xodesk: editor: history 1/0\n", 10.0);
+        if !layout(&w) {
+            assert!(w.close().success(), "{}", w.out());
+            return;
+        }
+        press(&t, &w, &["rail-library"]);
+        w.said("xodesk: tab: library\n", 10.0);
+        let history = |w: &Win| w.out().matches("xodesk: editor: history ").count();
+        let g = got(&t, &w, "edit.undo");
+        assert!(g.contains(" off "), "Undo off on the Library: {g}");
+        let at = w.out().len();
+        keyed(&t, &w, "cmd+z");
+        std::thread::sleep(Duration::from_secs(1));
+        let o = w.out();
+        assert_eq!(
+            (ran(&o, ""), history(&w)),
+            (0, 1),
+            "the disabled Undo's key: {o}"
+        );
+        // AppKit performed no Undo (its `undo:` would ask, and the run say it refused)
+        assert!(
+            !o[at..].contains("xodesk: menu: edit.undo: disabled"),
+            "the disabled Undo's action: {o}"
+        );
+        if key_since(&w, at) != "yes" {
+            keyed_check(false, "Cmd-Z with Undo disabled", &w, at);
+            assert!(w.close().success(), "{}", w.out());
+            return;
+        }
+        press(&t, &w, &["search"]);
+        keyed(&t, &w, "text:a b");
+        w.said("xodesk: library: search: a b\n", 10.0);
+        std::thread::sleep(Duration::from_millis(1200));
+        keyed(&t, &w, "text:x");
+        w.said("xodesk: library: search: a bx\n", 10.0);
+        std::thread::sleep(Duration::from_millis(1200));
+        let at = w.out().len();
+        keyed(&t, &w, "cmd+z");
+        let undone = |w: &Win| w.out().matches("xodesk: library: search: a b\n").count();
+        let ok = until(10.0, || undone(&w) == 2);
+        if !keyed_check(ok, "Cmd-Z in the field", &w, at) {
+            assert!(w.close().success(), "{}", w.out());
+            return;
+        }
+        let o = w.out();
+        assert_eq!((ran(&o[at..], "edit.undo"), history(&w)), (1, 1), "{o}");
+        // Undo and Redo as a native panel's window leaves them: ours again at the next validation
+        let at = w.out().len();
+        let steps = ["edit.undo Undo", "edit.redo Redo", "edit.redo.1 Redo"]
+            .map(|x| format!("title x5.{x} Typing"))
+            .join("\n");
+        let o = bar_dump_with(&t, &w, &steps);
+        let titles = ["edit.undo", "edit.redo"].iter().all(|id| {
+            let p = format!("xodesk: menu: {id} | want ");
+            let want = format!("\"{}\" ", if *id == "edit.undo" { "Undo" } else { "Redo" });
+            let l: Vec<&str> = o.lines().filter(|l| l.starts_with(&p)).collect();
+            l.len() == [1, 2][(*id == "edit.redo") as usize]
+                && l.iter().all(|l| {
+                    l.split_once(" | got ")
+                        .is_some_and(|g| g.1.starts_with(&want))
+                })
+        });
+        let ok = titles && o.contains("xodesk: menu: dump: 0 mismatches\n");
+        if !keyed_check(ok, "Undo's and Redo's titles ours again", &w, at) {
+            assert!(w.close().success(), "{}", w.out());
+            return;
+        }
+        assert_eq!(titled(&o), 3, "{o}");
+        // Playback opened and closed again (← reaches the field whatever: Previous Frame is off here)
+        for s in ["open play", "close play"] {
+            bar_dump_with(&t, &w, s);
+        }
+        let at = w.out().len();
+        keyed(&t, &w, "left");
+        keyed(&t, &w, "text:x");
+        let ok = until(10.0, || w.out().contains("xodesk: library: search: a xb\n"));
+        if !keyed_check(ok, "← in the field", &w, at) {
+            assert!(w.close().success(), "{}", w.out());
+            return;
+        }
+        if std::env::var_os("X5_MENU_CLIPBOARD").is_some_and(|v| v == "1") {
+            for k in ["cmd+a", "cmd+x"] {
+                keyed(&t, &w, k)
+            }
+            w.said("xodesk: library: search: \n", 10.0);
+            for k in ["cmd+v", "cmd+v"] {
+                keyed(&t, &w, k)
+            }
+            w.said("xodesk: library: search: a xba xb\n", 10.0);
+            let o = w.out();
+            let n = ["edit.selectall", "edit.cut", "edit.paste"].map(|i| ran(&o, i));
+            assert_eq!(n, [1, 1, 2], "{o}");
+        }
+        // Cmd-A: the bar's Select All (the responder's `selectAll:`, an injected Cmd-A), so what is typed next replaces
+        // the field's text
+        let at = w.out().len();
+        keyed(&t, &w, "cmd+a");
+        keyed(&t, &w, "text:z");
+        let ok = until(10.0, || {
+            let o = w.out();
+            o[at..].contains("xodesk: library: search: z\n") && ran(&o[at..], "edit.selectall") == 1
+        });
+        if !keyed_check(ok, "Cmd-A in the field", &w, at) {
+            assert!(w.close().success(), "{}", w.out());
+            return;
+        }
+        // every command run, counted once it all settled: none of a key that should have run none (the disabled
+        // Undo's Cmd-Z, ← with Previous Frame off), however late
+        std::thread::sleep(Duration::from_secs(1));
+        let o = w.out();
+        let clip = std::env::var_os("X5_MENU_CLIPBOARD").is_some_and(|v| v == "1") as usize;
+        let runs = ["edit.undo", "edit.selectall", "edit.cut", "edit.paste"].map(|i| ran(&o, i));
+        let want = ([1, 1 + clip, clip, 2 * clip], 2 + 4 * clip);
+        assert_eq!((runs, ran(&o, "")), want, "{o}");
+        assert!(w.close().success(), "{}", w.out());
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn menu_text() {
+        println!("  macOS only");
+    }
+
+    /// macOS's bar on the Edit place (`keys=` as real presses; the window key, else not reached): a clip (`clip=`,
+    /// undo 1), the playhead inside it (`at=1`: a split on a cut is refused), the project saved (`esave=`). Clip and
+    /// Playback opened and closed again first (the dump's `open`, `close`, as AppKit tells their delegate), so S and →
+    /// find no item left holding them. S, a plain key no item holds while Clip is closed, splits (the editor's own, no
+    /// item run); Cmd-Z undoes, Shift-Cmd-Z redoes (('z', Shift-Cmd) matches it), Cmd-Z, then the hidden Cmd-Y
+    /// redoes; with nothing to redo Shift-Cmd-Z's item is disabled (the dump's `off`) and its key reaches egui, which
+    /// runs nothing (the history kept, and Redo's action never ran: no `edit.redo: disabled` of the run's); → moves the
+    /// playhead off the cut, and Split Clip's item (`menu=`) splits again; Cmd-S writes the project with its clips and
+    /// the close button's dot goes; ⌫ deletes the clip selected, the dot back. Then, settled, the commands run in all:
+    /// Undo and Redo twice each, Split Clip and Save once (none late of a key that runs none).
+    #[cfg(target_os = "macos")]
+    fn menu_edit() {
+        let t = Tmp::new("menuedit");
+        let d = t.d.clone();
+        let rec = short(&d);
+        let ep = t.sock("e1");
+        let p = t.t.join("p.xoedit");
+        let more = format!(
+            ",clip={},at=1,sel=0,esave={},keys={},menu={},menudump={}",
+            rec.display(),
+            p.display(),
+            t.t.join("keys").display(),
+            t.t.join("menu").display(),
+            t.t.join("dump").display()
+        );
+        let mut w = t.window_with("menuedit", &ep, &d, &d, &more);
+        w.said("xodesk editor: settled", 120.0);
+        w.said("xodesk: editor: history 1/0\n", 10.0);
+        if !layout(&w) {
+            assert!(w.close().success(), "{}", w.out());
+            return;
+        }
+        // Clip and Playback opened and closed: their plain keys gone again
+        for s in ["open clip", "close clip", "open play", "close play"] {
+            bar_dump_with(&t, &w, s);
+        }
+        let clips = |p: &Path| {
+            (std::fs::read_to_string(p).unwrap_or_default())
+                .matches("{\"file\": ")
+                .count()
+        };
+        assert_eq!(clips(&p), 1, "saved by the hook");
+        let h = |w: &Win, s: &str| {
+            w.out()
+                .matches(&format!("xodesk: editor: history {s}\n"))
+                .count()
+        };
+        // each key, and the history line it gives (a count of that line), the item it runs
+        let steps: [(&str, &str, usize, Option<&str>); 6] = [
+            ("s", "2/0", 1, None),
+            ("cmd+z", "1/1", 1, Some("edit.undo")),
+            ("cmd+shift+z", "2/0", 2, Some("edit.redo")),
+            ("cmd+z", "1/1", 2, Some("edit.undo")),
+            ("cmd+y", "2/0", 3, Some("edit.redo")),
+            ("right", "", 0, None),
+        ];
+        for (k, hist, n, id) in steps {
+            let (at, r) = (w.out().len(), ran(&w.out(), ""));
+            keyed(&t, &w, k);
+            let ok = match hist {
+                "" => {
+                    std::thread::sleep(Duration::from_millis(500));
+                    true
+                }
+                s => until(10.0, || h(&w, s) == n),
+            };
+            if !keyed_check(ok, k, &w, at) {
+                assert!(w.close().success(), "{}", w.out());
+                return;
+            }
+            let o = w.out();
+            let want = id.map_or(0, |i| ran(&o[at..], i));
+            assert_eq!(ran(&o, ""), r + id.is_some() as usize, "{k}: {o}");
+            assert_eq!(want, id.is_some() as usize, "{k}: {o}");
+        }
+        // nothing to redo: Redo's item disabled, its key egui's, which runs nothing; AppKit performed no Redo (its
+        // `redo:` would ask, and the run say it refused)
+        let g = got(&t, &w, "edit.redo");
+        assert!(g.contains(" off "), "Redo off: {g}");
+        let (at, n) = (
+            w.out().len(),
+            w.out().matches("xodesk: editor: history ").count(),
+        );
+        keyed(&t, &w, "cmd+shift+z");
+        std::thread::sleep(Duration::from_secs(1));
+        let o = w.out();
+        let m = o.matches("xodesk: editor: history ").count();
+        assert!(
+            !o[at..].contains("xodesk: menu: ran")
+                && !o[at..].contains("xodesk: menu: edit.redo: disabled")
+                && m == n,
+            "nothing to redo: {o}"
+        );
+        // the key reached the window, else it proved nothing
+        if key_since(&w, at) != "yes" {
+            keyed_check(false, "Shift-Cmd-Z with Redo disabled", &w, at);
+            assert!(w.close().success(), "{}", w.out());
+            return;
+        }
+        // off the cut, Split Clip's item splits again
+        let at = w.out().len();
+        item(&t, "clip.split");
+        let ok = until(10.0, || {
+            h(&w, "3/0") == 1 && ran(&w.out(), "clip.split") == 1
+        });
+        if !keyed_check(ok, "Split Clip's item", &w, at) {
+            assert!(w.close().success(), "{}", w.out());
+            return;
+        }
+        // Cmd-S: the project written again, its three clips; the close button's dot, up for the splits, gone
+        let dots = ["on", "off"].map(|s| format!("xodesk: window: the unsaved dot {s}\n"));
+        let dots = [dots[0].as_str(), dots[1].as_str()];
+        assert_eq!(last_of(&w.out(), &dots), Some(dots[0]), "{}", w.out());
+        keyed(&t, &w, "cmd+s");
+        w.said("xodesk: menu: ran file.save", 10.0);
+        assert!(until(10.0, || clips(&p) == 3), "saved: {}", clips(&p));
+        let ok = until(10.0, || last_of(&w.out(), &dots) == Some(dots[1]));
+        assert!(ok, "the dot gone once saved:\n{}", w.out());
+        // ⌫: the editor's own (an item shows it only while Edit is open), the clip selected deleted; the dot again
+        keyed(&t, &w, "backspace");
+        assert!(until(10.0, || h(&w, "4/0") == 1), "{}", w.out());
+        let ok = until(10.0, || last_of(&w.out(), &dots) == Some(dots[0]));
+        assert!(ok, "the dot for the change:\n{}", w.out());
+        // every command run, counted once it all settled: a late run of a key that should have run none (→ as Next
+        // Frame, a disabled Redo's Shift-Cmd-Z) shows here, past its step's own wait
+        std::thread::sleep(Duration::from_secs(1));
+        let o = w.out();
+        let runs = ["edit.undo", "edit.redo", "clip.split", "file.save"].map(|i| ran(&o, i));
+        assert_eq!((runs, ran(&o, "")), ([2, 2, 1, 1], 6), "{o}");
+        assert!(w.close().success(), "{}", w.out());
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn menu_edit() {
+        println!("  macOS only");
+    }
+
+    /// macOS's bar with the window minimised as by its yellow button (`minfile=`, AppKit's own): the window key, the
+    /// dump has Zoom In (on the window's content) enabled; minimised, disabled (no key window); Settings' item (it
+    /// shows something) brings the window back first (`… window shown first`), runs, and the window is shown and
+    /// focused once restored for that (`refocus fronted`; `logic` ran while minimised); Zoom In enabled again; Cmd-M
+    /// (`window.min`, AppKit's `performMiniaturize:`) minimises it again. A locked screen restores and draws too; only
+    /// the key window's parts are not reached there.
+    #[cfg(target_os = "macos")]
+    fn menu_min() {
+        let t = Tmp::new("menumin");
+        let d = t.d.clone();
+        let ep = t.sock("e1");
+        let min = t.t.join("min");
+        let more = format!(
+            ",keys={},menu={},menudump={},minfile={}",
+            t.t.join("keys").display(),
+            t.t.join("menu").display(),
+            t.t.join("dump").display(),
+            min.display()
+        );
+        let mut w = t.window_with("menumin", &ep, &d, &d, &more);
+        assert!(until(60.0, || ep.exists()), "no socket:\n{}", w.out());
+        w.said("xodesk: tab: library\n", 30.0);
+        let at = w.out().len();
+        let key = got(&t, &w, "view.zoomin").contains(" on ");
+        let key = keyed_check(key, "Zoom In enabled, the window key", &w, at);
+        let at = w.out().len();
+        put(&min, b"");
+        w.said("xodesk: minfile: windows miniaturized: 1", 20.0);
+        let ok = until(40.0, || {
+            w.out()[at..].contains("xodesk: window: hidden after")
+        });
+        assert!(ok, "{}", w.out());
+        assert!(got(&t, &w, "view.zoomin").contains(" off "), "{}", w.out());
+        let at = w.out().len();
+        item(&t, "app.settings");
+        let o = w.said("xodesk: window: focused again once restored", 30.0);
+        // focused for `run:`'s restore (`fronted`), which may land before the pass that takes the ask: then that pass
+        // finds the window no longer minimised
+        for l in [
+            "xodesk: menu: app.settings: window shown first",
+            "xodesk: menu: app.settings: refocus fronted",
+            "xodesk: window: shown again",
+            "xodesk: tab: settings",
+        ] {
+            assert!(o[at..].contains(l), "{l}: {o}");
+        }
+        assert_eq!(ran(&o[at..], "app.settings"), 1, "{o}");
+        if !key {
+            assert!(w.close().success(), "{}", w.out());
+            return;
+        }
+        let at = w.out().len();
+        let ok = until(10.0, || got(&t, &w, "view.zoomin").contains(" on "));
+        if !keyed_check(ok, "Zoom In enabled again", &w, at) {
+            assert!(w.close().success(), "{}", w.out());
+            return;
+        }
+        if !layout(&w) {
+            assert!(w.close().success(), "{}", w.out());
+            return;
+        }
+        let at = w.out().len();
+        keyed(&t, &w, "cmd+m");
+        let ok = until(10.0, || {
+            w.out()[at..].contains("xodesk: window: hidden after")
+        });
+        keyed_check(ok, "Cmd-M", &w, at);
+        assert!(w.close().success(), "{}", w.out());
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn menu_min() {
+        println!("  macOS only");
+    }
+
+    /// macOS's bar under the quit question (an agent's export running, a close by `askclose=`; no `quitq=`, which
+    /// would answer it in the pass it shows): the dump has the places, the file and the content items off, Quit on,
+    /// AppKit's Hide on, zoom by the window key (it stays on under a question), and with the window key (else not
+    /// reached) AppKit's Minimize and our full screen on; Cmd-1 runs nothing, the Library's item never performed; the
+    /// question's Cancel (`press=quit-cancel`) and the items are on again.
+    #[cfg(target_os = "macos")]
+    fn menu_modal() {
+        let t = Tmp::new("menumodal");
+        let d = t.d.clone();
+        let src = long(&d);
+        let ep = t.sock("e1");
+        let more = format!(
+            ",askclose={},keys={},menudump={}{}",
+            t.t.join("ask").display(),
+            t.t.join("keys").display(),
+            t.t.join("dump").display(),
+            presses(&t)
+        );
+        let mut w = t.window_with("menumodal", &ep, &d, &d, &more);
+        assert!(until(60.0, || ep.exists()), "no socket:\n{}", w.out());
+        if !layout(&w) {
+            assert!(w.close().success(), "{}", w.out());
+            return;
+        }
+        let mut a = t.mcp(&ep, &d, false);
+        a.kind("window", 30.0);
+        let _j = exporting(&mut a, &src);
+        ask(&t);
+        assert!(until(30.0, || asked(&w.out()).len() == 1), "{}", w.out());
+        let ok = until(30.0, || dumped(&t, &w, "view.library").contains(" off "));
+        assert!(ok, "the places held:\n{}", w.out());
+        let at = w.out().len();
+        let o = bar_dump(&t, &w);
+        let o = o.as_str();
+        let got_of = |id: &str| {
+            let p = format!("xodesk: menu: {id} | want ");
+            let l = o
+                .lines()
+                .find(|l| l.starts_with(&p))
+                .unwrap_or_else(|| panic!("{id}: {o}"));
+            l.split_once(" | got ").unwrap().1.to_string()
+        };
+        for id in [
+            "view.library",
+            "app.settings",
+            "file.new",
+            "file.close",
+            "clip.split",
+        ] {
+            assert!(got_of(id).contains(" off "), "{id}: {o}");
+        }
+        assert!(got_of("app.quit").contains(" on "), "{o}");
+        // AppKit's own as AppKit validates them: Hide always, Minimize with the window key, as full screen (the egui
+        // question is no sheet of AppKit's)
+        assert!(got_of("app.hide").contains(" appkit-on "), "{o}");
+        let on =
+            got_of("window.min").contains(" appkit-on ") && got_of("view.full").contains(" on ");
+        keyed_check(on, "Minimize and full screen on under the question", &w, at);
+        assert!(o.contains("xodesk: menu: dump: 0 mismatches\n"), "{o}");
+        let at = w.out().len();
+        keyed(&t, &w, "cmd+1");
+        std::thread::sleep(Duration::from_secs(1));
+        let o = w.out();
+        // no item performed (its `run:` would ask, and the run say it refused)
+        for no in [
+            "xodesk: menu: ran",
+            "xodesk: tab: library",
+            "xodesk: menu: view.library: disabled",
+        ] {
+            assert!(!o[at..].contains(no), "Cmd-1 under the question: {no}: {o}");
+        }
+        press(&t, &w, &["quit-cancel"]);
+        w.said("xodesk: quit: answered cancel", 10.0);
+        let ok = until(10.0, || got(&t, &w, "view.library").contains(" on "));
+        assert!(ok, "the places on again:\n{}", w.out());
+        assert!(w.close().success(), "{}", w.out());
+        assert!(a.close().success(), "{}", a.stderr());
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn menu_modal() {
+        println!("  macOS only");
+    }
+
+    /// macOS's bar in British English: a start with `lang=en-GB` has Minimise (the bar's item as AppKit holds it); a
+    /// start in US English (the hook's without `lang=`: the source's, whatever the system's, `Prefs::locale`) has
+    /// Minimize, and after the hook's `setlang=en-GB` the end of the next UI pass retitles the bar
+    /// (`menu::mac::retitle`, from inside a pass): Minimise, the window alive. Each window's first dump waits for the
+    /// bar (`xodesk: menu: layout`, said once it is up): one read before would have the table's side alone.
+    #[cfg(target_os = "macos")]
+    fn menu_gb() {
+        let t = Tmp::new("menugb");
+        let d = t.d.clone();
+        let ep = t.sock("e1");
+        let hooks = format!(",menudump={}", t.t.join("dump").display());
+        let mut w = t.window_with("menugb", &ep, &d, &d, &format!(",lang=en-GB{hooks}"));
+        assert!(until(60.0, || ep.exists()), "no socket:\n{}", w.out());
+        w.said("xodesk: menu: layout ", 60.0);
+        let g = got(&t, &w, "window.min");
+        assert!(g.starts_with("\"Minimise\" performMiniaturize: "), "{g}");
+        assert!(w.close().success(), "{}", w.out());
+        drop(w);
+        let lang = t.t.join("lang");
+        let more = format!("{hooks},setlang={}", lang.display());
+        let mut w = t.window_with("menugb-us", &ep, &d, &d, &more);
+        assert!(until(60.0, || ep.exists()), "no socket:\n{}", w.out());
+        w.said("xodesk: menu: layout ", 60.0);
+        let g = got(&t, &w, "window.min");
+        assert!(g.starts_with("\"Minimize\" performMiniaturize: "), "{g}");
+        hand(&lang, b"en-GB");
+        let ok = until(10.0, || {
+            got(&t, &w, "window.min").starts_with("\"Minimise\" performMiniaturize: ")
+        });
+        assert!(ok && w.alive(), "retitled:\n{}", w.out());
+        if !layout(&w) {
+            assert!(w.close().success(), "{}", w.out());
+            return;
+        }
+        let o = bar_dump(&t, &w);
+        assert!(o.contains("xodesk: menu: dump: 0 mismatches\n"), "{o}");
+        assert!(w.close().success(), "{}", w.out());
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn menu_gb() {
+        println!("  macOS only");
+    }
+
+    /// The menus' stage-5 items: on macOS through the bar (`menuextras`), then everywhere through the logo's popup
+    /// (`menuextras-p`, `menubar=off` on macOS) ([`extras`]).
+    fn menu_extras() {
+        #[cfg(target_os = "macos")]
+        extras(true);
+        extras(false);
+    }
+
+    /// File › Open Recent, Edit › Find… and the Stream menu, through macOS's bar (`bar`: `menu=` performs the bar's
+    /// items, Open Recent's built first as AppKit builds it, `keys=` real presses) or the logo's popup (its press
+    /// names, Open Recent's a submenu of File's; `keys=` egui's). Two synthetic recordings of one name in two folders
+    /// opened as the user opens them (`uopen=`); the older one's item, picked on the Edit place before anything built
+    /// the bar's Open Recent (no dump yet: `menu=` builds it), opens it (`menu: file.recent.1: opens <it>`), the
+    /// Library shown with it (`library: shows: <it>`), through the bar on the window minimised as by its yellow button
+    /// (`minfile=`), shown first and focused for that (`refocus fronted`). Open Recent lists them newest first, told
+    /// apart by their folders, then Clear Menu, as the dump has them (the bar's side too, no mismatch, its items in
+    /// that order). Go Live with RTMP switched on and waiting for it (`notlive`, to a local port nothing listens on: no
+    /// network) puts the stream live, Go Live off and Stop Streaming on, and the output thread runs it (its line with
+    /// RTMP); Stop Streaming stops it (a line without). A file renamed away is off once the Library's look finds it
+    /// gone (the bar's item too) and its item runs nothing (`… disabled`). Clear Menu empties the list: Open Recent
+    /// holds Clear Menu alone, off (the bar nothing else), `menu=file.recent.0` finds no item, and the recents are none
+    /// at the end, while the editor's media keep the recording opened. Then Cmd/Ctrl+F on the Stream place shows the
+    /// Library's browser with its search field focused, no picture search made by it, typing goes there; through the
+    /// popup (Escape, Tab to the logo, F10, Edit › Find… by the keys, run once) it ends there too, not on the logo the
+    /// popup had found and gives back. The close waits for the picture search the first word typed started (`library:
+    /// picture search: done`), which it would wait for itself, past the exit's bound.
+    fn extras(bar: bool) {
+        let name = ["menuextras-p", "menuextras"][bar as usize];
+        let t = Tmp::new(name);
+        let d = t.d.clone();
+        let ep = t.sock("e1");
+        let a = short(&d);
+        let b = d.join("other").join("synth72.insv");
+        std::fs::create_dir_all(b.parent().unwrap()).unwrap();
+        export::synth::insv(&b, 72, 256).unwrap();
+        let port = (std::net::TcpListener::bind("127.0.0.1:0").unwrap())
+            .local_addr()
+            .unwrap()
+            .port();
+        let (uopen, min) = (t.t.join("uopen"), t.t.join("min"));
+        let more = format!(
+            ",stab=off,rtmp=rtmp://127.0.0.1:{port}/live/k,notlive,uopen={},menu={},menudump={},keys={}{}{}",
+            uopen.display(),
+            t.t.join("menu").display(),
+            t.t.join("dump").display(),
+            t.t.join("keys").display(),
+            presses(&t),
+            match bar {
+                true => format!(",minfile={}", min.display()),
+                false => ",menubar=off".into(),
+            }
+        );
+        let mut w = t.window_with(name, &ep, &d, &d, &more);
+        w.said("xodesk: tab: library\n", 60.0);
+        let canon = |p: &Path| std::fs::canonicalize(p).unwrap().display().to_string();
+        let shows = |p: &Path| format!("xodesk: library: shows: {}\n", canon(p));
+        let since = |w: &Win, at: usize, l: &str, secs: f64| {
+            let ok = until(secs, || w.out()[at..].contains(l));
+            assert!(ok, "no {l:?}:\n{}", &w.out()[at..]);
+        };
+        // the user's opens: Open Recent's items, newest first
+        for p in [&a, &b] {
+            let at = w.out().len();
+            hand(&uopen, p.display().to_string().as_bytes());
+            since(&w, at, &shows(p), 60.0);
+        }
+        // the older file, before any dump built the bar's Open Recent, from another place (the Library shown for it):
+        // through the bar on the window minimised as the user minimises it, shown first
+        let at = w.out().len();
+        item(&t, "view.edit");
+        since(&w, at, "xodesk: tab: editor\n", 20.0);
+        #[cfg(target_os = "macos")]
+        if bar {
+            let at = w.out().len();
+            put(&min, b"");
+            since(&w, at, "xodesk: minfile: windows miniaturized: 1", 20.0);
+            since(&w, at, "xodesk: window: hidden after", 40.0);
+        }
+        let at = w.out().len();
+        item(&t, "file.recent.1");
+        since(&w, at, "xodesk: tab: library\n", 30.0);
+        since(&w, at, &shows(&a), 30.0);
+        let o = w.out();
+        let opens = format!("xodesk: menu: file.recent.1: opens {}\n", canon(&a));
+        assert_eq!(ran(&o[at..], "file.recent.1"), 1, "{o}");
+        assert!(o[at..].contains(&opens), "{o}");
+        if bar {
+            since(&w, at, "xodesk: window: focused again once restored", 30.0);
+            let o = w.out();
+            for l in [
+                "xodesk: menu: file.recent.1: enabled",
+                "xodesk: window: shown again",
+                "xodesk: menu: file.recent.1: window shown first",
+                "xodesk: menu: file.recent.1: refocus fronted",
+            ] {
+                assert!(o[at..].contains(l), "{l}: {o}");
+            }
+        }
+        println!("  a recent file opened");
+        // Open Recent newest first, the file opened now first, by name and folder, then Clear Menu
+        let entry =
+            |dir: &str, on: &str| format!("\"synth72.insv — {dir}\" run: - 0x0 {on} - shown");
+        let clear = |on: &str| format!("\"Clear Menu\" run: - 0x0 {on} - shown");
+        let ok = until(10.0, || {
+            dumped(&t, &w, "file.recent.0") == entry("agent", "on")
+        });
+        assert!(ok, "the file opened newest: {}", w.out());
+        assert_eq!(dumped(&t, &w, "file.recent.1"), entry("other", "on"));
+        assert_eq!(dumped(&t, &w, "file.recent.clear"), clear("on"));
+        assert_eq!(
+            dumped(&t, &w, "file.recent"),
+            "\"Open Recent\" recent - 0x0 on - shown"
+        );
+        #[cfg(target_os = "macos")]
+        if bar {
+            let o = bar_dump(&t, &w);
+            assert!(o.contains("xodesk: menu: dump: 0 mismatches\n"), "{o}");
+            let held = "xodesk: menu: dump: file.recent items: file.recent.0, file.recent.1, separator, \
+                        file.recent.clear\n";
+            assert!(o.contains(held), "{o}");
+            let g = got(&t, &w, "file.recent.0");
+            assert!(g.starts_with(&entry("agent", "on")), "the bar's: {g}");
+            assert!(got(&t, &w, "file.recent.clear").starts_with(&clear("on")));
+        }
+        println!("  Open Recent listed");
+        // Go Live, then Stop Streaming: the output thread's lines with RTMP, then without
+        assert_eq!(
+            dumped(&t, &w, "stream.go"),
+            "\"Go Live\" run: - 0x0 on - shown"
+        );
+        assert!(dumped(&t, &w, "stream.stop").contains(" off "));
+        let lines = |w: &Win, at: usize| -> Vec<String> {
+            (w.out()[at..].lines())
+                .filter(|l| l.starts_with("xodesk live: "))
+                .map(String::from)
+                .collect()
+        };
+        let at = w.out().len();
+        item(&t, "stream.go");
+        let ok = until(10.0, || ran(&w.out()[at..], "stream.go") == 1);
+        assert!(ok, "Go Live:\n{}", w.out());
+        let ok = until(10.0, || {
+            dumped(&t, &w, "stream.go").contains(" off ")
+                && dumped(&t, &w, "stream.stop").contains(" on ")
+        });
+        assert!(ok, "live:\n{}", w.out());
+        let ok = until(20.0, || lines(&w, at).iter().any(|l| l.contains("; RTMP ")));
+        assert!(ok, "the stream runs:\n{}", w.out());
+        let at = w.out().len();
+        item(&t, "stream.stop");
+        let ok = until(10.0, || ran(&w.out()[at..], "stream.stop") == 1);
+        assert!(ok, "Stop Streaming:\n{}", w.out());
+        let ok = until(10.0, || dumped(&t, &w, "stream.go").contains(" on "));
+        assert!(ok, "not live:\n{}", w.out());
+        let ok = until(20.0, || {
+            lines(&w, at).iter().any(|l| !l.contains("; RTMP "))
+        });
+        assert!(ok, "the stream stopped:\n{}", w.out());
+        println!("  Go Live, Stop Streaming");
+        // the other file gone (renamed away): its item off once the Library's look found it so, the bar's too, and
+        // runs nothing
+        std::fs::rename(&b, b.with_extension("away")).unwrap();
+        let ok = until(20.0, || {
+            dumped(&t, &w, "file.recent.1") == entry("other", "off")
+        });
+        assert!(ok, "{}", dump_of(&t, &w, "file.recent.1"));
+        #[cfg(target_os = "macos")]
+        if bar {
+            let o = bar_dump(&t, &w);
+            assert!(o.contains("xodesk: menu: dump: 0 mismatches\n"), "{o}");
+            let g = got(&t, &w, "file.recent.1");
+            assert!(g.starts_with(&entry("other", "off")), "the bar's: {g}");
+        }
+        let at = w.out().len();
+        item(&t, "file.recent.1");
+        since(&w, at, "xodesk: menu: file.recent.1: disabled\n", 10.0);
+        std::thread::sleep(Duration::from_millis(500));
+        assert_eq!(ran(&w.out()[at..], "file.recent.1"), 0, "{}", w.out());
+        println!("  a gone file's item off");
+        // Clear Menu: Clear Menu alone, off (before Find…: the picture search the word typed starts reads the recents'
+        // recordings, which would still run as the window closes)
+        let at = w.out().len();
+        item(&t, "file.recent.clear");
+        let ok = until(10.0, || ran(&w.out()[at..], "file.recent.clear") == 1);
+        assert!(ok, "Clear Menu:\n{}", w.out());
+        let ok = until(10.0, || dumped(&t, &w, "file.recent.clear") == clear("off"));
+        assert!(ok, "{}", w.out());
+        let o = dump_of(&t, &w, "file.recent.clear");
+        let at = w.out().rfind("xodesk: menu: file.recent |").unwrap();
+        assert!(
+            !w.out()[at..].contains("xodesk: menu: file.recent.0"),
+            "{o}"
+        );
+        // the bar holds Clear Menu alone too, no item of the old list nor a separator
+        #[cfg(target_os = "macos")]
+        if bar {
+            let o = bar_dump(&t, &w);
+            assert!(o.contains("xodesk: menu: dump: 0 mismatches\n"), "{o}");
+            assert!(!o.contains("xodesk: menu: file.recent.0"), "{o}");
+            let held = "xodesk: menu: dump: file.recent items: file.recent.clear\n";
+            assert!(o.contains(held), "{o}");
+        }
+        // and no first file's item to pick
+        let at = w.out().len();
+        item(&t, "file.recent.0");
+        let none = match bar {
+            true => "xodesk: menu: file.recent.0: no such item\n",
+            false => "xodesk: press: menu-file.recent.0: not shown\n",
+        };
+        since(&w, at, none, 10.0);
+        assert_eq!(ran(&w.out()[at..], "file.recent.0"), 0, "{}", w.out());
+        println!("  Clear Menu");
+        // Find…: the browser, from another place, typing into its search field
+        #[cfg(target_os = "macos")]
+        if bar && !layout(&w) {
+            assert!(w.close().success(), "{}", w.out());
+            return;
+        }
+        let at = w.out().len();
+        item(&t, "view.stream");
+        since(&w, at, "xodesk: tab: live\n", 20.0);
+        let at = w.out().len();
+        keyed(&t, &w, "cmd+f");
+        since(&w, at, "xodesk: tab: library\n", 10.0);
+        since(&w, at, "xodesk: library: shows: none\n", 10.0);
+        keyed(&t, &w, "text:z");
+        since(&w, at, "xodesk: library: search: z\n", 10.0);
+        let o = w.out();
+        assert_eq!(ran(&o[at..], "edit.find"), 1, "{o}");
+        // the picture search made by the word typed, not by Find…'s focus (said in Find…'s pass, before the key)
+        let z = at + o[at..].find("xodesk: keys: text:z\n").unwrap();
+        let p = "xodesk: library: picture search: ";
+        assert!(!o[at..z].contains(p) && o[z..].contains(p), "{o}");
+        // through the popup, the logo focused when it opened (it gives the focus back to it): the field has it
+        if !bar {
+            let at = w.out().len();
+            keyed(&t, &w, "escape");
+            keyed(&t, &w, "tab");
+            f10(&t, &w);
+            for k in ["down", "right", "enter"] {
+                keyed(&t, &w, k)
+            }
+            since(&w, at, "xodesk: menu: ran edit.find", 10.0);
+            keyed(&t, &w, "text:y");
+            since(&w, at, "xodesk: library: search: zy\n", 10.0);
+            assert_eq!(ran(&w.out()[at..], "edit.find"), 1, "{}", w.out());
+        }
+        searched(&w);
+        println!("  Find…");
+        assert!(w.close().success(), "{}", w.out());
+        let o = w.out();
+        let rec = (o.lines()).find_map(|l| l.strip_prefix("xodesk: library: recent "));
+        assert_eq!(rec, Some("[]"), "{o}");
+        // not the editor's media: the recording opened last (the two of one name count as one there)
+        let media = (o.lines()).find_map(|l| l.strip_prefix("xodesk: library: media "));
+        assert_eq!(media, Some(format!("[{:?}]", canon(&a)).as_str()), "{o}");
     }
 
     /// What Pause, Resume and Stop agents' jobs must leave as it was (they hold in memory only): the agents' tiers
@@ -3851,13 +7059,13 @@ mod unix {
         v
     }
 
-    /// The Agents header as the window drew it last (`x5desk: activity: head: …`, its texts and buttons in drawing
+    /// The Agents header as the window drew it last (`xodesk: activity: head: …`, its texts and buttons in drawing
     /// order joined by ` | `).
     fn head_of(w: &Win) -> String {
         let o = w.out();
         let mut l = o
             .lines()
-            .filter_map(|l| l.strip_prefix("x5desk: activity: head: "));
+            .filter_map(|l| l.strip_prefix("xodesk: activity: head: "));
         l.next_back().unwrap_or_default().to_string()
     }
 
@@ -3934,7 +7142,7 @@ mod unix {
         press(&t, &w, &["log"]);
         w.said(
             &format!(
-                "x5desk: activity: show log: {}\n",
+                "xodesk: activity: show log: {}\n",
                 d.join("mcp.log").display()
             ),
             10.0,
@@ -3945,16 +7153,17 @@ mod unix {
     }
 
     /// Stop agents' jobs (stage 7b): with an agent's export, its slow download and its recording running, Stop asks
-    /// first, listing them; Cancel leaves all three running; Stop pauses agents first (their calls refused but the
-    /// job tools; the header says so), then cancels the export and the download and stops the recording (its clip on
-    /// the card); in memory only (the tiers file and the window's config as they were).
+    /// first, listing them (the menus' keys held meanwhile, `keys=`); Cancel leaves all three running; Stop pauses
+    /// agents first (their calls refused but the job tools; the header says so), then cancels the export and the
+    /// download and stops the recording (its clip on the card); in memory only (the tiers file and the window's config
+    /// as they were).
     fn head_stop() {
         let t = Tmp::new("headstop");
         let d = t.d.clone();
         let src = long(&d);
         let file = src.file_stem().unwrap().to_string_lossy().to_string();
         let ep = t.sock("e1");
-        let more = format!(",activity=agents,drate=0.02{}", presses(&t));
+        let more = format!(",activity=agents,drate=0.02{}{}", presses(&t), holds(&t));
         let mut w = t.window_with("headstop", &ep, &d, &d, &more);
         assert!(until(60.0, || ep.exists()), "no socket:\n{}", w.out());
         let mut a = t.mcp(&ep, &d, false);
@@ -3971,10 +7180,14 @@ mod unix {
         );
         heads(&w, "Stop agents' jobs", 30.0);
         let files = kept(&t);
-        press(&t, &w, &["stop", "stop-no"]);
-        let o = w.said("x5desk: activity: stop answered no", 10.0);
+        press(&t, &w, &["stop"]);
+        w.said("xodesk: activity: stop asked: ", 10.0);
+        held(&t, &w, "view.activity", "cmd+5", || {
+            press(&t, &w, &["stop-no"])
+        });
+        let o = w.said("xodesk: activity: stop answered no", 10.0);
         let q = (o.lines())
-            .find_map(|l| l.strip_prefix("x5desk: activity: stop asked: "))
+            .find_map(|l| l.strip_prefix("xodesk: activity: stop asked: "))
             .unwrap();
         println!("  asked: {q}");
         assert!(
@@ -3990,12 +7203,12 @@ mod unix {
         assert_eq!(a.ok("capture_status", json!({}))["capturing"], true);
         press(&t, &w, &["stop", "stop-yes"]);
         let o = w.said(
-            "x5desk: activity: stopped agents' jobs: 2; their recording: ",
+            "xodesk: activity: stopped agents' jobs: 2; their recording: ",
             20.0,
         );
         let r = (o.lines())
             .find_map(|l| {
-                l.strip_prefix("x5desk: activity: stopped agents' jobs: 2; their recording: ")
+                l.strip_prefix("xodesk: activity: stopped agents' jobs: 2; their recording: ")
             })
             .unwrap();
         assert!(
@@ -4004,9 +7217,9 @@ mod unix {
         );
         let at = |s: &str| o.find(s).unwrap_or_else(|| panic!("no {s:?}:\n{o}"));
         assert!(
-            at("x5desk: activity: stop answered yes") < at("x5desk: activity: stop: agents paused")
-                && at("x5desk: activity: stop: agents paused")
-                    < at("x5desk: activity: stopped agents' jobs"),
+            at("xodesk: activity: stop answered yes") < at("xodesk: activity: stop: agents paused")
+                && at("xodesk: activity: stop: agents paused")
+                    < at("xodesk: activity: stopped agents' jobs"),
             "paused first: {o}"
         );
         for x in [&j, &jd] {
@@ -4051,14 +7264,14 @@ mod unix {
             let mut w = t.window_with(name, &ep, &d, &d, &more);
             match name {
                 "headtake" => {
-                    let h = heads(&w, "An agent's x5desk mcp is finishing an export (", 60.0);
+                    let h = heads(&w, "An agent's xodesk mcp is finishing an export (", 60.0);
                     assert!(
                         h.contains(" %); this window takes over then | Take over now"),
                         "{h}"
                     );
                 }
                 _ => drop(w.said(
-                    "x5desk: settings: agents: An agent's x5desk mcp finishes its jobs first; this window hosts \
+                    "xodesk: settings: agents: An agent's xodesk mcp finishes its jobs first; this window hosts \
                      agents then\n",
                     60.0,
                 )),
@@ -4107,7 +7320,7 @@ mod unix {
                     let h = heads(&w, bad, 60.0);
                     assert!(h.contains(" | Retry"), "{h}");
                 }
-                _ => drop(w.said(&format!("x5desk: settings: agents: {bad}"), 60.0)),
+                _ => drop(w.said(&format!("xodesk: settings: agents: {bad}"), 60.0)),
             }
             // nothing asks again by itself
             std::fs::create_dir(&no).unwrap();
@@ -4122,7 +7335,7 @@ mod unix {
                     60.0,
                 )),
                 _ => drop(w.said(
-                    "x5desk: settings: agents: Agents work through this window: 0 agents connected\n",
+                    "xodesk: settings: agents: Agents work through this window: 0 agents connected\n",
                     60.0,
                 )),
             }
@@ -4159,14 +7372,14 @@ mod unix {
         drop(l);
     }
 
-    /// A screenshot of the Agents header (stage 7b, `X5DESK_SHOT`): agents paused, an agent's call among the recent
+    /// A screenshot of the Agents header (stage 7b, `XODESK_SHOT`): agents paused, an agent's call among the recent
     /// calls, taken once the header said so (the hook's `shotgate=`).
     fn head_shot() {
         let t = Tmp::new("headshot");
         let d = t.d.clone();
         let ep = t.sock("e1");
         let (png, gate) = (t.t.join("h.png"), t.t.join("gate"));
-        let env = [("X5DESK_SHOT", png.as_os_str())];
+        let env = [("XODESK_SHOT", png.as_os_str())];
         let more = format!(
             ",activity=agents,shotgate={}{}",
             gate.display(),
@@ -4192,18 +7405,18 @@ mod unix {
         assert!(x.success(), "{x:?}:\n{o}");
         let at = |s: &str| o.find(s).unwrap_or_else(|| panic!("no {s:?}:\n{o}"));
         assert!(
-            at("| Resume | Stop agents' jobs | Paused while") < at("x5desk: screenshot "),
+            at("| Resume | Stop agents' jobs | Paused while") < at("xodesk: screenshot "),
             "the header said it paused first: {o}"
         );
         shot(&o, &png, "headshot");
         assert!(a.close().success(), "{}", a.stderr());
     }
 
-    /// The screenshot the window said it took (`x5desk: screenshot W × H → <png>`): the PNG there, of that size; kept
+    /// The screenshot the window said it took (`xodesk: screenshot W × H → <png>`): the PNG there, of that size; kept
     /// as `<X5_WINDOW_SHOTS>/<name>.png` when that is set.
     fn shot(o: &str, png: &Path, name: &str) {
         let l = (o.lines())
-            .find_map(|l| l.strip_prefix("x5desk: screenshot "))
+            .find_map(|l| l.strip_prefix("xodesk: screenshot "))
             .unwrap_or_else(|| panic!("no screenshot:\n{o}"));
         let (wh, p) = l.split_once(" → ").unwrap();
         let (sw, sh) = wh.split_once(" × ").unwrap();
@@ -4226,14 +7439,23 @@ mod unix {
     /// The Disconnect question (stage 7b, R2): with an agent's recording running on the window's camera, the Camera
     /// place's Disconnect asks first; Cancel leaves it recording and connected; Stop it and disconnect pauses agents
     /// (said before the stop), stops the recording (its clip on the card), then disconnects. Without an agent's
-    /// recording Disconnect asks nothing, as before.
+    /// recording Disconnect asks nothing, as before. The menus' keys (`keys=`) are held while the question shows, and
+    /// while a camera's own question does (Sync time…, `press=sync-time`, answered by Escape), not once answered; a
+    /// recording opened while that one shows (`uopen=`: it is over the Viewer then) neither plays by Space nor steps.
     fn disc() {
         for rec in [true, false] {
             let name = if rec { "disc" } else { "disc-none" };
             let t = Tmp::new(name);
             let d = t.d.clone();
             let ep = t.sock("e1");
-            let more = format!(",camera=settings{}", presses(&t));
+            let uopen = t.t.join("uopen");
+            let more = format!(
+                ",camera=settings,stab=off,uopen={},export=flat1080,exportfile={}{}{}",
+                uopen.display(),
+                t.t.join("never").display(),
+                presses(&t),
+                holds(&t)
+            );
             let mut w = t.window_with(name, &ep, &d, &d, &more);
             assert!(until(60.0, || ep.exists()), "no socket:\n{}", w.out());
             let mut a = t.mcp(&ep, &d, false);
@@ -4244,10 +7466,42 @@ mod unix {
                 "the window's own camera"
             );
             if !rec {
+                // the camera's question holds the menus' keys while drawn, and not once answered (the window clears
+                // what the last pass drew)
+                press(&t, &w, &["sync-time"]);
+                held(&t, &w, "view.camera", "cmd+3", || keyed(&t, &w, "escape"));
+                // asked again, then a recording opened: Space and → are the question's, not the Viewer's under it (once
+                // the Library is idle: a close during the player's first RAFT stitch can outlast the exit's bound)
+                press(&t, &w, &["sync-time"]);
+                hand(&uopen, short(&d).display().to_string().as_bytes());
+                w.said("xodesk: viewer: frame 0\n", 60.0);
+                w.said("xodesk: exportfile: the exports wait for", 120.0);
+                let place = |s: &str| until(30.0, || dumped(&t, &w, "view.camera").contains(s));
+                assert!(place(" off "), "the question still up:\n{}", w.out());
+                let viewer = |w: &Win| w.out().matches("xodesk: viewer: ").count();
+                let n = viewer(&w);
+                keyed(&t, &w, "space");
+                keyed(&t, &w, "right");
+                std::thread::sleep(Duration::from_secs(1));
+                assert_eq!(viewer(&w), n, "under the question: {}", w.out());
+                keyed(&t, &w, "escape");
+                assert!(place(" on "), "answered:\n{}", w.out());
+                // a pass later: the one after the answer still finds the question's layer (`menu::busy`)
+                unpressed(&t, &w, "disc-no");
+                keyed(&t, &w, "right");
+                w.said("xodesk: viewer: frame 1\n", 20.0);
+                keyed(&t, &w, "space");
+                w.said("xodesk: viewer: playing\n", 10.0);
+                let n = w.out().matches("xodesk: tab: camera\n").count();
+                keyed(&t, &w, "cmd+3");
+                let ok = until(10.0, || {
+                    w.out().matches("xodesk: tab: camera\n").count() > n
+                });
+                assert!(ok, "the Camera place:\n{}", w.out());
                 press(&t, &w, &["disconnect"]);
                 assert!(until(10.0, || conn(&mut a) == "off"), "disconnected");
                 assert!(
-                    !w.out().contains("x5desk: disconnect: asked"),
+                    !w.out().contains("xodesk: disconnect: asked"),
                     "{}",
                     w.out()
                 );
@@ -4263,10 +7517,10 @@ mod unix {
                 true
             );
             press(&t, &w, &["disconnect"]);
-            let o = w.said("x5desk: disconnect: asked: ", 10.0);
+            let o = w.said("xodesk: disconnect: asked: ", 10.0);
             let q = o
                 .lines()
-                .find_map(|l| l.strip_prefix("x5desk: disconnect: asked: "));
+                .find_map(|l| l.strip_prefix("xodesk: disconnect: asked: "));
             println!("  asked: {q:?}");
             assert!(
                 q.is_some_and(|q| q.starts_with("An agent's recording runs on it (0:")
@@ -4274,15 +7528,17 @@ mod unix {
                                     Activity.")),
                 "{o}"
             );
-            press(&t, &w, &["disc-no"]);
-            w.said("x5desk: disconnect: answered no", 10.0);
+            held(&t, &w, "view.camera", "cmd+3", || {
+                press(&t, &w, &["disc-no"])
+            });
+            w.said("xodesk: disconnect: answered no", 10.0);
             std::thread::sleep(Duration::from_secs(1));
             assert_eq!(a.ok("capture_status", json!({}))["capturing"], true);
             assert_eq!(conn(&mut a), "on");
             press(&t, &w, &["disconnect", "disc-yes"]);
             let o = w.said("; disconnecting", 20.0);
             let r = (o.lines())
-                .find_map(|l| l.strip_prefix("x5desk: disconnect: the agent's recording: "))
+                .find_map(|l| l.strip_prefix("xodesk: disconnect: the agent's recording: "))
                 .unwrap();
             assert!(
                 r.starts_with("stopped the recording this host started: "),
@@ -4290,9 +7546,9 @@ mod unix {
             );
             let at = |s: &str| o.find(s).unwrap_or_else(|| panic!("no {s:?}:\n{o}"));
             assert!(
-                at("x5desk: disconnect: answered yes") < at("x5desk: disconnect: agents paused")
-                    && at("x5desk: disconnect: agents paused")
-                        < at("x5desk: disconnect: the agent's recording"),
+                at("xodesk: disconnect: answered yes") < at("xodesk: disconnect: agents paused")
+                    && at("xodesk: disconnect: agents paused")
+                        < at("xodesk: disconnect: the agent's recording"),
                 "paused first: {o}"
             );
             assert!(until(10.0, || conn(&mut a) == "off"), "disconnected");
@@ -4308,6 +7564,59 @@ mod unix {
             assert_eq!(new.len(), 1, "the recording's clip on the card: {new:?}");
             assert!(a.close().success(), "{}", a.stderr());
         }
+    }
+
+    /// The menus' Disconnect (`menu=`; on macOS the bar's item, performed as a click performs it, the app activated
+    /// first) on the Library while an agent records, the recording begun after the window left the Camera place (which
+    /// so never read it): it asks all the same, by the hosting's word as the pass ends; Cancel leaves the recording
+    /// running and the camera connected. Once the agent stopped it, Disconnect asks nothing and disconnects.
+    fn disc_menu() {
+        let t = Tmp::new("discmenu");
+        let d = t.d.clone();
+        let ep = t.sock("e1");
+        let menu = t.t.join("menu");
+        let more = format!(",camera=settings,menu={}{}", menu.display(), presses(&t));
+        let mut w = t.window_with("discmenu", &ep, &d, &d, &more);
+        assert!(until(60.0, || ep.exists()), "no socket:\n{}", w.out());
+        let mut a = t.mcp(&ep, &d, false);
+        a.kind("window", 30.0);
+        let conn = |a: &mut Kid| a.ok("status", json!({}))["camera"]["connection"].clone();
+        assert!(
+            until(30.0, || conn(&mut a) == "on"),
+            "the window's own camera"
+        );
+        a.ok("capture_mode", json!({ "mode": "VIDEO_NORMAL" }));
+        press(&t, &w, &["rail-library"]);
+        w.said("xodesk: tab: library\n", 10.0);
+        assert_eq!(
+            a.ok("capture_record", json!({ "action": "start" }))["capturing"],
+            true
+        );
+        item(&t, "camera.disconnect");
+        w.said("xodesk: menu: ran camera.disconnect", 10.0);
+        w.said("xodesk: disconnect: asked: ", 10.0);
+        press(&t, &w, &["disc-no"]);
+        w.said("xodesk: disconnect: answered no", 10.0);
+        std::thread::sleep(Duration::from_secs(1));
+        assert_eq!(a.ok("capture_status", json!({}))["capturing"], true);
+        assert_eq!(conn(&mut a), "on");
+        // the agent's own stop: the menus' Disconnect goes at once
+        a.ok("capture_record", json!({ "action": "stop" }));
+        item(&t, "camera.disconnect");
+        assert!(
+            until(10.0, || conn(&mut a) == "off"),
+            "disconnected:\n{}",
+            w.out()
+        );
+        let o = w.out();
+        let n = (
+            ran(&o, "camera.disconnect"),
+            o.matches("xodesk: disconnect: asked: ").count(),
+        );
+        assert_eq!(n, (2, 1), "{o}");
+        assert_eq!(o.matches("xodesk: tab: ").count(), 2, "the place kept: {o}");
+        assert!(w.close().success(), "{}", w.out());
+        assert!(a.close().success(), "{}", a.stderr());
     }
 
     /// The Disconnect question's yes stops the agent's recording before it disconnects (the camera's answer to the
@@ -4333,15 +7642,15 @@ mod unix {
             true
         );
         press(&t, &w, &["disconnect", "disc-yes"]);
-        w.said("x5desk: disconnect: agents paused", 10.0);
+        w.said("xodesk: disconnect: agents paused", 10.0);
         press(&t, &w, &["disconnect"]);
         w.said(
-            "x5desk: disconnect: pressed again: the agent's recording is being stopped",
+            "xodesk: disconnect: pressed again: the agent's recording is being stopped",
             10.0,
         );
         let o = w.said("; disconnecting", 20.0);
         let r = (o.lines())
-            .find_map(|l| l.strip_prefix("x5desk: disconnect: the agent's recording: "))
+            .find_map(|l| l.strip_prefix("xodesk: disconnect: the agent's recording: "))
             .unwrap();
         assert!(
             r.starts_with("stopped the recording this host started: "),
@@ -4350,14 +7659,14 @@ mod unix {
         assert!(until(10.0, || conn(&mut a) == "off"), "disconnected");
         std::thread::sleep(Duration::from_secs(1));
         let o = w.out();
-        assert_eq!(o.matches("x5desk: disconnect: asked: ").count(), 1, "{o}");
+        assert_eq!(o.matches("xodesk: disconnect: asked: ").count(), 1, "{o}");
         assert_eq!(o.matches("; disconnecting").count(), 1, "{o}");
         assert!(!log(&d).contains("may still run"), "{}", log(&d));
         assert!(w.close().success(), "{}", w.out());
         assert!(a.close().success(), "{}", a.stderr());
     }
 
-    /// A screenshot of the Disconnect question (stage 7b, `X5DESK_SHOT`): an agent's recording running, Disconnect
+    /// A screenshot of the Disconnect question (stage 7b, `XODESK_SHOT`): an agent's recording running, Disconnect
     /// pressed, taken once the question has shown for half a second (the hook's `shotgate=`); the screenshot's close
     /// asks nothing more (no quit question: the hook's closes go through).
     fn disc_shot() {
@@ -4365,7 +7674,7 @@ mod unix {
         let d = t.d.clone();
         let ep = t.sock("e1");
         let (png, gate) = (t.t.join("d.png"), t.t.join("gate"));
-        let env = [("X5DESK_SHOT", png.as_os_str())];
+        let env = [("XODESK_SHOT", png.as_os_str())];
         let more = format!(
             ",camera=settings,shotgate={}{}",
             gate.display(),
@@ -4383,17 +7692,17 @@ mod unix {
         // ready for its screenshot long since by then: only the gate holds it
         std::thread::sleep(Duration::from_secs(3));
         press(&t, &w, &["disconnect"]);
-        w.said("x5desk: disconnect: asked: ", 10.0);
+        w.said("xodesk: disconnect: asked: ", 10.0);
         std::thread::sleep(Duration::from_millis(600));
         std::fs::write(&gate, b"").unwrap();
         let x = w.wait(Duration::from_secs(60) + END);
         let o = w.out();
         assert!(x.success(), "{x:?}:\n{o}");
-        assert!(!o.contains("x5desk: disconnect: answered"), "{o}");
+        assert!(!o.contains("xodesk: disconnect: answered"), "{o}");
         assert!(asked(&o).is_empty(), "no quit question: {o}");
         let at = |s: &str| o.find(s).unwrap_or_else(|| panic!("no {s:?}:\n{o}"));
         assert!(
-            at("x5desk: disconnect: asked: ") < at("x5desk: screenshot "),
+            at("xodesk: disconnect: asked: ") < at("xodesk: screenshot "),
             "the question shows first: {o}"
         );
         shot(&o, &png, "discshot");
@@ -4419,7 +7728,7 @@ mod unix {
             true
         );
         let mut w = t.window_with("waittext", &ep, &d, &d, ",camera=settings");
-        let pre = "x5desk: camera: wait: An agent's x5desk mcp has the camera while it finishes its recording (0:";
+        let pre = "xodesk: camera: wait: An agent's xodesk mcp has the camera while it finishes its recording (0:";
         w.said(pre, 60.0);
         // each ask of the window's (the busy host says `endpoint <n> connected`, every 5 s) answered with the
         // recording's time then, drawn as the hosting's state changes with no input: a time drawn for each ask but
@@ -4443,7 +7752,7 @@ mod unix {
         assert!(k + 1 >= n, "{k} times drawn for {n} asks:\n{}", w.out());
         a.ok("capture_record", json!({ "action": "stop" }));
         a.kind("window", 30.0);
-        w.said("x5desk: camera: wait: none", 30.0);
+        w.said("xodesk: camera: wait: none", 30.0);
         assert!(w.close().success(), "{}", w.out());
         a.kind("headless", 20.0);
         assert!(a.close().success(), "{}", a.stderr());
@@ -4461,14 +7770,14 @@ mod unix {
         let mut a = t.mcp(&ep, &d, false);
         a.kind("window", 30.0);
         a.ok("capture_mode", json!({ "mode": "PHOTO_SINGLE" }));
-        assert!(!w.out().contains("x5desk: capture: agent:"), "{}", w.out());
+        assert!(!w.out().contains("xodesk: capture: agent:"), "{}", w.out());
         let p = json!({ "name": "capture_photo", "arguments": { "self_timer": false } });
         let id = a.request("tools/call", p);
-        w.said("x5desk: capture: agent: An agent is taking a photo\n", 20.0);
+        w.said("xodesk: capture: agent: An agent is taking a photo\n", 20.0);
         let r = a.answer(id, 30);
         assert_eq!(r["result"]["isError"], false, "{r}");
         assert!(data(&r)["file"].as_str().is_some(), "{r}");
-        w.said("x5desk: capture: agent: none\n", 10.0);
+        w.said("xodesk: capture: agent: none\n", 10.0);
         assert!(w.close().success(), "{}", w.out());
         assert!(a.close().success(), "{}", a.stderr());
     }
@@ -4491,7 +7800,7 @@ mod unix {
             "the window's own camera"
         );
         assert!(
-            !w.out().contains("x5desk: camera: deleting:"),
+            !w.out().contains("xodesk: camera: deleting:"),
             "{}",
             w.out()
         );
@@ -4499,13 +7808,13 @@ mod unix {
         let p = json!({ "name": "camera_delete", "arguments": { "keys": [k] } });
         let id = a.request("tools/call", p);
         w.said(
-            "x5desk: camera: deleting: An agent is deleting 2 files\n",
+            "xodesk: camera: deleting: An agent is deleting 2 files\n",
             20.0,
         );
         let r = a.answer(id, 60);
         assert_eq!(r["result"]["isError"], false, "{r}");
         assert_eq!(data(&r)["note"], "deleted 2 of 2 files", "{r}");
-        w.said("x5desk: camera: deleting: none\n", 10.0);
+        w.said("xodesk: camera: deleting: none\n", 10.0);
         assert!(w.close().success(), "{}", w.out());
         assert!(a.close().success(), "{}", a.stderr());
     }
@@ -4533,16 +7842,16 @@ mod unix {
             let log = t.t.join("cardmount.log");
             let f = std::fs::File::create(&log).unwrap();
             let mut c = t.cmd(Path::new(""), &test);
-            c.env_remove("X5DESK_MCP_ENDPOINT")
+            c.env_remove("XODESK_MCP_ENDPOINT")
                 .stdin(Stdio::null())
                 .stdout(f.try_clone().unwrap())
                 .stderr(f);
             let c = c.spawn().unwrap();
             println!("  window cardmount: pid {}", c.id());
             let mut w = Win { c, log, close };
-            w.said("x5desk: album of 1 items listed", 60.0);
+            w.said("xodesk: album of 1 items listed", 60.0);
             std::thread::sleep(Duration::from_secs(2));
-            assert!(!w.out().contains("x5desk: library: note:"), "{}", w.out());
+            assert!(!w.out().contains("xodesk: library: note:"), "{}", w.out());
             assert!(w.close().success(), "{}", w.out());
         }
         let t = Tmp::new("cardnote");
@@ -4574,20 +7883,20 @@ mod unix {
         );
         std::thread::sleep(Duration::from_secs(1));
         assert!(
-            !w.out().contains("x5desk: library: note:"),
+            !w.out().contains("xodesk: library: note:"),
             "no note before the agent's card_open:\n{}",
             w.out()
         );
         let root = cards[0]["root"].clone();
         a.ok("card_open", json!({ "path": root }));
-        let o = w.said("x5desk: library: note: An agent opened card ", 20.0);
+        let o = w.said("xodesk: library: note: An agent opened card ", 20.0);
         let n = (o.lines())
-            .find_map(|l| l.strip_prefix("x5desk: library: note: "))
+            .find_map(|l| l.strip_prefix("xodesk: library: note: "))
             .unwrap();
         println!("  note: {n}");
         assert!(n.ends_with(" · Back to the camera"), "{n}");
         press(&t, &w, &["back"]);
-        w.said("x5desk: library: note: none", 10.0);
+        w.said("xodesk: library: note: none", 10.0);
         assert!(
             until(10.0, || a.ok("card_list", json!({}))["album_source"]
                 == "camera"),
@@ -4620,20 +7929,20 @@ mod unix {
             true
         );
         press(&t, &w, &["disconnect"]);
-        w.said("x5desk: disconnect: asked: ", 10.0);
+        w.said("xodesk: disconnect: asked: ", 10.0);
         // the camera disconnected at once: the stop's answer waits out its look for the clip in the album (10 s)
         let t0 = Instant::now();
         let r = a.ok("capture_record", json!({ "action": "stop" }));
         println!("  the agent's stop answered after {}: {r}", secs(t0));
         w.said(
-            "x5desk: disconnect: withdrawn: the agent's recording ended; disconnecting\n",
+            "xodesk: disconnect: withdrawn: the agent's recording ended; disconnecting\n",
             10.0,
         );
         assert!(until(10.0, || conn(&mut a) == "off"), "disconnected");
         a.ok("camera_status", json!({}));
         let o = w.out();
         assert!(
-            !o.contains("x5desk: disconnect: answered") && !o.contains("agents paused"),
+            !o.contains("xodesk: disconnect: answered") && !o.contains("agents paused"),
             "{o}"
         );
         assert!(w.close().success(), "{}", w.out());
@@ -4645,10 +7954,10 @@ mod unix {
         std::fs::write(t.d.join("mcp"), "tiers = read,local,camera,player\n").unwrap();
     }
 
-    /// An `x5desk mcp --sim` with the player tier in its own tiers too (a headless host's): the player tools' client.
+    /// An `xodesk mcp --sim` with the player tier in its own tiers too (a headless host's): the player tools' client.
     fn player_kid(t: &Tmp, ep: &Path) -> Kid {
         let mut c = t.cmd(ep, &format!("mcp-sim-dir={}", t.d.display()));
-        c.env("X5DESK_MCP_TIERS", "read,local,camera,player")
+        c.env("XODESK_MCP_TIERS", "read,local,camera,player")
             .args(["mcp", "--sim"]);
         let mut k = Kid::spawn(c);
         k.init();
@@ -4672,30 +7981,12 @@ mod unix {
         (v, px, [w, h])
     }
 
-    /// synth300 striped, in the agent folder: the top half of each macroblock of its pictures (its I_PCM samples, 8
-    /// rows of 16) another grey, so its picture has lines a view turns (synth's own lens pictures are one grey each,
-    /// which the stitch's colour fit evens out into one grey all round: every view of it the same).
-    fn striped(d: &Path) -> PathBuf {
-        let p = d.join("agent").join("striped300.insv");
+    /// synth300 with its patterns (`export::synth::Look::Pattern`), in the agent folder: lines a view turns (synth's
+    /// grey lens pictures come out one grey all round once the stitch's colour fit evened them: every view the same).
+    fn patterned(d: &Path) -> PathBuf {
+        let p = d.join("agent").join("pattern300.insv");
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
-        export::synth::insv(&p, 300, 256).unwrap();
-        let mut b = std::fs::read(&p).unwrap();
-        // an I_PCM macroblock's luma: 256 bytes of its grey (16 to 236, never 0 or the chroma's 128) between its
-        // aligned mb_type and its chroma
-        let (mut i, mut n) = (0, 0);
-        while i < b.len() {
-            let x = b[i];
-            let e = (i..b.len()).find(|&j| b[j] != x).unwrap_or(b.len());
-            if e - i == 256 && x != 0 && x != 128 {
-                let y = if x < 128 { x + 100 } else { x - 100 };
-                b[i..i + 128].fill(y);
-                n += 1;
-            }
-            i = e;
-        }
-        // an IDR a GOP (30 frames) per lens, 16 × 16 macroblocks each
-        assert_eq!(n, 10 * 2 * 256, "the macroblocks striped");
-        std::fs::write(&p, b).unwrap();
+        export::synth::insv_as(&p, 300, 256, export::synth::Look::Pattern).unwrap();
         p
     }
 
@@ -4729,7 +8020,7 @@ mod unix {
     }
 
     /// The player tools through the window (stage 8b), its tiers with `player`, the window on Settings: an agent's
-    /// `open_file` of a striped synth300 ([`striped`]) opens it in the Viewer with the window's place unchanged (no
+    /// `open_file` of a patterned synth300 ([`patterned`]) opens it in the Viewer with the window's place unchanged (no
     /// `tab:` line; no raise: `playermin`) and answers its recording (300 frames at 29.97 fps, 10.01 s, its lens
     /// pictures' size, opened by an agent); shown (the rail's Library pressed), the Viewer says "Opened by an agent";
     /// `seek` then `view_frame`: a JPEG of the picture as drawn, another at a time of another GOP (other greys) and one
@@ -4737,11 +8028,11 @@ mod unix {
     /// `set_view` its picture shifted a quarter of its width (an equirect, not a flat view stretched); `play` and
     /// `pause` play and stop it (its time on); the user's own open of synth72 (the hook's `uopen=`) replaces it, the
     /// label gone (`library: agent: none`), `status` shows that file, not an agent's; at the end the recents hold the
-    /// user's open only. Closed, a headless host answers the player tools "needs x5desk's window".
+    /// user's open only. Closed, a headless host answers the player tools "needs XoDesk's window".
     fn player() {
         let t = Tmp::new("player");
         let d = t.d.clone();
-        let (src, other) = (striped(&d), short(&d));
+        let (src, other) = (patterned(&d), short(&d));
         let ep = t.sock("e1");
         let uopen = t.t.join("uopen");
         let more = format!(
@@ -4754,7 +8045,7 @@ mod unix {
         assert!(until(60.0, || ep.exists()), "no socket:\n{}", w.out());
         let mut a = player_kid(&t, &ep);
         a.kind("window", 30.0);
-        w.said("x5desk: tab: settings", 30.0);
+        w.said("xodesk: tab: settings", 30.0);
         let st = a.ok("status", json!({}));
         assert_eq!(st["player"]["available"], true, "{st}");
         assert_eq!(st["player"]["shows"], Value::Null, "{st}");
@@ -4787,11 +8078,11 @@ mod unix {
         // the window's place kept (the label is said only while the Library shows: below)
         std::thread::sleep(Duration::from_secs(1));
         let out = w.out();
-        assert!(!out.contains("x5desk: tab: library"), "{out}");
+        assert!(!out.contains("xodesk: tab: library"), "{out}");
         // shown: the Viewer's label
         press(&t, &w, &["rail-library"]);
-        w.said("x5desk: tab: library", 10.0);
-        w.said("x5desk: library: agent: Opened by an agent", 20.0);
+        w.said("xodesk: tab: library", 10.0);
+        w.said("xodesk: library: agent: Opened by an agent", 20.0);
         // seek, then its picture; another GOP's; turned round
         let at = |a: &mut Kid, s: f64| {
             let v = a.ok("seek", json!({ "time_s": s }));
@@ -4846,7 +8137,7 @@ mod unix {
         let tmp = t.t.join("uopen.tmp");
         std::fs::write(&tmp, other.display().to_string()).unwrap();
         std::fs::rename(&tmp, &uopen).unwrap();
-        w.said("x5desk: library: agent: none", 30.0);
+        w.said("xodesk: library: agent: none", 30.0);
         let st = a.ok("status", json!({}));
         let sh = &st["player"]["shows"];
         assert_eq!(
@@ -4856,33 +8147,33 @@ mod unix {
         );
         assert!(w.close().success(), "{}", w.out());
         let o = w.out();
-        let rec = (o.lines()).find_map(|l| l.strip_prefix("x5desk: library: recent "));
+        let rec = (o.lines()).find_map(|l| l.strip_prefix("xodesk: library: recent "));
         assert_eq!(rec, Some(format!("[{:?}]", canon(&other)).as_str()), "{o}");
         // a headless host: the player tools need the window
         a.kind("headless", 20.0);
         let e = error(&a.call("open_file", json!({ "path": src })));
-        assert!(e.contains("needs x5desk's window"), "{e}");
+        assert!(e.contains("needs XoDesk's window"), "{e}");
         let e = error(&a.call("view_frame", json!({})));
-        assert!(e.contains("needs x5desk's window"), "{e}");
+        assert!(e.contains("needs XoDesk's window"), "{e}");
         assert!(a.close().success(), "{}", a.stderr());
     }
 
     /// The player tools while the window is minimised (`min=`, before any): `open_file` goes through its pass and
-    /// opens synth300 striped ([`striped`]) without showing the window again (no raise), `view_frame` settles and
+    /// opens synth300 patterned ([`patterned`]) without showing the window again (no raise), `view_frame` settles and
     /// draws it off the screen (16:9: the Viewer never drew; its picture, not black), and again once `set_view` turned
     /// it (another picture: the draw follows the player while hidden), `play` is refused (it would only play sound),
     /// `status` says it is not shown.
     fn player_min() {
         let t = Tmp::new("playermin");
         let d = t.d.clone();
-        let src = striped(&d);
+        let src = patterned(&d);
         let ep = t.sock("e1");
         player_tier(&t);
         let mut w = t.window_with("playermin", &ep, &d, &d, ",stab=off,min=2");
         assert!(until(60.0, || ep.exists()), "no socket:\n{}", w.out());
         let mut a = player_kid(&t, &ep);
         a.kind("window", 30.0);
-        w.said("x5desk: window: hidden after ", 30.0);
+        w.said("xodesk: window: hidden after ", 30.0);
         let s = a.kind("window", 5.0);
         assert_eq!(s["host"]["window"]["shown"], false, "{s}");
         let t0 = Instant::now();
@@ -4904,11 +8195,11 @@ mod unix {
         println!("  turned while minimised: {d1:.1} apart");
         assert!(d1 > 10.0, "another view, another picture: {d1}");
         let e = error(&a.call("play", json!({})));
-        assert!(e.starts_with("the window is hidden"), "{e}");
+        assert!(e.starts_with("XoDesk's window is not on screen"), "{e}");
         assert_eq!(a.ok("status", json!({}))["player"]["window_shown"], false);
         let o = w.out();
         assert!(
-            !o.contains("x5desk: window: shown again"),
+            !o.contains("xodesk: window: shown again"),
             "not raised: {o}"
         );
         assert!(w.close().success(), "{}", w.out());
@@ -4933,12 +8224,12 @@ mod unix {
         assert!(until(60.0, || ep.exists()), "no socket:\n{}", w.out());
         let mut a = player_kid(&t, &ep);
         a.kind("window", 30.0);
-        w.said("x5desk: tab: library", 30.0);
+        w.said("xodesk: tab: library", 30.0);
         let o = a.ok_in("open_file", json!({ "path": src }), 60);
         assert_eq!(o["opened_by_agent"], true, "{o}");
-        w.said("x5desk: library: agent: Opened by an agent", 20.0);
+        w.said("xodesk: library: agent: Opened by an agent", 20.0);
         let (v, _, _) = frame(&mut a);
-        let tabs = |w: &Win| w.out().matches("x5desk: tab:").count();
+        let tabs = |w: &Win| w.out().matches("xodesk: tab:").count();
         assert_eq!(tabs(&w), 1, "the place kept: {}", w.out());
         // the user's own open of that file: theirs now
         let user = |p: &Path| {
@@ -4947,7 +8238,7 @@ mod unix {
             std::fs::rename(&tmp, &uopen).unwrap();
         };
         user(&src);
-        w.said("x5desk: library: agent: none", 30.0);
+        w.said("xodesk: library: agent: none", 30.0);
         let canon = |p: &Path| std::fs::canonicalize(p).unwrap().display().to_string();
         let st = a.ok("status", json!({}));
         let sh = &st["player"]["shows"];
@@ -4965,7 +8256,7 @@ mod unix {
             st["player"]["shows"].is_null()
         });
         assert!(none, "the photo: {st}");
-        let nothing = "x5desk's Viewer shows no X5 recording: open_file opens one";
+        let nothing = "XoDesk's Viewer shows no X5 recording: open_file opens one";
         assert_eq!(error(&a.call("seek", json!({ "time_s": 1 }))), nothing);
         assert_eq!(
             error(&a.call("set_view", json!({ "yaw_deg": 10 }))),
@@ -4975,7 +8266,7 @@ mod unix {
         assert_eq!(tabs(&w), 1, "the place kept: {}", w.out());
         assert!(w.close().success(), "{}", w.out());
         let o = w.out();
-        let rec = (o.lines()).find_map(|l| l.strip_prefix("x5desk: library: recent "));
+        let rec = (o.lines()).find_map(|l| l.strip_prefix("xodesk: library: recent "));
         let want = format!("[{:?}, {:?}]", canon(&jpg), canon(&src));
         assert_eq!(rec, Some(want.as_str()), "{o}");
         assert!(a.close().success(), "{}", a.stderr());
@@ -5011,11 +8302,11 @@ mod unix {
         let e = error(&a.call("open_file", json!({ "path": other })));
         assert_eq!(
             e,
-            "x5desk's window is streaming this player; stop the output first (RTMP)"
+            "XoDesk's window is streaming this player; stop the output first (RTMP)"
         );
         let e = error(&a.call("seek", json!({ "time_s": 1 })));
         assert!(
-            e.starts_with("x5desk's window is streaming this player"),
+            e.starts_with("XoDesk's window is streaming this player"),
             "{e}"
         );
         let (v, _, _) = frame(&mut a);

@@ -10,7 +10,7 @@
 //! claim another process holds is ("in use": `link::Error::in_use`). Each session opened, each refusal, each clock
 //! the camera is given and each HTTP GET is a line in `<dir>/camera.log` ([`CAMLOG`]: `<pid> connected`, `<pid> in
 //! use`, `<pid> clock`, `<pid> get <uri> <range start>`), which process tests read. With [`Opts::share`] (the
-//! processes on one `mcp-sim-dir=<dir>`, x5desk's window's `msim=`) they share one fake card too: what sessions change
+//! processes on one `mcp-sim-dir=<dir>`, XoDesk's window's `msim=`) they share one fake card too: what sessions change
 //! on it (files captured or deleted and their bytes, favourite flags, an AEB shot's groups, the capture state, modes,
 //! settings and file numbers, the camera's clock) is kept in the dir ([`ALBUM`], each file's bytes under `album/` at
 //! its camera path), read again at each connect once the session holds `usb.lock` and written after each request that
@@ -116,6 +116,8 @@ pub struct Sim {
     /// another process holds the camera's USB interface: a connect fails as nusb's does on macOS ([`in_use`]), also
     /// without `usb.lock`
     pub held: Arc<AtomicBool>,
+    /// the next this many connects fail as [`Sim::held`]'s: a claim let go of at a moment of the sim's, not the test's
+    pub refuse: Arc<AtomicU32>,
     /// the dir is the caller's ([`Opts::dir`]): it stays
     keep: bool,
     /// `usb.lock` while a session of this one holds it
@@ -140,7 +142,7 @@ impl Sim {
         static N: AtomicU32 = AtomicU32::new(0);
         let dir = o.dir.clone().unwrap_or_else(|| {
             std::env::temp_dir().join(format!(
-                "x5desk-mcp-sim-{}-{}",
+                "xodesk-mcp-sim-{}-{}",
                 std::process::id(),
                 N.fetch_add(1, Relaxed)
             ))
@@ -176,6 +178,7 @@ impl Sim {
             card,
             agent,
             held: Arc::default(),
+            refuse: Arc::default(),
             keep: o.dir.is_some(),
             lock: Arc::default(),
             shared: o.share.then(Arc::default),
@@ -187,8 +190,13 @@ impl Sim {
     pub fn connect(&self) -> Connect {
         let (f, rate, held) = (self.fake.clone(), self.rate, self.held.clone());
         let (dir, lock, shared) = (self.dir.clone(), self.lock.clone(), self.shared.clone());
+        let refuse = self.refuse.clone();
         Box::new(move || {
-            let claim = match held.load(Relaxed) {
+            let refused = held.load(Relaxed)
+                || refuse
+                    .try_update(Relaxed, Relaxed, |n| n.checked_sub(1))
+                    .is_ok();
+            let claim = match refused {
                 true => Err(in_use()),
                 false => claim(&dir, &lock),
             };
@@ -389,7 +397,7 @@ fn save(dir: &Path, f: &Fake, s: &mut Saved) {
                 .zip(k.clk.map(|c| c.1));
         }
         Err(e) => eprintln!(
-            "x5desk mcp: the simulated camera's card in {}: {e}",
+            "xodesk mcp: the simulated camera's card in {}: {e}",
             dir.display()
         ),
     }
@@ -405,7 +413,7 @@ fn load(dir: &Path, f: &Fake, s: &mut Saved) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return save(dir, f, s),
         Err(e) => {
             eprintln!(
-                "x5desk mcp: the simulated camera's card in {}: {e}",
+                "xodesk mcp: the simulated camera's card in {}: {e}",
                 dir.display()
             );
             return;
@@ -415,7 +423,7 @@ fn load(dir: &Path, f: &Fake, s: &mut Saved) {
         Ok(k) => k,
         Err(e) => {
             eprintln!(
-                "x5desk mcp: {}: {e}; the card as this process has it",
+                "xodesk mcp: {}: {e}; the card as this process has it",
                 dir.join(ALBUM).display()
             );
             *s = Saved::default();
@@ -437,7 +445,7 @@ fn load(dir: &Path, f: &Fake, s: &mut Saved) {
                 data.insert(u.clone(), b);
             }
             Err(e) => {
-                eprintln!("x5desk mcp: {}: {e}; left as it is", p.display());
+                eprintln!("xodesk mcp: {}: {e}; left as it is", p.display());
                 unread.insert(u.clone());
             }
         }
@@ -533,7 +541,7 @@ mod tests {
     /// its own, as they are) never cut into each other's lines.
     #[test]
     fn said_whole() {
-        let d = std::env::temp_dir().join(format!("x5desk-mcp-said-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("xodesk-mcp-said-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         let line = |n: u32, i: u32| format!("get /DCIM/Camera0{n}/VID_{i}.insv {}", i * 131072);
@@ -568,7 +576,7 @@ mod tests {
     /// sessions follow each other at once; each session, refusal and clock is a line of `camera.log`.
     #[test]
     fn usb_lock() {
-        let d = std::env::temp_dir().join(format!("x5desk-mcp-usblock-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("xodesk-mcp-usblock-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         let o = Opts {
             dir: Some(d.clone()),
@@ -633,7 +641,7 @@ mod tests {
     /// keeps its card to itself (no `album.json`).
     #[test]
     fn shared_card() {
-        let d = std::env::temp_dir().join(format!("x5desk-mcp-shared-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("xodesk-mcp-shared-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         let o = Opts {
             dir: Some(d.clone()),
@@ -720,7 +728,7 @@ mod tests {
     #[test]
     fn unread_kept() {
         use std::os::unix::fs::PermissionsExt;
-        let d = std::env::temp_dir().join(format!("x5desk-mcp-unread-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("xodesk-mcp-unread-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         let o = Opts {
             dir: Some(d.clone()),
@@ -765,7 +773,7 @@ mod tests {
     #[test]
     fn shared_capture_time() {
         use pb::CaptureState as C;
-        let d = std::env::temp_dir().join(format!("x5desk-mcp-captime-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("xodesk-mcp-captime-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         let o = Opts {
             dir: Some(d.clone()),
