@@ -42,7 +42,7 @@ zune-jpeg = "0.5"
 libc = "0.2"
 rfd = "0.17"
 burn = { version = "0.22", default-features = false, features = ["std", "wgpu", "fusion", "autotune", "persistence"] }
-# burn's shader compiler is per target (stitch's manifest): SPIR-V on Linux, MSL on macOS
+# burn's shader compiler is per target (stitch's manifest): SPIR-V on Linux and Windows, MSL on macOS
 burn-store = "0.22"
 burn-onnx = "0.22"
 
