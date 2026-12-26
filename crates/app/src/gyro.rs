@@ -91,6 +91,25 @@ fn load(f: &Path) -> Result<Clip, String> {
     })
 }
 
+/// Use a denser exposure clock only when it spans the same playback interval.
+/// A 25 fps X6 proxy can carry 50 fps poses. Leave time-scaled clips alone.
+pub fn posed(times: &Arc<[f64]>, ex: &[Exposure]) -> Arc<[f64]> {
+    let (Some(&a), Some(&b), Some(first), Some(last)) =
+        (times.first(), times.last(), ex.first(), ex.last())
+    else {
+        return times.clone();
+    };
+    if b <= a || 2 * ex.len() < 3 * times.len() || ex.windows(2).any(|x| x[0].t >= x[1].t) {
+        return times.clone();
+    }
+    let span = b - a;
+    let elapsed = |x: &Exposure| (x.t - first.t) as f64 * 1e-6;
+    if (elapsed(last) - span).abs() > 0.05 * span + 0.25 {
+        return times.clone();
+    }
+    ex.iter().map(|x| a + elapsed(x)).collect()
+}
+
 /// The stabilisation worker, one per app: keeps the last clip's orientation track and every clip's poses per setting.
 pub fn worker() -> mpsc::Sender<Req> {
     let (tx, rx) = mpsc::channel::<Req>();
@@ -383,5 +402,39 @@ mod tests {
         assert_eq!(k(s.pose(1e3, 0.0, ff)), 99);
         s.mode = None;
         assert_eq!(s.pose(times[5], 0.0, ff).rs, [Vec3::ZERO; 2]);
+    }
+    /// A file opened alone is posed by its exposure record, which times every frame of the recording: the X6's 25 fps
+    /// proxy of a 50 fps recording skips every other one, the X5's none. A time-scaled video keeps frame k on item k.
+    #[test]
+    fn posed_alone() {
+        let video = |n: usize, dt: f64| -> Arc<[f64]> { (0..n).map(|k| k as f64 * dt).collect() };
+        let record = |n: u64, us: u64| -> Vec<Exposure> {
+            (0..n)
+                .map(|k| Exposure {
+                    t: 3_601_662_698 + k * us,
+                    time: 0.0,
+                })
+                .collect()
+        };
+        // the sizes of a real X6 proxy: 415 frames at 25 fps, 825 items at 50
+        let v = video(415, 0.04);
+        let p = posed(&v, &record(825, 20_000));
+        assert_eq!(p.len(), 825);
+        for (k, &t) in v.iter().enumerate().take(412) {
+            assert!((p[2 * k] - t).abs() < 1e-9, "frame {k}");
+        }
+        // the X5's proxy (a few spare items), a time lapse, slow motion, no record: as they are
+        let v = video(173, 1001.0 / 30000.0);
+        for ex in [
+            record(178, 33_367),
+            record(346, 0),
+            record(346, 16_683).into_iter().rev().collect(),
+            record(173, 2_000_000),
+            record(173, 8_333),
+            record(692, 8_333 / 4),
+            vec![],
+        ] {
+            assert!(Arc::ptr_eq(&posed(&v, &ex), &v), "{} items", ex.len());
+        }
     }
 }
